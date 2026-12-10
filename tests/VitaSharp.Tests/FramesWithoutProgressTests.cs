@@ -508,6 +508,114 @@ public sealed class FramesWithoutProgressTests(GuestMemoryFixture fixture) : IDi
         });
     }
 
+    /// <summary>
+    /// A thread that makes thousands of HLE calls a frame because it draws (Jak and Daxter Collection's
+    /// F3DPlaybackThread on its menus: 29,000-36,000 calls a frame, mostly sceGxmDraw and its uniform reservations, 49
+    /// times its own average) is no hang: no STALL line (each came with a state dump at 5, 30 and 120 s). The same
+    /// calls without draws stay a hot loop (Metal Gear Solid 3's main polling the clock: the test above). Frames and
+    /// host time are simulated; the draws go through the real sceGxmDraw entry (an invalid context: nothing is drawn).
+    /// </summary>
+    [Fact]
+    public void AThreadThatDrawsEveryFrameIsNoHotLoop()
+    {
+        var timeCall = new HleFunction { Nid = 0, Name = "sceTestGetTime", Library = "test", CostClass = HleCost.UserLibrary };
+        var drawCall = new HleFunction { Nid = 3, Name = "sceGxmDraw", Library = "test", CostClass = HleCost.KernelEntry };
+        var waitCall = new HleFunction { Nid = 2, Name = "sceTestWait", Library = "test", CostClass = HleCost.SchedulerWait };
+        VitaSharp.Core.Hle.Modules.Gxm gxm = _h.Module<VitaSharp.Core.Hle.Modules.Gxm>();
+        _h.OnGuest(main =>
+        {
+            using var step = new SemaphoreSlim(0);
+            using var done = new SemaphoreSlim(0);
+            long callsPerFrame = 0;
+            bool stop = false;
+
+            GuestRun drawer = _h.Start(self =>
+            {
+                while (true)
+                {
+                    step.Wait();
+                    if (Volatile.Read(ref stop))
+                    {
+                        return;
+                    }
+
+                    // one frame: every third call a draw, split by 4 waits
+                    long calls = Volatile.Read(ref callsPerFrame);
+                    for (int wait = 0; wait < 4; wait++)
+                    {
+                        for (long i = 0; i < calls / 4; i++)
+                        {
+                            self.SplitAtHleEntry();
+                            if (i % 3 == 0)
+                            {
+                                self.NoteHleCallForLoop(drawCall, 0, 0x8103FFF7u);
+                                Call(gxm, "sceGxmDraw", 0u, 0u, 0u, 0u, 0u);
+                                self.SplitAtHleReturn(drawCall);
+                            }
+                            else
+                            {
+                                self.NoteHleCallForLoop(timeCall, 0, 0x81000010u);
+                                self.SplitAtHleReturn(timeCall);
+                            }
+                        }
+
+                        self.SplitAtHleEntry();
+                        self.NoteHleCallForLoop(waitCall, 0, 0x81000030u);
+                        self.SplitAtHleReturn(waitCall);
+                    }
+
+                    done.Release();
+                }
+            }, "fwp-drawer");
+
+            long frame = 0;
+            long now = 0;
+
+            try
+            {
+                VitaSharp.Core.Cpu.LoopReads.Stop();
+                GuestThread[] threads = [main, drawer.Thread];
+                var watch = new FramesWithoutProgress();
+                Assert.Null(watch.Check(threads, frame, now));
+
+                // an average of 600 calls a frame, then 30,000 a frame for 10 s at 20 frames a second
+                var lines = new List<string>();
+                var notes = new List<string>();
+                for (int window = 0; window < 208; window++)
+                {
+                    Volatile.Write(ref callsPerFrame, window < 8 ? 600 : 30_000);
+                    step.Release();
+                    done.Wait();
+                    frame++;
+                    now += 50;
+                    if (watch.Check(threads, frame, now) is { } line)
+                    {
+                        lines.Add(line);
+                    }
+
+                    if (watch.TakeDrawingNote() is { } note)
+                    {
+                        notes.Add(note);
+                    }
+                }
+
+                Assert.Empty(lines);
+                // the log says why: once, as the thread became busy
+                string drawing = Assert.Single(notes);
+                Assert.StartsWith($"busy but presenting 20 frames/s: {WaitGraph.Named(drawer.Thread)} makes ", drawing);
+                Assert.EndsWith(" HLE calls per frame, 10000 of them draws: no hot loop, no STALL", drawing);
+                Assert.Null(VitaSharp.Core.Cpu.CpuCore.BlockHook); // not sampled either
+            }
+            finally
+            {
+                VitaSharp.Core.Cpu.LoopReads.Stop();
+                Volatile.Write(ref stop, true);
+                step.Release();
+                _h.Join(drawer);
+            }
+        });
+    }
+
     private static unsafe void Load(GuestThread thread, uint address)
     {
         VitaSharp.Core.Cpu.LoopReads.Hit(thread.Core.State, address);

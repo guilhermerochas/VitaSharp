@@ -46,6 +46,12 @@ public sealed unsafe class FramesWithoutProgress
     /// <summary>Quiet windows (about seconds) a thread needs before its average counts (<see cref="HotFactor"/>).</summary>
     public const int AverageWindows = 8;
 
+    /// <summary>A window whose HLE calls are at least one draw in this many (sceGxmDraw*, <see cref="GuestThread.GpuDraws"/>)
+    /// is a thread drawing, never a hot loop: Jak and Daxter Collection's F3DPlaybackThread makes 29,000-36,000 calls a
+    /// frame on its menus, mostly sceGxmDraw and its uniform reservations, while the frames come at the game's pace;
+    /// Metal Gear Solid 3's main stuck at the logo draws nothing.</summary>
+    public const long CallsPerDraw = 16;
+
     /// <summary>Host ms a read sample may run before it is ended with what it has.</summary>
     public const long SampleMs = 2000;
 
@@ -78,6 +84,9 @@ public sealed unsafe class FramesWithoutProgress
         public long HotSinceMs = -1;
         public long PerFrame;
         public long WaitsPerFrame;
+        public long Draws;
+        public long DrawsPerFrame;
+        public bool Drawing;
         public bool Seen;
     }
 
@@ -93,6 +102,16 @@ public sealed unsafe class FramesWithoutProgress
     private long _lastSampledMs;
     private Cpu.LoopReads.Sample? _lastSample;
     private string? _sampleNote;
+    private string? _drawingNote;
+
+    /// <summary>The line about a thread found busy but drawing (no hot loop, no STALL), once per time it starts; null
+    /// when there is none. The watchdog logs it, so the log and the F8 capture say why a busy thread was not reported.</summary>
+    public string? TakeDrawingNote()
+    {
+        string? note = _drawingNote;
+        _drawingNote = null;
+        return note;
+    }
 
     /// <summary>The line about the last sample decision (started, or skipped as the same loop came back), once; null
     /// when there is none. The watchdog logs it, so the log and the F8 capture say when, which thread and why.</summary>
@@ -253,9 +272,10 @@ public sealed unsafe class FramesWithoutProgress
             GuestThread.TimeSplit split = thread.TimeSplitSoFar;
             long calls = split.Calls.Count;
             long waits = split.Waits.Count + thread.WaitReleases;
+            long draws = Volatile.Read(ref thread.GpuDraws);
             if (!_rates.TryGetValue(thread, out Rate? rate))
             {
-                _rates[thread] = new Rate { Calls = calls, Waits = waits, Frames = frames, AtMs = nowMs, Seen = true };
+                _rates[thread] = new Rate { Calls = calls, Waits = waits, Draws = draws, Frames = frames, AtMs = nowMs, Seen = true };
                 continue;
             }
 
@@ -268,10 +288,22 @@ public sealed unsafe class FramesWithoutProgress
 
             rate.PerFrame = (calls - rate.Calls) / newFrames;
             rate.WaitsPerFrame = (waits - rate.Waits) / newFrames;
+            rate.DrawsPerFrame = (draws - rate.Draws) / newFrames;
             bool slow = newFrames * 1000 < MinFramesPerSecond * Math.Max(1, nowMs - rate.AtMs);
             bool quiet = rate.PerFrame < HotCallsPerFrame;
-            bool hot = !slow && !quiet
+            // a thread whose calls are draws is rendering the frames that come: busy, not stuck
+            bool drawing = rate.DrawsPerFrame > 0 && rate.DrawsPerFrame * CallsPerDraw >= rate.PerFrame;
+            bool hot = !slow && !quiet && !drawing
                 && (rate.NormalWindows < AverageWindows || rate.PerFrame >= HotFactor * Math.Max(1, rate.AveragePerFrame));
+            bool busyDrawing = !slow && !quiet && drawing;
+            if (busyDrawing && !rate.Drawing)
+            {
+                long framesPerSecond = newFrames * 1000 / Math.Max(1, nowMs - rate.AtMs);
+                _drawingNote = string.Create(CultureInfo.InvariantCulture,
+                    $"busy but presenting {framesPerSecond} frames/s: {WaitGraph.Named(thread)} makes {rate.PerFrame} HLE calls per frame, {rate.DrawsPerFrame} of them draws: no hot loop, no STALL");
+            }
+
+            rate.Drawing = busyDrawing;
             if (hot)
             {
                 if (rate.HotSinceMs < 0)
@@ -294,6 +326,7 @@ public sealed unsafe class FramesWithoutProgress
 
             rate.Calls = calls;
             rate.Waits = waits;
+            rate.Draws = draws;
             rate.Frames = frames;
             rate.AtMs = nowMs;
         }

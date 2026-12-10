@@ -187,6 +187,20 @@ public sealed partial class GuestThread
     /// wait on the stack.</summary>
     public volatile Cpu.LoopReads.Word[]? LoopReadOutside;
 
+    /// <summary>Draws this thread handed to libgxm (sceGxmDraw, sceGxmDrawInstanced, sceGxmDrawPrecomputed): a thread
+    /// that makes thousands of HLE calls a frame because it draws is working, not spinning
+    /// (<see cref="FramesWithoutProgress"/>). Written by this thread only, read racily by the watchdog.</summary>
+    public long GpuDraws;
+
+    /// <summary>A draw call of this thread (<see cref="GpuDraws"/>).</summary>
+    public static void NoteGpuDraw()
+    {
+        if (Current is { } thread)
+        {
+            thread.GpuDraws++;
+        }
+    }
+
     /// <summary>At an HLE call's entry: the function, its first argument and the caller's lr, kept for the last call
     /// and for the last call of another function (a busy loop's two calls, e.g. lock and unlock). Field writes only.</summary>
     internal void NoteHleCallForLoop(HleFunction function, uint arg0, uint lr)
