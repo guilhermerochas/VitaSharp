@@ -59,8 +59,26 @@ public sealed class CameraHleTests(GuestMemoryFixture fixture)
         GuestMemory.W32(info + 0x20, buf);
     }
 
+    /// <summary>The camera's frames follow the guest clock, so a host that stops running the test thread between two
+    /// reads (a loaded machine, a long collection) must not bring a frame the test did not ask for.</summary>
     [Fact]
     public void OpenStartReadStopClose()
+    {
+        OpenStartReadStopCloseCore(() => { });
+    }
+
+    /// <summary>The same walk with the host stopped for longer than a frame period (3.75 fps: 266 ms) between the
+    /// waiting read and the no-wait one: the no-wait read still finds the same frame (ALREADY_READ).</summary>
+    [Fact]
+    public void OpenStartReadStopCloseAfterAHostStall()
+    {
+        OpenStartReadStopCloseCore(() => Thread.Sleep(HostStallMs));
+    }
+
+    /// <summary>Longer than one frame period at 3.75 fps (266.7 ms).</summary>
+    private const int HostStallMs = 320;
+
+    private void OpenStartReadStopCloseCore(Action hostStall)
     {
         GuestMemory mem = fixture.Memory;
         uint info = mem.Alloc(0x1000, "caminfo");
@@ -132,6 +150,7 @@ public sealed class CameraHleTests(GuestMemoryFixture fixture)
             byte pastBuffer = GuestMemory.Read<byte>(buf + Size);
 
             // no-wait read with the guest clock where it was: same frame, ALREADY_READ
+            hostStall();
             GuestMemory.W32(read + 0x04, 1);
             Assert.Equal(0, Call(cam, "sceCameraRead", 0, read));
             uint noWaitStatus = GuestMemory.R32(read + 0x0C);
