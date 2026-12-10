@@ -146,4 +146,24 @@ public sealed class CaptureCrashSalvageTests : IDisposable
         Assert.True(File.Exists(folder + ".zip"), "no zip");
         Assert.Empty(Directory.GetFiles(Root, "*" + CaptureCrashSafety.ControlSuffix));
     }
+
+    /// <summary>
+    /// The libretro core, at the next game it loads: the frontend was the process that died with the core inside it, so
+    /// nothing closed the recording before; the core closes every capture a dead process left open in its captures
+    /// folder and leaves a live one. Before, the recording stayed open.
+    /// </summary>
+    [Fact]
+    public void TheLibretroCoreClosesTheCapturesOfADeadFrontendAtTheNextLoad()
+    {
+        string dead = OpenCapture("TEST00000_core_tudo", DeadPid);
+        string live = OpenCapture("TEST00000_corelive_tudo", Environment.ProcessId);
+
+        Assert.Equal(1, VitaSharp.Libretro.CoreCapture.SalvageDeadCaptures(Root));
+
+        Assert.Contains("Crash (salvaged after a crash", File.ReadAllText(Path.Combine(dead, "report.txt")));
+        Assert.True(File.Exists(dead + ".zip"), "no zip");
+        Assert.False(File.Exists(CaptureCrashSafety.ControlPath(dead)));
+        Assert.False(File.Exists(Path.Combine(live, "crash.txt")));
+        Assert.True(File.Exists(CaptureCrashSafety.ControlPath(live)));
+    }
 }

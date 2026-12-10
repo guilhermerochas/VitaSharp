@@ -68,6 +68,17 @@ internal sealed class CoreCapture : IDisposable
 
     public SessionCapture Capture { get; }
 
+    /// <summary>
+    /// Closes the recordings a dead process left open under <paramref name="root"/> (the frontend died with the core
+    /// inside it while recording; docs/notes/session-capture.md, "crash-safe capture"): log.txt, crash.txt, report.txt
+    /// and the zip from what reached the disk. How many it closed.
+    /// </summary>
+    internal static int SalvageDeadCaptures(string root)
+    {
+        // not yet: a dead frontend's recording stays open
+        return 0;
+    }
+
     /// <summary>Changes the options of the next games' captures (tests: a short limit on a clock of their own).</summary>
     internal static Action<SessionCaptureOptions>? ConfigureOptions { get; set; }
 
