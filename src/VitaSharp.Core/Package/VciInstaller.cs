@@ -51,6 +51,9 @@ public static class VciInstaller
     private const int BoundLicenceBytes = 0x70;
     private const int Key2Offset = 0xA0;
 
+    /// <summary>The card's application folder relative to gro0, with its '/' (<see cref="Io.FirmwareLayout.GameCardApplications"/>).</summary>
+    private static readonly string s_cardApplicationRoot = Io.FirmwareLayout.GameCardApplications.Folder + "/";
+
     /// <summary>The key of the card licence's bind data (fixed by the format; Vita3K vci.h BIND_KEY).</summary>
     private static ReadOnlySpan<byte> BindKey => [0x90, 0x1a, 0x84, 0xfb, 0x13, 0xa7, 0x44, 0xa3, 0x78, 0xc5, 0x01, 0x8a, 0x60, 0xf5, 0x8c, 0x22];
 
@@ -169,16 +172,17 @@ public static class VciInstaller
         var entries = gro0.Enumerate().ToList();
 
         string titleId = CardTitleId(entries);
-        string appPrefix = "app/" + titleId + "/";
+        string appPrefix = s_cardApplicationRoot + titleId + "/";
         FsImageEntry sfoEntry = entries.FirstOrDefault(e => !e.IsDirectory && e.Path.Equals(appPrefix + "sce_sys/param.sfo", StringComparison.OrdinalIgnoreCase))
             ?? throw new InvalidDataException($"The card's application {titleId} has no sce_sys/param.sfo");
         var sfo = new Sfo(Read(gro0, sfoEntry));
-        string licencePrefix = "license/app/" + titleId + "/";
+        // the card keeps its licence where the firmware keeps an application's licence, on gro0
+        string licencePrefix = Io.FirmwareLayout.ApplicationLicenses.Folder + "/" + titleId + "/";
         FsImageEntry licenceEntry = entries.Where(e => !e.IsDirectory && e.Size >= LicenceSize
                                                        && e.Path.StartsWith(licencePrefix, StringComparison.OrdinalIgnoreCase)
                                                        && e.Path.EndsWith(".rif", StringComparison.OrdinalIgnoreCase))
                                            .OrderBy(e => e.Path, StringComparer.Ordinal).FirstOrDefault()
-            ?? throw new InvalidDataException($"The card has no licence for {titleId} (the .rif of its licence folder): its title key cannot be derived");
+            ?? throw new InvalidDataException($"The card has no licence for {titleId} ({Io.FirmwareLayout.GameCardApplications.Device}:{licencePrefix}*.rif): its title key cannot be derived");
         byte[] cardLicence = Read(gro0, licenceEntry);
         byte[] klicensee = DeriveKlicensee(cardKeys, cardLicence);
         string contentId = sfo.ContentId.Length > 0 ? sfo.ContentId : Encoding.ASCII.GetString(cardLicence, 0x10, 0x30).TrimEnd('\0');
@@ -244,11 +248,12 @@ public static class VciInstaller
     /// <summary>The title ID of the card's one application: the folder in gro0:app.</summary>
     private static string CardTitleId(List<FsImageEntry> entries)
     {
-        var ids = entries.Where(static e => e.IsDirectory && e.Path.StartsWith("app/", StringComparison.OrdinalIgnoreCase) && e.Path.IndexOf('/', 4) < 0)
-                         .Select(static e => e.Path[4..]).ToList();
+        int rootLength = s_cardApplicationRoot.Length;
+        var ids = entries.Where(e => e.IsDirectory && e.Path.StartsWith(s_cardApplicationRoot, StringComparison.OrdinalIgnoreCase) && e.Path.IndexOf('/', rootLength) < 0)
+                         .Select(e => e.Path[rootLength..]).ToList();
         if (ids.Count == 0)
         {
-            throw new InvalidDataException("The card's gro0 has no application (its application folder is empty or missing)");
+            throw new InvalidDataException($"The card's gro0 has no application ({Io.FirmwareLayout.GameCardApplications.Guest()} is empty or missing)");
         }
 
         if (ids.Count > 1)
