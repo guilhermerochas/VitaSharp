@@ -6,6 +6,8 @@
  * NaN) gave 0xFFC450B4 instead of 0x7FC450B4. Each instruction runs in IEEE mode (FPSCR DN = FZ = 0; the Vita
  * runtime's DN would make every NaN the default one) many times in a row, so the emulator runs it in every CPU
  * backend it moves a hot block to, and every result is checked.
+ * Next to them, the FPSCR rounding mode (RMode, bits 23:22): the same macro sets it, and VADD, VMUL, VDIV and VSQRT
+ * round toward +infinity, -infinity or zero as it says (the handlers once rounded to nearest whatever the mode).
  */
 #include <stdio.h>
 
@@ -54,8 +56,19 @@ VFP_NAN_OP(vfp_vmul, "vmul.f32 s31, s29, s27")
 VFP_NAN_OP(vfp_vneg, "vneg.f32 s31, s29")
 VFP_NAN_OP(vfp_vadd, "vadd.f32 s31, s29, s27")
 VFP_NAN_OP(vfp_vsub, "vsub.f32 s31, s29, s27")
+VFP_NAN_OP(vfp_vdiv, "vdiv.f32 s31, s29, s27")
+VFP_NAN_OP(vfp_vsqrt, "vsqrt.f32 s31, s29")
 
 typedef unsigned int (*VfpNaNOp)(unsigned int, unsigned int, unsigned int, unsigned int);
+
+/* Operands and FPSCR.RMode values (bits 23:22) of the rounding-mode checks */
+#define THREE 0x40400000u
+#define TWO 0x40000000u
+#define TWO_TO_MINUS_24 0x33800000u
+#define ONE_PLUS_ULP 0x3F800001u
+#define ROUND_UP 0x00400000u
+#define ROUND_DOWN 0x00800000u
+#define ROUND_ZERO 0x00C00000u
 
 /* Runs the instruction NAN_LOOPS times; OK when every result has the expected bits. */
 static void check_nan(const char *check, VfpNaNOp operation, unsigned int accumulator, unsigned int first,
@@ -108,6 +121,18 @@ void test_vfp_nan_run(void)
     /* VMUL is FPMul: the default NaN; VNMUL is FPNeg(FPMul): the negated default NaN */
     check_nan("vfp_vmul_generated_nan", vfp_vmul, ONE, NEG_INFINITY, 0, 0, DEFAULT_NAN);
     check_nan("vfp_vnmul_generated_nan", vfp_vnmul, ONE, NEG_INFINITY, 0, 0, NEG_DEFAULT_NAN);
+    /* FPSCR.RMode: the exact result rounded toward +infinity, -infinity or zero (FPRound), next to the same operations
+     * to nearest, which must not change */
+    check_nan("vfp_round_mode_vdiv_nearest", vfp_vdiv, 0, ONE, THREE, 0, 0x3EAAAAABu);
+    check_nan("vfp_round_mode_vdiv_down", vfp_vdiv, 0, ONE, THREE, ROUND_DOWN, 0x3EAAAAAAu);
+    check_nan("vfp_round_mode_vdiv_zero", vfp_vdiv, 0, ONE, THREE, ROUND_ZERO, 0x3EAAAAAAu);
+    check_nan("vfp_round_mode_vadd_nearest", vfp_vadd, 0, ONE, TWO_TO_MINUS_24, 0, ONE);
+    check_nan("vfp_round_mode_vadd_up", vfp_vadd, 0, ONE, TWO_TO_MINUS_24, ROUND_UP, 0x3F800001u);
+    check_nan("vfp_round_mode_vmul_up", vfp_vmul, 0, ONE_PLUS_ULP, ONE_PLUS_ULP, ROUND_UP, 0x3F800003u);
+    check_nan("vfp_round_mode_vsqrt_up", vfp_vsqrt, 0, TWO, 0, ROUND_UP, 0x3FB504F4u);
+    /* an exact zero difference is -0 toward -infinity, +0 in the other modes */
+    check_nan("vfp_round_mode_vsub_down_zero", vfp_vsub, 0, ONE, ONE, ROUND_DOWN, 0x80000000u);
+    check_nan("vfp_round_mode_vsub_nearest_zero", vfp_vsub, 0, ONE, ONE, 0, 0);
     /* FPAdd/FPSub: a NaN the sum generates (inf + -inf, inf - inf; no NaN operand) is the default NaN 0x7FC00000,
      * also in the sum of a multiply-accumulate; x86 generates 0xFFC00000 */
     check_nan("vfp_vadd_generated_nan", vfp_vadd, ONE, INFINITY_BITS, NEG_INFINITY, 0, DEFAULT_NAN);
