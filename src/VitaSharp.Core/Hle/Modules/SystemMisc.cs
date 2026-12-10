@@ -206,14 +206,16 @@ public sealed partial class SystemMisc : HleModule
     /// Sysmodules whose firmware module is only the client of a service the shell runs for it (FW 3.74), with the
     /// libipmi server pipe of that service: libSceNearUtil asks the shell for "nearutil:", which starts the background
     /// application NPXS10032, and talks to its IPMI service "NearUtilService" (pipe "NearUtilServiceServerMP"). The
-    /// firmware's client is loaded only when that server already runs in another live process, so the firmware's
-    /// service answers the program (a gift it leaves reaches the near application's database). Otherwise the HLE
-    /// stands in for the client and the service (<see cref="NearUtil"/>) as before, also with the shell up: the
-    /// firmware's client would otherwise wait up to 45 s for a service that may not start here.
+    /// firmware's client is loaded only when that server runs in another live process, so the firmware's service
+    /// answers the program (a gift it leaves reaches the near application's database). With the shell up and the
+    /// service not running yet, the load asks the shell for the URI first, as the module does (sceAppMgrLaunchAppByUri,
+    /// like "avmedia_service:"), and waits a bounded time for the server pipe (<see cref="AskTheShellForTheService"/>).
+    /// Otherwise the HLE stands in for the client and the service (<see cref="NearUtil"/>) as before: the firmware's
+    /// client would wait up to 45 s for a service that does not start.
     /// </summary>
-    static readonly Dictionary<uint, (string Library, string ServerPipe)> ShellServiceSysmodules = new()
+    static readonly Dictionary<uint, (string Library, string ServerPipe, string Uri)> ShellServiceSysmodules = new()
     {
-        [0x002B] = ("libSceNearUtil", "NearUtilServiceServerMP"), // NEAR_UTIL
+        [0x002B] = ("libSceNearUtil", "NearUtilServiceServerMP", "nearutil:"), // NEAR_UTIL
     };
 
     /// <summary>Who answers a shell-service sysmodule this process loaded (<see cref="ShellServiceRoute"/>).</summary>
@@ -258,7 +260,7 @@ public sealed partial class SystemMisc : HleModule
     internal string? ShellServiceClient(uint id, out ShellServiceRouteKind route)
     {
         route = ShellServiceRouteKind.NotLoaded;
-        if (!ShellServiceSysmodules.TryGetValue(id, out (string Library, string ServerPipe) service))
+        if (!ShellServiceSysmodules.TryGetValue(id, out (string Library, string ServerPipe, string Uri) service))
         {
             return null;
         }
@@ -279,10 +281,84 @@ public sealed partial class SystemMisc : HleModule
 
     internal string? ShellServiceClient(uint id) => ShellServiceClient(id, out _);
 
+    /// <summary>How long a sysmodule load waits for the service it asked the shell for, in host milliseconds.</summary>
+    internal const int DefaultShellServiceStartTimeoutMs = 2000;
+
+    /// <summary><see cref="DefaultShellServiceStartTimeoutMs"/>; tests set their own.</summary>
+    [SnapshotIgnore]
+    internal int ShellServiceStartTimeoutMs = DefaultShellServiceStartTimeoutMs;
+
+    /// <summary>A load that asked the shell for its service: the URI, whether the service came up, and after how long
+    /// (host milliseconds; for the capture).</summary>
+    internal readonly record struct ShellServiceRequest(string Uri, bool ServiceCameUp, long Milliseconds);
+
+    [SnapshotIgnore] // what the capture says about the last request; a loaded state has none
+    private readonly Dictionary<uint, ShellServiceRequest> _shellServiceRequests = new();
+
+    /// <summary>The last request the load of sysmodule <paramref name="id"/> made to the shell, or null when it made none.</summary>
+    internal ShellServiceRequest? ShellServiceRequestOf(uint id)
+    {
+        lock (_shellServiceRequests)
+        {
+            return _shellServiceRequests.TryGetValue(id, out ShellServiceRequest request) ? request : null;
+        }
+    }
+
+    /// <summary>How often the wait of <see cref="AskTheShellForTheService"/> looks for the server pipe.</summary>
+    private const int ShellServicePollMs = 5;
+
+    /// <summary>
+    /// Asks the shell to open the URI of shell-service sysmodule <paramref name="id"/> the way its firmware module does
+    /// (sceAppMgrLaunchAppByUri: shell event 6; the 3.74 shell starts the background application of "nearutil:",
+    /// NPXS10032, which creates the service's server pipe), then waits up to <see cref="ShellServiceStartTimeoutMs"/>
+    /// for that pipe, off its core. True when the service came up; the request is kept for the capture either way.
+    /// Not before the shell is up: event 6 before its first service crashes the 3.74 shell's handler.
+    /// </summary>
+    private bool AskTheShellForTheService(uint id)
+    {
+        (string Library, string ServerPipe, string Uri) service = ShellServiceSysmodules[id];
+        AppMgr? appMgr = Emu.Hle.Modules.OfType<AppMgr>().FirstOrDefault();
+        if (appMgr != null)
+        {
+            appMgr.LaunchUri("sceSysmoduleLoadModule", 0, service.Uri);
+        }
+        else
+        {
+            Emu.Vita.RequestLaunchByUri(Emu, service.Uri, 0);
+        }
+
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        bool cameUp = ShellServiceClient(id) != null;
+        using (Scheduler.Block())
+        {
+            while (!cameUp && watch.ElapsedMilliseconds < ShellServiceStartTimeoutMs)
+            {
+                Thread.Sleep(ShellServicePollMs);
+                cameUp = ShellServiceClient(id) != null;
+            }
+        }
+
+        long elapsed = watch.ElapsedMilliseconds;
+        lock (_shellServiceRequests)
+        {
+            _shellServiceRequests[id] = new ShellServiceRequest(service.Uri, cameUp, cameUp ? elapsed : ShellServiceStartTimeoutMs);
+        }
+
+        Log.Info(cameUp
+            ? $"sceSysmoduleLoadModule(0x{id:X}): asked the shell for \"{service.Uri}\"; {service.ServerPipe} up in {elapsed} ms, the firmware's {service.Library} answers"
+            : $"sceSysmoduleLoadModule(0x{id:X}): asked the shell for \"{service.Uri}\"; {service.ServerPipe} not up after {ShellServiceStartTimeoutMs} ms, the HLE answers");
+        return cameUp;
+    }
+
     /// <summary><see cref="ShellServiceClient(uint, out ShellServiceRouteKind)"/>, keeping the route for the capture.</summary>
     private string? RecordShellServiceRoute(uint id)
     {
         string? client = ShellServiceClient(id, out ShellServiceRouteKind route);
+        if (route == ShellServiceRouteKind.HleServiceNotRunning && Emu.Vita.ShellUp && AskTheShellForTheService(id))
+        {
+            client = ShellServiceClient(id, out route);
+        }
+
         if (route != ShellServiceRouteKind.NotLoaded)
         {
             lock (_shellServiceRoutes)
