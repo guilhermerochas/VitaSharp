@@ -69,10 +69,15 @@ public sealed class CameraHleTests(GuestMemoryFixture fixture)
         uint buf = mem.Alloc(Size + 0x1000, "cambuf");
         var src = new FakeSource();
         var cam = new Camera { HostOverride = new HostServices { Camera = src } };
+        // the camera's frames follow the guest clock; the test moves it, so no host delay between two reads (a loaded
+        // CI host, a collection) brings a new frame the test did not ask for (1 in 50 under load: the no-wait read
+        // right after the waiting one got frame 2, ACTIVE)
+        using var clock = ControlledGuestClock.Stop();
+        const long FramePeriodUs = 266_667; // 3.75 fps, rounded up: one whole frame period and less than two
         try
         {
             GuestMemory.Fill(info, 0xEE, 0x40);
-            WriteInfo(info, 5 /* ABGR */, 2 /* 320x240 */, 3 /* 3.75 fps: wide frame period keeps the no-wait check deterministic */, buf, Size);
+            WriteInfo(info, 5 /* ABGR */, 2 /* 320x240 */, 3 /* 3.75 fps */, buf, Size);
             Assert.Equal(PARAM, Call(cam, "sceCameraOpen", 2, info));
             Assert.Equal(PARAM, Call(cam, "sceCameraOpen", 0, 0u));
             GuestMemory.Write<ushort>(info + 6, 7);
@@ -117,6 +122,7 @@ public sealed class CameraHleTests(GuestMemoryFixture fixture)
             GuestMemory.Fill(buf + Size, 0xCC, 16);
             GuestMemory.W32(read + 0x00, 0x48);
             GuestMemory.W32(read + 0x04, 0); // WAIT_NEXTFRAME_ON
+            clock.Advance(FramePeriodUs); // the first frame since the start is there
             Assert.Equal(0, Call(cam, "sceCameraRead", 0, read));
             uint status = GuestMemory.R32(read + 0x0C);
             ulong frame = GuestMemory.Read<ulong>(read + 0x10);
@@ -125,8 +131,7 @@ public sealed class CameraHleTests(GuestMemoryFixture fixture)
             byte[] px = GuestMemory.ReadSpan(buf, Size).ToArray();
             byte pastBuffer = GuestMemory.Read<byte>(buf + Size);
 
-            // no-wait read right after (before the slow checks below, which can outlast a 266 ms frame period on a
-            // slow CI host): same frame, ALREADY_READ
+            // no-wait read with the guest clock where it was: same frame, ALREADY_READ
             GuestMemory.W32(read + 0x04, 1);
             Assert.Equal(0, Call(cam, "sceCameraRead", 0, read));
             uint noWaitStatus = GuestMemory.R32(read + 0x0C);
@@ -147,10 +152,20 @@ public sealed class CameraHleTests(GuestMemoryFixture fixture)
             Assert.Equal(1u, noWaitStatus);
             Assert.Equal(frame, noWaitFrame);
 
+            // no-wait read once the guest clock moved a frame period: the next frame, ACTIVE, with its pixels
+            clock.Advance(FramePeriodUs);
+            GuestMemory.Fill(buf, 0, (uint)Size);
+            Assert.Equal(0, Call(cam, "sceCameraRead", 0, read));
+            Assert.Equal(0u, GuestMemory.R32(read + 0x0C));
+            Assert.Equal(frame + 1, GuestMemory.Read<ulong>(read + 0x10));
+            Assert.True(GuestMemory.Read<ulong>(read + 0x18) > timestamp);
+            Assert.Equal(200, GuestMemory.Read<byte>(buf));
+
             // waiting read delivers a newer frame
+            clock.Advance(FramePeriodUs);
             GuestMemory.W32(read + 0x04, 0);
             Assert.Equal(0, Call(cam, "sceCameraRead", 0, read));
-            Assert.True(GuestMemory.Read<ulong>(read + 0x10) > frame);
+            Assert.True(GuestMemory.Read<ulong>(read + 0x10) > frame + 1);
 
             Assert.Equal(0, Call(cam, "sceCameraStop", 0));
             Assert.True(src.Last!.Disposed);

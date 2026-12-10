@@ -24,6 +24,21 @@ public static class VitaCameraFormat
 {
     public const int Invalid = 0, Yuv422Planar = 1, Yuv422Packed = 2, Yuv420Planar = 3, Argb = 4, Abgr = 5, Raw8 = 6;
     public static bool IsPlanar(int f) => f is Yuv422Planar or Yuv420Planar;
+
+    /// <summary>True for the packed 32-bit RGB formats (ARGB, ABGR), the ones with an alpha byte.</summary>
+    public static bool HasAlpha(int format) => format is Argb or Abgr;
+
+    /// <summary>The SCE_CAMERA_FORMAT_* name of <paramref name="format"/> (for the log and the F8 capture).</summary>
+    public static string Name(int format) => format switch
+    {
+        Yuv422Planar => "YUV422_PLANE",
+        Yuv422Packed => "YUV422_PACKED",
+        Yuv420Planar => "YUV420_PLANE",
+        Argb => "ARGB",
+        Abgr => "ABGR",
+        Raw8 => "RAW8",
+        _ => "INVALID",
+    };
 }
 
 /// <summary>
@@ -32,6 +47,9 @@ public static class VitaCameraFormat
 /// </summary>
 public static class CameraImage
 {
+    /// <summary>The alpha byte of every ARGB / ABGR camera pixel (the constant alpha of the firmware's conversion).</summary>
+    public const byte OpaqueAlpha = 0xFF;
+
     // ------------------------------------------------------------------ host -> RGBA
 
     /// <summary>Bytes per row of a tightly packed host image (DIB rows for <see cref="CameraHostFormat.Bgr24"/>).</summary>
@@ -261,9 +279,16 @@ public static class CameraImage
 
                     ReadOnlySpan<byte> s = rgba.Slice(y * width * 4, width * 4);
                     Span<byte> d = iPlane.Slice(off, width * 4);
+                    // the firmware converts the sensor frame with the image format transfer unit and a constant alpha
+                    // of 0xFF (FW 3.74 SceCamera): every pixel the game reads is opaque, whatever the host alpha
                     if (!argb)
                     {
                         s.CopyTo(d);
+                        for (int x = 3; x < width * 4; x += 4)
+                        {
+                            d[x] = OpaqueAlpha;
+                        }
+
                         continue;
                     }
                     for (int x = 0; x < width * 4; x += 4)
@@ -271,7 +296,7 @@ public static class CameraImage
                         d[x] = s[x + 2];
                         d[x + 1] = s[x + 1];
                         d[x + 2] = s[x];
-                        d[x + 3] = s[x + 3];
+                        d[x + 3] = OpaqueAlpha;
                     }
                 }
                 break;

@@ -139,6 +139,11 @@ static void run_all(void)
         test_video_run();
         results_write_file(false);
     }
+    if (area_in_run("camera"))
+    {
+        test_camera_run();
+        results_write_file(false);
+    }
     if (area_in_run("system"))
     {
         test_system_run(true);
