@@ -237,6 +237,101 @@ public sealed class SmallSystemLibrariesTests(GuestMemoryFixture fixture) : IDis
         Assert.Equal(unchecked((int)0x80100600), I(a, "sceAppUtilAddcontForceAddcontMount", title, content));
     }
 
+    /// <summary>apputil.suprx 3.74: sceAppUtilAddcontMount runs the force mount's code (title ID + content ID, addcont1:,
+    /// 0x80100606 when missing) and sceAppUtilAddcontUmount unmounts addcont1: whichever mounted it. The old HLE read
+    /// the first argument as a data type and the second as a 17-byte addcont0: name (ENOENT for every real call).</summary>
+    [Fact]
+    public void AppUtilAddcontMountIsTheTitleAndContentMountAtAddcont1()
+    {
+        AppUtil a = Module<AppUtil>();
+        typeof(AppUtil).GetField("_initialized", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(a, true);
+        uint title = Alloc(16), content = Alloc(32);
+        GuestMemory.WriteCString(title, "VSTEST001"); // not four capitals and five digits
+        GuestMemory.WriteCString(content, "VSTESTDLC0000001");
+        Assert.Equal(unchecked((int)0x80100600), I(a, "sceAppUtilAddcontMount", title, content));
+        Assert.Equal(unchecked((int)0x80100600), I(a, "sceAppUtilAddcontMount", 0u, content));
+        Assert.Equal(unchecked((int)0x80100604), I(a, "sceAppUtilAddcontUmount"));
+        GuestMemory.WriteCString(title, "PCSE00001");
+        Assert.Equal(unchecked((int)0x80100606), I(a, "sceAppUtilAddcontMount", title, content));
+        string dir = Path.Combine(_root, "ux0", "addcont", "PCSE00001", "VSTESTDLC0000001");
+        Directory.CreateDirectory(dir);
+        File.WriteAllText(Path.Combine(dir, "data.txt"), "dlc");
+        Assert.Equal(0, I(a, "sceAppUtilAddcontMount", title, content));
+        Assert.Equal("dlc", File.ReadAllText(Emu().Vfs.Resolve("addcont1:data.txt")!));
+        Assert.Equal(unchecked((int)0x80100603), I(a, "sceAppUtilAddcontMount", title, content));
+        Assert.Equal(unchecked((int)0x80100603), I(a, "sceAppUtilAddcontForceAddcontMount", title, content));
+        Assert.Equal(0, I(a, "sceAppUtilAddcontUmount"));
+        Assert.Equal(unchecked((int)0x80100604), I(a, "sceAppUtilAddcontUmount"));
+        // the force mount is unmounted by the same call
+        Assert.Equal(0, I(a, "sceAppUtilAddcontForceAddcontMount", title, content));
+        Assert.Equal(0, I(a, "sceAppUtilAddcontUmount"));
+        Assert.Equal(0, I(a, "sceAppUtilAddcontMount", title, content));
+    }
+
+    /// <summary>apputil.suprx 3.74 sceAppUtilDrmOpen/Close: the name is 16 capitals or digits and the mount point NULL
+    /// or addcont0: to addcont2:, else 0x80100600 before SceAppMgr is asked; an installed DLC still opens, a missing one
+    /// still fails, and a DLC installed after boot opens without a restart.</summary>
+    [Fact]
+    public void AppUtilDrmOpenChecksTheNameAndMountPoint()
+    {
+        AppUtil a = Module<AppUtil>();
+        string titleDir = Path.Combine(_root, "ux0", "addcont", "VSTEST001");
+        Directory.CreateDirectory(Path.Combine(titleDir, "VSTESTDLC0000001"));
+        Emu().Vfs.Mount("addcont0", titleDir);
+        uint name = Alloc(20), mount = Alloc(16);
+        GuestMemory.WriteCString(name, "VSTESTDLC0000001");
+        Assert.Equal(0, I(a, "sceAppUtilDrmOpen", name, 0u));
+        Assert.Equal(0, I(a, "sceAppUtilDrmClose", name, 0u));
+        GuestMemory.WriteCString(mount, "addcont0:");
+        Assert.Equal(0, I(a, "sceAppUtilDrmOpen", name, mount));
+        GuestMemory.WriteCString(mount, "app0:");
+        Assert.Equal(unchecked((int)0x80100600), I(a, "sceAppUtilDrmOpen", name, mount));
+        Assert.Equal(unchecked((int)0x80100600), I(a, "sceAppUtilDrmClose", name, mount));
+        GuestMemory.WriteCString(mount, "addcont3:");
+        Assert.Equal(unchecked((int)0x80100600), I(a, "sceAppUtilDrmOpen", name, mount));
+        Assert.Equal(unchecked((int)0x80100600), I(a, "sceAppUtilDrmOpen", 0u, 0u));
+        GuestMemory.WriteCString(name, "vstest_dlc");
+        Assert.Equal(unchecked((int)0x80100600), I(a, "sceAppUtilDrmOpen", name, 0u));
+        GuestMemory.WriteCString(name, "VSTESTDLC000001"); // 15 characters
+        Assert.Equal(unchecked((int)0x80100600), I(a, "sceAppUtilDrmOpen", name, 0u));
+        GuestMemory.WriteCString(name, "VSTESTDLC0000009");
+        Assert.True(I(a, "sceAppUtilDrmOpen", name, 0u) < 0);
+        Directory.CreateDirectory(Path.Combine(titleDir, "VSTESTDLC0000009"));
+        Assert.Equal(0, I(a, "sceAppUtilDrmOpen", name, 0u));
+    }
+
+    /// <summary>apputil.suprx 3.74 sceAppUtilBgdlGetStatus: type 0 or 1 and a zero reserved area, else 0x80100600; only
+    /// the three counts are written (the type the game passed stays).</summary>
+    [Fact]
+    public void AppUtilBgdlStatusKeepsTheTypeAndChecksIt()
+    {
+        AppUtil a = Module<AppUtil>();
+        uint status = Alloc(0x2C);
+        GuestMemory.W32(status, 1);
+        GuestMemory.W32(status + 4, 0xAAAAAAAA);
+        GuestMemory.W32(status + 8, 0xAAAAAAAA);
+        GuestMemory.W32(status + 12, 0xAAAAAAAA);
+        Assert.Equal(0, I(a, "sceAppUtilBgdlGetStatus", status));
+        Assert.Equal(1u, GuestMemory.R32(status));
+        Assert.Equal(0u, GuestMemory.R32(status + 4));
+        Assert.Equal(0u, GuestMemory.R32(status + 8));
+        Assert.Equal(0u, GuestMemory.R32(status + 12));
+        GuestMemory.W32(status, 2);
+        Assert.Equal(unchecked((int)0x80100600), I(a, "sceAppUtilBgdlGetStatus", status));
+        GuestMemory.W32(status, 0);
+        GuestMemory.W32(status + 0x28, 1);
+        Assert.Equal(unchecked((int)0x80100600), I(a, "sceAppUtilBgdlGetStatus", status));
+        Assert.Equal(unchecked((int)0x80100600), I(a, "sceAppUtilBgdlGetStatus", 0u));
+        // the store browse types are 0 to 5
+        uint browse = Alloc(8), id = Alloc(16);
+        GuestMemory.WriteCString(id, "VSTESTDLC0000001");
+        GuestMemory.W32(browse, 6);
+        GuestMemory.W32(browse + 4, id);
+        Assert.Equal(unchecked((int)0x80100600), I(a, "sceAppUtilStoreBrowse", browse));
+        GuestMemory.W32(browse, 0);
+        Assert.Equal(0, I(a, "sceAppUtilStoreBrowse", browse));
+    }
+
     [Fact]
     public void RegMgrRegionNamesAndInitValChecks()
     {
