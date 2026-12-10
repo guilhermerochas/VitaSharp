@@ -246,6 +246,22 @@ public static class Runner
         return null;
     }
 
+    /// <summary>
+    /// The first step of closing the "Gravar tudo" recordings a dead session left open under <paramref name="capturesRoot"/>
+    /// (its process died while recording and no launcher closed them; docs/notes/session-capture.md): their log and
+    /// crash record are read before this session's log takes the dead one's place.
+    /// </summary>
+    internal static List<CaptureCrashSalvage.Claimed> CollectDeadCaptures(string capturesRoot)
+    {
+        // not yet: a dead session's recording stays open
+        return [];
+    }
+
+    /// <summary>The rest of <see cref="CollectDeadCaptures"/>: the analysis, the privacy pass and the zip.</summary>
+    internal static void FinishDeadCaptures(List<CaptureCrashSalvage.Claimed> captures, CapturePrivacy? privacy = null)
+    {
+    }
+
     static int RunCore(string appPath, string[] options)
     {
         // watchpoints are compiled out unless enabled before the CPU helpers are first used
