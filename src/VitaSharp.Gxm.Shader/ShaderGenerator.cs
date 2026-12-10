@@ -1067,6 +1067,7 @@ float packC10(vec3 c) {
             else if (s_uniformLoop)
             {
                 t.Line($"for (int k = 0; k < {count}; k++) {{ int w = {start} + k; sa[w >> 2][w & 3] = fetchMemory({bb.Base} + k * 4); }}");
+                MarkUniformWords(t, result, vertex && !bb.Mapped, start, count, bb.Base);
             }
             else
             {
@@ -1079,6 +1080,7 @@ float packC10(vec3 c) {
                         (unchecked_ ? $"uintBitsToFloat(ub[{(bb.Base + j * 4) >> 2}]);" : $"fetchMemory({bb.Base + j * 4});"))));
                 }
 
+                MarkUniformWords(t, result, vertex && !bb.Mapped, start, count, bb.Base);
             }
         }
 
