@@ -112,6 +112,58 @@ public sealed unsafe class VfpNaNSignTests(GuestMemoryFixture fx, ITestOutputHel
         { 0xEE102B41, Ieee, InfinityD, OneD, NegInfinityD, 0x7FF8000000000000, "vnmla.f64: inf - inf * 1, the sum's default NaN" },
     };
 
+    /// <summary>
+    /// VDIV and VSQRT, f32 (s2 = s0 / s1, s2 = sqrt(s0)): FPDiv and FPSqrt return FPDefaultNaN() 0x7FC00000 on an
+    /// invalid operation without a NaN operand (0 / 0, infinity / infinity, the square root of a number below -0; ARM ARM
+    /// DDI 0406C, A2.7), x86 generates 0xFFC00000. The neighbours keep their result: a NaN operand, x / 0, sqrt(-0).
+    /// </summary>
+    public static readonly TheoryData<uint, uint, uint, uint, uint, uint, string> DivisionAndSquareRootSingleCases = new()
+    {
+        { 0xEE801A20, Ieee, 0, 0, One, 0x7FC00000, "vdiv: 0 / 0, the default NaN" },
+        { 0xEE801A20, Ieee, 0x80000000, 0, One, 0x7FC00000, "vdiv: -0 / 0, the default NaN" },
+        { 0xEE801A20, Ieee, NegInfinity, Infinity, One, 0x7FC00000, "vdiv: -inf / inf, the default NaN" },
+        { 0xEE801A20, Ieee, Infinity, Infinity, One, 0x7FC00000, "vdiv: inf / inf, the default NaN" },
+        { 0xEE801A20, FlushToZero, 0x00000001, 0x80000000, One, 0x7FC00000, "vdiv under FZ: denormal (flushed) / -0" },
+        { 0xEE801A20, DefaultNaN, 0, 0, One, 0x7FC00000, "vdiv under DN: the default NaN" },
+        { 0xEE801A20, DefaultNaN | FlushToZero, NegInfinity, Infinity, One, 0x7FC00000, "vdiv in the Vita's DN + FZ mode (inline native code)" },
+        { 0xEE801A20, Ieee, 0xBF800000, 0, One, NegInfinity, "vdiv: -1 / 0 stays -inf" },
+        { 0xEE801A20, Ieee, One, 0x80000000, One, NegInfinity, "vdiv: 1 / -0 stays -inf" },
+        { 0xEE801A20, Ieee, One, Infinity, One, 0, "vdiv: 1 / inf stays 0" },
+        { 0xEE801A20, Ieee, NegQuietB, 0, One, NegQuietB, "vdiv: -NaN / 0 keeps the NaN operand, sign included" },
+        { 0xEE801A20, Ieee, One, QuietA, One, QuietA, "vdiv: 1 / NaN keeps the NaN operand" },
+        { 0xEE801A20, Ieee, QuietA, QuietB, One, QuietA, "vdiv: NaN / NaN, the first operand" },
+        { 0xEEB11AC0, Ieee, 0xBF800000, 0, One, 0x7FC00000, "vsqrt: sqrt(-1), the default NaN (EEB1FAC8's case)" },
+        { 0xEEB11AC0, Ieee, NegInfinity, 0, One, 0x7FC00000, "vsqrt: sqrt(-inf), the default NaN" },
+        { 0xEEB11AC0, Ieee, 0x80000001, 0, One, 0x7FC00000, "vsqrt: sqrt(-denormal), the default NaN" },
+        { 0xEEB11AC0, DefaultNaN, 0xBF800000, 0, One, 0x7FC00000, "vsqrt under DN: the default NaN" },
+        { 0xEEB11AC0, DefaultNaN | FlushToZero, NegInfinity, 0, One, 0x7FC00000, "vsqrt in the Vita's DN + FZ mode (inline native code)" },
+        { 0xEEB11AC0, DefaultNaN | FlushToZero, 0x40800000, 0, One, 0x40000000, "vsqrt in the Vita's DN + FZ mode: sqrt(4) stays 2" },
+        { 0xEEB11AC0, FlushToZero, 0x80000001, 0, One, 0x80000000, "vsqrt under FZ: sqrt(-denormal) = sqrt(-0) = -0" },
+        { 0xEEB11AC0, Ieee, 0x80000000, 0, One, 0x80000000, "vsqrt: sqrt(-0) stays -0" },
+        { 0xEEB11AC0, Ieee, 0x40800000, 0, One, 0x40000000, "vsqrt: sqrt(4) stays 2" },
+        { 0xEEB11AC0, Ieee, Infinity, 0, One, Infinity, "vsqrt: sqrt(inf) stays inf" },
+        { 0xEEB11AC0, Ieee, NegQuietA, 0, One, NegQuietA, "vsqrt: sqrt(-NaN) keeps the NaN operand" },
+    };
+
+    /// <summary>VDIV and VSQRT, f64 (d2 = d0 / d1, d2 = sqrt(d0)): the default NaN 0x7FF8000000000000.</summary>
+    public static readonly TheoryData<uint, uint, ulong, ulong, ulong, ulong, string> DivisionAndSquareRootDoubleCases = new()
+    {
+        { 0xEE802B01, Ieee, 0, 0, OneD, 0x7FF8000000000000, "vdiv.f64: 0 / 0, the default NaN" },
+        { 0xEE802B01, Ieee, InfinityD, NegInfinityD, OneD, 0x7FF8000000000000, "vdiv.f64: inf / -inf, the default NaN" },
+        { 0xEE802B01, FlushToZero, 0x0000000000000001, 0, OneD, 0x7FF8000000000000, "vdiv.f64 under FZ: denormal (flushed) / 0" },
+        { 0xEE802B01, DefaultNaN, 0, 0, OneD, 0x7FF8000000000000, "vdiv.f64 under DN: the default NaN" },
+        { 0xEE802B01, Ieee, OneD, 0, OneD, InfinityD, "vdiv.f64: 1 / 0 stays inf" },
+        { 0xEE802B01, Ieee, NegQuietBD, 0, OneD, NegQuietBD, "vdiv.f64: -NaN / 0 keeps the NaN operand, sign included" },
+        { 0xEEB12BC0, Ieee, 0xBFF0000000000000, 0, OneD, 0x7FF8000000000000, "vsqrt.f64: sqrt(-1), the default NaN" },
+        { 0xEEB12BC0, Ieee, NegInfinityD, 0, OneD, 0x7FF8000000000000, "vsqrt.f64: sqrt(-inf), the default NaN" },
+        { 0xEEB12BC0, DefaultNaN, NegInfinityD, 0, OneD, 0x7FF8000000000000, "vsqrt.f64 under DN: the default NaN" },
+        { 0xEEB12BC0, DefaultNaN | FlushToZero, 0xBFF0000000000000, 0, OneD, 0x7FF8000000000000, "vsqrt.f64 in the Vita's DN + FZ mode" },
+        { 0xEE802B01, DefaultNaN | FlushToZero, 0, 0, OneD, 0x7FF8000000000000, "vdiv.f64 in the Vita's DN + FZ mode" },
+        { 0xEEB12BC0, Ieee, 0x8000000000000000, 0, OneD, 0x8000000000000000, "vsqrt.f64: sqrt(-0) stays -0" },
+        { 0xEEB12BC0, Ieee, 0x4010000000000000, 0, OneD, 0x4000000000000000, "vsqrt.f64: sqrt(4) stays 2" },
+        { 0xEEB12BC0, Ieee, NegQuietAD, 0, OneD, NegQuietAD, "vsqrt.f64: sqrt(-NaN) keeps the NaN operand" },
+    };
+
     private void MapCode(uint ins)
     {
         if (fx.Memory.FindBlock(CodeBase) == null)
@@ -206,6 +258,66 @@ public sealed unsafe class VfpNaNSignTests(GuestMemoryFixture fx, ITestOutputHel
             result => result == expected,
             result => $"0x{result:X16}");
         Assert.True(failures.Length == 0, $"{what}: {failures}, expected 0x{expected:X16}");
+    }
+
+    [Theory]
+    [MemberData(nameof(DivisionAndSquareRootSingleCases))]
+    public void SingleDivisionAndSquareRootNaNIsTheArmDefault(uint ins, uint fpscr, uint s0, uint s1, uint s2, uint expected, string what)
+    {
+        SingleNaNSignMatchesTheArmArm(ins, fpscr, s0, s1, s2, expected, what);
+    }
+
+    [Theory]
+    [MemberData(nameof(DivisionAndSquareRootDoubleCases))]
+    public void DoubleDivisionAndSquareRootNaNIsTheArmDefault(uint ins, uint fpscr, ulong d0, ulong d1, ulong d2, ulong expected, string what)
+    {
+        DoubleNaNSignMatchesTheArmArm(ins, fpscr, d0, d1, d2, expected, what);
+    }
+
+    /// <summary>
+    /// The same VDIV/VSQRT cases in the ARM64 backend's code (natively on an ARM64 host, in the sandbox elsewhere). Outside
+    /// the Vita's DN + FZ mode the block returns at its entry and the dispatcher interprets it (A64Opt.FpEntryCheck), as
+    /// the runtime does.
+    /// </summary>
+    [Arm64SandboxTheory]
+    [MemberData(nameof(DivisionAndSquareRootSingleCases))]
+    public void Arm64SingleDivisionAndSquareRootNaNIsTheArmDefault(uint ins, uint fpscr, uint s0, uint s1, uint s2, uint expected, string what)
+    {
+        ulong result = RunArm64(ins, fpscr, s0 | ((ulong)s1 << 32), s2, 0, 1);
+        Assert.True((uint)result == expected, $"{what}: ARM64 code 0x{(uint)result:X8}, expected 0x{expected:X8}");
+    }
+
+    [Arm64SandboxTheory]
+    [MemberData(nameof(DivisionAndSquareRootDoubleCases))]
+    public void Arm64DoubleDivisionAndSquareRootNaNIsTheArmDefault(uint ins, uint fpscr, ulong d0, ulong d1, ulong d2, ulong expected, string what)
+    {
+        ulong result = RunArm64(ins, fpscr, d0, d1, d2, 2);
+        Assert.True(result == expected, $"{what}: ARM64 code 0x{result:X16}, expected 0x{expected:X16}");
+    }
+
+    /// <summary>Runs the instruction in the ARM64 backend's code; the result register.</summary>
+    private ulong RunArm64(uint ins, uint fpscr, ulong d0, ulong d1, ulong d2, int resultRegister)
+    {
+        MapCode(ins);
+        using IArm64Runner runner = Arm64Runner.Create();
+        CpuState* state = CpuState.Allocate();
+        try
+        {
+            CompiledBlock native = NativeArm64Compiler.Instance.Compile(BlockBuilder.Build(CodeBase, false), runner.Stubs)!;
+            Init(state, fpscr, d0, d1, d2);
+            runner.Run(state, native.NativeEntry);
+            if (state->TierUpRequest == 2)
+            {
+                state->TierUpRequest = 0;
+                CpuCore.Interpret(state, BlockBuilder.Build(state->R[15], state->Thumb != 0));
+            }
+
+            return state->D[resultRegister];
+        }
+        finally
+        {
+            CpuState.Free(state);
+        }
     }
 
     /// <summary>VMLA, VMLS, VNMLS, VNMLA, VMUL, VNMUL, VADD, VSUB on s2, s0, s1 and the f64 multiply-accumulates on d2, d0, d1.</summary>
@@ -494,6 +606,140 @@ public sealed unsafe class VfpNaNSignTests(GuestMemoryFixture fx, ITestOutputHel
         Assert.True(wrongSumNaNs.Count == 0, "not the ARM default NaN of a sum of opposite infinities: " + string.Join("; ", wrongSumNaNs));
         Assert.Equal(s_productNaNSamples.Count, productNaNs);
         Assert.Equal(s_sumNaNSamples.Count, sumNaNs);
+        Assert.True(digest == DigestBeforeTheFix, $"digest 0x{digest:X16}, before the fix 0x{DigestBeforeTheFix:X16}");
+    }
+
+    /// <summary>VDIV and VSQRT f32/f64 and VADD/VSUB.f64 (s2 = s0 op s1, d2 = d0 op d1; VSQRT reads s0 / d0).</summary>
+    private static readonly uint[] s_divideSqrtForms = [0xEE801A20, 0xEE802B01, 0xEEB11AC0, 0xEEB12BC0, 0xEE302B01, 0xEE302B41];
+
+    /// <summary>
+    /// True when the sample is an invalid division or square root without a NaN operand (0 / 0, infinity / infinity,
+    /// the square root of a number below -0, zeros and denormals as FZ reads them), or an f64 sum of opposite
+    /// infinities: the operations whose result is the ARM default NaN.
+    /// </summary>
+    private static bool IsInvalidDivisionSquareRootOrSum(uint ins, uint mode, ulong d0, ulong d1)
+    {
+        bool single = (ins & 0x100) == 0;
+        ulong n = single ? (uint)d0 : d0, m = single ? d0 >> 32 : d1;
+        double a = Operand(single, mode, n), b = Operand(single, mode, m);
+        if ((ins & 0x00B0_0000) == 0x00B0_0000)
+        {
+            return a < 0; // VSQRT: -0 is not below 0
+        }
+
+        if ((ins & 0x00B0_0000) == 0x0080_0000)
+        {
+            return (a == 0 && b == 0) || (double.IsInfinity(a) && double.IsInfinity(b));
+        }
+
+        double y = (ins & 0x40) != 0 ? -b : b;
+        return double.IsInfinity(a) && double.IsInfinity(y) && Math.Sign(a) != Math.Sign(y);
+    }
+
+    /// <summary>
+    /// The VDIV/VSQRT fix changes nothing else: VDIV and VSQRT f32/f64 (and VADD/VSUB.f64) x 4 FPSCR modes x 2000 operand
+    /// sets of edge values and random non-NaN bits, in the interpreter, the IL code and the x64 code. The three agree;
+    /// every result is hashed bit by bit, and the digest is the one the code gave BEFORE the fix (release/20261129
+    /// 70254d75f, same cases). The only exceptions are the invalid operations without a NaN operand, which must give the
+    /// ARM default NaN now and are hashed as a fixed value, so the digest is the same on an x64 and an ARM64 host.
+    /// </summary>
+    [Fact]
+    public void DivisionsAndSquareRootsWithoutNaNOperandsAreTheSameAsBeforeTheFix()
+    {
+        const ulong DigestBeforeTheFix = 0x6A6D5F8120D1F9D0;
+        const int Samples = 2000;
+        const ulong InvalidMarker = 0x1D1D1D1D1D1D1D1D;
+        var random = new Random(20261210);
+        bool nativeX64 = RuntimeInformation.ProcessArchitecture == Architecture.X64 && ExecutableMemory.UnsupportedReason == null;
+        ulong digest = 0xCBF29CE484222325;
+        int invalid = 0;
+        var wrong = new List<string>();
+        var disagreements = new List<string>();
+        CpuState* state = CpuState.Allocate();
+        try
+        {
+            foreach (uint ins in s_divideSqrtForms)
+            {
+                MapCode(ins);
+                bool single = (ins & 0x100) == 0;
+                bool other = (ins & 0x00B0_0000) == 0x00B0_0000;
+                CompiledBlock il = IlJitCompiler.Instance.Compile(BlockBuilder.Build(CodeBase, false))!;
+                CompiledBlock? native = nativeX64 ? NativeX64Compiler.Instance.Compile(BlockBuilder.Build(CodeBase, false)) : null;
+                foreach (uint mode in s_digestModes)
+                {
+                    for (int sample = 0; sample < Samples; sample++)
+                    {
+                        ulong d0, d1;
+                        if (single)
+                        {
+                            d0 = RandomSingle(random) | ((ulong)RandomSingle(random) << 32);
+                            d1 = 0;
+                        }
+                        else
+                        {
+                            d0 = RandomDouble(random);
+                            d1 = RandomDouble(random);
+                        }
+
+                        int resultRegister = single ? 1 : 2;
+                        ulong mask = single ? 0xFFFF_FFFFul : ulong.MaxValue;
+                        Init(state, mode, d0, d1, 0);
+                        if (other)
+                        {
+                            Vfp.Other(state, ins, CodeBase);
+                        }
+                        else
+                        {
+                            Vfp.Arith(state, ins, CodeBase);
+                        }
+
+                        ulong interpreted = state->D[resultRegister] & mask;
+                        Init(state, mode, d0, d1, 0);
+                        il.Managed!(state);
+                        ulong compiled = state->D[resultRegister] & mask;
+                        ulong nativeResult = interpreted;
+                        if (native != null)
+                        {
+                            Init(state, mode, d0, d1, 0);
+                            NativeRuntime.Instance.Run(state, native.NativeEntry);
+                            nativeResult = state->D[resultRegister] & mask;
+                        }
+
+                        if ((compiled != interpreted || nativeResult != interpreted) && disagreements.Count < 10)
+                        {
+                            disagreements.Add($"{ins:X8} fpscr {mode:X8} d0 {d0:X16} d1 {d1:X16}: interpreter {interpreted:X}, IL {compiled:X}, x64 {nativeResult:X}");
+                        }
+
+                        ulong hashed = interpreted;
+                        if (IsInvalidDivisionSquareRootOrSum(ins, mode, d0, d1))
+                        {
+                            ulong armDefaultNaN = single ? 0x7FC00000ul : 0x7FF8000000000000ul;
+                            if (interpreted != armDefaultNaN && wrong.Count < 10)
+                            {
+                                wrong.Add($"{ins:X8} fpscr {mode:X8} d0 {d0:X16} d1 {d1:X16}: 0x{interpreted:X}");
+                            }
+
+                            hashed = InvalidMarker;
+                            invalid++;
+                        }
+
+                        for (int b = 0; b < 8; b++)
+                        {
+                            digest = (digest ^ ((hashed >> (b * 8)) & 0xFF)) * 0x100000001B3;
+                        }
+                    }
+                }
+            }
+        }
+        finally
+        {
+            CpuState.Free(state);
+        }
+
+        output.WriteLine($"digest 0x{digest:X16}, {invalid} invalid operations");
+        Assert.True(disagreements.Count == 0, "backends disagree: " + string.Join("; ", disagreements));
+        Assert.True(wrong.Count == 0, "not the ARM default NaN of an invalid operation without a NaN operand: " + string.Join("; ", wrong));
+        Assert.True(invalid > 0, "no invalid operation among the samples");
         Assert.True(digest == DigestBeforeTheFix, $"digest 0x{digest:X16}, before the fix 0x{DigestBeforeTheFix:X16}");
     }
 }

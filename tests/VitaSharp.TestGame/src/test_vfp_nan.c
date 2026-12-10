@@ -22,6 +22,8 @@
 #define NEG_DEFAULT_NAN 0xFFC00000u
 #define NEG_INFINITY 0xFF800000u
 #define INFINITY_BITS 0x7F800000u
+#define MINUS_ONE 0xBF800000u
+#define MINUS_ZERO 0x80000000u
 
 /* One VFP instruction on s31 (d), s29 (n) and s27 (m) with the FPSCR's DN, FZ, rounding and vector bits cleared,
  * then set to the given DN/FZ bits; returns the bits of s31. */
@@ -54,6 +56,8 @@ VFP_NAN_OP(vfp_vmul, "vmul.f32 s31, s29, s27")
 VFP_NAN_OP(vfp_vneg, "vneg.f32 s31, s29")
 VFP_NAN_OP(vfp_vadd, "vadd.f32 s31, s29, s27")
 VFP_NAN_OP(vfp_vsub, "vsub.f32 s31, s29, s27")
+VFP_NAN_OP(vfp_vdiv, "vdiv.f32 s31, s29, s27")
+VFP_NAN_OP(vfp_vsqrt, "vsqrt.f32 s31, s29")
 
 typedef unsigned int (*VfpNaNOp)(unsigned int, unsigned int, unsigned int, unsigned int);
 
@@ -115,4 +119,15 @@ void test_vfp_nan_run(void)
     check_nan("vfp_vmla_sum_generated_nan", vfp_vmla, INFINITY_BITS, NEG_INFINITY, ONE, 0, DEFAULT_NAN);
     /* the neighbour that must not change: inf - -inf is inf */
     check_nan("vfp_vsub_infinity", vfp_vsub, ONE, INFINITY_BITS, NEG_INFINITY, 0, INFINITY_BITS);
+    /* FPDiv/FPSqrt: a NaN the division or the square root generates (0 / 0, inf / inf, the square root of a number
+     * below -0; no NaN operand) is the default NaN 0x7FC00000; x86 generates 0xFFC00000 */
+    check_nan("vfp_vdiv_default_nan", vfp_vdiv, ONE, 0, 0, 0, DEFAULT_NAN);
+    check_nan("vfp_vdiv_inf_default_nan", vfp_vdiv, ONE, NEG_INFINITY, INFINITY_BITS, 0, DEFAULT_NAN);
+    check_nan("vfp_vsqrt_default_nan", vfp_vsqrt, ONE, MINUS_ONE, 0, 0, DEFAULT_NAN);
+    check_nan("vfp_vsqrt_inf_default_nan", vfp_vsqrt, ONE, NEG_INFINITY, 0, 0, DEFAULT_NAN);
+    /* neighbours that must not change: -1 / 0 is -inf, sqrt(-0) is -0, sqrt(4) is 2, a NaN operand of VDIV kept */
+    check_nan("vfp_vdiv_by_zero", vfp_vdiv, ONE, MINUS_ONE, 0, 0, NEG_INFINITY);
+    check_nan("vfp_vsqrt_minus_zero", vfp_vsqrt, ONE, MINUS_ZERO, 0, 0, MINUS_ZERO);
+    check_nan("vfp_vsqrt_four", vfp_vsqrt, ONE, 0x40800000u, 0, 0, 0x40000000u);
+    check_nan("vfp_vdiv_nan_operand", vfp_vdiv, ONE, NEG_QUIET_B, 0, 0, NEG_QUIET_B);
 }
