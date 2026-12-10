@@ -253,13 +253,24 @@ public static class Runner
     /// </summary>
     internal static List<CaptureCrashSalvage.Claimed> CollectDeadCaptures(string capturesRoot)
     {
-        // not yet: a dead session's recording stays open
-        return [];
+        try
+        {
+            return CaptureCrashSalvage.CollectOrphans(capturesRoot, "the next start");
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            // the captures root cannot be read: nothing to close, the game starts as before
+            return [];
+        }
     }
 
     /// <summary>The rest of <see cref="CollectDeadCaptures"/>: the analysis, the privacy pass and the zip.</summary>
     internal static void FinishDeadCaptures(List<CaptureCrashSalvage.Claimed> captures, CapturePrivacy? privacy = null)
     {
+        foreach (CaptureCrashSalvage.Claimed claimed in captures)
+        {
+            CaptureCrashSalvage.Finish(claimed, privacy);
+        }
     }
 
     static int RunCore(string appPath, string[] options)
@@ -282,6 +293,9 @@ public static class Runner
         {
             DebugMode.Enable();
         }
+        // recordings a dead session left open (no launcher closed them): their log and crash record are read before
+        // this session's log takes last.log's place; the analysis and the zip once the log is open, in the background
+        List<CaptureCrashSalvage.Claimed> deadCaptures = CollectDeadCaptures(SessionCaptureControl.Root);
         // logs/last.log for this session, the previous sessions kept as logs/<time>_<title>.log
         if (Opt(options, "--log") is { } logPath)
         {
@@ -290,6 +304,11 @@ public static class Runner
         else
         {
             LogFiles.OpenSession(Path.Combine(Program.DataRoot, "logs"), LogFiles.TitleOf(appPath));
+        }
+
+        if (deadCaptures.Count > 0)
+        {
+            _ = Task.Run(() => FinishDeadCaptures(deadCaptures));
         }
 
         Log.Info("Data folder: " + DataPaths.Current.Describe());
