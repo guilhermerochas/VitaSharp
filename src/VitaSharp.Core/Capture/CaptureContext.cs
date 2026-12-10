@@ -210,6 +210,17 @@ public static class CaptureContext
         {
             sb.AppendLine(npBasic);
         }
+        // the PSM license each PSM process looks for: unit account none/set, the name the console opens, the files there
+        foreach (Emulator program in vitaSystem.Processes)
+        {
+            string? psmTitle = program.Hle.Modules.OfType<Hle.Modules.AppMgr>().FirstOrDefault()?.PsmTitleId ?? program.PsmLaunchTitleId;
+            if (Hle.Modules.SystemServicesVsh.PsmLicenseCaptureLine(psmTitle, program.Options.FsRoot,
+                    psmTitle != null ? Hle.Modules.SystemServicesVsh.RifNameKeyFor(program.Options.FsRoot) : null) is { } psmLicense)
+            {
+                sb.AppendLine(psmLicense);
+            }
+        }
+
         if (RearCameraInfo is { } rearCamera)
         {
             sb.AppendLine("rear camera: " + rearCamera());
