@@ -212,6 +212,7 @@ public sealed partial class Display : HleModule
             using (FrameLedger.Time(FrameLedger.Cat.GuestGpuWait)) VBlank.WaitFor(_lastFlipVcount + k);
         }
         _lastSetVcount = _lastFlipVcount = VBlank.Count;
+        NotePaceFlip(_lastFlipVcount);
         PresentCurrent();
         return 0;
     }
@@ -406,10 +407,55 @@ public sealed partial class Display : HleModule
 
     [Hle(Cost = HleCost.SchedulerWait, CallbackWait = true)] int sceDisplayWaitVblankStartMultiCB(uint count) { sceDisplayWaitVblankStartMultiThroughEntry(count); RunCallbacks(); return 0; }
 
-    [Hle(Cost = HleCost.SchedulerWait)] int sceDisplayWaitSetFrameBuf() { if (!FrameRate.NoWaits) VBlank.WaitFor(_lastSetVcount + 1); return 0; }
-    [Hle(Cost = HleCost.SchedulerWait, CallbackWait = true)] int sceDisplayWaitSetFrameBufCB() { if (!FrameRate.NoWaits) VBlank.WaitFor(_lastSetVcount + 1); RunCallbacks(); return 0; }
-    [Hle(Cost = HleCost.SchedulerWait)] int sceDisplayWaitSetFrameBufMulti(uint count) { if (!FrameRate.NoWaits) VBlank.DisplayWait(_lastSetVcount + FrameRate.Vblanks(count)); return 0; }
-    [Hle(Cost = HleCost.SchedulerWait, CallbackWait = true)] int sceDisplayWaitSetFrameBufMultiCB(uint count) { if (!FrameRate.NoWaits) VBlank.DisplayWait(_lastSetVcount + FrameRate.Vblanks(count)); RunCallbacks(); return 0; }
+    [Hle(Cost = HleCost.SchedulerWait)]
+    int sceDisplayWaitSetFrameBuf()
+    {
+        NotePaceWait(1);
+        if (!FrameRate.NoWaits)
+        {
+            VBlank.WaitFor(_lastSetVcount + 1);
+        }
+
+        return 0;
+    }
+
+    [Hle(Cost = HleCost.SchedulerWait, CallbackWait = true)]
+    int sceDisplayWaitSetFrameBufCB()
+    {
+        NotePaceWait(1);
+        if (!FrameRate.NoWaits)
+        {
+            VBlank.WaitFor(_lastSetVcount + 1);
+        }
+
+        RunCallbacks();
+        return 0;
+    }
+
+    [Hle(Cost = HleCost.SchedulerWait)]
+    int sceDisplayWaitSetFrameBufMulti(uint count)
+    {
+        NotePaceWait(count);
+        if (!FrameRate.NoWaits)
+        {
+            VBlank.DisplayWait(_lastSetVcount + FrameRate.Vblanks(count));
+        }
+
+        return 0;
+    }
+
+    [Hle(Cost = HleCost.SchedulerWait, CallbackWait = true)]
+    int sceDisplayWaitSetFrameBufMultiCB(uint count)
+    {
+        NotePaceWait(count);
+        if (!FrameRate.NoWaits)
+        {
+            VBlank.DisplayWait(_lastSetVcount + FrameRate.Vblanks(count));
+        }
+
+        RunCallbacks();
+        return 0;
+    }
 
     /// <summary>On hardware the callbacks notified during a *CB wait run inside the wait, before it returns.</summary>
     static void RunCallbacks()

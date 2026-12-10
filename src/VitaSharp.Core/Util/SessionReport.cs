@@ -361,6 +361,12 @@ public static class SessionReport
             yield return sceneTimes;
         }
 
+        // the pace each process asked of the display: the vcount of its waits, the vblanks between its flips
+        foreach (string line in VitaSharp.Core.Hle.Modules.Display.PaceLines(emu))
+        {
+            yield return "PERF display pace: " + line[VitaSharp.Core.Hle.Modules.Display.PacePrefix.Length..];
+        }
+
         long hwPics = VitaSharp.Core.Media.FFmpegVideoDecoder.HardwarePictures, swPics = VitaSharp.Core.Media.FFmpegVideoDecoder.SoftwarePictures;
         if (hwPics + swPics > 0)
         {

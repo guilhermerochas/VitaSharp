@@ -417,6 +417,16 @@ public static class CaptureAnalyzer
             }
         }
 
+        List<string> paceLines = DisplayPaceSection(ctxStop);
+        if (paceLines.Count > 0)
+        {
+            sb.AppendLine();
+            foreach (string l in paceLines)
+            {
+                sb.AppendLine(l);
+            }
+        }
+
         List<string> hangLines = HangCauseSection(dir, ctxStop);
         if (hangLines.Count > 0)
         {
@@ -1727,6 +1737,30 @@ public static class CaptureAnalyzer
         if (lines.Count > 0)
         {
             lines.Insert(0, "Previous session (its record, read at this start):");
+        }
+
+        return lines;
+    }
+
+    /// <summary>
+    /// "Display pace": each process's line of context.txt's stop section ("display-pace:",
+    /// Hle/Modules/Display.Pace.cs): the vcount its sceDisplayWaitSetFrameBuf* asked and the vblanks between its flips.
+    /// A game that picks 20 frames a second (vcount 3) reads as such here, not as a slow emulator.
+    /// </summary>
+    internal static List<string> DisplayPaceSection(List<string> ctxStop)
+    {
+        var lines = new List<string>();
+        foreach (string l in ctxStop)
+        {
+            if (l.StartsWith(Hle.Modules.Display.PacePrefix, StringComparison.Ordinal))
+            {
+                lines.Add("  " + l[Hle.Modules.Display.PacePrefix.Length..]);
+            }
+        }
+
+        if (lines.Count > 0)
+        {
+            lines.Insert(0, "Display pace (per process since it started: the vcount each sceDisplayWaitSetFrameBuf* asked, the vblanks between flips):");
         }
 
         return lines;

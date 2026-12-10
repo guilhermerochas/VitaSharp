@@ -435,6 +435,7 @@ public sealed class FramesWithoutProgressTests(GuestMemoryFixture fixture) : IDi
             long frame = 0;
             long now = 0;
             int starts = 0;
+            var notes = new List<string>();
 
             // windows of one frame each (50 host ms, or a slow one); counts every sample that starts
             void Windows(FramesWithoutProgress watch, GuestThread[] threads, long callsA, long callsB, int windows, long ms = 50)
@@ -455,11 +456,17 @@ public sealed class FramesWithoutProgressTests(GuestMemoryFixture fixture) : IDi
                     {
                         starts++;
                     }
+
+                    if (watch.TakeSampleNote() is { } note)
+                    {
+                        notes.Add(note);
+                    }
                 }
             }
 
             try
             {
+                VitaSharp.Core.Cpu.LoopReads.Stop(); // a sample left by an earlier test would hide the starts
                 GuestThread[] threads = [main, a.Thread, b.Thread];
                 var watch = new FramesWithoutProgress();
                 Assert.Null(watch.Check(threads, frame, now));
@@ -477,9 +484,17 @@ public sealed class FramesWithoutProgressTests(GuestMemoryFixture fixture) : IDi
 
                 Assert.Equal(1, starts);
 
+                // the log says when, which thread and why: sampled once, then not again as the loop came back
+                Assert.Equal(3, notes.Count);
+                Assert.StartsWith($"loop sample: {WaitGraph.Named(a.Thread)} in a hot loop for 3 s (9000 HLE calls per frame), pc=0x", notes[0]);
+                Assert.EndsWith($"its reads counted for up to {FramesWithoutProgress.HotSampleBlocks} blocks or 2 s, in the interpreter; the other threads keep their code", notes[0]);
+                Assert.Contains(": not sampled again, sampled ", notes[1], StringComparison.Ordinal);
+                Assert.Contains(": not sampled again, sampled ", notes[2], StringComparison.Ordinal);
+
                 // a new loop, of another thread: sampled
                 Windows(watch, threads, 600, 9000, 80);
                 Assert.Equal(2, starts);
+                Assert.StartsWith($"loop sample: {WaitGraph.Named(b.Thread)} in a hot loop for 3 s", notes[^1]);
             }
             finally
             {

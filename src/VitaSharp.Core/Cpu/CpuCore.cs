@@ -319,6 +319,29 @@ public sealed unsafe partial class CpuCore : IDisposable
     public delegate void ProbeFn(CpuCore core, CpuState* s);
     /// <summary>Debugging: called before every block; returning true means it executed the block itself (differential testing).</summary>
     public static BlockFn? BlockHook;
+
+    /// <summary>The state (<see cref="CpuState"/>*) of the only thread <see cref="BlockHook"/> is for, 0: every thread
+    /// (lockstep, differential testing). The F8 loop sample (<see cref="LoopReads"/>) hooks one thread: the others keep
+    /// their native code and never call the hook (a global hook sent every guest thread back to the dispatcher, one
+    /// hook call a block). Set before the hook, cleared after it.</summary>
+    public static nint BlockHookTarget;
+
+    /// <summary>Blocks for which this core called <see cref="BlockHook"/> (statistics and tests).</summary>
+    public long BlockHookCalls;
+
+    /// <summary>The hook to call for the thread of <paramref name="s"/>: <see cref="BlockHook"/> when it is for every
+    /// thread or for this one, else null.</summary>
+    private static BlockFn? HookFor(CpuState* s)
+    {
+        BlockFn? hook = BlockHook;
+        if (hook == null)
+        {
+            return null;
+        }
+
+        nint target = Volatile.Read(ref BlockHookTarget);
+        return target == 0 || target == (nint)s ? hook : null;
+    }
     public delegate bool BlockFn(CpuCore core, CpuState* s, Block b);
 
     /// <summary>
@@ -905,7 +928,7 @@ public sealed unsafe partial class CpuCore : IDisposable
                 }
 
                 b = Lookup(s->R[15], s->Thumb != 0);
-                if (b.NativeEntry != 0 && BlockHook == null && !verify && !interpretNext)
+                if (b.NativeEntry != 0 && HookFor(s) == null && !verify && !interpretNext)
                 {
                     entry = b.NativeEntry;
                 }
@@ -931,7 +954,7 @@ public sealed unsafe partial class CpuCore : IDisposable
                     }
                 }
             }
-            if (entry == 0 && b!.NativeEntry != 0 && BlockHook == null && verify)
+            if (entry == 0 && b!.NativeEntry != 0 && HookFor(s) == null && verify)
             {
                 // differential mode: native run checked against the interpreter, which provides the result
                 phase = CpuPhase.Verify;
@@ -1039,8 +1062,8 @@ public sealed unsafe partial class CpuCore : IDisposable
                 execStart = Stamp(turnStart);
                 // read once: another host thread clears the hook at any moment (the F8 busy-loop sample, LoopReads, ends
                 // on its own thread), and a second read after the null check called null (NRE in an unrelated thread)
-                BlockFn? hook = BlockHook;
-                if (hook != null && hook(this, s, b))
+                BlockFn? hook = HookFor(s);
+                if (hook != null && ++BlockHookCalls > 0 && hook(this, s, b))
                 {
                     phase = CpuPhase.Verify;
                 } // the hook executed the block itself
@@ -1173,7 +1196,7 @@ public sealed unsafe partial class CpuCore : IDisposable
                     PendingInstructions = sinceCheck;
                     return s->Exit;
                 }
-                resume = native != null && native.ResumeEntry != 0 && Probes == null && BlockHook == null && !verify
+                resume = native != null && native.ResumeEntry != 0 && Probes == null && HookFor(s) == null && !verify
                     && (s->Fpscr & Vfp.FpscrVectorMask) == 0;
             }
             if (InterruptRequested)

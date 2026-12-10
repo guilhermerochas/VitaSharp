@@ -95,6 +95,11 @@ public sealed class Watchdog : IDisposable
                 Log.Warn($"[watchdog] STALL: {loop}\n{_goodRuns.NoteStall()}\n{DescribeState(_emu, _renderer())}");
                 Log.Flush();
             }
+            // when the loop watch sampled a thread's reads (or chose not to sample it again): which thread and why
+            if (_framesWithoutProgress.TakeSampleNote() is { } note)
+            {
+                Log.Info($"[watchdog] {note}");
+            }
             // F9 turned debug mode on: the periodic audio lines count from now (AudioDiagnostics logged a snapshot)
             if (DebugMode.Enabled && !_debugWas)
             {
