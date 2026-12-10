@@ -1,4 +1,4 @@
-<!-- pair: development.md sha256=63e5f937a75a3cb40f96d623ead40d66fcd34ec8a7814bcaf28d984e66c84b42 -->
+<!-- pair: development.md sha256=9cbbcd368545295c3b2f10fb164ae453efd9c3563294ed13b8854ad4956fbc6b -->
 # Desenvolvimento
 
 [English](development.md) | **Português**
@@ -144,6 +144,9 @@ Os scripts shell seguem o Google Shell Style Guide e precisam passar no ShellChe
   `VITASHARP_PIPELINE_LIBRARY=1` liga pipelines de primeiro uso ligados a partir de bibliotecas de shader e otimizados
   em segundo plano, onde o driver tem `VK_EXT_graphics_pipeline_library` com ligação rápida (NVIDIA/AMD/Intel de
   desktop, Mesa); sem ela (MoltenVK, Dozen, drivers de celular) os pipelines são compilados inteiros de qualquer jeito.
+  No driver Intel do Windows as bibliotecas são recusadas (o compilador de shaders dele, igc64.dll, caiu com elas numa
+  Iris Xe) e o log e o relatório do F8 dizem `pipeline library: off on this driver (...)`;
+  `VITASHARP_PIPELINE_LIBRARY=force` liga ali para testar um driver mais novo.
   A linha `[shadercache] session` do log conta o que a thread da GPU compilou; ver
   [`docs/notes/pipeline-skip.md`](notes/pipeline-skip.md).
 - Compilar shaders ao carregar o programa (`--compile-on-program-load=on|off`, ligado por padrão;

@@ -1,4 +1,4 @@
-<!-- pair: development.pt-BR.md sha256=25a0038235f3341d264a5abed22cfd179b0d3e71fd2d19f533ee5d5e694b32f3 -->
+<!-- pair: development.pt-BR.md sha256=f73b1296381a945bba13b1861249374df0bd49e10c06f5a4937bd14c9f07b72a -->
 # Development
 
 **English** | [Português](development.pt-BR.md)
@@ -136,7 +136,10 @@ Shell scripts follow the Google Shell Style Guide and must pass ShellCheck (CI j
 - Graphics pipeline libraries (off by default, measured slower with cold caches): `VITASHARP_PIPELINE_LIBRARY=1`
   links first-use pipelines from shader libraries and optimises them in the background where the driver has
   `VK_EXT_graphics_pipeline_library` with fast linking (desktop NVIDIA/AMD/Intel, Mesa); without it (MoltenVK,
-  Dozen, phone drivers) pipelines are compiled whole either way. The `[shadercache] session` log line counts what the
+  Dozen, phone drivers) pipelines are compiled whole either way. On the Intel Windows driver the libraries are
+  refused (its shader compiler, igc64.dll, crashed on them on an Iris Xe) and the log and F8 report say
+  `pipeline library: off on this driver (...)`; `VITASHARP_PIPELINE_LIBRARY=force` turns them on there to test a
+  newer driver. The `[shadercache] session` log line counts what the
   GPU thread compiled; see [`docs/notes/pipeline-skip.md`](notes/pipeline-skip.md).
 - Compile shaders at program load (`--compile-on-program-load=on|off`, default on;
   `VITASHARP_COMPILE_ON_PROGRAM_LOAD=0|1` overrides it, also on Android): when a game creates a vertex or fragment
