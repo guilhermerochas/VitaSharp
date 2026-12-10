@@ -94,6 +94,78 @@ public sealed class GpuQuirkTests
         }
     }
 
+    /// <summary>The Intel proprietary Windows driver crashes in its own shader compiler (igc64.dll) when it compiles
+    /// graphics pipeline libraries (Iris Xe, driver 31.0.101.4502: Killzone with VITASHARP_PIPELINE_LIBRARY=1, and
+    /// RendererPipelineLibraryTests lost the device 4 of 4 times): the renderer refuses them there, says so in the log and
+    /// the F8 report, and VITASHARP_PIPELINE_LIBRARY=force still turns them on. The quirk table itself is unchanged
+    /// (IntelIntegratedOnWindowsHasNoQuirks), and the default (off) compiles whole pipelines as before.</summary>
+    [Fact]
+    public void PipelineLibraryIsRefusedOnTheIntelWindowsDriver()
+    {
+        GpuFeature withLibrary = Desktop | GpuFeature.GraphicsPipelineLibrary;
+        GpuCapabilities iris = GpuQuirkTable.Select(Device(GpuQuirkTable.VendorIntel, GpuQuirkTable.DriverIntelWindows, (101u << 14) | 4502, withLibrary, unified: true));
+        const string Refused = "off on this driver (shader compiler crash on the Intel Windows driver); VITASHARP_PIPELINE_LIBRARY=force turns it on";
+        Assert.Equal(GpuQuirk.None, iris.Quirks);
+        Assert.Equal("shader compiler crash on the Intel Windows driver", PipelineLibraryChoice.DriverRefusal(iris));
+
+        // VITASHARP_PIPELINE_LIBRARY=1 and the launcher's option: refused, whole pipelines
+        (bool use, string state) = PipelineLibraryChoice.Decide(iris, PipelineLibraryChoice.Parse("1"), option: false, deviceCanLink: true, staticState: false);
+        Assert.False(use);
+        Assert.Equal(Refused, state);
+        (use, state) = PipelineLibraryChoice.Decide(iris, PipelineLibraryChoice.Parse(null), option: true, deviceCanLink: true, staticState: false);
+        Assert.False(use);
+        Assert.Equal(Refused, state);
+
+        // the default (option off, nothing set): whole pipelines, as before; the line says how to force them
+        (use, state) = PipelineLibraryChoice.Decide(iris, PipelineLibraryChoice.Parse(null), option: false, deviceCanLink: true, staticState: false);
+        Assert.False(use);
+        Assert.Equal(Refused, state);
+        (use, _) = PipelineLibraryChoice.Decide(iris, PipelineLibraryChoice.Parse("0"), option: true, deviceCanLink: true, staticState: false);
+        Assert.False(use);
+
+        // force: on, and the line keeps the warning
+        Assert.Equal(PipelineLibrarySetting.Force, PipelineLibraryChoice.Parse(" FORCE "));
+        (use, state) = PipelineLibraryChoice.Decide(iris, PipelineLibrarySetting.Force, option: false, deviceCanLink: true, staticState: false);
+        Assert.True(use);
+        Assert.Equal("first-use pipelines linked from shader libraries, optimised in the background (forced on this driver: shader compiler crash on the Intel Windows driver)", state);
+
+        // elsewhere force is the same as 1
+        GpuCapabilities nvidia = GpuQuirkTable.Select(Device(GpuQuirkTable.VendorNvidia, GpuQuirkTable.DriverNvidiaProprietary, (566u << 22) | (36u << 14), withLibrary));
+        Assert.Equal(PipelineLibraryChoice.Decide(nvidia, PipelineLibrarySetting.On, option: false, deviceCanLink: true, staticState: false),
+            PipelineLibraryChoice.Decide(nvidia, PipelineLibrarySetting.Force, option: false, deviceCanLink: true, staticState: false));
+
+        // force cannot turn on what the device or the renderer's state cannot do
+        Assert.False(PipelineLibraryChoice.Decide(iris, PipelineLibrarySetting.Force, option: false, deviceCanLink: false, staticState: false).Use);
+        Assert.False(PipelineLibraryChoice.Decide(iris, PipelineLibrarySetting.Force, option: false, deviceCanLink: true, staticState: true).Use);
+    }
+
+    /// <summary>Neighbours of <see cref="PipelineLibraryIsRefusedOnTheIntelWindowsDriver"/>: every other driver keeps the
+    /// old decision and the old log lines (NVIDIA, AMD, Intel on Mesa (Linux), RADV, Turnip, lavapipe, SwiftShader).</summary>
+    [Theory]
+    [InlineData(GpuQuirkTable.VendorNvidia, GpuQuirkTable.DriverNvidiaProprietary)]
+    [InlineData(GpuQuirkTable.VendorAmd, GpuQuirkTable.DriverAmdProprietary)]
+    [InlineData(GpuQuirkTable.VendorAmd, GpuQuirkTable.DriverRadv)]
+    [InlineData(GpuQuirkTable.VendorIntel, GpuQuirkTable.DriverIntelMesa)]
+    [InlineData(GpuQuirkTable.VendorQualcomm, GpuQuirkTable.DriverTurnip)]
+    [InlineData(GpuQuirkTable.VendorMesa, GpuQuirkTable.DriverLavapipe)]
+    [InlineData(0x1AE0u, GpuQuirkTable.DriverSwiftShader)]
+    public void PipelineLibraryChoiceIsUnchangedOnOtherDrivers(uint vendor, uint driver)
+    {
+        GpuCapabilities caps = GpuQuirkTable.Select(Device(vendor, driver, GpuQuirkTable.MakeVersion(24, 1), Desktop | GpuFeature.GraphicsPipelineLibrary));
+        Assert.Null(PipelineLibraryChoice.DriverRefusal(caps));
+        const string Linked = "first-use pipelines linked from shader libraries, optimised in the background";
+        Assert.Equal((true, Linked), PipelineLibraryChoice.Decide(caps, PipelineLibraryChoice.Parse("1"), option: false, deviceCanLink: true, staticState: false));
+        Assert.Equal((true, Linked), PipelineLibraryChoice.Decide(caps, PipelineLibraryChoice.Parse(null), option: true, deviceCanLink: true, staticState: false));
+        Assert.Equal((false, "off (VITASHARP_PIPELINE_LIBRARY=1 turns it on)"),
+            PipelineLibraryChoice.Decide(caps, PipelineLibraryChoice.Parse(null), option: false, deviceCanLink: true, staticState: false));
+        Assert.Equal((false, "off (VITASHARP_PIPELINE_LIBRARY=1 turns it on)"),
+            PipelineLibraryChoice.Decide(caps, PipelineLibraryChoice.Parse("off"), option: true, deviceCanLink: true, staticState: false));
+        Assert.Equal((false, "not available (whole pipelines)"),
+            PipelineLibraryChoice.Decide(caps, PipelineLibraryChoice.Parse("1"), option: false, deviceCanLink: false, staticState: false));
+        Assert.Equal((false, "available, not used (render passes or static pipeline state)"),
+            PipelineLibraryChoice.Decide(caps, PipelineLibraryChoice.Parse("1"), option: false, deviceCanLink: true, staticState: true));
+    }
+
     [Fact]
     public void DesktopNvidiaHasNoQuirks()
     {

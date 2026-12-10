@@ -696,7 +696,9 @@ public static class EnvVars
     public const string FrameRate = "VITASHARP_FRAME_RATE";
     /// <summary>1: first-use pipelines are linked from VK_EXT_graphics_pipeline_library shader libraries where the driver
     /// supports fast linking, and optimised in the background (Renderer.Vulkan VulkanRenderer.PipelineLibrary.cs);
-    /// 0 (the default, VulkanRendererOptions.PipelineLibrary): every pipeline is compiled whole.</summary>
+    /// 0 (the default, VulkanRendererOptions.PipelineLibrary): every pipeline is compiled whole. On the Intel Windows
+    /// driver the libraries are refused (its shader compiler crashes on them, Core/Gpu PipelineLibraryChoice) unless
+    /// the value is "force".</summary>
     public const string PipelineLibrary = "VITASHARP_PIPELINE_LIBRARY";
     /// <summary>Storage read speed in MB/s (Util/IoTiming.cs): "vita" (the memory card's 7 MB/s, the default), "fast"
     /// or 0 (no speed limit: the launchers' "Carregamento rapido", desktop --fast-loading), or a number (desktop

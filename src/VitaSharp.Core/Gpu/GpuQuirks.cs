@@ -662,3 +662,73 @@ public static class GpuQuirkTable
         };
     }
 }
+
+/// <summary>How VITASHARP_PIPELINE_LIBRARY is set: not set (the launcher's option decides), off, on, or forced on
+/// (also on a driver whose libraries are refused, <see cref="PipelineLibraryChoice.DriverRefusal"/>).</summary>
+public enum PipelineLibrarySetting
+{
+    Default, Off, On, Force
+}
+
+/// <summary>
+/// Whether the renderer links first-use pipelines from VK_EXT_graphics_pipeline_library shader libraries
+/// (Renderer.Vulkan VulkanRenderer.PipelineLibrary.cs), and the log / F8 line that says why. Pure: unit-tested with
+/// sample vendor/driver tuples, no Vulkan needed.
+/// </summary>
+public static class PipelineLibraryChoice
+{
+    /// <summary>The <see cref="Util.EnvVars.PipelineLibrary"/> value.</summary>
+    public static PipelineLibrarySetting Parse(string? value) => (value ?? "").Trim().ToLowerInvariant() switch
+    {
+        "0" or "off" or "false" or "no" => PipelineLibrarySetting.Off,
+        "1" or "on" or "true" or "yes" => PipelineLibrarySetting.On,
+        "force" => PipelineLibrarySetting.Force,
+        _ => PipelineLibrarySetting.Default,
+    };
+
+    /// <summary>
+    /// Why this driver must not compile graphics pipeline libraries; null where nothing is known. The Intel proprietary
+    /// Windows driver (vendor 0x8086, VkDriverId INTEL_PROPRIETARY_WINDOWS): on an Iris Xe (driver 31.0.101.4502)
+    /// Killzone: Mercenary crashed with an access violation inside igc64.dll, the driver's own shader compiler, on a
+    /// shader worker compiling first-use pipelines from libraries, and RendererPipelineLibraryTests lost the device 4
+    /// of 4 times on the same GPU, while the renderer's libraries follow the VK_EXT_graphics_pipeline_library rules
+    /// (one pipeline layout, the same dynamic and multisample state in every part). No driver version is known to fix
+    /// it, so every version is refused; VITASHARP_PIPELINE_LIBRARY=force turns the libraries on to test a newer one.
+    /// The vendor/driver pair is the real device's (a test profile does not hide it). Not a <see cref="GpuQuirk"/>:
+    /// the extension stays enabled on the device as before, only the renderer's use of it changes, and that use is
+    /// off by default.
+    /// </summary>
+    public static string? DriverRefusal(GpuCapabilities gpuCapabilities)
+    {
+        GpuDeviceInfo device = gpuCapabilities.Device;
+        bool intelWindows = GpuQuirkTable.VendorOf(device.VendorId) == GpuVendor.Intel
+            && GpuQuirkTable.DriverOf(device.VendorId, device.DriverId, device.DriverVersion) == GpuDriver.IntelWindows;
+        return intelWindows ? "shader compiler crash on the Intel Windows driver" : null;
+    }
+
+    /// <summary>The decision and its state text (the "[gpu] graphics pipeline library:" log line and the F8 report).</summary>
+    /// <param name="gpuCapabilities">the device's capabilities (the driver whose libraries may be refused)</param>
+    /// <param name="setting">VITASHARP_PIPELINE_LIBRARY</param>
+    /// <param name="option">the launcher's option (VulkanRendererOptions.PipelineLibrary), used when the setting is not set</param>
+    /// <param name="deviceCanLink">the device was created with the libraries (fast linking, dynamic rendering, extended dynamic state)</param>
+    /// <param name="staticState">the renderer uses render passes or static pipeline state</param>
+    public static (bool Use, string State) Decide(GpuCapabilities gpuCapabilities, PipelineLibrarySetting setting, bool option, bool deviceCanLink, bool staticState)
+    {
+        bool wanted = setting switch
+        {
+            PipelineLibrarySetting.Off => false,
+            PipelineLibrarySetting.On or PipelineLibrarySetting.Force => true,
+            _ => option,
+        };
+        string? refusal = deviceCanLink ? DriverRefusal(gpuCapabilities) : null;
+        bool refused = refusal != null && setting != PipelineLibrarySetting.Force;
+        bool use = wanted && deviceCanLink && !staticState && !refused;
+        string state = use ? "first-use pipelines linked from shader libraries, optimised in the background"
+                + (refusal != null ? $" (forced on this driver: {refusal})" : "")
+            : !deviceCanLink ? "not available (whole pipelines)"
+            : refused ? $"off on this driver ({refusal}); {Util.EnvVars.PipelineLibrary}=force turns it on"
+            : wanted ? "available, not used (render passes or static pipeline state)"
+            : $"off ({Util.EnvVars.PipelineLibrary}=1 turns it on)";
+        return (use, state);
+    }
+}

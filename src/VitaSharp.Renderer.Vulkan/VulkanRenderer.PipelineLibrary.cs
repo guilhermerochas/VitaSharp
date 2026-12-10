@@ -1,5 +1,6 @@
 using Silk.NET.Vulkan;
 using System.Collections.Concurrent;
+using VitaSharp.Core.Gpu;
 using VitaSharp.Core.Util;
 
 namespace VitaSharp.Renderer.Vulkan;
@@ -28,6 +29,8 @@ public sealed unsafe partial class VulkanRenderer
 {
     /// <summary>Fast-linked first-use pipelines are in use (device support and VITASHARP_PIPELINE_LIBRARY).</summary>
     private bool _pipelineLibrary;
+    /// <summary>Why the libraries are used or not (the startup log line, repeated in the F8 report).</summary>
+    private string _pipelineLibraryState = "";
 
     private readonly ConcurrentDictionary<(ulong Layout, int TopologyClass), Lazy<Pipeline>> _vertexInputLibraries = new();
     private readonly ConcurrentDictionary<(ulong VertexModule, PolygonMode Polygon, ulong Pass, bool DepthClamp), Lazy<Pipeline>> _preRasterLibraries = new();
@@ -78,18 +81,10 @@ public sealed unsafe partial class VulkanRenderer
 
     private void InitPipelineLibrary(bool option)
     {
-        string? setting = Environment.GetEnvironmentVariable(EnvVars.PipelineLibrary)?.Trim().ToLowerInvariant();
-        bool wanted = setting switch
-        {
-            "0" or "off" or "false" or "no" => false,
-            "1" or "on" or "true" or "yes" => true,
-            _ => option,
-        };
-        _pipelineLibrary = wanted && _core.GraphicsPipelineLibrary && !UseRenderPasses && !StaticEds && !StaticBias;
-        string state = _pipelineLibrary ? "first-use pipelines linked from shader libraries, optimised in the background"
-            : !_core.GraphicsPipelineLibrary ? "not available (whole pipelines)"
-            : wanted ? "available, not used (render passes or static pipeline state)"
-            : "off (VITASHARP_PIPELINE_LIBRARY=1 turns it on)";
+        PipelineLibrarySetting setting = PipelineLibraryChoice.Parse(Environment.GetEnvironmentVariable(EnvVars.PipelineLibrary));
+        (bool use, string state) = PipelineLibraryChoice.Decide(_core.Caps, setting, option, _core.GraphicsPipelineLibrary, UseRenderPasses || StaticEds || StaticBias);
+        _pipelineLibrary = use;
+        _pipelineLibraryState = state;
         Log.Info($"[gpu] graphics pipeline library: {state}");
     }
 
