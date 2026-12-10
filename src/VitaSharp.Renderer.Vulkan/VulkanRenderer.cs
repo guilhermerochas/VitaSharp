@@ -2012,6 +2012,10 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
         // sample load of an MSAA scene that starts with a programmable-blending draw) belongs to another surface when
         // its integer format is not a view of this one: the surface's own view, and the draw switches to its raw view
         // as usual (fix/ci-fetchrt: an R32_UINT view of an R32G32_SFLOAT MSAA image aborted MoltenVK)
+        if (_renderRaw && _renderTarget != null && !IsRawFormatOf(_renderTarget.Format, _rawFormat))
+        {
+            _renderRaw = false;
+        }
 
         if (_multisampled)
         {
