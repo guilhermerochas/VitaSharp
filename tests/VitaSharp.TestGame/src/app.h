@@ -66,6 +66,7 @@ void test_ngs_run(void);
 void test_video_run(void);
 void test_camera_run(void);
 void test_files_run(void);
+void test_dlc_run(void);
 void test_threads_run(void);
 void test_vfp_nan_run(void);
 void test_system_run(bool withDialogs);

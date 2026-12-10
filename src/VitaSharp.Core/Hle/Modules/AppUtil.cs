@@ -991,6 +991,11 @@ public sealed partial class AppUtil : HleModule
     int sceAppUtilStoreBrowse(uint param)
     {
         if (param == 0 || GuestMemory.R32(param + 4) == 0) return ERR_PARAMETER;
+        if (GuestMemory.R32(param) > 5)
+        {
+            return ERR_PARAMETER; // apputil.suprx 3.74: the store browse types are 0 to 5
+        }
+
         Log.Info($"sceAppUtilStoreBrowse type {GuestMemory.R32(param)} id {GuestMemory.ReadCString(GuestMemory.R32(param + 4), 256)}");
         return 0;
     }
@@ -999,12 +1004,25 @@ public sealed partial class AppUtil : HleModule
     [Hle] int sceAppUtilAddCookieWebBrowser(uint param) => param == 0 ? ERR_PARAMETER : 0; // no browser: cookies are dropped
     [Hle] int sceAppUtilResetCookieWebBrowser() => 0;
 
-    /// <summary>SceAppUtilBgdlStatus (0x2C): no background download pending.</summary>
+    /// <summary>sceAppUtilBgdlGetStatus(SceAppUtilBgdlStatus *stat), 0x2C bytes: type (in), addcontNumReady,
+    /// addcontNumNotReady, a third count word (out), reserved[28]. apputil.suprx 3.74 refuses a NULL pointer, a type
+    /// other than 0 or 1 and a non-zero reserved byte (0x80100600), then counts SceAppMgr's background download queue
+    /// and writes only the three counts. No download queue here: all three are 0.</summary>
     [Hle]
     int sceAppUtilBgdlGetStatus(uint stat)
     {
-        if (stat == 0) return ERR_PARAMETER;
-        GuestMemory.Fill(stat, 0, 0x2C);
+        if (stat == 0)
+        {
+            return ERR_PARAMETER;
+        }
+
+        uint type = GuestMemory.R32(stat);
+        if (type > 1 || GuestMemory.ReadSpan(stat + 0x10, 0x1C).ContainsAnyExcept((byte)0))
+        {
+            return ERR_PARAMETER;
+        }
+
+        GuestMemory.Fill(stat + 4, 0, 12);
         return 0;
     }
 
@@ -1022,38 +1040,129 @@ public sealed partial class AppUtil : HleModule
 
     // ------------------------------------------------------------------ DLC
 
-    bool AddcontExists(uint dirName)
+    /// <summary>apputil.suprx 3.74: a DRM content directory name is exactly 16 capitals or digits (17-byte buffer).</summary>
+    static bool IsDrmContentName(ReadOnlySpan<byte> name)
     {
-        var host = Host("addcont0:" + GuestMemory.ReadCString(dirName, 17));
-        return host != null && Directory.Exists(host) && Directory.EnumerateFileSystemEntries(host).Any();
+        if (name[16] != 0)
+        {
+            return false;
+        }
+
+        foreach (byte character in name[..16])
+        {
+            if (character is not ((>= (byte)'A' and <= (byte)'Z') or (>= (byte)'0' and <= (byte)'9')))
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
+    /// <summary>apputil.suprx 3.74: an add-content mount point is NULL (addcont0:) or "addcont0:" to "addcont2:".</summary>
+    static bool IsAddcontMountPoint(uint mountPoint)
+    {
+        if (mountPoint == 0)
+        {
+            return true;
+        }
+
+        ReadOnlySpan<byte> point = GuestMemory.ReadSpan(mountPoint, 16);
+        return point.IndexOf((byte)0) == 9 && point[..7].SequenceEqual("addcont"u8) && point[7] is >= (byte)'0' and <= (byte)'2'
+            && point[8] == (byte)':';
+    }
+
+    /// <summary>sceAppUtilDrmOpen(const SceAppUtilDrmAddcontId *dirName, const SceAppUtilMountPoint *mountPoint):
+    /// apputil.suprx 3.74 refuses a NULL or malformed name and any mount point other than addcont0: to addcont2:
+    /// (0x80100600) before SceAppMgr opens ux0:addcont/&lt;title&gt;/&lt;dirName&gt;.</summary>
     [Hle]
     int sceAppUtilDrmOpen(uint dirName, uint mountPoint)
     {
-        if (dirName == 0) return ERR_PARAMETER;
-        return Directory.Exists(Host("addcont0:" + GuestMemory.ReadCString(dirName)) ?? "") ? 0 : unchecked((int)0x80100A00);
+        if (dirName == 0 || !IsDrmContentName(GuestMemory.ReadSpan(dirName, 17)) || !IsAddcontMountPoint(mountPoint))
+        {
+            Log.Info($"DLC: sceAppUtilDrmOpen refused its arguments (name {(dirName == 0 ? "NULL" : $"\"{GuestMemory.ReadCString(dirName, 17)}\"")}): 0x80100600");
+            return ERR_PARAMETER;
+        }
+
+        string name = GuestMemory.ReadCString(dirName);
+        int point = DrmMountPointIndex(mountPoint);
+        lock (_openDrmContent)
+        {
+            // SceAppMgr 3.74 keeps one entry per (mount point, content directory) for the process: an entry that is
+            // open is refused before the folder is looked at
+            if (_openDrmContent.Contains((point, name)))
+            {
+                Log.Info($"DLC: sceAppUtilDrmOpen {name}: already open at addcont{point}: 0x80010078");
+                return ERR_DRM_ALREADY_OPEN;
+            }
+
+            if (Directory.Exists(Host("addcont0:" + name) ?? ""))
+            {
+                _openDrmContent.Add((point, name));
+                Log.Info($"DLC: sceAppUtilDrmOpen {name}: opened at addcont0:{name} (licence not checked)");
+                return 0;
+            }
+        }
+
+        Log.Info($"DLC: sceAppUtilDrmOpen {name}: addcont0:{name} is not installed: 0x80100A00");
+        return unchecked((int)0x80100A00);
     }
 
-    [Hle] int sceAppUtilDrmClose(uint dirName, uint mountPoint) => 0;
+    /// <summary>sceAppUtilDrmClose: the same argument checks as <see cref="sceAppUtilDrmOpen"/>.</summary>
+    [Hle]
+    int sceAppUtilDrmClose(uint dirName, uint mountPoint)
+    {
+        if (dirName == 0 || !IsDrmContentName(GuestMemory.ReadSpan(dirName, 17)) || !IsAddcontMountPoint(mountPoint))
+        {
+            return ERR_PARAMETER;
+        }
 
+        // a close of what is not open is SceAppMgr's 0x80010002, which apputil.suprx turns into "not mounted"
+        lock (_openDrmContent)
+        {
+            return _openDrmContent.Remove((DrmMountPointIndex(mountPoint), GuestMemory.ReadCString(dirName))) ? 0 : ERR_NOT_MOUNTED;
+        }
+    }
+
+    /// <summary>The mount point index of a checked mount point: NULL and "addcont0:" are 0, "addcont1:" 1, "addcont2:" 2.</summary>
+    static int DrmMountPointIndex(uint mountPoint) =>
+        mountPoint == 0 ? 0 : GuestMemory.ReadSpan(mountPoint, 16)[7] - (byte)'0';
+
+    const int ERR_DRM_ALREADY_OPEN = unchecked((int)0x80010078);
+
+    /// <summary>The add-content opened by sceAppUtilDrmOpen and not yet closed, as (mount point index, content
+    /// directory): SceAppMgr's table of the process. Not part of a save state (it is the process's own mounts).</summary>
+    [SnapshotMissing]
+    readonly HashSet<(int Point, string Name)> _openDrmContent = [];
+
+    /// <summary>Kept for save states of older builds, where a non-zero value meant "sceAppUtilAddcontMount was called";
+    /// the mount at addcont1: is now held by <c>_forceAddcont</c>.</summary>
     uint _addcontMounted;
 
-    /// <summary>SDK 3.x form of DrmOpen: mounts one DLC (SceAppUtilDrmAddcontId, 20 bytes: data[17]).</summary>
+    /// <summary>sceAppUtilAddcontMount(const char titleId[16], const char addcontId[32]): apputil.suprx 3.74 runs the
+    /// same code as <see cref="sceAppUtilAddcontForceAddcontMount"/> (SceAppMgr's add-content add-mount at addcont1:,
+    /// without forcing ux0:), so the same checks and errors.</summary>
     [Hle]
-    int sceAppUtilAddcontMount(uint dataType, uint addcontId)
-    {
-        if (addcontId == 0) return ERR_PARAMETER;
-        if (!AddcontExists(addcontId)) return ERRNO_ENOENT; // like Vita3K's DrmOpen
-        _addcontMounted = addcontId;
-        return 0;
-    }
+    int sceAppUtilAddcontMount(uint titleId, uint addcontId) => MountAddcontAt1(titleId, addcontId);
 
+    /// <summary>sceAppUtilAddcontUmount(): apputil.suprx 3.74 unmounts addcont1: whichever call mounted it; nothing
+    /// mounted is SceAppMgr's "not mounted", 0x80100604.</summary>
     [Hle]
     int sceAppUtilAddcontUmount()
     {
-        if (_addcontMounted == 0) return ERR_NOT_MOUNTED;
+        if (!_initialized)
+        {
+            return ERR_NOT_INITIALIZED;
+        }
+
+        if (_addcontMounted == 0 && _forceAddcont == null)
+        {
+            return ERR_NOT_MOUNTED;
+        }
+
+        Emu.Vfs.Unmount("addcont1");
         _addcontMounted = 0;
+        _forceAddcont = null;
         return 0;
     }
 }

@@ -1,5 +1,6 @@
 using VitaSharp.Core.Memory;
 using VitaSharp.Core.SaveState;
+using VitaSharp.Core.Util;
 
 namespace VitaSharp.Core.Hle.Modules;
 
@@ -68,7 +69,11 @@ public sealed partial class AppUtil
     string? _forceAddcont;
 
     [Hle("sceAppUtilAddcontForceAddcontMount")]
-    int sceAppUtilAddcontForceAddcontMount(uint titleId, uint addcontId)
+    int sceAppUtilAddcontForceAddcontMount(uint titleId, uint addcontId) => MountAddcontAt1(titleId, addcontId);
+
+    /// <summary>The add-content mount at addcont1: shared by sceAppUtilAddcontMount and the force mount (apputil.suprx
+    /// 3.74 runs one function for both; the force flag only tells SceAppMgr to use ux0:).</summary>
+    int MountAddcontAt1(uint titleId, uint addcontId)
     {
         if (!_initialized) return ERR_NOT_INITIALIZED;
         if (titleId == 0 || addcontId == 0) return ERR_PARAMETER;
@@ -82,10 +87,16 @@ public sealed partial class AppUtil
         if (len < 0) len = 32;
         foreach (byte b in a[..len])
             if (!(b is >= (byte)'a' and <= (byte)'z' or >= (byte)'A' and <= (byte)'Z' or >= (byte)'0' and <= (byte)'9' or (byte)'-' or (byte)'_')) return ERR_PARAMETER;
-        if (_forceAddcont != null) return ERR_ALREADY_MOUNTED;
+        if (_forceAddcont != null || _addcontMounted != 0) return ERR_ALREADY_MOUNTED;
         string title = System.Text.Encoding.ASCII.GetString(t[..9]), content = System.Text.Encoding.ASCII.GetString(a[..len]);
         string dir = Io.FirmwareLayout.AddCont.OfApplication(Emu.Options.FsRoot, Emu.AppPath, title, content);
-        if (!Directory.Exists(dir)) return ERR_ADDCONT_NOT_FOUND;
+        if (!Directory.Exists(dir))
+        {
+            Log.Info($"DLC: add-content mount {title}/{content}: {dir} is not installed: 0x80100606");
+            return ERR_ADDCONT_NOT_FOUND;
+        }
+
+        Log.Info($"DLC: add-content mount {title}/{content} at addcont1: (licence not checked)");
         Emu.Vfs.Mount("addcont1", dir);
         _forceAddcont = dir;
         return 0;

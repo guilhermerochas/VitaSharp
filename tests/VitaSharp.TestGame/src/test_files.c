@@ -415,4 +415,5 @@ void test_files_run(void)
     check_savedata();
     check_savedata_remove();
     check_save_dialog();
+    test_dlc_run();
 }
