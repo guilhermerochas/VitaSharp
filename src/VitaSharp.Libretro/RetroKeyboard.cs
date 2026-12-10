@@ -1,5 +1,6 @@
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using VitaSharp.Core;
 using VitaSharp.Core.Hle.Modules;
 using VitaSharp.Core.Host;
 
@@ -31,6 +32,10 @@ internal sealed unsafe class RetroKeyboard
 
     private readonly Lock _lock = new();
     private readonly HashSet<uint> _held = [];
+
+    /// <summary>The keys that went down while the emulation was paused (the frontend away), until the next frame
+    /// (<see cref="NextFrame"/>): the frontend sent them once it was back.</summary>
+    private readonly HashSet<uint> _downWhilePaused = [];
     private readonly HidKeyboard? _paired;
     private readonly SystemDialogs _dialogs;
     private readonly ArControls _arControls;
@@ -67,20 +72,37 @@ internal sealed unsafe class RetroKeyboard
         s_current = null;
     }
 
-    /// <summary>No key is held any more.</summary>
-    public void ReleaseKeys()
+    /// <summary>No key is held any more; with <paramref name="keepNew"/>, but the ones that went down while the emulation
+    /// was paused: the frontend sent them once it was back, and their release will come too.</summary>
+    public void ReleaseKeys(bool keepNew = false)
     {
-        uint[] held;
+        var held = new List<uint>();
         lock (_lock)
         {
-            held = [.. _held];
-            _held.Clear();
+            foreach (uint key in _held)
+            {
+                if (!keepNew || !_downWhilePaused.Contains(key))
+                {
+                    held.Add(key);
+                }
+            }
+
+            _held.ExceptWith(held);
         }
 
         foreach (uint key in held)
         {
             _paired?.Key(HidUsage(key), false, Hid.NowUs);
             _arControls.Key(HidUsage(key), false);
+        }
+    }
+
+    /// <summary>A frame was read: the keys held now are held from before the next time the frontend is away.</summary>
+    public void NextFrame()
+    {
+        lock (_lock)
+        {
+            _downWhilePaused.Clear();
         }
     }
 
@@ -110,12 +132,18 @@ internal sealed unsafe class RetroKeyboard
             {
                 if (key != 0 && _held.Add(key))
                 {
+                    if (EmulationPause.IsPaused)
+                    {
+                        _downWhilePaused.Add(key);
+                    }
+
                     RetroInput.KeyPressed();
                 }
             }
             else
             {
                 _held.Remove(key);
+                _downWhilePaused.Remove(key);
             }
         }
     }
