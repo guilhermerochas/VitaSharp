@@ -213,9 +213,12 @@ Impact: every PSP and PSone title, PSP homebrew, PSP compat layer. The largest p
   (a kind, the ports, then the data or the PTP header; the PSP's own on-air header is to confirm). PTP: SYN resent
   every rexmt_int until the timeout, the backlog, accept answering SYN-ACK, an in-order stream with the window of the
   peer's buffer, acknowledgements on arrival (flush) and on read (window), FIN with the stream's end; the poll reports
-  the real events. The F8 capture's `context.txt` has an `adhoc:` line (medium, port, stations heard, group, frames,
-  sockets; no address or nickname). Missing: Matching, the Vita's own ad hoc mode (`ADHOC_CONN`, `sceNetCtlAdhoc*` and
-  P2P sockets), resending lost PTP data frames (only SYN is resent), PSP titles in ScePspemu, community ad hoc servers.
+  the real events. Data not acknowledged stays in the send buffer and goes again from the oldest unacknowledged byte
+  every rexmt_int (the receiver drops what comes out of order), up to rexmt_cnt tries without progress; then the
+  connection drops (send, receive and flush give DISCONNECTED). The F8 capture's `context.txt` has an `adhoc:` line
+  (medium, port, stations heard, group, frames, sockets, and per PTP connection the bytes not acknowledged, the
+  frames resent and the tries; no address or nickname). Missing: Matching, the Vita's own ad hoc mode (`ADHOC_CONN`,
+  `sceNetCtlAdhoc*` and P2P sockets), PSP titles in ScePspemu, community ad hoc servers.
 - **Impact:** local multiplayer between two units (`docs/notes/online-features.md` lists Persona 4 Golden, Minecraft,
   Sakatsuku and Soul Sacrifice Delta among the users); later the PSP titles' ad hoc through ScePspemu's WLAN channel.
 - **Size:** [G]. **First delivery (done):** two emulator instances in one test (`AdhocLanTests`) over UDP loopback:
