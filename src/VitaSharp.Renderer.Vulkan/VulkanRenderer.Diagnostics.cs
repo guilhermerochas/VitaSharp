@@ -377,6 +377,7 @@ public sealed unsafe partial class VulkanRenderer
         sb.AppendLine($"Shader cache: {_options.ShaderCacheDir ?? "(none)"}, title {_titleId ?? "-"}, pack {(_shaderPack != null ? "in use" : "not used")}"
             + $", missing at boot: {_packCheckSummary ?? "none"}");
         sb.AppendLine($"Pipelines so far: {_statGpuPipelines} compiled on the GPU thread, worst {Ms(_statGpuPipelineMaxTicks):F1} ms, frames stalled by shader/pipeline work >= {HitchMs} ms {_statHitchFrames}, >= {LongHitchMs} ms {_statLongHitchFrames}, >= {SevereHitchMs} ms {_statSevereHitchFrames} (worst {Ms(_statWorstFrameStallTicks):F1} ms), {_statPipelineWaits} waited for; shaders {_statShaderPackHits} from cache, {_statShaderMisses} translated+compiled, {Volatile.Read(ref _statPromotedJobs)} queued shaders moved ahead by a draw; {_workerPipelineTimes.Describe()}{GpuThreadPredictionReport()}");
+        sb.AppendLine($"Graphics pipeline library: {_pipelineLibraryState}");
         sb.AppendLine($"Shader options: {ShaderOptions.DescribeWord(ShaderGenerator.OptionWord(_generatorOptions))} (each shader is cached by the ones its translation read)");
         sb.AppendLine($"VSync {_options.VSync}, validation {_options.Validation}, presented frame {_lastFrameW}x{_lastFrameH}, swapchain {(_swapchain.Handle != 0 ? "yes" : "no (headless)")}");
         sb.AppendLine($"VRAM: {VramSummary()}");

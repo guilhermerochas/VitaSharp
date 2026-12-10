@@ -662,3 +662,51 @@ public static class GpuQuirkTable
         };
     }
 }
+
+/// <summary>How VITASHARP_PIPELINE_LIBRARY is set: not set (the launcher's option decides), off, on, or forced on
+/// (also on a driver whose libraries are refused, <see cref="PipelineLibraryChoice.DriverRefusal"/>).</summary>
+public enum PipelineLibrarySetting
+{
+    Default, Off, On, Force
+}
+
+/// <summary>
+/// Whether the renderer links first-use pipelines from VK_EXT_graphics_pipeline_library shader libraries
+/// (Renderer.Vulkan VulkanRenderer.PipelineLibrary.cs), and the log / F8 line that says why. Pure: unit-tested with
+/// sample vendor/driver tuples, no Vulkan needed.
+/// </summary>
+public static class PipelineLibraryChoice
+{
+    /// <summary>The <see cref="Util.EnvVars.PipelineLibrary"/> value.</summary>
+    public static PipelineLibrarySetting Parse(string? value) => (value ?? "").Trim().ToLowerInvariant() switch
+    {
+        "0" or "off" or "false" or "no" => PipelineLibrarySetting.Off,
+        "1" or "on" or "true" or "yes" => PipelineLibrarySetting.On,
+        _ => PipelineLibrarySetting.Default,
+    };
+
+    /// <summary>Why this driver must not compile graphics pipeline libraries; null where nothing is known.</summary>
+    public static string? DriverRefusal(GpuCapabilities gpuCapabilities) => null;
+
+    /// <summary>The decision and its state text (the "[gpu] graphics pipeline library:" log line and the F8 report).</summary>
+    /// <param name="gpuCapabilities">the device's capabilities (the driver whose libraries may be refused)</param>
+    /// <param name="setting">VITASHARP_PIPELINE_LIBRARY</param>
+    /// <param name="option">the launcher's option (VulkanRendererOptions.PipelineLibrary), used when the setting is not set</param>
+    /// <param name="deviceCanLink">the device was created with the libraries (fast linking, dynamic rendering, extended dynamic state)</param>
+    /// <param name="staticState">the renderer uses render passes or static pipeline state</param>
+    public static (bool Use, string State) Decide(GpuCapabilities gpuCapabilities, PipelineLibrarySetting setting, bool option, bool deviceCanLink, bool staticState)
+    {
+        bool wanted = setting switch
+        {
+            PipelineLibrarySetting.Off => false,
+            PipelineLibrarySetting.On or PipelineLibrarySetting.Force => true,
+            _ => option,
+        };
+        bool use = wanted && deviceCanLink && !staticState;
+        string state = use ? "first-use pipelines linked from shader libraries, optimised in the background"
+            : !deviceCanLink ? "not available (whole pipelines)"
+            : wanted ? "available, not used (render passes or static pipeline state)"
+            : $"off ({Util.EnvVars.PipelineLibrary}=1 turns it on)";
+        return (use, state);
+    }
+}
