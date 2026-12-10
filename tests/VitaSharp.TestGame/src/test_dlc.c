@@ -142,6 +142,27 @@ static void check_drm_open(void)
                  (unsigned int)recloseResult);
 }
 
+/* SceAppMgr 3.74 keeps one entry per (mount point, content) for the process: opening what is open is 0x80010078, closing
+ * what is not open is 0x80010002 (apputil.suprx turns it into 0x80100604). */
+#define ERROR_ALREADY_OPEN 0x80010078u
+
+static void check_drm_table(void)
+{
+    int firstOpen = drm_open(DLC_LICENSED);
+    int secondOpen = drm_open(DLC_LICENSED);
+    result_check(AREA, "drm_open_twice", firstOpen == 0 && (unsigned int)secondOpen == ERROR_ALREADY_OPEN,
+                 "first 0x%08X second 0x%08X", (unsigned int)firstOpen, (unsigned int)secondOpen);
+    int closeResult = drm_close(DLC_LICENSED);
+    int reopenResult = drm_open(DLC_LICENSED);
+    int finalClose = drm_close(DLC_LICENSED);
+    result_check(AREA, "drm_close_then_open_again", closeResult == 0 && reopenResult == 0 && finalClose == 0,
+                 "close 0x%08X open 0x%08X close 0x%08X", (unsigned int)closeResult, (unsigned int)reopenResult,
+                 (unsigned int)finalClose);
+    int notOpenClose = drm_close(DLC_LICENSED);
+    result_check(AREA, "drm_close_without_open", (unsigned int)notOpenClose == ERROR_NOT_MOUNTED, "0x%08X",
+                 (unsigned int)notOpenClose);
+}
+
 static void check_drm_errors(void)
 {
     int missingResult = drm_open(DLC_MISSING);
@@ -280,6 +301,7 @@ void test_dlc_run(void)
     result_add(AREA, "fixture", RESULT_OK, "%s/%s", TITLE_DIR, DLC_LICENSED);
     check_drm_open();
     check_drm_errors();
+    check_drm_table();
     check_install_and_delete();
     remove_content(DLC_LICENSED);
     sceIoRmdir(TITLE_DIR);

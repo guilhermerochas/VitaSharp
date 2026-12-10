@@ -1085,10 +1085,23 @@ public sealed partial class AppUtil : HleModule
         }
 
         string name = GuestMemory.ReadCString(dirName);
-        if (Directory.Exists(Host("addcont0:" + name) ?? ""))
+        int point = DrmMountPointIndex(mountPoint);
+        lock (_openDrmContent)
         {
-            Log.Info($"DLC: sceAppUtilDrmOpen {name}: opened at addcont0:{name} (licence not checked)");
-            return 0;
+            // SceAppMgr 3.74 keeps one entry per (mount point, content directory) for the process: an entry that is
+            // open is refused before the folder is looked at
+            if (_openDrmContent.Contains((point, name)))
+            {
+                Log.Info($"DLC: sceAppUtilDrmOpen {name}: already open at addcont{point}: 0x80010078");
+                return ERR_DRM_ALREADY_OPEN;
+            }
+
+            if (Directory.Exists(Host("addcont0:" + name) ?? ""))
+            {
+                _openDrmContent.Add((point, name));
+                Log.Info($"DLC: sceAppUtilDrmOpen {name}: opened at addcont0:{name} (licence not checked)");
+                return 0;
+            }
         }
 
         Log.Info($"DLC: sceAppUtilDrmOpen {name}: addcont0:{name} is not installed: 0x80100A00");
@@ -1104,8 +1117,23 @@ public sealed partial class AppUtil : HleModule
             return ERR_PARAMETER;
         }
 
-        return 0;
+        // a close of what is not open is SceAppMgr's 0x80010002, which apputil.suprx turns into "not mounted"
+        lock (_openDrmContent)
+        {
+            return _openDrmContent.Remove((DrmMountPointIndex(mountPoint), GuestMemory.ReadCString(dirName))) ? 0 : ERR_NOT_MOUNTED;
+        }
     }
+
+    /// <summary>The mount point index of a checked mount point: NULL and "addcont0:" are 0, "addcont1:" 1, "addcont2:" 2.</summary>
+    static int DrmMountPointIndex(uint mountPoint) =>
+        mountPoint == 0 ? 0 : GuestMemory.ReadSpan(mountPoint, 16)[7] - (byte)'0';
+
+    const int ERR_DRM_ALREADY_OPEN = unchecked((int)0x80010078);
+
+    /// <summary>The add-content opened by sceAppUtilDrmOpen and not yet closed, as (mount point index, content
+    /// directory): SceAppMgr's table of the process. Not part of a save state (it is the process's own mounts).</summary>
+    [SnapshotMissing]
+    readonly HashSet<(int Point, string Name)> _openDrmContent = [];
 
     /// <summary>Kept for save states of older builds, where a non-zero value meant "sceAppUtilAddcontMount was called";
     /// the mount at addcont1: is now held by <c>_forceAddcont</c>.</summary>
