@@ -1,0 +1,446 @@
+using VitaSharp.Core.Gpu;
+using VitaSharp.Core.Gxm;
+using VitaSharp.Core.Gxm.Shader;
+using VitaSharp.Core.Hle.Modules;
+using VitaSharp.Core.Memory;
+using VitaSharp.Renderer.Vulkan;
+using static VitaSharp.Tests.HleHarness;
+
+namespace VitaSharp.Tests;
+
+/// <summary>
+/// The GXM rules that decide which pixels a draw covers, drawn on the software Vulkan device: region clip, the
+/// viewport-disabled path (screen coordinates, z at the far plane), culling in window coordinates and the user clip
+/// planes. Neighbour cases of fixes that changed one of these rules for one game and were tested only on that game
+/// (580f464b near clip / Spider-Man, which broke Zero Time Dilemma; 4c5f3525 user clip planes / Ninja Gaiden Sigma 2
+/// Plus; e17244a2 G16 only in culling draws / Tearaway; 03645f86 region clip and viewport kept in the context's guest
+/// bytes): every case here is what another game does with the same rule, and each must keep drawing what it drew.
+/// <para>Each case is one scene into its own 64x64 surface with a solid texture, so a pixel is either the texture's
+/// colour (covered) or the zeroed surface (not covered).</para>
+/// </summary>
+[Collection("guest")]
+public sealed class RendererRasterStateTests(GuestMemoryFixture fx)
+{
+    private const int W = 64, H = 64;
+    private const uint DepthAlways = 0x01C00000;     // SCE_GXM_DEPTH_FUNC_ALWAYS
+    private const uint TexAbgr = 0x0C000000;         // SCE_GXM_TEXTURE_FORMAT_U8U8U8U8_ABGR
+    private const uint RegionClipNone = 0x00000000;  // SCE_GXM_REGION_CLIP_NONE
+    private const uint RegionClipAll = 0x40000000;   // SCE_GXM_REGION_CLIP_ALL
+    private const uint RegionClipOutside = 0x80000000; // SCE_GXM_REGION_CLIP_OUTSIDE
+    private const uint RegionClipInside = 0xC0000000;  // SCE_GXM_REGION_CLIP_INSIDE
+    private const uint GxmViewportEnabled = 0x00000000, GxmViewportDisabled = 0x00010000; // SCE_GXM_VIEWPORT_ENABLED / DISABLED
+    private const uint CullNone = 0, CullCw = 1, CullCcw = 2; // SCE_GXM_CULL_NONE / CW / CCW
+
+    /// <summary>The pixels a case must cover (the others must stay empty).</summary>
+    private enum Cover
+    {
+        Full,
+        Empty,
+        /// <summary>Columns 32-63.</summary>
+        RightHalf,
+        /// <summary>Rows 32-63 (the second half of the surface in memory).</summary>
+        BottomHalf,
+        /// <summary>Columns 32-63 of rows 0-31.</summary>
+        TopRight,
+        /// <summary>Columns 0-31.</summary>
+        LeftHalf,
+        /// <summary>Rows 0-31.</summary>
+        TopHalf,
+        /// <summary>Everything but the rectangle (16, 16)-(47, 47).</summary>
+        AroundCentre,
+        /// <summary>Everything but the top-left quarter (columns 0-31 of rows 0-31).</summary>
+        NotTopLeft,
+        /// <summary>Not compared: the cull cases are checked against each other (<see cref="CullIsDecidedInWindowCoordinates"/>).</summary>
+        Relational,
+    }
+
+    /// <summary>The vertex program of a case: the workload's (position and texture coordinate 0 = the vertex) or the
+    /// same program with user clip planes (vo1 bits 0-7) whose distances are the vertex's components in order.</summary>
+    private readonly record struct Case(string Name, Cover Cover, float[] Vertices, bool ViewportEnabled = true, float ViewportScaleY = -H / 2f,
+        uint RegionMode = RegionClipNone, (uint X0, uint Y0, uint X1, uint Y1) Region = default, uint Cull = CullNone, uint ClipPlanes = 0);
+
+    /// <summary>The triangle (-1, -1), (3, -1), (-1, 3) over the whole surface (clip coordinates, z 0.5, w 1).</summary>
+    private static readonly float[] s_triangle = [-1, -1, 0.5f, 1, 3, -1, 0.5f, 1, -1, 3, 0.5f, 1];
+
+    /// <summary><see cref="s_triangle"/> with its last two vertices swapped: the other winding.</summary>
+    private static readonly float[] s_reversed = [-1, -1, 0.5f, 1, -1, 3, 0.5f, 1, 3, -1, 0.5f, 1];
+
+    /// <summary><see cref="s_triangle"/> where the viewport (y scale -H/2) puts it, in surface pixels, for draws with
+    /// the viewport disabled: the same on-screen triangle, vertex order and winding.</summary>
+    private static readonly float[] s_triangleOnScreen = [0, H, 0.5f, 1, 2 * W, H, 0.5f, 1, 0, -H, 0.5f, 1];
+
+    private static readonly Case[] s_cases =
+    [
+        new("reference", Cover.Full, s_triangle),
+        // region clip (sceGxmSetRegionClip, inclusive pixel bounds): kept in the context's guest bytes since 03645f86
+        new("region clip none", Cover.Full, s_triangle, RegionMode: RegionClipNone, Region: (0, 0, 31, 31)),
+        new("region clip all", Cover.Empty, s_triangle, RegionMode: RegionClipAll, Region: (0, 0, W - 1, H - 1)),
+        new("region clip outside, right half", Cover.RightHalf, s_triangle, RegionMode: RegionClipOutside, Region: (32, 0, W - 1, H - 1)),
+        new("region clip outside, bottom half", Cover.BottomHalf, s_triangle, RegionMode: RegionClipOutside, Region: (0, 32, W - 1, H - 1)),
+        new("region clip outside, the whole surface", Cover.Full, s_triangle, RegionMode: RegionClipOutside, Region: (0, 0, W - 1, H - 1)),
+        // INSIDE clips the pixels inside the rectangle (inclusive bounds) and keeps the ones around it: the rectangle's
+        // side that touches the border leaves one band, a corner two, a rectangle in the middle four
+        new("region clip inside, right half", Cover.LeftHalf, s_triangle, RegionMode: RegionClipInside, Region: (32, 0, W - 1, H - 1)),
+        new("region clip inside, bottom half", Cover.TopHalf, s_triangle, RegionMode: RegionClipInside, Region: (0, 32, W - 1, H - 1)),
+        new("region clip inside, a corner", Cover.NotTopLeft, s_triangle, RegionMode: RegionClipInside, Region: (0, 0, 31, 31)),
+        new("region clip inside, the centre", Cover.AroundCentre, s_triangle, RegionMode: RegionClipInside, Region: (16, 16, 47, 47)),
+        new("region clip inside, the whole surface", Cover.Empty, s_triangle, RegionMode: RegionClipInside, Region: (0, 0, W - 1, H - 1)),
+        // viewport disabled (2D HUDs and copies in screen coordinates): z is put at w, on the far plane, which the far
+        // clip (gl_ClipDistance[0] = w - z, or the FarPlaneDiscard varying) must keep; without depth clamp (580f464b)
+        // nothing else may move it out of the clip volume
+        new("viewport disabled, screen coordinates", Cover.Full, s_triangleOnScreen, ViewportEnabled: false),
+        // culling (SCE_GXM_CULL_CW/CCW) is decided by the winding on the screen: the same triangle seen through a
+        // flipped viewport, or given in screen coordinates, is culled by the mode that culls its on-screen winding
+        new("cull none", Cover.Full, s_triangle, Cull: CullNone),
+        new("cull none, other winding", Cover.Full, s_reversed, Cull: CullNone),
+        new("cull cw", Cover.Relational, s_triangle, Cull: CullCw),
+        new("cull ccw", Cover.Relational, s_triangle, Cull: CullCcw),
+        new("cull cw, other winding", Cover.Relational, s_reversed, Cull: CullCw),
+        new("cull ccw, other winding", Cover.Relational, s_reversed, Cull: CullCcw),
+        new("cull cw, viewport disabled", Cover.Relational, s_triangleOnScreen, ViewportEnabled: false, Cull: CullCw),
+        new("cull ccw, viewport disabled", Cover.Relational, s_triangleOnScreen, ViewportEnabled: false, Cull: CullCcw),
+        new("cull cw, y scale positive", Cover.Relational, s_triangle, ViewportScaleY: H / 2f, Cull: CullCw),
+        new("cull ccw, y scale positive", Cover.Relational, s_triangle, ViewportScaleY: H / 2f, Cull: CullCcw),
+        // user clip planes (4c5f3525): plane distances are the vertex components x, y, z, w in plane order
+        new("user clip plane 0 = x", Cover.RightHalf, s_triangle, ClipPlanes: 0x01),
+        new("user clip planes 0-3 = x, y, z, w", Cover.TopRight, s_triangle, ClipPlanes: 0x0F),
+        new("user clip plane 0 = x, other winding", Cover.RightHalf, s_reversed, ClipPlanes: 0x01),
+    ];
+
+    /// <summary>
+    /// Every case covers the pixels its rule gives. Desktop, pipelines with the extended dynamic state baked in (as on
+    /// drivers with the StaticExtendedDynamicState quirk) and the fragment-discard far plane (Mali quirk), where the
+    /// user clip planes have no clip distances: there only the side the planes keep is checked.
+    /// </summary>
+    [SoftwareVulkanTheory]
+    [InlineData("-TileBased")]
+    [InlineData("+StaticExtendedDynamicState")]
+    [InlineData("+FarPlaneDiscard")]
+    public void EachCaseCoversThePixelsItsRuleGives(string gpuQuirks)
+    {
+        using IDisposable driver = SoftwareVulkan.Use();
+        List<byte[]> images = Render("rasterstate", gpuQuirks, out byte[] empty);
+        byte[] reference = images[0];
+        int centre = (H / 2 * W + W / 2) * 3;
+        Assert.False(reference.AsSpan(centre, 3).SequenceEqual(empty.AsSpan(centre, 3)), "the reference draw left the surface empty: covered and empty pixels cannot be told apart");
+        bool planesClip = !gpuQuirks.Contains("FarPlaneDiscard", StringComparison.Ordinal);
+
+        var failures = new List<string>();
+        for (int i = 0; i < s_cases.Length; i++)
+        {
+            Case c = s_cases[i];
+            if (c.Cover == Cover.Relational)
+            {
+                continue;
+            }
+
+            bool onlyKeptSide = c.ClipPlanes != 0 && !planesClip;
+            string? mismatch = Compare(images[i], reference, empty, c.Cover, onlyKeptSide);
+            if (mismatch != null)
+            {
+                failures.Add($"{c.Name}: {mismatch}");
+            }
+        }
+
+        CullIsDecidedInWindowCoordinates(images, reference, empty, failures);
+        Assert.True(failures.Count == 0, string.Join(" | ", failures));
+    }
+
+    /// <summary>The generated vertex shader writes one clip distance per user clip plane, after the far plane's
+    /// (index 0), from the output registers after the varyings; a program without planes writes only the far plane's.</summary>
+    [Fact]
+    public void UserClipPlanesWriteTheirClipDistances()
+    {
+        string none = VertexGlsl(0, ShaderGenerator.FarPlaneClip.ClipDistance);
+        Assert.Contains("gl_ClipDistance[0] = gl_Position.w - gl_Position.z;", none);
+        Assert.DoesNotContain("gl_ClipDistance[1]", none);
+
+        string four = VertexGlsl(0x0F, ShaderGenerator.FarPlaneClip.ClipDistance);
+        for (int plane = 0; plane < 4; plane++)
+        {
+            Assert.Contains($"gl_ClipDistance[{plane + 1}] = ", four);
+        }
+
+        Assert.DoesNotContain("gl_ClipDistance[5]", four);
+    }
+
+    /// <summary>A program whose planes leave a gap (plane 3 without planes 0-2) still writes every clip distance below
+    /// its highest one: an unwritten gl_ClipDistance element is undefined and may clip the whole draw (seen on the
+    /// software device: the right half of a draw with plane 3 alone vanished in one run of two).</summary>
+    [Fact(Skip = "open bug (05/12/2026): planes with a gap leave gl_ClipDistance[1..3] unwritten; the fix changes the GLSL (GeneratorVersion bump), the lead decides")]
+    public void AGapInTheUserClipPlanesLeavesNoClipDistanceUndefined()
+    {
+        string glsl = VertexGlsl(0x08, ShaderGenerator.FarPlaneClip.ClipDistance);
+        for (int index = 0; index <= 4; index++)
+        {
+            Assert.Contains($"gl_ClipDistance[{index}] = ", glsl);
+        }
+    }
+
+    /// <summary>Without clip distances (FarPlaneDiscard) the planes write none: the shader still builds on a device
+    /// without shaderClipDistance.</summary>
+    [Fact]
+    public void WithoutClipDistancesThePlanesWriteNone()
+    {
+        Assert.DoesNotContain("gl_ClipDistance", VertexGlsl(0x0F, ShaderGenerator.FarPlaneClip.Discard));
+    }
+
+    private static string VertexGlsl(uint planes, ShaderGenerator.FarPlaneClip mode)
+    {
+        ShaderGenerator.FarPlaneClip saved = ShaderGenerator.FarPlane;
+        ShaderGenerator.FarPlane = mode;
+        try
+        {
+            return ShaderGenerator.Generate(new GxpProgram(ClipPlaneVertexGxp(planes), 0x81000000), new ShaderHints([], [], 0x00000000, false, 0)).Glsl;
+        }
+        finally
+        {
+            ShaderGenerator.FarPlane = saved;
+        }
+    }
+
+    /// <summary>CW and CCW each cull exactly one of the two windings; the triangle given in screen coordinates (same
+    /// on-screen order) is culled by the same mode; a positive y scale mirrors it on the screen, so the other mode culls it.</summary>
+    private static void CullIsDecidedInWindowCoordinates(List<byte[]> images, byte[] reference, byte[] empty, List<string> failures)
+    {
+        bool Culled(string name)
+        {
+            byte[] image = images[Array.FindIndex(s_cases, c => c.Name == name)];
+            if (image.SequenceEqual(empty))
+            {
+                return true;
+            }
+
+            if (!image.SequenceEqual(reference))
+            {
+                failures.Add($"{name}: partly drawn, expected drawn or culled whole");
+            }
+
+            return false;
+        }
+
+        bool cw = Culled("cull cw"), ccw = Culled("cull ccw");
+        bool cwOther = Culled("cull cw, other winding"), ccwOther = Culled("cull ccw, other winding");
+        if (cw == ccw)
+        {
+            failures.Add($"cull cw / ccw: both {(cw ? "culled" : "drawn")}, expected one of them to cull the triangle");
+        }
+
+        if (cwOther == cw || ccwOther == ccw)
+        {
+            failures.Add("the other winding is culled by the same mode as the triangle");
+        }
+
+        if (Culled("cull cw, viewport disabled") != cw || Culled("cull ccw, viewport disabled") != ccw)
+        {
+            failures.Add("the same on-screen triangle in screen coordinates (viewport disabled) is culled by another mode");
+        }
+
+        if (Culled("cull cw, y scale positive") != !cw || Culled("cull ccw, y scale positive") != !ccw)
+        {
+            failures.Add("a positive y scale (the triangle mirrored on the screen) is culled by the same mode as the unmirrored one");
+        }
+    }
+
+    /// <summary>Null when every pixel of <paramref name="image"/> is the reference's (covered) or the empty
+    /// surface's (not covered) as <paramref name="cover"/> says; with <paramref name="onlyKeptSide"/> only the covered
+    /// pixels are checked.</summary>
+    private static string? Compare(byte[] image, byte[] reference, byte[] empty, Cover cover, bool onlyKeptSide)
+    {
+        int wrongCovered = 0, wrongEmpty = 0;
+        for (int y = 0; y < H; y++)
+        {
+            for (int x = 0; x < W; x++)
+            {
+                bool covered = cover switch
+                {
+                    Cover.Full => true,
+                    Cover.RightHalf => x >= 32,
+                    Cover.BottomHalf => y >= 32,
+                    Cover.TopRight => x >= 32 && y < 32,
+                    Cover.LeftHalf => x < 32,
+                    Cover.TopHalf => y < 32,
+                    Cover.AroundCentre => x < 16 || x > 47 || y < 16 || y > 47,
+                    Cover.NotTopLeft => x >= 32 || y >= 32,
+                    _ => false,
+                };
+                int index = (y * W + x) * 3;
+                ReadOnlySpan<byte> pixel = image.AsSpan(index, 3);
+                if (covered && !pixel.SequenceEqual(reference.AsSpan(index, 3)))
+                {
+                    wrongCovered++;
+                }
+                else if (!covered && !onlyKeptSide && !pixel.SequenceEqual(empty.AsSpan(index, 3)))
+                {
+                    wrongEmpty++;
+                }
+            }
+        }
+
+        return wrongCovered == 0 && wrongEmpty == 0 ? null : $"{wrongCovered} pixels not covered and {wrongEmpty} covered against {cover}";
+    }
+
+    /// <summary>The workload's vertex program with user clip planes <paramref name="planes"/> (vo1 bits 0-7): the
+    /// third instruction writes the vertex to o8-o11, the registers after position and texture coordinate 0 where
+    /// the plane distances are read in plane order.</summary>
+    private static byte[] ClipPlaneVertexGxp(uint planes)
+    {
+        byte[] plain = RendererTextureTests.VertexGxp();
+        ulong[] code = [.. RendererTextureTests.s_vertexCode, UsseEncoding.MovF32OutputFromPa(8, 0)];
+        byte[] d = new byte[0x100 + code.Length * 8];
+        plain.AsSpan(0, 0x100).CopyTo(d);
+        void W32(int offset, uint value) => System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(d.AsSpan(offset), value);
+        W32(8, (uint)d.Length);
+        W32(0x60 + 16, planes);     // vertex outputs 1: the user clip planes
+        W32(0x3C, (uint)code.Length);
+        for (int i = 0; i < code.Length; i++)
+        {
+            W32(0x100 + i * 8, (uint)code[i]);
+            W32(0x104 + i * 8, (uint)(code[i] >> 32));
+        }
+
+        return d;
+    }
+
+    private List<byte[]> Render(string tag, string gpuQuirks, out byte[] empty)
+    {
+        string frames = Path.Combine(Path.GetTempPath(), "vitasharp-rasterstate-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            VulkanRenderer renderer = new(new VulkanRendererOptions
+            {
+                VSync = false,
+                AsyncShaders = false,
+                AsyncPipelines = false,
+                GpuQuirks = gpuQuirks,
+                DumpFramesDir = frames,
+                DumpEvery = 1,
+            });
+            using (HleHarness harness = new(fx, tag))
+            {
+                try
+                {
+                    harness.Emu.Gpu.Backend = renderer;
+                    RendererTextureTests.Workload workload = new(harness);
+                    try
+                    {
+                        DrawCases(harness, workload);
+                        harness.Emu.Gpu.WaitIdle();
+                    }
+                    finally
+                    {
+                        workload.Terminate();
+                    }
+                }
+                finally
+                {
+                    harness.Emu.Gpu.WaitIdle();
+                    harness.Emu.Gpu.Backend = null;
+                    renderer.Dispose();
+                }
+            }
+
+            string[] files = [.. Directory.GetFiles(frames, "frame_*.png").Order()];
+            Assert.Equal(s_cases.Length + 1, files.Length);
+            List<byte[]> images = [.. files.Select(Pixels)];
+            empty = images[^1];
+            images.RemoveAt(images.Count - 1);
+            return images;
+        }
+        finally
+        {
+            try
+            {
+                Directory.Delete(frames, true);
+            }
+            catch (IOException)
+            {
+            }
+            catch (UnauthorizedAccessException)
+            {
+            }
+        }
+    }
+
+    private static byte[] Pixels(string png)
+    {
+        using var bitmap = SkiaSharp.SKBitmap.Decode(png);
+        byte[] image = new byte[bitmap.Width * bitmap.Height * 3];
+        for (int y = 0; y < bitmap.Height; y++)
+        {
+            for (int x = 0; x < bitmap.Width; x++)
+            {
+                SkiaSharp.SKColor pixel = bitmap.GetPixel(x, y);
+                int index = (y * bitmap.Width + x) * 3;
+                image[index] = pixel.Red;
+                image[index + 1] = pixel.Green;
+                image[index + 2] = pixel.Blue;
+            }
+        }
+
+        return image;
+    }
+
+    /// <summary>One scene and present per case, each into a fresh colour surface, then one scene without draws.</summary>
+    private static void DrawCases(HleHarness harness, RendererTextureTests.Workload workload)
+    {
+        Gxm gxm = harness.Module<Gxm>();
+        uint texture = SolidTexture(harness, gxm, 0xFF4080C0u);
+        var programs = new Dictionary<uint, uint> { [0] = workload.Vp };
+        foreach (Case c in s_cases)
+        {
+            if (!programs.TryGetValue(c.ClipPlanes, out uint vertexProgram))
+            {
+                vertexProgram = workload.CreateVertexProgram(ClipPlaneVertexGxp(c.ClipPlanes));
+                programs[c.ClipPlanes] = vertexProgram;
+            }
+
+            Scene(harness, workload, gxm, c, vertexProgram, texture);
+        }
+
+        Scene(harness, workload, gxm, null, 0, 0);
+    }
+
+    private static uint SolidTexture(HleHarness harness, Gxm gxm, uint abgr)
+    {
+        uint texture = harness.Alloc(16), texels = harness.Alloc(8 * 8 * 4);
+        for (uint i = 0; i < 64; i++)
+        {
+            GuestMemory.W32(texels + i * 4, abgr);
+        }
+
+        Assert.Equal(0, Call(gxm, "sceGxmTextureInitLinear", texture, texels, TexAbgr, 8u, 8u, 1u));
+        return texture;
+    }
+
+    private static void Scene(HleHarness harness, RendererTextureTests.Workload workload, Gxm gxm, Case? draw, uint vertexProgram, uint texture)
+    {
+        uint data = harness.Alloc(W * H * 4);
+        uint color = harness.Alloc(0x40);
+        Assert.Equal(0, Call(gxm, "sceGxmColorSurfaceInit", color, 0u, 0u, 0u, 0u, (uint)W, (uint)H, (uint)W, data));
+        Assert.Equal(0, Call(gxm, "sceGxmBeginScene", workload.Ctx, 0u, workload.Rt, 0u, 0u, 0u, color, 0u));
+        if (draw is { } c)
+        {
+            Invoke(gxm, "sceGxmSetViewport", workload.Ctx, W / 2f, W / 2f, H / 2f, c.ViewportScaleY, 0.5f, 0.5f);
+            Invoke(gxm, "sceGxmSetViewportEnable", workload.Ctx, c.ViewportEnabled ? GxmViewportEnabled : GxmViewportDisabled);
+            Invoke(gxm, "sceGxmSetRegionClip", workload.Ctx, c.RegionMode, c.Region.X0, c.Region.Y0, c.Region.X1, c.Region.Y1);
+            Invoke(gxm, "sceGxmSetVertexProgram", workload.Ctx, vertexProgram);
+            Invoke(gxm, "sceGxmSetFragmentProgram", workload.Ctx, workload.Fp);
+            Invoke(gxm, "sceGxmSetFrontDepthFunc", workload.Ctx, DepthAlways);
+            Invoke(gxm, "sceGxmSetCullMode", workload.Ctx, c.Cull);
+            uint vertices = harness.Alloc(48);
+            for (int i = 0; i < c.Vertices.Length; i++)
+            {
+                GuestMemory.Write(vertices + (uint)i * 4, c.Vertices[i]);
+            }
+
+            Assert.Equal(0, Call(gxm, "sceGxmSetVertexStream", workload.Ctx, 0u, vertices));
+            Assert.Equal(0, Call(gxm, "sceGxmSetFragmentTexture", workload.Ctx, 3u, texture));
+            Assert.Equal(0, Call(gxm, "sceGxmDraw", workload.Ctx, 0u, 0u, workload.Idx, 3u));
+        }
+
+        Assert.Equal(0, Call(gxm, "sceGxmEndScene", workload.Ctx, 0u, 0u));
+        harness.Emu.Gpu.Submit(new PresentCommand { Frame = new DisplayFrame(data, W, W, H, DisplayPixelFormat.A8B8G8R8) });
+        Assert.Equal(0, Call(gxm, "sceGxmFinish", workload.Ctx));
+    }
+}

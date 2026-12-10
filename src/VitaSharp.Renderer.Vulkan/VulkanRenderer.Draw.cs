@@ -1773,27 +1773,56 @@ public sealed unsafe partial class VulkanRenderer
             // re-taken for every piece (Uncharted's thousands of small particle draws went from 6.7 to 32 ms of GPU
             // time per frame); only the multisampled copy path (VITASHARP_MSAA_FETCH=copy, a fallback) does that
             // (copySplit). The pieces of a singleFetch / copySplit draw were built when it was chosen (_fetchPieces).
+            // Region clip INSIDE (mode 3) clips the pixels inside the rectangle: the draw is made once per band of the
+            // surface around it (SetDynamicState), each under its own scissor. The bands never overlap, so every pixel is
+            // drawn once, blending included. The other modes are one pass under the scissor SetDynamicState set.
+            bool insideClip = drawState.RegionClipMode == 3;
+            int bandCount = insideClip ? _insideBandCount : 1;
             if (copySplit)
             {
-                _cmd.CmdDrawIndexed(cmd, _fetchPieces[piece].Count, 1, firstIndex + _fetchPieces[piece].First, vertexOffset, 0);
+                for (int band = 0; band < bandCount; band++)
+                {
+                    if (insideClip)
+                    {
+                        SetInsideBandScissor(cmd, band);
+                    }
+
+                    _cmd.CmdDrawIndexed(cmd, _fetchPieces[piece].Count, 1, firstIndex + _fetchPieces[piece].First, vertexOffset, 0);
+                }
             }
             else if ((singleFetch || inputFetch && FetchSplitDraw(d, topology)) && !_core.RasterizationOrderColor)
             {
-                for (int c = 0; c < _fetchPieces.Count; c++)
+                for (int band = 0; band < bandCount; band++)
                 {
-                    if (c > 0)
+                    if (insideClip)
                     {
-                        InputFetchBarrier(cmd);
+                        SetInsideBandScissor(cmd, band);
                     }
 
-                    _cmd.CmdDrawIndexed(cmd, _fetchPieces[c].Count, 1, firstIndex + _fetchPieces[c].First, vertexOffset, 0);
+                    for (int c = 0; c < _fetchPieces.Count; c++)
+                    {
+                        if (c > 0)
+                        {
+                            InputFetchBarrier(cmd);
+                        }
+
+                        _cmd.CmdDrawIndexed(cmd, _fetchPieces[c].Count, 1, firstIndex + _fetchPieces[c].First, vertexOffset, 0);
+                    }
                 }
                 _statFetchSplitDraws++;
             }
             else
             {
                 bool visQuery = BeginVisibilityQuery(cmd, d, out uint query);
-                _cmd.CmdDrawIndexed(cmd, drawIndexCount, d.InstanceCount, firstIndex, vertexOffset, 0);
+                for (int band = 0; band < bandCount; band++)
+                {
+                    if (insideClip)
+                    {
+                        SetInsideBandScissor(cmd, band);
+                    }
+
+                    _cmd.CmdDrawIndexed(cmd, drawIndexCount, d.InstanceCount, firstIndex, vertexOffset, 0);
+                }
                 _statDraws++;
                 if (visQuery)
                 {
@@ -1950,7 +1979,13 @@ public sealed unsafe partial class VulkanRenderer
         }
 
         Rect2D scissor;
-        if (drawState.RegionClipMode == 2)
+        _insideBandCount = 0;
+        if (drawState.RegionClipMode == 3)
+        {
+            ComputeInsideBands(in drawState, (int)w, (int)h, scale);
+            scissor = _insideBandCount > 0 ? _insideBands[0] : new Rect2D(new Offset2D(0, 0), new Extent2D((uint)w, (uint)h));
+        }
+        else if (drawState.RegionClipMode == 2)
         {
             int x0 = Math.Clamp(drawState.ClipMinX, 0, (int)w), y0 = Math.Clamp(drawState.ClipMinY, 0, (int)h);
             int x1 = Math.Clamp(drawState.ClipMaxX + 1, x0, (int)w), y1 = Math.Clamp(drawState.ClipMaxY + 1, y0, (int)h);
@@ -1961,11 +1996,12 @@ public sealed unsafe partial class VulkanRenderer
             scissor = new Rect2D(new Offset2D(0, 0), new Extent2D((uint)w, (uint)h));
         }
 
-        if (scale == 2f)
+        bool bandsScaled = drawState.RegionClipMode == 3 && _insideBandCount > 0; // in surface pixels already (ComputeInsideBands)
+        if (!bandsScaled && scale == 2f)
         {
             scissor = new Rect2D(new Offset2D(scissor.Offset.X * 2, scissor.Offset.Y * 2), new Extent2D(scissor.Extent.Width * 2, scissor.Extent.Height * 2));
         }
-        else if (scale != 1f)
+        else if (!bandsScaled && scale != 1f)
         {
             scissor = ScaleScissor(scissor, scale);
         }
@@ -2191,6 +2227,56 @@ public sealed unsafe partial class VulkanRenderer
     }
 
     private static bool SameViewport(in Viewport a, in Viewport b) => a.X == b.X && a.Y == b.Y && a.Width == b.Width && a.Height == b.Height;
+    /// <summary>The bands of region clip INSIDE (SCE_GXM_REGION_CLIP_INSIDE, mode 3): the surface minus the clip
+    /// rectangle (inclusive bounds) as up to four rectangles that do not overlap (the rows above and below it across the
+    /// whole width, then the columns left and right of it), in surface pixels at <paramref name="scale"/>. A rectangle
+    /// that covers the surface leaves none (everything is clipped), an empty one leaves the whole surface. Shared edges
+    /// are scaled from the same guest coordinate, so the bands neither overlap nor leave a gap.</summary>
+    private void ComputeInsideBands(in DrawState drawState, int width, int height, float scale)
+    {
+        int x0 = Math.Clamp(drawState.ClipMinX, 0, width), y0 = Math.Clamp(drawState.ClipMinY, 0, height);
+        int x1 = Math.Clamp(drawState.ClipMaxX + 1, x0, width), y1 = Math.Clamp(drawState.ClipMaxY + 1, y0, height);
+        int count = 0;
+        void Add(int left, int top, int right, int bottom)
+        {
+            if (right > left && bottom > top)
+            {
+                Rect2D band = new(new Offset2D(left, top), new Extent2D((uint)(right - left), (uint)(bottom - top)));
+                _insideBands[count++] = scale == 1f ? band : scale == 2f
+                    ? new Rect2D(new Offset2D(left * 2, top * 2), new Extent2D((uint)(right - left) * 2, (uint)(bottom - top) * 2))
+                    : ScaleScissor(band, scale);
+            }
+        }
+
+        if (x1 <= x0 || y1 <= y0)
+        {
+            Add(0, 0, width, height);
+        }
+        else
+        {
+            Add(0, 0, width, y0);
+            Add(0, y1, width, height);
+            Add(0, y0, x0, y1);
+            Add(x1, y0, width, y1);
+        }
+
+        _insideBandCount = count;
+    }
+
+    private void SetInsideBandScissor(CommandBuffer cmd, int band)
+    {
+        Rect2D scissor = _insideBands[band];
+        if (!_dyn.Valid || !SameRect(scissor, _dyn.Scissor))
+        {
+            _cmd.CmdSetScissor(cmd, 0, 1, in scissor);
+            _dyn.Scissor = scissor;
+        }
+    }
+
+    /// <summary>The bands of the draw being recorded when its region clip is INSIDE (<see cref="ComputeInsideBands"/>).</summary>
+    private readonly Rect2D[] _insideBands = new Rect2D[4];
+    private int _insideBandCount;
+
     private static bool SameRect(in Rect2D a, in Rect2D b) => a.Offset.X == b.Offset.X && a.Offset.Y == b.Offset.Y && a.Extent.Width == b.Extent.Width && a.Extent.Height == b.Extent.Height;
     private static bool SameStencil(in StencilState a, in StencilState b) => a.Func == b.Func && a.StencilFail == b.StencilFail && a.DepthFail == b.DepthFail
         && a.DepthPass == b.DepthPass && a.CompareMask == b.CompareMask && a.WriteMask == b.WriteMask && a.Ref == b.Ref;

@@ -1089,6 +1089,52 @@ static void check_clear_and_primitives(Offscreen *target)
     result_check(AREA, "cull_cw_ccw", cullOk, "CW keeps %d%d, CCW keeps %d%d", visible[0][0], visible[0][1],
                  visible[1][0], visible[1][1]);
 
+    // region clip INSIDE clips the pixels inside the rectangle (inclusive bounds) and keeps the ones around it, OUTSIDE
+    // the other way round. A rectangle in the middle (16, 16)-(47, 47) of the surface leaves four bands of drawn pixels
+    // for INSIDE: probes above, below, left and right of it and one in it.
+    const SceGxmRegionClipMode insideModes[2] = {SCE_GXM_REGION_CLIP_INSIDE, SCE_GXM_REGION_CLIP_OUTSIDE};
+    uint32_t insideProbe[2][5];
+    const int probeX[5] = {32, 32, 8, 56, 32};
+    const int probeY[5] = {8, 56, 32, 32, 32};
+    for (int mode = 0; mode < 2; mode++)
+    {
+        gfx_offscreen_begin(target);
+        gfx_clear(RGBA(0, 0, 0, 255));
+        gfx_set_blend(BLEND_NONE);
+        sceGxmSetRegionClip(gfx_context(), insideModes[mode], 16, 16, 47, 47);
+        ColorVertex cover[3] = {
+            {0, 0, 0, RGBA(255, 255, 0, 255)},
+            {2 * TEX_SIZE, 0, 0, RGBA(255, 255, 0, 255)},
+            {0, 2 * TEX_SIZE, 0, RGBA(255, 255, 0, 255)},
+        };
+        gfx_draw_color(cover, 3, SCE_GXM_PRIMITIVE_TRIANGLES);
+        gfx_offscreen_end(target);
+        for (int probe = 0; probe < 5; probe++)
+        {
+            insideProbe[mode][probe] = gfx_offscreen_pixel(target, probeX[probe], probeY[probe]);
+        }
+    }
+    // the following checks draw with the whole target as the region again
+    sceGxmSetRegionClip(gfx_context(), SCE_GXM_REGION_CLIP_OUTSIDE, 0, 0, TEX_SIZE - 1, TEX_SIZE - 1);
+    bool aroundDrawn = true;
+    for (int probe = 0; probe < 4; probe++)
+    {
+        aroundDrawn = aroundDrawn && color_near(insideProbe[0][probe], 255, 255, 0, 255, 0);
+    }
+    result_check(AREA, "region_clip_inside",
+                 aroundDrawn && color_near(insideProbe[0][4], 0, 0, 0, 255, 0), "above %08X below %08X left %08X right %08X in %08X",
+                 (unsigned int)insideProbe[0][0], (unsigned int)insideProbe[0][1], (unsigned int)insideProbe[0][2],
+                 (unsigned int)insideProbe[0][3], (unsigned int)insideProbe[0][4]);
+    // the neighbour that must not change: OUTSIDE with the same rectangle keeps only the pixels inside it
+    bool aroundClipped = true;
+    for (int probe = 0; probe < 4; probe++)
+    {
+        aroundClipped = aroundClipped && color_near(insideProbe[1][probe], 0, 0, 0, 255, 0);
+    }
+    result_check(AREA, "region_clip_inside_neighbour_outside",
+                 aroundClipped && color_near(insideProbe[1][4], 255, 255, 0, 255, 0), "above %08X in %08X",
+                 (unsigned int)insideProbe[1][0], (unsigned int)insideProbe[1][4]);
+
     check_blended_behind_walls(target);
 
     // A draw partly outside the target (clipped: only its inside part is drawn) and one wholly outside it (every
