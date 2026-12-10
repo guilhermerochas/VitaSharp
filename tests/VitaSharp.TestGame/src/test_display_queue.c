@@ -11,7 +11,10 @@
  *   - when sceGxmDisplayQueueAddEntry of entry i returns, at least i - count callbacks have returned (count 1: the call
  *     waits for the previous callback; count 2: one entry more may wait in the queue);
  *   - with a count of 1, a thread of lower priority on the same core runs while the game thread waits for the
- *     callback (the wait is a thread manager wait: it holds no core), before the call returns;
+ *     callback (the wait is a thread manager wait: it holds no core), before the call returns. Callback 1 is held
+ *     by a semaphore that only that thread releases, after it has looked at the state: entry 2 always finds
+ *     callback 1 pending, however long the host held the game thread back (a vblank hold was a deadline against the
+ *     host: creating and starting the thread on a loaded host took longer than 4 vblanks);
  *   - the frames are paced by the callback: 2 vblanks per frame (never fewer; more only on a busy host: SKIP).
  */
 #include <stdio.h>
@@ -26,10 +29,11 @@
 #define AREA "display"
 #define ENTRY_COUNT 6
 #define VBLANKS_PER_FRAME 2
-/* With a count of 1 the check that a lower priority thread runs while the game thread waits needs entry 2 to find
- * callback 1 still holding the display queue thread; a busy host (two spinning loops on the emulator's cores) held the
- * game thread back for more than the 2 vblanks (33 ms) of that run in about 1 of 4 runs, so this run holds 4. */
+/* With a count of 1 the callbacks after the first hold 4 vblanks (the first waits for the lower priority thread). */
 #define HOLD_VBLANKS_COUNT_1 4
+/* Callback 1 of the count-1 run waits for the lower priority thread's signal: this long only if it never comes (a
+ * wait that holds the core), so the case ends instead of hanging. */
+#define CALLBACK_1_RELEASE_TIMEOUT_MICROSECONDS 10000000
 #define GAME_PRIORITY 129
 #define OTHER_PRIORITY 160
 #define STACK_SIZE 0x4000
@@ -48,6 +52,7 @@ typedef struct QueueRun
     int otherSawCallbacks;
     int otherSawEntry2Returned;
     SceUID otherThread;
+    SceUID callback1Release;
     int vcountEntry1Returned;
     int vcountBeforeEntry2;
     int callbacksBeforeEntry2;
@@ -64,7 +69,16 @@ typedef struct QueueEntryData
 static void queue_callback(const void *callbackData)
 {
     const QueueEntryData *data = (const QueueEntryData *)callbackData;
-    sceDisplayWaitVblankStartMulti(g_run.holdVblanks);
+    if (data->entry == 1 && g_run.callback1Release > 0)
+    {
+        /* held until the lower priority thread has run (it signals after looking at the state) */
+        SceUInt timeout = CALLBACK_1_RELEASE_TIMEOUT_MICROSECONDS;
+        sceKernelWaitSema(g_run.callback1Release, 1, &timeout);
+    }
+    else
+    {
+        sceDisplayWaitVblankStartMulti(g_run.holdVblanks);
+    }
     if (data->entry >= 1 && data->entry <= ENTRY_COUNT)
     {
         g_run.callbackEndVcount[data->entry] = sceDisplayGetVcount();
@@ -79,6 +93,10 @@ static int other_thread(SceSize argumentSize, void *argument)
     g_run.otherSawCallbacks = g_run.callbacksReturned;
     g_run.otherSawEntry2Returned = g_run.entryReturned >= 2;
     g_run.otherRan = 1;
+    if (g_run.callback1Release > 0)
+    {
+        sceKernelSignalSema(g_run.callback1Release, 1);
+    }
     return sceKernelExitThread(0);
 }
 
@@ -101,8 +119,8 @@ static int game_thread(SceSize argumentSize, void *argument)
         }
         if (entry == 2)
         {
-            /* the first callback holds the display queue thread for 2 vblanks from entry 1's flip: how much of that
-             * this thread used up until it calls entry 2 (a busy host holds it back) */
+            /* with a count of 1 the first callback holds the display queue thread until the lower priority thread
+             * has run: callback 1 is still pending here (the vblanks are only how long this thread took) */
             g_run.vcountBeforeEntry2 = sceDisplayGetVcount();
             g_run.callbacksBeforeEntry2 = g_run.callbacksReturned;
         }
@@ -143,6 +161,11 @@ static void run_queue(int pendingCount)
     }
 
     bool synced = sceGxmSyncObjectCreate(&g_run.sync[0]) == 0 && sceGxmSyncObjectCreate(&g_run.sync[1]) == 0;
+    if (pendingCount == 1)
+    {
+        SceUID release = sceKernelCreateSema("vstest_dq_release", 0, 0, 1, NULL);
+        g_run.callback1Release = release > 0 ? release : 0;
+    }
     SceUID game = sceKernelCreateThread("vstest_dq_game", game_thread, GAME_PRIORITY, STACK_SIZE, 0, FIRST_CORE, NULL);
     if (synced && game >= 0)
     {
@@ -157,6 +180,10 @@ static void run_queue(int pendingCount)
         SceUInt waitMicroseconds = OTHER_END_TIMEOUT_MICROSECONDS;
         otherEnded = sceKernelWaitThreadEnd(g_run.otherThread, NULL, &waitMicroseconds) >= 0;
         sceKernelDeleteThread(g_run.otherThread);
+    }
+    if (g_run.callback1Release > 0)
+    {
+        sceKernelDeleteSema(g_run.callback1Release);
     }
 
     /* the contract of the count: entry i returns once i - count callbacks returned */
@@ -176,8 +203,8 @@ static void run_queue(int pendingCount)
 
     if (pendingCount == 1)
     {
-        /* the check needs entry 2 to wait for callback 1: if the host held this thread back until callback 1 had
-         * returned (HOLD_VBLANKS_COUNT_1 vblanks of the console's clock), there was nothing to wait for and the run timed out */
+        /* the check needs entry 2 to wait for callback 1: callback 1 waits for the lower priority thread, so it can only
+         * have returned before entry 2 if that wait timed out (the thread never ran) */
         int waitedForCallback = g_run.callbacksBeforeEntry2 == 0;
         int passed = waitedForCallback && g_run.otherRan && !g_run.otherSawEntry2Returned &&
                      g_run.otherSawCallbacks == 0 && otherEnded;
