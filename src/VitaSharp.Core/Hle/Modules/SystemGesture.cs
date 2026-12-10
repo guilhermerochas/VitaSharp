@@ -33,11 +33,9 @@ public sealed partial class SystemGesture : HleModule
     /// <summary>
     /// The contact lock of libsystemgesture (FW 3.74, sceSystemGestureUpdatePrimitiveTouchRecognizer): one bit per
     /// report id (0..127) and panel, word (port &lt;&lt; 1) | (id &gt;= 64). A contact is locked when its report has
-    /// info 1 or its sample has status 0x10000: its live primitive leaves once in state 4, and the id begins no
-    /// primitive until it is released (absent from one update). Not done here: the firmware also locks a panel's
-    /// contacts when its sample is more than 200 ms (touch timestamps) after the previous update's; the emulator's
-    /// frames can last that long where the console's do not (a game under 5 fps, a host pause such as a shader
-    /// compile), and that rule would then drop every touch.
+    /// info 1 or its sample has status 0x10000 or comes more than 200 ms after the panel's previous one
+    /// (<see cref="_previousSampleTime"/>): its live primitive leaves once in state 4, and the id begins no primitive
+    /// until it is released (absent from one update).
     /// </summary>
     [VitaSharp.Core.SaveState.SnapshotMissing] // states of builds before it: no contact was ever locked
     readonly ulong[] _lockedContacts = new ulong[4];
@@ -77,6 +75,38 @@ public sealed partial class SystemGesture : HleModule
         double microseconds = ticks * (1_000_000.0 / System.Diagnostics.Stopwatch.Frequency) * Util.GuestClock.Speed;
         return microseconds <= 0 ? 0 : (ulong)microseconds;
     }
+
+    /// <summary>
+    /// The timeStamp of the last SceTouchData each panel was given (front, rear): libsystemgesture keeps each panel's
+    /// whole sample, and a sample more than <see cref="PanelDelayLimitUs"/> after the kept one locks every contact of it.
+    /// 0 = none kept (Initialize and Finalize clear the module's state; Reset keeps it; a panel passed as NULL keeps
+    /// its old sample).
+    /// </summary>
+    [VitaSharp.Core.SaveState.SnapshotMissing] // states of builds before it: none kept, the next update never locks
+    readonly ulong[] _previousSampleTime = new ulong[2];
+
+    /// <summary><see cref="HostStallMicroseconds"/> when each panel's sample was kept.</summary>
+    [VitaSharp.Core.SaveState.SnapshotIgnore] // a host clock: it starts again with every session
+    readonly ulong[] _hostStallAtPreviousSample = new ulong[2];
+
+    /// <summary><see cref="PresentedFrames"/> when each panel's sample was kept.</summary>
+    [VitaSharp.Core.SaveState.SnapshotIgnore] // a count of the session's presents
+    readonly long[] _framesAtPreviousSample = new long[2];
+
+    /// <summary>Frames presented between two samples of a panel from which the delay counts: one is a game that updates
+    /// every frame, however slow the host runs it.</summary>
+    const long PanelDelayMinFrames = 2;
+
+    /// <summary>FW 3.74: a panel whose sample comes more than this after the kept one (us of SceTouchData.timeStamp)
+    /// locks its contacts.</summary>
+    const ulong PanelDelayLimitUs = 200_000;
+
+    /// <summary>Lines "gesture: panel N locked after M ms (guest)" per module at most (a game under 5 fps would lock
+    /// every frame).</summary>
+    const int MaxDelayLockLines = 64;
+
+    [VitaSharp.Core.SaveState.SnapshotIgnore] // diagnostics only
+    int _delayLockLines;
 
     static int ContactWord(int port, byte reportId) => (port << 1) | (reportId >= 64 ? 1 : 0);
 
@@ -181,6 +211,7 @@ public sealed partial class SystemGesture : HleModule
         {
             _initialized = true;
             _primitives.Clear();
+            Array.Clear(_previousSampleTime);
             ClearFrontLocks();
         }
 
@@ -195,7 +226,18 @@ public sealed partial class SystemGesture : HleModule
         _lockedContacts[1] = 0;
     }
 
-    [Hle] int sceSystemGestureFinalizePrimitiveTouchRecognizer() { lock (_lock) { _initialized = false; _primitives.Clear(); } return 0; }
+    [Hle]
+    int sceSystemGestureFinalizePrimitiveTouchRecognizer()
+    {
+        lock (_lock)
+        {
+            _initialized = false;
+            _primitives.Clear();
+            Array.Clear(_previousSampleTime);
+        }
+
+        return 0;
+    }
     [Hle]
     int sceSystemGestureResetPrimitiveTouchRecognizer()
     {
@@ -233,8 +275,10 @@ public sealed partial class SystemGesture : HleModule
             Span<ulong> seenBefore = stackalloc ulong[4];
             _seenContacts.CopyTo(seenBefore);
             Array.Clear(_seenContacts);
-            Consume(front, 0);
-            Consume(back, 1);
+            ulong hostStall = HostStallMicroseconds();
+            long frames = PresentedFrames();
+            Consume(front, 0, KeepSample(front, 0, hostStall, frames));
+            Consume(back, 1, KeepSample(back, 1, hostStall, frames));
             foreach (var p in _primitives)
             {
                 if (p.Seen) continue;
@@ -343,11 +387,60 @@ public sealed partial class SystemGesture : HleModule
         return text.ToString();
     }
 
-    void Consume(uint data, int port)
+    /// <summary>
+    /// Keeps the panel's sample as the previous one and answers whether it came too late (FW 3.74): more than
+    /// <see cref="PanelDelayLimitUs"/> after the kept one, 0 meaning none kept. The gap is the guest's clock (the
+    /// timestamps) less what the host alone spent meanwhile (<see cref="HostStallMicroseconds"/>), which the console
+    /// never spends: a shader compile the game waited for locks nothing. The game must also have presented at least
+    /// <see cref="PanelDelayMinFrames"/> frames since (<see cref="PresentedFrames"/>): a game the host runs below 5 fps
+    /// but that updates every frame never locks. A timestamp that does not move forward locks nothing (the firmware's
+    /// handling of it was not determined; the emulator's driver never goes back).
+    /// </summary>
+    bool KeepSample(uint data, int port, ulong hostStall, long frames)
     {
-        if (data == 0) return;
+        if (data == 0)
+        {
+            return false;
+        }
+
+        ulong sampleTime = GuestMemory.Read<ulong>(data);
+        ulong previous = _previousSampleTime[port];
+        ulong stallBefore = _hostStallAtPreviousSample[port];
+        ulong hostSpent = hostStall > stallBefore ? hostStall - stallBefore : 0;
+        long framesBetween = frames - _framesAtPreviousSample[port];
+        _previousSampleTime[port] = sampleTime;
+        _hostStallAtPreviousSample[port] = hostStall;
+        _framesAtPreviousSample[port] = frames;
+        if (previous == 0 || sampleTime <= previous || framesBetween < PanelDelayMinFrames)
+        {
+            return false;
+        }
+
+        ulong guestGap = sampleTime - previous;
+        ulong gamesGap = guestGap > hostSpent ? guestGap - hostSpent : 0;
+        if (gamesGap <= PanelDelayLimitUs)
+        {
+            return false;
+        }
+
+        if (GuestMemory.R32(data + 12) != 0 && _delayLockLines < MaxDelayLockLines)
+        {
+            _delayLockLines++;
+            Util.Log.Info($"gesture: panel {port} locked after {gamesGap / 1000} ms (guest) since its previous sample, {framesBetween} frames presented, {hostSpent / 1000} ms of host stall left out");
+        }
+
+        return true;
+    }
+
+    void Consume(uint data, int port, bool sampleLate)
+    {
+        if (data == 0)
+        {
+            return;
+        }
+
         uint count = Math.Min(GuestMemory.R32(data + 12), 8u);
-        bool sampleHeld = GuestMemory.R32(data + 8) == TouchStatusHeld;
+        bool sampleHeld = sampleLate || GuestMemory.R32(data + 8) == TouchStatusHeld;
         for (uint i = 0; i < count; i++)
         {
             uint r = data + 16 + i * 16;
