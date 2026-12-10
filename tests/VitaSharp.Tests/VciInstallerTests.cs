@@ -226,6 +226,23 @@ public sealed class VciInstallerTests : IDisposable
     {
         InvalidDataException e = Assert.Throws<InvalidDataException>(() => VciInstaller.Install(WriteVci(Vci(CardFiles(withLicense: false))), Ux0));
         Assert.Contains("licence", e.Message, StringComparison.OrdinalIgnoreCase);
+        // the message says where the card keeps it (the firmware's licence folder on gro0), spelled by the layout
+        Assert.Contains($"gro0:license/app/{TitleId}/", e.Message, StringComparison.Ordinal);
+        Assert.True(NothingInstalled());
+    }
+
+    [Fact]
+    public void ACardWithoutAnApplicationIsRefusedWithNothingWritten()
+    {
+        Dictionary<string, byte[]> files = CardFiles();
+        foreach (string path in files.Keys.Where(static k => k.StartsWith("app/", StringComparison.Ordinal)).ToList())
+        {
+            files.Remove(path);
+        }
+
+        InvalidDataException e = Assert.Throws<InvalidDataException>(() => VciInstaller.Install(WriteVci(Vci(files)), Ux0));
+        // the message names the card's application folder, spelled by the layout
+        Assert.Contains("gro0:app", e.Message, StringComparison.Ordinal);
         Assert.True(NothingInstalled());
     }
     [Theory]
