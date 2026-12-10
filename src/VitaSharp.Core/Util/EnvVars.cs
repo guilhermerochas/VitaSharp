@@ -604,6 +604,10 @@ public static class EnvVars
     /// dump (with it, an MMC device); the "sdstor0:gcd-..."/"ext-..." devices. Unset = none (a game card dump served
     /// at the file level still fills the slot). The file is read and written.</summary>
     public const string GameCardImage = "VITASHARP_GAMECARD_IMAGE";
+    /// <summary>A PC on the USB cable for the system's MTP service (Content Manager over USB): "mtp" plugs one in when the
+    /// device's MTP port starts; it enumerates the device and opens a session (GetDeviceInfo, then OpenSession), as a PC's
+    /// MTP initiator does. Unset (the default) = no cable, as a PS Vita alone. Games never see the cable.</summary>
+    public const string UsbHost = "VITASHARP_USB_HOST";
     /// <summary>1: log every raw sector access of the memory card and the eMMC (op, sectors, caller, result); without
     /// it only the first access of each caller and operation is logged.</summary>
     public const string TraceSectors = "VITASHARP_TRACE_SECTORS";

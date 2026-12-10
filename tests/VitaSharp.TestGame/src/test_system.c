@@ -23,6 +23,7 @@
 #include <psp2/power.h>
 #include <psp2/rtc.h>
 #include <psp2/sysmodule.h>
+#include <psp2/udcd.h>
 
 #include "app.h"
 #include "gfx.h"
@@ -982,6 +983,23 @@ static void check_np_message(void)
                  (unsigned int)terminated, hle ? "HLE" : firmware ? "firmware module" : "neither");
 }
 
+/*
+ * The USB device side (SceUdcd). A game never sees a USB cable: on the console sceUdcdGetDeviceState asks the access
+ * control manager and refuses a game (0x80010058); the emulator answers "cable unplugged". Either way the cable bits
+ * (+8, 0x20 = connected, what the system's MTP service reads) never say connected to a game, also when the emulator's
+ * USB host for the system's Content Manager (VITASHARP_USB_HOST) is plugged in.
+ */
+static void check_udcd_state_for_game(void)
+{
+    SceUdcdDeviceState state;
+    memset(&state, 0, sizeof(state));
+    int result = sceUdcdGetDeviceState(&state);
+    unsigned int cable = (unsigned int)state.cable;
+    bool unplugged = result < 0 || (cable & 0x30) != 0x20;
+    result_check(AREA, "udcd_state_cable_unplugged_for_game", unplugged, "0x%08X state 0x%X cable 0x%X",
+                 (unsigned int)result, (unsigned int)state.state, cable);
+}
+
 void test_system_run(bool withDialogs)
 {
     if (!withDialogs)
@@ -1008,6 +1026,7 @@ void test_system_run(bool withDialogs)
         check_np_basic_friend_list();
         check_commerce2_empty_store();
         check_np_message();
+        check_udcd_state_for_game();
         return;
     }
     app_show_progress("System", "message dialog ...");

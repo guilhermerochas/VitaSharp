@@ -61,7 +61,7 @@ recorded, not to be emulated); **ok** covered.
 | Wi-Fi infrastructure | `SceWlanBt`, `SceNetPs`, `wlanbt_robin_img_ax.skprx` | host sockets (`--net=real`), offline profile otherwise | ok |
 | Wi-Fi ad hoc | `SceNetPs` ad hoc, `pspnet_adhoc`, `sceNetAdhocctl*`, Matching | off by default; with `--adhoc-lan=on` PSP ad hoc groups, PDP and PTP between instances on the LAN | **(b)**, PDP and PTP done |
 | Bluetooth | `SceBt`, `SceHid` | keyboard and mouse: the host's, as paired devices (`--bt-keyboard-mouse=on`); no headset, no controllers (`NoHardware.KernelServices.cs`) | **(b)** (headset; controllers under PS TV); keyboard/mouse done |
-| USB device port (multi connector) | `SceUdcd`, `usbstor*`, `SceUsbMtp`, `usbpspcm`, `usbdev_serial` | cable always disconnected (`0x10`) | **(b)** (Content Manager, USB storage) |
+| USB device port (multi connector) | `SceUdcd`, `usbstor*`, `SceUsbMtp`, `usbpspcm`, `usbdev_serial` | cable disconnected (`0x10`); `VITASHARP_USB_HOST=mtp`: an emulated PC opens an MTP session | **(b)** (Content Manager, USB storage) |
 | USB host ports (PS TV) | `SceUsbd`, `SceUsbMass`, `SceUsbAudio`, `SceUsbEtherRtl/Smsc`, `SceUsbServ` | nothing attached | **(b)**, part of the PS TV model |
 | Game card slot | `sdif` host 1, `gcauthmgr` | card dump served at the file level (`gro0:`/`grw0:`); authentication refuses | ok; authentication (c) |
 | Memory card, internal eMMC | `msif.skprx`, `sdif` host 0, `sdstor.skprx` | partitions served at the file level; raw sector access logged per caller; image files can back the eMMC and the memory card (sectors and `sdstor0:` partitions); without them raw access fails (`0x803D0000`, `0x8032001A`) | **(b)** |
@@ -278,7 +278,12 @@ Impact: every PSP and PSone title, PSP homebrew, PSP compat layer. The largest p
 
 ### (b) USB device port (Content Manager, USB storage)
 
-- **Today:** the cable is never connected.
+- **Today:** the cable is unplugged by default. `VITASHARP_USB_HOST=mtp` plugs in an emulated PC for the system's
+  MTP service: when libmtp starts its USB port the cable goes in (`sceUdcdGetDeviceState` cable `0x20`, the state
+  wait and `sceMtpIfWaitConnect` return), and the host opens an MTP session through `sceMtpIfRecvCommand` /
+  `sceMtpIfSendResponse` (GetDeviceInfo, then OpenSession). It does not talk to a real PC yet (no Content Manager
+  Assistant commands, no file transfer). Games never see the cable. The F8 capture's `usb:` line gives the cable,
+  the host and the MTP session (`MtpIfTests`).
 - **Impact:** Content Manager with a PC or a PS3 (backup, transfer), USB storage mode, PSP-to-PS3 features.
 - **Size:** [G] (an emulated host on the other end of the cable). **First testable delivery:** a "cable connected"
   event: `SceUdcd` moves to `0x20` and the state wait returns, and a scripted host completes one control request.

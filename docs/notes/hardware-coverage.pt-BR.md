@@ -63,7 +63,7 @@ registrado, não é para emular); **ok** coberto.
 | Wi-Fi infraestrutura | `SceWlanBt`, `SceNetPs`, `wlanbt_robin_img_ax.skprx` | sockets do host (`--net=real`); perfil offline senão | ok |
 | Wi-Fi ad hoc | ad hoc do `SceNetPs`, `pspnet_adhoc`, `sceNetAdhocctl*`, Matching | desligado por padrão; com `--adhoc-lan=on` grupos ad hoc do PSP e PDP entre instâncias na rede local | **(b)**, 1ª parte feita |
 | Bluetooth | `SceBt`, `SceHid` | teclado e mouse: os do host, como dispositivos pareados (`--bt-keyboard-mouse=on`); sem fone, sem controles (`NoHardware.KernelServices.cs`) | **(b)** (fone; controles no item PS TV); teclado/mouse feitos |
-| Porta USB de dispositivo (conector multiuso) | `SceUdcd`, `usbstor*`, `SceUsbMtp`, `usbpspcm`, `usbdev_serial` | cabo sempre desconectado (`0x10`) | **(b)** (Content Manager, armazenamento USB) |
+| Porta USB de dispositivo (conector multiuso) | `SceUdcd`, `usbstor*`, `SceUsbMtp`, `usbpspcm`, `usbdev_serial` | cabo desconectado (`0x10`); `VITASHARP_USB_HOST=mtp`: um PC emulado abre uma sessão MTP | **(b)** (Content Manager, armazenamento USB) |
 | Portas USB de host (PS TV) | `SceUsbd`, `SceUsbMass`, `SceUsbAudio`, `SceUsbEtherRtl/Smsc`, `SceUsbServ` | nada conectado | **(b)**, parte do modelo PS TV |
 | Slot do cartucho | `sdif` host 1, `gcauthmgr` | dump do cartucho servido por arquivos (`gro0:`/`grw0:`); a autenticação recusa | ok; autenticação (c) |
 | Cartão de memória, eMMC interno | `msif.skprx`, `sdif` host 0, `sdstor.skprx` | partições servidas por arquivos; acesso a setores com log por chamador; arquivos de imagem podem servir o eMMC e o cartão de memória (setores e partições do `sdstor0:`); sem eles o acesso cru falha (`0x803D0000`, `0x8032001A`) | **(b)** |
@@ -261,7 +261,12 @@ compatibilidade PSP". Impacto: todo título de PSP e PSone, homebrew de PSP, cam
 
 ### (b) Porta USB de dispositivo (Content Manager, armazenamento USB)
 
-- **Hoje:** o cabo nunca está conectado.
+- **Hoje:** o cabo fica desconectado por padrão. `VITASHARP_USB_HOST=mtp` liga um PC emulado para o serviço MTP do
+  sistema: quando o libmtp abre a porta USB o cabo entra (`sceUdcdGetDeviceState` com cabo `0x20`, a espera de
+  estado e o `sceMtpIfWaitConnect` retornam) e o host abre uma sessão MTP por `sceMtpIfRecvCommand` /
+  `sceMtpIfSendResponse` (GetDeviceInfo, depois OpenSession). Ainda não fala com um PC de verdade (sem os comandos
+  do Content Manager Assistant, sem cópia de arquivos). Jogos nunca veem o cabo. A linha `usb:` da captura F8 diz
+  o cabo, o host e a sessão MTP (`MtpIfTests`).
 - **Impacto:** Content Manager com PC ou PS3 (backup, transferência), modo de armazenamento USB, recursos PSP-PS3.
 - **Tamanho:** [G] (um host emulado do outro lado do cabo). **Primeira entrega testável:** um evento "cabo
   conectado": o `SceUdcd` passa a `0x20`, a espera de estado retorna e um host roteirizado completa um pedido de

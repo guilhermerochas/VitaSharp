@@ -255,6 +255,10 @@ public sealed class HostServices : IDisposable
     /// <see cref="Util.EnvVars.GameCardImage"/>): an SD card in an adapter (no SCE master block) or a game card's raw
     /// dump (with one); null = no image, the slot holds what the file level serves (a game card dump on gro0:).</summary>
     public BlockImage? GameCardImage { get; set; } = BlockImage.FromEnvironment(Util.EnvVars.GameCardImage);
+
+    /// <summary>The PC on the USB cable for the system's MTP service (<see cref="Util.EnvVars.UsbHost"/>); null = none (the
+    /// default: cable unplugged, as a PS Vita alone).</summary>
+    public UsbMtpHost? UsbHost { get; set; } = UsbMtpHost.FromEnvironment(Util.EnvVars.UsbHost);
     /// <summary>The Wi-Fi's ad hoc mode between emulator instances (the LAN medium, <see cref="UdpAdhocMedium"/>); null =
     /// off (the default: ad hoc finds no one, as a Vita alone).</summary>
     public AdhocMedium? Adhoc { get; set; }
