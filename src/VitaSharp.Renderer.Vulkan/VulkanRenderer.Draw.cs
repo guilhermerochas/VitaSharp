@@ -1735,7 +1735,8 @@ public sealed unsafe partial class VulkanRenderer
         {
             if (piece > 0)
             {
-                fbSet = BuildFramebufferFetchSet();
+                // the same copy as the first piece's: a raw-word shader reads the integer copy
+                fbSet = BuildFramebufferFetchSet(fs.Gen!.FetchesRawWords);
             }
 
             if (_rendering && (_renderRaw != raw || (raw && _rawFormat != attachFormat)))

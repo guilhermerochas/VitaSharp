@@ -20,7 +20,7 @@ namespace VitaSharp.Tests;
 public sealed class ShaderGeneratorVersionTests
 {
     /// <summary>The version the hash below was recorded with.</summary>
-    private const int RecordedVersion = 42;
+    private const int RecordedVersion = 43;
     /// <summary>The <see cref="TranslationHash"/> of <see cref="RecordedVersion"/>.</summary>
     private const string RecordedHash = "B3FAEE5CF0DE8085";
     /// <summary>The same programs without clip distances (<see cref="ShaderGenerator.FarPlaneClip.Hardware"/>).</summary>

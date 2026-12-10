@@ -20,6 +20,9 @@ public sealed record PixelImage(string Name, int Binding, string Type, char Kind
     /// <summary>The copy of a multisampled scene.</summary>
     public static PixelImage CopySamples { get; } = new("last_frag_ms", 1, "sampler2DMS", 'f', PixelImageAccess.Fetch, true);
 
+    /// <summary>The copy of a multisampled scene as unsigned words, like <see cref="CopyWords"/>.</summary>
+    public static PixelImage CopySampleWords { get; } = new("last_frag_ms", 1, "usampler2DMS", 'u', PixelImageAccess.Fetch, true);
+
     /// <summary>The colour attachment itself, in a render pass.</summary>
     public static PixelImage Input { get; } = new("last_frag_in", 2, "subpassInput", 'f', PixelImageAccess.Subpass, false);
 

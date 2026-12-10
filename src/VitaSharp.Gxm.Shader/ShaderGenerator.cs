@@ -357,7 +357,7 @@ public static class ShaderGenerator
     /// Version of the translator output. Persistent shader caches are keyed by it: bump it whenever a change to the
     /// USSE translation or to this generator alters the GLSL (or its metadata) produced for an existing program.
     /// </summary>
-    public const int GeneratorVersion = 42;
+    public const int GeneratorVersion = 43;
 
     /// <summary>Clip distances the generated vertex shaders may write (index 0 the far plane, 1-7 the GXM user clip
     /// planes 0-6): the Vulkan minimum of maxClipDistances.</summary>
@@ -2144,7 +2144,11 @@ float packC10(vec3 c) {
             target.Type = FetchType(program, hints);
             IShaderEmitter emitter = usseTranslator.Emitter;
             int rawFetchWords = NativeRawOutputWords(program, hints);
-            int halfFetchWords = rawFetchWords == 0 && RawOutputBits(program, hints.ColorFormat) == 16 ? program.OutputCompCount : 0;
+            int halfFetchWords = 0;
+            if (rawFetchWords == 0)
+            {
+                halfFetchWords = RawOutputBits(program, hints.ColorFormat) == 16 ? program.OutputCompCount : HalfSurfaceFetchWords(program, hints);
+            }
             Val src;
             if (result.InterlockColor)
             {
@@ -2170,10 +2174,12 @@ float packC10(vec3 c) {
                 // RGBA8 albedo word with alpha 0 is a denormal), and a float texel fetch may flush or canonicalise
                 // them: Assassin's Creed III Liberation's ground decals (fs E75AC07A68CC79A1) wrote those altered
                 // words back where their alpha test kept the pixel, as blue/green noise. Binding 1 (real MSAA,
-                // rinfo.fb_samples > 1) keeps the float multisampled copy
+                // rinfo.fb_samples > 1) is the multisampled copy in the same integer format: through a float view a
+                // signalling NaN came back quiet (7F800001 -> 7FC00001)
                 result.FetchesRawWords = true;
                 Val words = emitter.Apply(ShaderOp.UintBitsToFloat, 'f', 4, ReadPixel(emitter, decl, PixelImage.CopyWords));
-                src = emitter.Choose(Multisampled(emitter), ReadPixel(emitter, decl, PixelImage.CopySamples), words);
+                Val sampleWords = emitter.Apply(ShaderOp.UintBitsToFloat, 'f', 4, ReadPixel(emitter, decl, PixelImage.CopySampleWords));
+                src = emitter.Choose(Multisampled(emitter), sampleWords, words);
             }
             else if (halfFetchWords != 0)
             {
@@ -2183,18 +2189,16 @@ float packC10(vec3 c) {
                 // packed bytes form as NaNs (any byte pair with a high byte of 0x7C-0x7F or 0xFC-0xFF, e.g. alpha
                 // 0xFF) were canonicalised and the low byte lost. Call of Duty: Black Ops Declassified's bullet-hole
                 // decals (fs 0FB56AA17769C0EA) blend into the F16F16F16F16 G-buffer this way and showed as blue-purple
-                // squares. Binding 1 (real MSAA, rinfo.fb_samples > 1) keeps the float multisampled copy, packed
+                // squares. The same for a program whose output register is exactly the size of the half-float pixel
+                // (HalfSurfaceFetchWords). Binding 1 (real MSAA, rinfo.fb_samples > 1) is the multisampled copy in
+                // the same 16-bit unsigned format (packHalf2x16 of a float copy canonicalised the NaN halves too)
                 result.FetchesRawWords = true;
-                Val halves = ReadPixel(emitter, decl, PixelImage.CopyWords), samples = ReadPixel(emitter, decl, PixelImage.CopySamples);
+                Val halves = ReadPixel(emitter, decl, PixelImage.CopyWords), samples = ReadPixel(emitter, decl, PixelImage.CopySampleWords);
                 decl.AppendLine("vec4 lastFragHalfWords(uvec4 halves)");
                 decl.AppendLine("{");
                 decl.AppendLine("    return uintBitsToFloat(uvec4(halves.x | (halves.y << 16), halves.z | (halves.w << 16), 0u, 0u));");
                 decl.AppendLine("}");
-                decl.AppendLine("vec4 lastFragHalfWordsMs(vec4 halves)");
-                decl.AppendLine("{");
-                decl.AppendLine("    return uintBitsToFloat(uvec4(packHalf2x16(halves.xy), packHalf2x16(halves.zw), 0u, 0u));");
-                decl.AppendLine("}");
-                src = emitter.Choose(Multisampled(emitter), HalfWords(emitter, samples).As($"lastFragHalfWordsMs({samples})"), HalfWords(emitter, halves).As($"lastFragHalfWords({halves})"));
+                src = emitter.Choose(Multisampled(emitter), HalfWords(emitter, samples).As($"lastFragHalfWords({samples})"), HalfWords(emitter, halves).As($"lastFragHalfWords({halves})"));
             }
             else
             {
@@ -2263,16 +2267,11 @@ float packC10(vec3 c) {
     private static Val Multisampled(IShaderEmitter emitter) =>
         emitter.Apply(ShaderOp.Greater, 'b', 1, emitter.RenderInfo(RenderInfoField.FbSamples), emitter.Constant("1.5", 'f', BitConverter.SingleToUInt32Bits(1.5f)));
 
-    /// <summary>The two words the four halves of a surface fill, as floats: read as floats they are packed again.</summary>
+    /// <summary>The two words the four halves of a surface fill, as floats.</summary>
     private static Val HalfWords(IShaderEmitter emitter, Val halves)
     {
         Val Pair(int first)
         {
-            if (halves.K == 'f')
-            {
-                return emitter.Apply(ShaderOp.PackHalf, 'u', 1, emitter.Swizzle(halves, first == 0 ? "xy" : "zw"));
-            }
-
             Val high = emitter.Apply(ShaderOp.ShiftLeft, 'u', 1, emitter.Component(halves, first + 1), emitter.Constant("16", 'i', 16));
             return emitter.Apply(ShaderOp.Or, 'u', 1, emitter.Component(halves, first), high);
         }
@@ -2426,6 +2425,14 @@ float packC10(vec3 c) {
         {
             rawBits = 16;
             rawWords = packedHalfWords;
+        }
+        // the program read the pixel's halves into its registers unconverted (HalfSurfaceFetchWords): it stores them
+        // back the same way
+        int halfSurfaceWords = rawBits == 0 && result.FetchesRawWords ? HalfSurfaceFetchWords(program, hints) : 0;
+        if (halfSurfaceWords != 0)
+        {
+            rawBits = 16;
+            rawWords = halfSurfaceWords;
         }
         // a float colour stored as its bits through the integer view of a 32-bit float surface (ShaderHints.FloatBitsOutput)
         Val stored = default; // the colour (floatBits)
@@ -2693,6 +2700,46 @@ float packC10(vec3 c) {
         bool packed = usseTranslator.WordType(Bank.Output, 0) is DataType.UInt8 or DataType.Int8 or DataType.O8
             or DataType.UInt16 or DataType.Int16 or DataType.UInt32 or DataType.Int32;
         return packed ? surfaceWords : 0;
+    }
+
+    /// <summary>
+    /// Words (1 or 2) of the output register that a native-colour program reading the pixel (fragment colour used)
+    /// gets from a half-float surface (F16F16F16F16, F16F16) unconverted and stores back the same way, or 0. On the
+    /// Vita the register and the pixel have the same layout when the register format (the one the program was created
+    /// with, or the declared half4 / half2) is exactly the size of the pixel: the tile buffer hands the pixel's bits to
+    /// the registers and the tile store copies them back, so a program that leaves them alone keeps every half, NaN
+    /// payloads, signs and infinities included. Read through a float copy and written as converted halves, +Inf came
+    /// back 7FFF (SwiftShader), NaN signs and payloads 7FFF (SwiftShader and the NVIDIA driver), and UCHAR4 words on
+    /// F16F16 FF000000 (RendererFetchRoundTripTests). Not for the interlock and input-attachment variants (the
+    /// renderer reads a raw program's pixel through a copy) nor for swizzled surfaces.
+    /// </summary>
+    private static int HalfSurfaceFetchWords(GxpProgram program, ShaderHints hints)
+    {
+        if (!program.IsNativeColor || !program.IsFragColorUsed || hints.FetchInterlock || hints.FetchInputAttachment
+            || ((hints.ColorFormat >> 20) & 3) != 0)
+        {
+            return 0;
+        }
+
+        int surfaceWords = (hints.ColorFormat & 0xF1800000) switch
+        {
+            0x01000000 => 2, // F16F16F16F16
+            0x00800000 => 1, // F16F16
+            _ => 0,
+        };
+        int registerWords = hints.OutputRegisterFormat switch
+        {
+            5 or 7 => 2,                     // HALF4, FLOAT2: 64 bits
+            1 or 2 or 3 or 4 or 6 or 8 => 1, // UCHAR4, CHAR4, USHORT2, SHORT2, HALF2, FLOAT: 32 bits
+            0 when GxpProgram.StoreType(program.OutputParamType) == DataType.F16 => program.OutputCompCount switch
+            {
+                4 => 2,                      // declared half4
+                2 => 1,                      // declared half2
+                _ => 0,
+            },
+            _ => 0,
+        };
+        return surfaceWords != 0 && registerWords == surfaceWords ? surfaceWords : 0;
     }
 
     public static int RawOutputBits(GxpProgram program, uint colorFormat)

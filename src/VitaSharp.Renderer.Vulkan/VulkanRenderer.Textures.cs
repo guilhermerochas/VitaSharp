@@ -491,8 +491,6 @@ public sealed unsafe partial class VulkanRenderer
     // cached in _emptyFbSet for the renderer's lifetime: allocated from the persistent pool, not a frame pool
     private DescriptorSet BuildEmptyFbSet() => BuildFetchSet(_dummyView, ImageLayout.ShaderReadOnlyOptimal, DummyMsView(), ImageLayout.General, persistent: true);
 
-    private DescriptorSet BuildSingleTextureSet(ImageView view, ImageLayout layout) => BuildFetchSet(view, layout, DummyMsView(), ImageLayout.General);
-
     /// <summary>Framebuffer-fetch set: <paramref name="view"/> single-sampled, <paramref name="msView"/> multisampled.</summary>
     private DescriptorSet BuildFetchSet(ImageView view, ImageLayout layout, ImageView msView, ImageLayout msLayout, bool persistent = false)
     {
@@ -544,7 +542,7 @@ public sealed unsafe partial class VulkanRenderer
 
         if (_multisampled)
         {
-            return BuildMsaaFetchSet();
+            return BuildMsaaFetchSet(rawWords);
         }
         // A supersampled (MSAA downscale) scene rasterises at 2x, so gl_FragCoord addresses samples and the shader
         // must read the sample image, not the 1x surface (reading the surface put a half-size copy of the scene into
@@ -560,21 +558,7 @@ public sealed unsafe partial class VulkanRenderer
         uint w = supersampleImage?.Width ?? _renderTarget.ImgW, h = supersampleImage?.Height ?? _renderTarget.ImgH;
         // raw words: the copy has the integer format of the surface's raw view (same texel size, so the image copy is
         // bit-exact) and the shader reads it with a usampler2D
-        Format copyFormat = _rtAttachFormat;
-        if (rawWords)
-        {
-            Format wordsFormat = RawAttachmentFormat(_renderTarget.Format, 32);
-            if (wordsFormat == Format.Undefined)
-            {
-                // a half-float surface holding U32 output words: its 16-bit unsigned view, two halves per word
-                // (ShaderGenerator's lastFragHalfWords)
-                wordsFormat = RawAttachmentFormat(_renderTarget.Format, 16);
-            }
-            if (wordsFormat != Format.Undefined)
-            {
-                copyFormat = wordsFormat;
-            }
-        }
+        Format copyFormat = rawWords ? FetchWordsFormat(_renderTarget) : _rtAttachFormat;
         // once per target and copy format (F8 log): which copy the programmable-blending shaders read, so a capture
         // shows whether a blend of packed G-buffer bytes read exact words (an unsigned-integer copy) or went through a
         // float view (the colour copy, where NaN halves can be canonicalised)
@@ -633,10 +617,12 @@ public sealed unsafe partial class VulkanRenderer
             _renderTarget.Dirty = true;
             SyncRenderTargetForRead(_renderTarget);
         }
+        // a raw-word shader declares the multisampled binding unsigned too: its dummy is an unsigned image
+        ImageView msDummy = rawWords ? TileWord1DummyView(multisampled: true) : DummyMsView();
         // only the draw's region clip is read (shaders fetch at their own fragment)
         if (FetchRegion(SceneScale, w, h) is not (var offset, var extent))
         {
-            return BuildSingleTextureSet(_fbCopyView, ImageLayout.General);
+            return BuildFetchSet(_fbCopyView, ImageLayout.General, msDummy, ImageLayout.General);
         }
 
         Barrier(_fbCopy, ImageLayout.General, ImageLayout.General, ImageAspectFlags.ColorBit, PipelineStageFlags.FragmentShaderBit, PipelineStageFlags.TransferBit,
@@ -657,7 +643,24 @@ public sealed unsafe partial class VulkanRenderer
         // the copy must finish before the scene renders into the samples / surface again
         Barrier(src, ImageLayout.General, ImageLayout.General, ImageAspectFlags.ColorBit, PipelineStageFlags.TransferBit, PipelineStageFlags.ColorAttachmentOutputBit,
             AccessFlags.TransferReadBit, AccessFlags.ColorAttachmentReadBit | AccessFlags.ColorAttachmentWriteBit);
-        return BuildSingleTextureSet(_fbCopyView, ImageLayout.General);
+        return BuildFetchSet(_fbCopyView, ImageLayout.General, msDummy, ImageLayout.General);
+    }
+
+    /// <summary>
+    /// Format of the copy a raw-word framebuffer fetch reads (<see cref="Core.Gxm.Shader.GeneratedShader.FetchesRawWords"/>):
+    /// the integer view of the surface with the same texel size, so the image copy is bit-exact. 32-bit words for F32 /
+    /// F32F32, the 16-bit unsigned view of a half-float surface (two halves per word: ShaderGenerator's
+    /// lastFragHalfWords); the colour attachment format when the surface has none.
+    /// </summary>
+    private Format FetchWordsFormat(RenderTarget rt)
+    {
+        Format wordsFormat = RawAttachmentFormat(rt.Format, 32);
+        if (wordsFormat == Format.Undefined)
+        {
+            wordsFormat = RawAttachmentFormat(rt.Format, 16);
+        }
+
+        return wordsFormat != Format.Undefined ? wordsFormat : _rtAttachFormat;
     }
 
     // =================================================================== texture resolution
