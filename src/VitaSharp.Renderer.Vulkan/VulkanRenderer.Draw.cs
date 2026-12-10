@@ -33,7 +33,7 @@ public sealed unsafe partial class VulkanRenderer
     private void CreateLayouts()
     {
         // 0/1: vertex/fragment uniform data, 2/3: vertex/fragment mapped memory (large buffers read in place)
-        DescriptorSetLayoutBinding* ssbo = stackalloc DescriptorSetLayoutBinding[9];
+        DescriptorSetLayoutBinding* ssbo = stackalloc DescriptorSetLayoutBinding[10];
         // 0/1 are dynamic: the uniform data of every draw is at its own offset of the upload ring, and one set (per
         // buffer and data length) serves every draw of the frame (VulkanRenderer.UniformSets.cs)
         ssbo[0] = new DescriptorSetLayoutBinding(0, DescriptorType.StorageBufferDynamic, 1, ShaderStageFlags.VertexBit);
@@ -51,6 +51,13 @@ public sealed unsafe partial class VulkanRenderer
             {
                 ssbo[nb++] = new DescriptorSetLayoutBinding((uint)ShaderGenerator.SplitBinding(k < 2, k & 1), DescriptorType.StorageBufferDynamic, 1, k < 2 ? ShaderStageFlags.VertexBit : ShaderStageFlags.FragmentBit);
             }
+        }
+
+        // 9: the F8 capture's position range buffer (VulkanRenderer.ClipZw.cs), written only in the sets of measuring
+        // frames and read only by the position range vertex shader variants; on devices with vertex stores
+        if (_generatorOptions.VertexStores)
+        {
+            ssbo[nb++] = new DescriptorSetLayoutBinding((uint)ShaderGenerator.PositionRangeBinding, DescriptorType.StorageBuffer, 1, ShaderStageFlags.VertexBit);
         }
 
         var ci = new DescriptorSetLayoutCreateInfo { SType = StructureType.DescriptorSetLayoutCreateInfo, BindingCount = nb, PBindings = ssbo };
@@ -156,6 +163,8 @@ public sealed unsafe partial class VulkanRenderer
         public uint StreamMask;
         public bool Failed;
         public ulong ProgramHash, HintKey;
+        /// <summary>The F8 position range variant (VulkanRenderer.ClipZw.cs): kept in memory only, never recorded.</summary>
+        public bool PositionRange;
         /// <summary>Guest vertex program (its attributes/streams are recorded with the pipelines this shader is used in).</summary>
         public GxmVertexProgram? Vp;
         /// <summary>Per stream, the end of the last attribute in a vertex (bytes), for <see cref="StreamEndsVp"/>; and
@@ -555,6 +564,18 @@ public sealed unsafe partial class VulkanRenderer
 
     private VsEntry GetVertexShader(DrawCommand d)
     {
+        _clipZwSlot = -1;
+        if (_clipOn)
+        {
+            _clipDrawVs = d.VertexProgram.Info.Program.Hash;
+        }
+
+        // an F8 capture measures the z/w range of this draw (VulkanRenderer.ClipZw.cs)
+        if (_clipZwOn && ClipZwVertexShader(d) is { } measured)
+        {
+            return measured;
+        }
+
         GxmVertexProgram gxmVertexProgram = d.VertexProgram;
         // the cache key is computed without building the hints (thousands of draws per frame hit the cache)
         uint mask = VertexVaryingMask(d);
@@ -1858,6 +1879,11 @@ public sealed unsafe partial class VulkanRenderer
             ClipNoteDraw();
         }
 
+        if (_clipZwSlot >= 0)
+        {
+            ClipZwNoteDraw();
+        }
+
         _drawsSinceSubmit++;
         if (_renderTarget != null)
         {
@@ -1936,7 +1962,8 @@ public sealed unsafe partial class VulkanRenderer
             ResMultiplier = SceneScale,
             ZOffset = 0,
             ZScale = 1,
-            DrawId = ShaderGenerator.ReadsDrawId || !s_drawDedup ? _drawSerial : 0,
+            // a measured draw's slot of the position range buffer (VulkanRenderer.ClipZw.cs)
+            DrawId = _clipZwSlot >= 0 ? _clipZwSlot : ShaderGenerator.ReadsDrawId || !s_drawDedup ? _drawSerial : 0,
             FbSamples = _multisampled ? (_msSamples == SampleCountFlags.Count4Bit ? 4 : 2) : 1,
             FaceCull = drawState.CullMode != 0 ? 1 : 0
         };

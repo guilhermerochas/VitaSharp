@@ -255,6 +255,12 @@ public static class CaptureAnalyzer
             sb.AppendLine(l);
         }
 
+        // the z/w range of the vertices of the draws whose vertex program had a fully clipped draw (VulkanRenderer.ClipZw.cs)
+        foreach (string l in ClipZwLines(dir))
+        {
+            sb.AppendLine(l);
+        }
+
         sb.AppendLine();
         sb.AppendLine($"Findings ({findings.Count}):");
         if (findings.Count == 0)
@@ -1462,7 +1468,40 @@ public static class CaptureAnalyzer
     /// with no fragment over the whole recording, then every line (one per 60 presents) with its scene targets and the
     /// fully clipped draws by present and draw id. Empty when the log has no such line (a capture of an older build).
     /// </summary>
-    internal static List<string> ClipZwLines(string dir) => [];
+    /// <summary>
+    /// "Vertex z/w range of the measured draws" from the "[clip-zw]" lines of the recording's log
+    /// (VulkanRenderer.ClipZw.cs): the clip-space z, w and z/w of the vertices of the draws whose vertex program had a
+    /// fully clipped draw, by present and draw id. Empty when the log has no such line.
+    /// </summary>
+    internal static List<string> ClipZwLines(string dir)
+    {
+        var lines = new List<string>();
+        string log = Path.Combine(dir, "log.txt");
+        if (!File.Exists(log))
+        {
+            return lines;
+        }
+
+        const string Marker = "[clip-zw] ";
+        foreach (string l in File.ReadLines(log))
+        {
+            int at = l.IndexOf(Marker, StringComparison.Ordinal);
+            if (at < 0)
+            {
+                continue;
+            }
+
+            if (lines.Count == 0)
+            {
+                lines.Add("");
+                lines.Add("Vertex z/w range of the measured draws (clip space, the draws of vertex programs with a fully clipped draw; [clip-zw] lines of log.txt):");
+            }
+
+            lines.Add("  " + l[(at + Marker.Length)..]);
+        }
+
+        return lines;
+    }
 
     internal static List<string> ClipLines(string dir)
     {

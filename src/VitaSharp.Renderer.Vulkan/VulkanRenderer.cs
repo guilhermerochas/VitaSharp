@@ -229,6 +229,8 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
         public CostFrame? Cost;
         /// <summary>F8 capture: per-draw pipeline statistics queries (VulkanRenderer.ClipStats.cs), null while off.</summary>
         public ClipFrame? Clip;
+        /// <summary>F8 capture: the position range buffer of the measured draws (VulkanRenderer.ClipZw.cs), null while off.</summary>
+        public ClipZwFrame? ClipZw;
         /// <summary>Secondary command buffers of multisampled renderings (reused every time the frame slot is recorded).</summary>
         public readonly List<CommandBuffer> Secondaries = new();
         public int SecondaryIndex;
@@ -268,6 +270,7 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
         _options = options;
         InitPassTime(options.PassTime, options.FirstPresent);
         _clipOption = options.ClipStats;
+        _clipZwAll = options.ClipZwAllDraws;
         _resScale = options.ResScale > 0 ? ParseResScale(options.ResScale.ToString(System.Globalization.CultureInfo.InvariantCulture)) : s_envResScale;
         Log.Info(InternalResolutionLine(_resScale)); // the resolution the session runs at (launcher/Ajustes, --res-scale=, env)
         _msaaSetting = ParseMsaa(options.Msaa ?? Environment.GetEnvironmentVariable(EnvVars.Msaa));
@@ -398,6 +401,7 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
         f.ProgramsDropped = 0;
         ResetCost(f);
         ResetClipStats(f);
+        ResetClipZw(f);
         BeginGpuTime(f);
         _boundPipeline = default;
     }
@@ -584,6 +588,7 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
         CompleteVisibility(f);
         CompleteCost(f);
         CompleteClipStats(f);
+        CompleteClipZw(f);
         foreach (Action s in f.Signals)
         {
             s();
@@ -3127,11 +3132,13 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
             DestroyVisibility(fr);
             DestroyCost(fr);
             DestroyClipStats(fr);
+            DestroyClipZw(fr);
         }
         DestroyWritebacks();
         DestroyReplay();
         DestroyPictureOutput();
         DestroyNan();
+        DestroyClipZwShaders();
         foreach (Frame f in _frames)
         {
             if (f.Submitted && f.Readback is { } rb)

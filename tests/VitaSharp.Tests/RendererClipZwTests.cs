@@ -1,6 +1,7 @@
 using VitaSharp.Core.Gpu;
 using VitaSharp.Core.Gxm;
 using VitaSharp.Core.Hle.Modules;
+using VitaSharp.Core.Util;
 using VitaSharp.Renderer.Vulkan;
 using Xunit.Abstractions;
 
@@ -49,6 +50,57 @@ public sealed class RendererClipZwTests(GuestMemoryFixture fx, ITestOutputHelper
         Assert.Equal(0L, namedMeasured);
     }
 
+    /// <summary>The measuring run under the Khronos validation layer with synchronization validation (binding 9 in the
+    /// set layout, the buffer written only in the sets of measuring frames, the variant's stores): no validation error.
+    /// Opt-in like <see cref="RendererValidationTests"/> (Category Slow; skipped without the layer).</summary>
+    [RendererValidationTests.ValidationFact]
+    [Trait("Category", "Slow")]
+    public void TheMeasuringRunHasNoValidationError()
+    {
+        using IDisposable driver = SoftwareVulkan.UseThroughLoader();
+        string? savedMode = Environment.GetEnvironmentVariable(EnvVars.VkValidation);
+        Environment.SetEnvironmentVariable(EnvVars.VkValidation, "sync");
+        var sink = new ValidationSink();
+        ILogSink? savedSink = Log.Sink;
+        Log.Sink = sink;
+        (string? line, long measured) result;
+        try
+        {
+            result = Run("clipzw-valid", clipStats: true, allDraws: true, validation: true);
+        }
+        finally
+        {
+            Log.Sink = savedSink;
+            Environment.SetEnvironmentVariable(EnvVars.VkValidation, savedMode);
+        }
+
+        string[] errors;
+        lock (sink.Lines)
+        {
+            Assert.DoesNotContain(sink.Lines, l => l.Contains("WITHOUT validation"));
+            errors = sink.Lines.Where(l => l.Contains("Validation Error", StringComparison.OrdinalIgnoreCase) || l.Contains("SYNC-HAZARD")).ToArray();
+        }
+
+        Assert.Equal(2L, result.measured);
+        Assert.True(errors.Length == 0, $"{errors.Length} validation errors:\n" + string.Join("\n", errors.Take(30)));
+    }
+
+    private sealed class ValidationSink : ILogSink
+    {
+        public readonly List<string> Lines = [];
+
+        public void Write(LogLevel level, string thread, string message)
+        {
+            if (message.StartsWith("[Vulkan]", StringComparison.Ordinal) || message.Contains("WITHOUT validation", StringComparison.Ordinal))
+            {
+                lock (Lines)
+                {
+                    Lines.Add(message);
+                }
+            }
+        }
+    }
+
     /// <summary>The F8 report lists the [clip-zw] lines under the clipping section; a log without them adds nothing.</summary>
     [Fact]
     public void TheCaptureReportListsTheRanges()
@@ -73,7 +125,7 @@ public sealed class RendererClipZwTests(GuestMemoryFixture fx, ITestOutputHelper
         }
     }
 
-    private (string? Line, long Measured) Run(string tag, bool clipStats, bool allDraws)
+    private (string? Line, long Measured) Run(string tag, bool clipStats, bool allDraws, bool validation = false)
     {
         VulkanRenderer renderer = new(new VulkanRendererOptions
         {
@@ -82,6 +134,7 @@ public sealed class RendererClipZwTests(GuestMemoryFixture fx, ITestOutputHelper
             AsyncPipelines = false,
             ClipStats = clipStats,
             ClipZwAllDraws = allDraws,
+            Validation = validation,
         });
         using HleHarness harness = new(fx, tag);
         try

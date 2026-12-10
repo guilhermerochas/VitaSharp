@@ -38,6 +38,8 @@ public sealed unsafe partial class VulkanRenderer
         public long Present, Scene;
         public int Id, FirstQuery, Queries;
         public uint Surface, Width, Height;
+        /// <summary>The draw's vertex program (VulkanRenderer.ClipZw.cs measures its later draws when this one is fully clipped).</summary>
+        public ulong Vs;
     }
 
     /// <summary>A frame's statistics queries and the draws they belong to.</summary>
@@ -209,6 +211,7 @@ public sealed unsafe partial class VulkanRenderer
             draw.Height = _renderTarget?.Height ?? _depth?.Height ?? 0;
             draw.FirstQuery = _clipDrawFirst;
             draw.Queries = _clipDrawCount;
+            draw.Vs = _clipDrawVs;
         }
 
         _clipDrawFirst = -1;
@@ -265,9 +268,13 @@ public sealed unsafe partial class VulkanRenderer
 
             scene.Add(primitivesIn, clipIn, clipOut, fragments);
             _clipTotal.Add(primitivesIn, clipIn, clipOut, fragments);
-            if (primitivesIn > 0 && fragments == 0 && clipOut == 0 && _clipNamedCount < ClipNamedDraws)
+            if (primitivesIn > 0 && fragments == 0 && clipOut == 0)
             {
-                _clipNamed[_clipNamedCount++] = (draw.Present, draw.Id, draw.Surface);
+                ClipZwNoteFullyClipped(draw.Vs);
+                if (_clipNamedCount < ClipNamedDraws)
+                {
+                    _clipNamed[_clipNamedCount++] = (draw.Present, draw.Id, draw.Surface);
+                }
             }
         }
 

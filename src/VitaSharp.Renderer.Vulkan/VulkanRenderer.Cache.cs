@@ -608,7 +608,8 @@ public sealed unsafe partial class VulkanRenderer
         // every graphics pipeline of a guest draw is recorded, also those of the tile-word attachment and of one-sample
         // fetch passes (VulkanRenderer.TileWord1.cs, VulkanRenderer.SingleFetch.cs): left out, the replay of a dump
         // built its 8 fetch-pass pipelines on the GPU thread in every session
-        if (list == null || list.IsReadOnly || vs.Vp is not { } vp || fs.Gen == null || StaticEds)
+        // the F8 position range variants (VulkanRenderer.ClipZw.cs) exist only while a capture records
+        if (list == null || list.IsReadOnly || vs.Vp is not { } vp || fs.Gen == null || StaticEds || vs.PositionRange)
         {
             return;
         }

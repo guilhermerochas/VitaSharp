@@ -69,6 +69,11 @@ public sealed unsafe partial class VulkanRenderer
                 NanBindDrawBuffer(set);
             }
 
+            if (_clipZwOn)
+            {
+                ClipZwBindBuffer(set);
+            }
+
             _uniformSets[key] = set;
         }
         _lastUniformKey = key;
