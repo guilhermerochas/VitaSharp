@@ -111,7 +111,9 @@ internal sealed unsafe class CoreDevices
     {
         if (frontendWasAway || EmulationPause.IsPaused)
         {
-            _keyboard.ReleaseKeys(); // the frontend was away (its menu), and it keeps what is released there to itself
+            // the frontend was away (its menu), and it keeps what is released there to itself; a key that went down after
+            // the threads stopped came once it was back (a host slower than the away delay between two calls, the CI)
+            _keyboard.ReleaseKeys(keepNew: !EmulationPause.IsPaused);
         }
 
         if (input != null)
@@ -143,6 +145,8 @@ internal sealed unsafe class CoreDevices
             RetroCore.ChangeResolution(CoreOptions.ResolutionFactor());
             OptionsChanged?.Invoke();
         }
+
+        _keyboard.NextFrame();
     }
 
     /// <summary>The game ended: what is on in the frontend goes off (its thread).</summary>

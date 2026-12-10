@@ -72,6 +72,42 @@ public sealed class SaveStateLockedObjectTests : IDisposable
         GuestClock.RunUntil(GuestClock.Ticks);
     }
 
+    /// <summary>
+    /// The clock that stands still goes one vblank period on and stands still again, and the main thread is left in a
+    /// vblank wait it entered after that: one it never leaves. Seeing it in a vblank wait is not enough: a wait entered
+    /// before the clock stopped may be for a vblank the clock already passed, and end a moment later (a slow runner, macOS
+    /// on the CI); with the instructions charged again the thread then paces its guest code against a clock that never
+    /// moves, which is no safe point. The period on ends every such wait (each is for the vblank after the one it began
+    /// in); a call the main thread returns from with the clock there (<see cref="GuestThread.HleReturned"/>) puts the next
+    /// wait past it.
+    /// </summary>
+    private void MainWaitsForAVblankPastTheClock()
+    {
+        GuestThread main = _emu.Kernel.MainThread!;
+        long period = GuestClock.FromSeconds(VBlank.PeriodSeconds);
+        long movedTo = GuestClock.Ticks + period;
+        long host = GuestClock.HostTimestampForTest!() + (long)(2 * period / GuestClock.Speed);
+        bool returnedPast = false;
+        GuestThread.HleReturned = (thread, _) =>
+        {
+            if (thread == main && GuestClock.Ticks >= movedTo)
+            {
+                Volatile.Write(ref returnedPast, true);
+            }
+        };
+        try
+        {
+            GuestClock.RunUntil(movedTo);
+            GuestClock.HostTimestampForTest = () => host; // past the limit: the clock stands at it again
+            Assert.True(GuestClock.Ticks >= movedTo, "the clock went one period on");
+            Until(() => Volatile.Read(ref returnedPast) && main.SafePointProblem(out GuestThread.SafeKind kind) == null && kind == GuestThread.SafeKind.Reissue, "the main thread to wait for a vblank past the clock");
+        }
+        finally
+        {
+            GuestThread.HleReturned = null;
+        }
+    }
+
     private static void TimeGoesOn()
     {
         GuestClock.HostTimestampForTest = null;
@@ -121,7 +157,7 @@ public sealed class SaveStateLockedObjectTests : IDisposable
         long frame = Display.FramesPresented;
         Until(() => Display.FramesPresented >= frame + 2, "two frames without pacing");
         TimeStandsStill();
-        Until(() => _emu.Kernel.MainThread!.SafePointProblem(out GuestThread.SafeKind main) == null && main == GuestThread.SafeKind.Reissue, "the main thread to wait for a vblank");
+        MainWaitsForAVblankPastTheClock();
         CpuCore.InstructionsPerSecond = 100_000; // a call into the kernel is milliseconds of the thread's time
         GuestThread locker = StartLocker(uid);
         Until(() => locker.Core.InThrottle && locker.CurrentWaitSync is Mutex, "the thread to sleep before it blocks");

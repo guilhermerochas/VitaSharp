@@ -1,3 +1,4 @@
+using VitaSharp.Core;
 using VitaSharp.Core.Host;
 using VitaSharp.Libretro;
 
@@ -119,6 +120,26 @@ public sealed unsafe partial class LibretroDevicesTests
         Type(RetroKeyboard.KeyReturn, '\r');
         Type(RetroKeyboard.KeyEscape, 27);
         Assert.Equal(["abz|3", "ab|2", "after x: xy|2", "enter", "close"], events);
+    }
+
+    /// <summary>The frontend comes back (its menu, or a slow machine between two calls) with a key that went down since
+    /// the last call: that key is still held, only the ones held from before are let go. A runner slower than the away
+    /// delay (macOS on the CI) made the z key of <see cref="ARealKeyboardTypesInTheGamesKeyboard"/> also a Cross.</summary>
+    [Fact]
+    public void AKeyThatWentDownAsTheFrontendCameBackIsStillHeld()
+    {
+        HostServices host = Load();
+        var events = new List<string>();
+        host.TextInput!.Begin("ab", 4, 0, false, (text, caret) => events.Add($"{text}|{caret}"), () => events.Add("enter"), () => events.Add("close"));
+        Call("retro_run");
+        // no call for a while: the threads stop (the event this waits for, not a time, decides what follows)
+        Assert.True(SpinWait.SpinUntil(() => EmulationPause.IsPaused, TimeSpan.FromMinutes(3)), "the frontend's away delay never stopped the threads");
+        s_input[(RetroApi.DeviceJoypad, 0, PadB)] = 1; // RetroArch's z key is also the B button: Cross
+        Type('z', 'z');
+        Assert.Equal(VitaButtons.None, host.Input!.GetController(0).Buttons);
+        s_input.Clear();
+        Call("retro_run");
+        Assert.Equal(["abz|3"], events);
     }
 
     /// <summary>The button that opened the keyboard types nothing, and the one that ended it reaches the game only when it is
