@@ -1,4 +1,4 @@
-<!-- pair: ar-cards.pt-BR.md sha256=b078701fb658c0f5ee9a79f7cf3385e304941308239a836c297b90b7649d05b4 -->
+<!-- pair: ar-cards.pt-BR.md sha256=49b3b841f193eefab8ea5a7f9c2ea84937335d1259084eecbe80beb89e379c31 -->
 # VR cards (Ambiente AR virtual)
 
 **English** | [Português](ar-cards.pt-BR.md)
