@@ -217,7 +217,7 @@ public sealed class RendererNearPlaneTests(GuestMemoryFixture fx)
         Scene(harness, workload, gxm, null);
     }
 
-    private static void Scene(HleHarness harness, RendererTextureTests.Workload workload, Gxm gxm, (uint Program, uint Vertices, uint Texture)? draw)
+    internal static void Scene(HleHarness harness, RendererTextureTests.Workload workload, Gxm gxm, (uint Program, uint Vertices, uint Texture)? draw)
     {
         uint data = harness.Alloc(W * H * 4);
         uint color = harness.Alloc(0x40);
@@ -243,7 +243,7 @@ public sealed class RendererNearPlaneTests(GuestMemoryFixture fx)
 
     /// <summary>The triangle (-1, -1), (3, -1), (-1, 3) in normalised coordinates, as clip coordinates with z
     /// <paramref name="z"/> and the given w per vertex (x and y multiplied by w).</summary>
-    private static uint Triangle(HleHarness harness, float z, float[] ws)
+    internal static uint Triangle(HleHarness harness, float z, float[] ws)
     {
         uint vertices = harness.Alloc(48);
         float[] xy = [-1, -1, 3, -1, -1, 3];

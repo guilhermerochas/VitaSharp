@@ -76,6 +76,10 @@ public sealed class VulkanRendererOptions
     /// <summary>Primitives before/after clipping and fragments per draw and scene (VulkanRenderer.ClipStats.cs): null =
     /// while the detailed log is on (an F8 capture records or keeps its pre-roll, or --debug-mode).</summary>
     public bool? ClipStats;
+    /// <summary>While the clip statistics run on a device with vertex stores, measure the z/w range of every draw instead
+    /// of only the draws of vertex programs that had a fully clipped draw (VulkanRenderer.ClipZw.cs): tests on devices
+    /// without pipeline statistics.</summary>
+    public bool ClipZwAllDraws;
     /// <summary>Tooling (replay-gpu --mali-cost): receives every executed draw with its occlusion sample count once its
     /// frame completed (VulkanRenderer.DrawCost.cs). Null = off.</summary>
     public Action<IReadOnlyList<DrawCostRecord>>? DrawCostSink;

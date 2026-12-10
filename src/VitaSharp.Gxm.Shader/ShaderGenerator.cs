@@ -36,9 +36,16 @@ namespace VitaSharp.Core.Gxm.Shader;
 /// <c>beginInvocationInterlockARB</c>/<c>endInvocationInterlockARB</c> critical section (pixel_interlock_ordered), so
 /// overlapping primitives of one draw each blend over what the earlier ones wrote, in primitive order; the program
 /// writes no colour attachment</param>
+/// <param name="PositionRange">vertex shaders of the draws an F8 capture measures (VulkanRenderer.ClipStats.cs):
+/// after <c>gl_Position</c>, the clip-space z, w and z/w of every vertex are folded with atomicMin/atomicMax into the
+/// <see cref="ShaderGenerator.PositionRangeWords"/> words of the storage buffer at set 0 binding
+/// <see cref="ShaderGenerator.PositionRangeBinding"/> (<see cref="PositionRangeBuffer"/> decodes them). Only on a device
+/// with vertex stores (<see cref="ShaderGenerator.VertexStores"/>); its own key bit, so every other shader (and its
+/// GLSL) is unchanged</param>
 public sealed record ShaderHints(uint[] TextureFormats, (uint RegIndex, int ComponentCount, byte Format)[] Attributes, uint ColorFormat,
     bool FetchInputAttachment = false, uint OutputRegisterFormat = 0, bool TileWord1 = false, bool FetchInputSingleSample = false,
-    uint VaryingMask = 0, bool ScaledPointSize = false, bool FloatBitsOutput = false, ulong TexcoordRemap = 0, bool FetchInterlock = false)
+    uint VaryingMask = 0, bool ScaledPointSize = false, bool FloatBitsOutput = false, ulong TexcoordRemap = 0, bool FetchInterlock = false,
+    bool PositionRange = false)
 {
     /// <summary>Mixed into the key of <see cref="FetchInterlock"/> variants (other keys are unchanged).</summary>
     public const uint FetchInterlockKey = 0x46494C4B;
@@ -236,6 +243,9 @@ public sealed class GeneratedShader
     /// shader cache either.</summary>
     public Dictionary<int, int> UniformWordOffsets { get; } = new();
     public bool WritesDepth { get; set; }
+    /// <summary>Vertex shaders: the shader folds its output positions into the position range buffer
+    /// (<see cref="ShaderHints.PositionRange"/> on a device with vertex stores).</summary>
+    public bool MeasuresPositionRange { get; set; }
     /// <summary>
     /// Non-zero when the fragment program writes raw register bits (see <see cref="ShaderGenerator.RawOutputBits"/>):
     /// the colour output is a uvec4 of unsigned components of this many bits, laid out like the surface's own
@@ -304,6 +314,12 @@ public static class ShaderGenerator
 
     /// <summary>Set 3 binding of the surface as an RGBA8 storage image in <see cref="ShaderHints.FetchInterlock"/> shaders.</summary>
     public const int InterlockColorBinding = 6;
+
+    /// <summary>Set 0 binding of the position range buffer of <see cref="ShaderHints.PositionRange"/> vertex shaders
+    /// (after the split uniform slots 5-8), its words per draw (min/max of z, of w and of z/w, as
+    /// <see cref="PositionRangeBuffer.OrderedBits"/>) and its draw slots: the draw's slot is its push-constant draw id
+    /// (rinfo.draw_id), slots at or above the last share it.</summary>
+    public const int PositionRangeBinding = 9, PositionRangeWords = 6, PositionRangeSlots = 4096;
 
     /// <summary>
     /// Version of the translator output. Persistent shader caches are keyed by it: bump it whenever a change to the

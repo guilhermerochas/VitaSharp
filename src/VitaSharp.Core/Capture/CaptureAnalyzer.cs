@@ -1462,6 +1462,8 @@ public static class CaptureAnalyzer
     /// with no fragment over the whole recording, then every line (one per 60 presents) with its scene targets and the
     /// fully clipped draws by present and draw id. Empty when the log has no such line (a capture of an older build).
     /// </summary>
+    internal static List<string> ClipZwLines(string dir) => [];
+
     internal static List<string> ClipLines(string dir)
     {
         var lines = new List<string>();
