@@ -51,6 +51,9 @@ void test_graphics_near_run(void);
 /* C10 iterated colour and C10 colour-instruction operands (test_graphics_c10.c), run by test_graphics_run. */
 void test_graphics_c10_run(void);
 void test_input_run(int timeoutSeconds);
+/* As test_input_run, but the window also lasts until minFrames frames were presented (an automatic run feeds its steps by
+ * frame number, so a busy host must get the frames, not lose them to the clock). */
+void test_input_run_frames(int timeoutSeconds, int minFrames);
 /* Primitive IDs of libsystemgesture (test_input_gesture.c), run by test_input_run. */
 void test_input_gesture_run(void);
 void test_input_live_screen(void);

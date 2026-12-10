@@ -12,6 +12,8 @@
 #include "gfx.h"
 
 #define AREA "perf"
+/* A non-interactive window that still has fewer than 11 frames after this long is a frozen run. */
+#define PERF_SAFETY_SECONDS 120
 #define GRID_COLUMNS 48
 #define GRID_ROWS 21
 #define QUAD_COUNT (GRID_COLUMNS * GRID_ROWS * 3)
@@ -98,7 +100,10 @@ void test_perf_run(int seconds, bool interactive)
     double worstMs = 0.0;
     int frames = 0;
     int slowFrames = 0;
-    while (time_now_us() < deadline)
+    /* the window is by time, but the non-interactive run decides "frames > 10" below: a host too busy to present 11 frames
+     * in the window gets them (up to PERF_SAFETY_SECONDS, then the check fails as it did) instead of failing on the clock */
+    uint64_t safetyDeadline = start + PERF_SAFETY_SECONDS * 1000000ull;
+    while (time_now_us() < deadline || (!interactive && frames <= 10 && time_now_us() < safetyDeadline))
     {
         if (interactive)
         {
