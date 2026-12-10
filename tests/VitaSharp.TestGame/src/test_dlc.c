@@ -10,9 +10,8 @@
  *
  * Everything is synthetic: the check makes its own content folders under ux0:addcont/VSTEST001 (no real content, no
  * licence) and removes them at the end. A console where the app cannot write there (a safe homebrew) records SKIP.
- * The argument checks and error codes come from apputil.suprx 3.74; what the firmware answers for a content folder
- * with no licence is SCE_APPUTIL_ERROR_DRM_NO_ENTITLEMENT, which the emulator does not check yet (recorded as SKIP
- * with the value while it mounts anyway).
+ * The argument checks and error codes come from apputil.suprx 3.74. A content folder with no licence is not checked
+ * here: the licence check is its own item.
  */
 #include <stdio.h>
 #include <string.h>
@@ -27,7 +26,6 @@
 #define ADDCONT_ROOT "ux0:addcont"
 #define TITLE_DIR ADDCONT_ROOT "/" VSTEST_TITLE_ID
 #define DLC_LICENSED "VSTESTDLC0000001"
-#define DLC_UNLICENSED "VSTESTDLC0000002"
 #define DLC_LATE "VSTESTDLC0000003"
 #define DLC_MISSING "VSTESTDLC0000009"
 #define DLC_TEXT "VitaSharp synthetic DLC"
@@ -35,7 +33,6 @@
 #define ERROR_PARAMETER 0x80100600u
 #define ERROR_NOT_MOUNTED 0x80100604u
 #define ERROR_ADDCONT_NOT_FOUND 0x80100606u
-#define ERROR_DRM_NO_ENTITLEMENT 0x80100660u
 
 /* VitaSDK has the stubs of these calls but no declarations (psp2/apputil.h stops at the store browse). */
 typedef struct VsDrmAddcontId
@@ -183,22 +180,6 @@ static void check_drm_errors(void)
     int badMountResult = sceAppUtilDrmOpen(&id, &mountPoint);
     result_check(AREA, "drm_open_bad_mount_point", (unsigned int)badMountResult == ERROR_PARAMETER, "0x%08X",
                  (unsigned int)badMountResult);
-
-    int installResult = install_content(DLC_UNLICENSED);
-    int unlicensedResult = drm_open(DLC_UNLICENSED);
-    if (unlicensedResult == 0)
-    {
-        drm_close(DLC_UNLICENSED);
-        result_add(AREA, "drm_open_unlicensed", RESULT_SKIP,
-                   "opened without a licence (console: 0x%08X; emulator has no DLC licence check yet)",
-                   ERROR_DRM_NO_ENTITLEMENT);
-    }
-    else
-    {
-        result_check(AREA, "drm_open_unlicensed", (unsigned int)unlicensedResult == ERROR_DRM_NO_ENTITLEMENT,
-                     "0x%08X (install %d)", (unsigned int)unlicensedResult, installResult);
-    }
-    remove_content(DLC_UNLICENSED);
 }
 
 /* A content folder that appears while the game runs (a finished download) opens at once; one that goes away (the
@@ -285,7 +266,6 @@ void test_dlc_run(void)
     results_clear_area(AREA);
     app_show_progress("Files and saves", "additional content (DLC) ...");
     remove_content(DLC_LICENSED);
-    remove_content(DLC_UNLICENSED);
     remove_content(DLC_LATE);
 
     check_addcont_mount();
