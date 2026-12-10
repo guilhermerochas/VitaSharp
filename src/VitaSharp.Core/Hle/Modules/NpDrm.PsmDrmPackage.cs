@@ -144,6 +144,45 @@ public sealed partial class SystemServicesVsh
             + "settings_dlg:recover_psm_license (on a Vita the shell shows the license recovery screen in front of the title)";
     }
 
+    /// <summary>F8's PSM license line for <paramref name="titleId"/> (null: no PSM title, no line): whether the unit has
+    /// an account (registry /CONFIG/NP/account_id, never its number: an account is personal data), the license name the
+    /// console looks for in the title's RO/License (libpsm opens RO/License/&lt;scePsmDrmGetRifName(that account)&gt;
+    /// with flag 0, so a unit without an account looks for account 0's name), whether it is there, and whose account
+    /// each file present is named for (<see cref="LicenseNameAccount"/>). Without the firmware's SceNpDrm the name is
+    /// not known and the line says so.</summary>
+    internal static string? PsmLicenseCaptureLine(string? titleId, string fsRoot, byte[]? key)
+    {
+        if (titleId == null)
+        {
+            return null;
+        }
+
+        ulong unitAccount = RegistryAccountId(fsRoot);
+        string folder = Io.FirmwareLayout.PsmTitles.Host(fsRoot, titleId, Io.FirmwareLayout.PsmReadOnly, Io.FirmwareLayout.PsmLicense);
+        string[] present = Directory.Exists(folder) ? Directory.GetFiles(folder).Select(Path.GetFileName).OfType<string>().Order(StringComparer.Ordinal).ToArray() : [];
+        string named = unitAccount == 0 ? "account 0" : "the unit's account";
+        string lookedFor;
+        if (RifFileName(key, 0, unitAccount) is { } name)
+        {
+            string guest = Io.FirmwareLayout.PsmTitles.Guest(titleId, Io.FirmwareLayout.PsmReadOnly, Io.FirmwareLayout.PsmLicense, name);
+            bool found = present.Contains(name, StringComparer.OrdinalIgnoreCase);
+            lookedFor = $"the console opens {guest} (named for {named}): {(found ? "present" : "missing")}";
+        }
+        else
+        {
+            lookedFor = $"the console opens the name for {named} (name unknown: no firmware SceNpDrm)";
+        }
+
+        var files = new List<string>(present.Length);
+        foreach (string file in present)
+        {
+            files.Add($"{file} ({LicenseNameAccount(file, key, unitAccount, unitAccount)})");
+        }
+
+        string listing = files.Count > 0 ? string.Join(", ", files) : "none";
+        return $"psm license: unit account {(unitAccount == 0 ? "none" : "set")}; title {titleId}: {lookedFor}; RO/License has: {listing}";
+    }
+
     /// <summary>Whose account a license file's name is: SceNpDrm's names are the AES of (flag, 0, account) with the
     /// module's key, so the name gives back its account. Says "for the account asked", "for the console's account",
     /// "for account 0", "for another account" (the number is not shown: it can be the user's), or that the name is no
