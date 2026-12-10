@@ -231,6 +231,10 @@ public sealed class GeneratedShader
     /// known (<see cref="UsseTranslator.PositionSources"/>). Not kept by the packed shader cache: read it through
     /// <see cref="ShaderGenerator.PositionSources"/>.</summary>
     public ValueSource?[]? PositionSources { get; set; }
+    /// <summary>Vertex programs: the byte offset, in the draw's vertex uniform data, of each secondary-attribute word the
+    /// program loads from a uniform buffer (the words <see cref="PositionSources"/> can name). Not kept by the packed
+    /// shader cache either.</summary>
+    public Dictionary<int, int> UniformWordOffsets { get; } = new();
     public bool WritesDepth { get; set; }
     /// <summary>
     /// Non-zero when the fragment program writes raw register bits (see <see cref="ShaderGenerator.RawOutputBits"/>):
@@ -899,14 +903,21 @@ float packC10(vec3 c) {
     /// not a vertex program or no component is known. Translates the program once more with default hints (the
     /// position does not depend on them); callers cache the answer per program.
     /// </summary>
-    public static ValueSource?[]? PositionSources(GxpProgram program)
+    public static ValueSource?[]? PositionSources(GxpProgram program) => PositionSources(program, out _);
+
+    /// <summary>The same, with the byte offset in the draw's vertex uniform data of each uniform word the sources name
+    /// (<see cref="GeneratedShader.UniformWordOffsets"/>).</summary>
+    public static ValueSource?[]? PositionSources(GxpProgram program, out IReadOnlyDictionary<int, int> uniformWordOffsets)
     {
+        uniformWordOffsets = new Dictionary<int, int>();
         if (!program.IsVertex)
         {
             return null;
         }
 
-        return GenerateGlsl(program, new ShaderHints([], [], 0x00000000, false, 0)).PositionSources;
+        GeneratedShader shader = GenerateGlsl(program, new ShaderHints([], [], 0x00000000, false, 0));
+        uniformWordOffsets = shader.UniformWordOffsets;
+        return shader.PositionSources;
     }
 
     public static GeneratedShader Generate(GxpProgram program, ShaderHints hints)
@@ -934,6 +945,25 @@ float packC10(vec3 c) {
         {
             s_threadOptions = outerOptions;
             s_threadScoped = outerScoped;
+        }
+    }
+
+    /// <summary>
+    /// A vertex program's SA words <paramref name="start"/>.. copied from the draw's uniform data at
+    /// <paramref name="dataOffset"/>.. (not a guest-mapped buffer): the translator follows them into the output position
+    /// and the renderer reads them from the draw (<see cref="GeneratedShader.UniformWordOffsets"/>).
+    /// </summary>
+    private static void MarkUniformWords(UsseTranslator translator, GeneratedShader result, bool fromDrawData, int start, int count, int dataOffset)
+    {
+        if (!fromDrawData)
+        {
+            return;
+        }
+
+        for (int k = 0; k < count; k++)
+        {
+            translator.SetUniformWord(start + k);
+            result.UniformWordOffsets[start + k] = dataOffset + k * 4;
         }
     }
 
@@ -1063,6 +1093,7 @@ float packC10(vec3 c) {
             else if (s_uniformLoop)
             {
                 t.Line($"for (int k = 0; k < {count}; k++) {{ int w = {start} + k; sa[w >> 2][w & 3] = fetchMemory({bb.Base} + k * 4); }}");
+                MarkUniformWords(t, result, vertex && !bb.Mapped, start, count, bb.Base);
             }
             else
             {
@@ -1074,6 +1105,8 @@ float packC10(vec3 c) {
                     t.Line(string.Join(" ", Enumerable.Range(k, Math.Min(4, count - k)).Select(j => $"sa[{(start + j) >> 2}].{"xyzw"[(start + j) & 3]} = " +
                         (unchecked_ ? $"uintBitsToFloat(ub[{(bb.Base + j * 4) >> 2}]);" : $"fetchMemory({bb.Base + j * 4});"))));
                 }
+
+                MarkUniformWords(t, result, vertex && !bb.Mapped, start, count, bb.Base);
             }
         }
 
@@ -1427,6 +1460,11 @@ float packC10(vec3 c) {
         dst.UniformBuffers.AddRange(src.UniformBuffers);
         dst.Textures.AddRange(src.Textures);
         dst.UnsupportedInstructions.UnionWith(src.UnsupportedInstructions);
+        foreach (KeyValuePair<int, int> uniformWord in src.UniformWordOffsets)
+        {
+            dst.UniformWordOffsets[uniformWord.Key] = uniformWord.Value;
+        }
+
         return dst;
     }
 

@@ -58,15 +58,151 @@ public readonly record struct Val(string E, char K, int N)
     public override string ToString() => E;
 }
 
-/// <summary>A statically known F32 value: an unmodified copy of primary attribute word <see cref="AttrWord"/> (pa bank,
-/// 4 words per register), or the constant <see cref="Constant"/> when <see cref="AttrWord"/> is -1.</summary>
-public readonly record struct ValueSource(int AttrWord, float Constant)
+/// <summary>One term of a <see cref="ValueSource"/>: <see cref="Factor"/> times primary attribute word
+/// <see cref="AttrWord"/> (when not -1) times secondary-attribute word <see cref="SaWord"/> (when not -1; a word the
+/// program reads from a uniform buffer, <see cref="UsseTranslator.SetUniformWord"/>).</summary>
+public readonly record struct ValueTerm(int AttrWord, int SaWord, float Factor);
+
+/// <summary>
+/// A statically known F32 value: a sum of <see cref="ValueTerm"/>s, each a constant times at most one primary attribute
+/// word and at most one uniform word. An unmodified attribute copy is <see cref="Attr"/>, a literal <see cref="Const"/>; a
+/// position transformed by a uniform matrix (x = pos.x * m0 + pos.y * m4 + pos.z * m8 + m12) is four terms.
+/// </summary>
+public readonly struct ValueSource : IEquatable<ValueSource>
 {
-    public static ValueSource Attr(int word) => new(word, 0f);
+    /// <summary>Most terms a value keeps (a 4x4 matrix row times a position with w = 1 is 4).</summary>
+    public const int MaxTerms = 8;
 
-    public static ValueSource Const(float value) => new(-1, value);
+    private readonly ValueTerm[]? _terms;
 
-    public bool IsConstant => AttrWord < 0;
+    private ValueSource(ValueTerm[] terms) => _terms = terms;
+
+    /// <summary>The terms (empty: the constant 0).</summary>
+    public ReadOnlySpan<ValueTerm> Terms => _terms ?? [];
+
+    public static ValueSource Attr(int word) => new([new ValueTerm(word, -1, 1f)]);
+
+    public static ValueSource Const(float value) => value == 0f ? new ValueSource([]) : new ValueSource([new ValueTerm(-1, -1, value)]);
+
+    /// <summary>A uniform word of the secondary-attribute bank.</summary>
+    public static ValueSource Uniform(int saWord) => new([new ValueTerm(-1, saWord, 1f)]);
+
+    /// <summary>Only constant terms (no attribute, no uniform).</summary>
+    public bool IsConstant => AllTerms(term => term.AttrWord < 0 && term.SaWord < 0);
+
+    /// <summary>The value of a constant (the sum of its terms).</summary>
+    public float Constant
+    {
+        get
+        {
+            float sum = 0f;
+            foreach (ValueTerm term in Terms)
+            {
+                if (term.AttrWord < 0 && term.SaWord < 0)
+                {
+                    sum += term.Factor;
+                }
+            }
+
+            return sum;
+        }
+    }
+
+    /// <summary>The attribute word of an unmodified attribute copy, else -1.</summary>
+    public int AttrWord => Terms.Length == 1 && Terms[0] is { SaWord: < 0, Factor: 1f } only ? only.AttrWord : -1;
+
+    private bool AllTerms(Func<ValueTerm, bool> test)
+    {
+        foreach (ValueTerm term in Terms)
+        {
+            if (!test(term))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>The product of two known values, when every product of their terms has at most one attribute word and
+    /// one uniform word (else null).</summary>
+    public static ValueSource? Multiply(ValueSource first, ValueSource second)
+    {
+        var terms = new List<ValueTerm>(first.Terms.Length * second.Terms.Length);
+        foreach (ValueTerm left in first.Terms)
+        {
+            foreach (ValueTerm right in second.Terms)
+            {
+                if ((left.AttrWord >= 0 && right.AttrWord >= 0) || (left.SaWord >= 0 && right.SaWord >= 0))
+                {
+                    return null;
+                }
+
+                terms.Add(new ValueTerm(Math.Max(left.AttrWord, right.AttrWord), Math.Max(left.SaWord, right.SaWord), left.Factor * right.Factor));
+            }
+        }
+
+        return Normalized(terms);
+    }
+
+    /// <summary>The sum of two known values (null past <see cref="MaxTerms"/> terms).</summary>
+    public static ValueSource? Add(ValueSource first, ValueSource second)
+    {
+        var terms = new List<ValueTerm>(first.Terms.Length + second.Terms.Length);
+        terms.AddRange(first.Terms);
+        terms.AddRange(second.Terms);
+        return Normalized(terms);
+    }
+
+    /// <summary>Like terms merged (their factors added), zero terms dropped, in a fixed order; null past
+    /// <see cref="MaxTerms"/> terms.</summary>
+    private static ValueSource? Normalized(List<ValueTerm> terms)
+    {
+        var merged = new List<ValueTerm>(terms.Count);
+        foreach (ValueTerm term in terms)
+        {
+            int index = merged.FindIndex(other => other.AttrWord == term.AttrWord && other.SaWord == term.SaWord);
+            if (index < 0)
+            {
+                merged.Add(term);
+            }
+            else
+            {
+                merged[index] = merged[index] with { Factor = merged[index].Factor + term.Factor };
+            }
+        }
+
+        merged.RemoveAll(term => term.Factor == 0f);
+        if (merged.Count > MaxTerms)
+        {
+            return null;
+        }
+
+        merged.Sort((a, b) => a.AttrWord != b.AttrWord ? a.AttrWord.CompareTo(b.AttrWord) : a.SaWord.CompareTo(b.SaWord));
+        return new ValueSource(merged.ToArray());
+    }
+
+    public bool Equals(ValueSource other) => Terms.SequenceEqual(other.Terms);
+
+    public override bool Equals(object? obj) => obj is ValueSource other && Equals(other);
+
+    public override int GetHashCode()
+    {
+        var hash = new HashCode();
+        foreach (ValueTerm term in Terms)
+        {
+            hash.Add(term);
+        }
+
+        return hash.ToHashCode();
+    }
+
+    public static bool operator ==(ValueSource left, ValueSource right) => left.Equals(right);
+
+    public static bool operator !=(ValueSource left, ValueSource right) => !left.Equals(right);
+
+    public override string ToString() => Terms.Length == 0 ? "0" : string.Join(" + ", Terms.ToArray().Select(term =>
+        string.Join(" * ", new[] { term.Factor.ToString(CultureInfo.InvariantCulture), term.AttrWord >= 0 ? $"pa{term.AttrWord}" : null, term.SaWord >= 0 ? $"sa{term.SaWord}" : null }.Where(part => part != null))));
 }
 
 /// <summary>
@@ -185,6 +321,16 @@ public sealed partial class UsseTranslator
     /// themselves in clip space) lets the renderer know the rectangle a draw writes without running the program.
     /// </summary>
     public ValueSource?[]? PositionSources { get; set; }
+
+    /// <summary>
+    /// Marks secondary-attribute word <paramref name="saWord"/> as loaded from a uniform buffer before the program runs
+    /// (the generator's copy of register-resident uniform blocks): reading it gives <see cref="ValueSource.Uniform"/>
+    /// until the program writes it. A position transformed by a uniform matrix stays known in terms of those words.
+    /// </summary>
+    public void SetUniformWord(int saWord)
+    {
+        _valueSource[(Bank.SecAttr, saWord)] = ValueSource.Uniform(saWord);
+    }
 
     /// <summary>The SA word a register word is an unmodified copy of (the word itself for the SA bank), or -1.</summary>
     private int SaWordOf(Bank bank, int word) => bank == Bank.SecAttr ? word : _saCopy.TryGetValue((bank, word), out int sa) ? sa : -1;

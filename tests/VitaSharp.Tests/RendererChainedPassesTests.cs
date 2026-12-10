@@ -124,6 +124,9 @@ public sealed class RendererChainedPassesTests(GuestMemoryFixture fx)
         Assert.Null(VulkanRenderer.VertexBoxUnknownReason(copied, 0, 6, 0x81000000));
         Assert.Contains("does not copy its output position", VulkanRenderer.VertexBoxUnknownReason(null, 0, 6, 0x81000000));
         Assert.Contains("does not copy its output position", VulkanRenderer.VertexBoxUnknownReason([ValueSource.Attr(0), null, ValueSource.Attr(2), ValueSource.Const(1f)], 0, 6, 0x81000000));
+        // the capture names the position components the translator could not follow
+        Assert.Contains("unknown: y;", VulkanRenderer.VertexBoxUnknownReason([ValueSource.Attr(0), null, ValueSource.Attr(2), ValueSource.Const(1f)], 0, 6, 0x81000000));
+        Assert.Contains("unknown: x, y, w;", VulkanRenderer.VertexBoxUnknownReason([null, null, ValueSource.Attr(2), null], 0, 6, 0x81000000));
         Assert.Contains("points or lines", VulkanRenderer.VertexBoxUnknownReason(copied, 1, 6, 0x81000000));
         Assert.Contains("no indices", VulkanRenderer.VertexBoxUnknownReason(copied, 0, 0, 0x81000000));
         Assert.Contains($"more than {VulkanRenderer.VertexBoxMaxIndices} indices", VulkanRenderer.VertexBoxUnknownReason(copied, 0, VulkanRenderer.VertexBoxMaxIndices + 1, 0x81000000));

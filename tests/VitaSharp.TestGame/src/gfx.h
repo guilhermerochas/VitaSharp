@@ -139,4 +139,8 @@ bool gfx_draw_textured_clip(const float *vertices, int count, const SceGxmTextur
  * user clip planes `planes` (vertex outputs 1 bits 0-7) whose distances are the vertex components in plane order. */
 bool gfx_draw_clip_planes(uint32_t planes, const float *clipVertices, int count, uint32_t color);
 
+/* The same triangles (only x, y, z and u, v read) through the precompiled texture vertex program, which transforms the
+ * position by its uniform matrix (float4(position, 1) * wvp, identity here), as Table Top Tanks' bloom programs do. */
+bool gfx_draw_textured_clip_matrix(const float *vertices, int count, const SceGxmTexture *texture);
+
 #endif

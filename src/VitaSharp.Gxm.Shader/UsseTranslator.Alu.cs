@@ -166,7 +166,7 @@ public sealed partial class UsseTranslator
             Val a = Load(src0, mask, RepeatOffset(src0, r, mode));
             Val b = Load(src1, mask, RepeatOffset(src1, r, mode));
             Val c = Load(src2, mask, RepeatOffset(src2, r, mode));
-            Store(dest, new Val($"fma({a}, {b}, {c})", 'f', a.N), mask, RepeatOffset(dest, r, mode));
+            Store(dest, new Val($"fma({a}, {b}, {c})", 'f', a.N) { Sources = CombineSources(a.Sources, b.Sources, c.Sources, true) }, mask, RepeatOffset(dest, r, mode));
         }
         ResetRepeatMultiplier();
     }
@@ -199,7 +199,7 @@ public sealed partial class UsseTranslator
         Val a = Load(src0, mask);
         Val b = Load(src1, mask);
         Val c = Load(src2, mask);
-        Store(dest, new Val($"fma({a}, {b}, {c})", 'f', a.N), mask);
+        Store(dest, new Val($"fma({a}, {b}, {c})", 'f', a.N) { Sources = CombineSources(a.Sources, b.Sources, c.Sources, true) }, mask);
     }
 
     private void Vdp(UsseInst i)
@@ -323,29 +323,21 @@ public sealed partial class UsseTranslator
         Val r = DoAluOp(op, src1, src2, srcMask, destMask);
         if (is32)
         {
-            r = r with { Sources = IdentitySources(op, src1, src2, destMask) };
+            r = r with { Sources = LinearSources(op, src1, src2, destMask) };
         }
 
         Store(dest, r, destMask);
     }
 
     /// <summary>
-    /// The known values of an F32 multiply by 1.0 or add of 0.0 (in every component): those of the other operand. A
-    /// clip-space quad is often moved to the output position through <c>V32NMAD pos * 1.0</c>; any other operation
-    /// gives no known value.
+    /// The known values of an F32 multiply or add (per component): sums of attribute words times constants or uniform
+    /// words stay known (<see cref="ValueSource.Multiply"/>, <see cref="ValueSource.Add"/>). A clip-space quad is often
+    /// moved to the output position through <c>V32NMAD pos * 1.0</c>, or placed by a uniform matrix (VMADs of the
+    /// attribute by the matrix rows); any other operation gives no known value.
     /// </summary>
-    private ValueSource?[]? IdentitySources(VOp op, Operand src1, Operand src2, int mask)
+    private ValueSource?[]? LinearSources(VOp op, Operand src1, Operand src2, int mask)
     {
-        float identity;
-        if (op == VOp.VMul)
-        {
-            identity = 1f;
-        }
-        else if (op == VOp.VAdd)
-        {
-            identity = 0f;
-        }
-        else
+        if (op is not (VOp.VMul or VOp.VAdd))
         {
             return null;
         }
@@ -353,30 +345,44 @@ public sealed partial class UsseTranslator
         // loads only build expressions: reading the operands again emits no code
         Val first = Load(src1, mask);
         Val second = Load(src2, mask);
-        if (AllConstant(second.Sources, identity))
-        {
-            return first.Sources;
-        }
-
-        return AllConstant(first.Sources, identity) ? second.Sources : null;
+        return CombineSources(first.Sources, second.Sources, null, op == VOp.VMul);
     }
 
-    private static bool AllConstant(ValueSource?[]? sources, float value)
+    /// <summary>
+    /// Per component, the known value of <c>first * second (+ addend)</c> (<paramref name="multiply"/>) or
+    /// <c>first + second</c>; a component is unknown when an operand is, or when two attribute words meet. Null when no
+    /// component is known.
+    /// </summary>
+    private static ValueSource?[]? CombineSources(ValueSource?[]? first, ValueSource?[]? second, ValueSource?[]? addend, bool multiply)
     {
-        if (sources == null || sources.Length == 0)
+        if (first is not { Length: > 0 } || second is not { Length: > 0 } || (addend != null && addend.Length == 0))
         {
-            return false;
+            return null;
         }
 
-        foreach (ValueSource? source in sources)
+        int count = Math.Max(first.Length, second.Length);
+        var combined = new ValueSource?[count];
+        bool any = false;
+        for (int i = 0; i < count; i++)
         {
-            if (source is not { IsConstant: true } known || known.Constant != value)
+            ValueSource? a = first[Math.Min(i, first.Length - 1)];
+            ValueSource? b = second[Math.Min(i, second.Length - 1)];
+            if (a is not { } left || b is not { } right)
             {
-                return false;
+                continue;
             }
+
+            ValueSource? result = multiply ? ValueSource.Multiply(left, right) : ValueSource.Add(left, right);
+            if (result is { } product && addend != null)
+            {
+                result = addend[Math.Min(i, addend.Length - 1)] is { } add ? ValueSource.Add(product, add) : null;
+            }
+
+            combined[i] = result;
+            any |= result != null;
         }
 
-        return true;
+        return any ? combined : null;
     }
 
     private static readonly VOp[] s_vcompOps = [VOp.VRcp, VOp.VRsq, VOp.VLog, VOp.VExp];
@@ -585,14 +591,14 @@ public sealed partial class UsseTranslator
                 {
                     Val a = Load(operands[0], srcMask);
                     Val b = Load(operands[1], srcMask);
-                    return new Val($"({a} + {b})", 'f', a.N);
+                    return new Val($"({a} + {b})", 'f', a.N) { Sources = CombineSources(a.Sources, b.Sources, null, false) };
                 }
                 case DOp.FMul:
                 case DOp.VMul:
                 {
                     Val a = Load(operands[0], srcMask);
                     Val b = Load(operands[1], srcMask);
-                    return new Val($"({a} * {b})", 'f', a.N);
+                    return new Val($"({a} * {b})", 'f', a.N) { Sources = CombineSources(a.Sources, b.Sources, null, true) };
                 }
                 case DOp.FRcp:
                 {
@@ -631,7 +637,7 @@ public sealed partial class UsseTranslator
                     Val a = Load(operands[0], srcMask);
                     Val b = Load(operands[1], srcMask);
                     Val c = Load(operands[2], srcMask);
-                    return new Val($"({a} * {b} + {c})", 'f', a.N);
+                    return new Val($"({a} * {b} + {c})", 'f', a.N) { Sources = CombineSources(a.Sources, b.Sources, c.Sources, true) };
                 }
                 case DOp.FSubFlr:
                 {
@@ -885,6 +891,8 @@ public sealed partial class UsseTranslator
                 Val s1 = Bind(Load(a, 0b11, o1));
                 Val s2 = Bind(Load(b, 0b11, RepeatOffset(src2, r, RepeatMode.Slmsi)));
                 var comps = new List<string>();
+                // an F32 to F32 pack only moves words: their known values follow (a uniform row copied to a register)
+                List<ValueSource?>? known = destType == DataType.F32 && s1.Sources is { Length: 2 } && s2.Sources is { Length: 2 } ? [] : null;
                 for (int k = 0; k < 4; k++)
                 {
                     if ((mask & (1 << k)) == 0)
@@ -894,8 +902,20 @@ public sealed partial class UsseTranslator
 
                     Sw sw = src1.Swizzle[k];
                     comps.Add(sw switch { Sw.X => $"{s1}.x", Sw.Y => $"{s1}.y", Sw.Z => $"{s2}.x", Sw.W => $"{s2}.y", _ => ConstOf(sw, 'f') });
+                    known?.Add(sw switch
+                    {
+                        Sw.X => s1.Sources![0],
+                        Sw.Y => s1.Sources![1],
+                        Sw.Z => s2.Sources![0],
+                        Sw.W => s2.Sources![1],
+                        _ => ValueSource.Const(SwizzleConstant(sw)),
+                    });
                 }
                 source = Compose(comps, 'f');
+                if (known != null)
+                {
+                    source = source with { Sources = known.ToArray() };
+                }
             }
             else
             {

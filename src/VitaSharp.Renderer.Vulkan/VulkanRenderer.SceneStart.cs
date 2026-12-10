@@ -61,7 +61,7 @@ public sealed unsafe partial class VulkanRenderer
     }
 
     /// <summary>Output position sources per vertex program (<see cref="ShaderGenerator.PositionSources"/>).</summary>
-    private readonly Dictionary<ulong, ValueSource?[]?> _positionSources = new();
+    private readonly Dictionary<ulong, (ValueSource?[]? Sources, IReadOnlyDictionary<int, int> UniformOffsets)> _positionSources = new();
 
     /// <summary>Most vertices read to find the box a draw writes: post-processing passes are quads and triangles.</summary>
     internal const int VertexBoxMaxIndices = 64;
@@ -157,11 +157,13 @@ public sealed unsafe partial class VulkanRenderer
     private (int MinX, int MinY, int MaxX, int MaxY)? VertexArea(DrawCommand draw, GeneratedShader gen, out string? unknownReason)
     {
         GxpProgram program = draw.VertexProgram.Info.Program;
-        if (!_positionSources.TryGetValue(program.Hash, out ValueSource?[]? sources))
+        if (!_positionSources.TryGetValue(program.Hash, out (ValueSource?[]? Sources, IReadOnlyDictionary<int, int> UniformOffsets) position))
         {
-            sources = ShaderGenerator.PositionSources(program);
-            _positionSources[program.Hash] = sources;
+            position.Sources = ShaderGenerator.PositionSources(program, out position.UniformOffsets);
+            _positionSources[program.Hash] = position;
         }
+
+        ValueSource?[]? sources = position.Sources;
 
         unknownReason = VertexBoxUnknownReason(sources, draw.PrimitiveType, draw.IndexCount, draw.IndexAddress);
         if (unknownReason != null)
@@ -177,10 +179,10 @@ public sealed unsafe partial class VulkanRenderer
         for (int k = 0; k < count; k++)
         {
             uint index = draw.Index32 ? BitConverter.ToUInt32(indices.Slice(k * 4, 4)) : BitConverter.ToUInt16(indices.Slice(k * 2, 2));
-            if (!PositionComponent(draw, gen, sources![0], index, out xs[k]) || !PositionComponent(draw, gen, sources[1], index, out ys[k])
-                || !PositionComponent(draw, gen, sources[3], index, out ws[k]))
+            if (!PositionComponent(draw, gen, position.UniformOffsets, sources![0], index, out xs[k]) || !PositionComponent(draw, gen, position.UniformOffsets, sources[1], index, out ys[k])
+                || !PositionComponent(draw, gen, position.UniformOffsets, sources[3], index, out ws[k]))
             {
-                unknownReason = "the position is copied from an attribute that is not F32 or not read per vertex";
+                unknownReason = "the position is computed from an attribute that is not F32 or not read per vertex, or from a uniform outside the draw's data";
                 return null;
             }
         }
@@ -200,9 +202,16 @@ public sealed unsafe partial class VulkanRenderer
     /// strips, or there are too many indices.</summary>
     internal static string? VertexBoxUnknownReason(ValueSource?[]? sources, uint primitiveType, uint indexCount, uint indexAddress)
     {
-        if (sources is not { Length: 4 } || sources[0] == null || sources[1] == null || sources[3] == null)
+        if (sources is not { Length: 4 })
         {
-            return "the vertex program does not copy its output position (x, y, w) from an attribute or a constant";
+            return "the vertex program does not copy its output position (x, y, w) from an attribute or a constant (no component is known)";
+        }
+
+        if (sources[0] == null || sources[1] == null || sources[3] == null)
+        {
+            string unknown = string.Join(", ", new[] { sources[0] == null ? "x" : null, sources[1] == null ? "y" : null, sources[3] == null ? "w" : null }.Where(name => name != null));
+            return $"the vertex program does not copy its output position (x, y, w) from an attribute or a constant (unknown: {unknown}; " +
+                "only sums of attributes times constants or uniforms are followed)";
         }
 
         if (primitiveType is 1 or 2 or 5)
@@ -272,9 +281,10 @@ public sealed unsafe partial class VulkanRenderer
         return ((int)MathF.Floor(minX), (int)MathF.Floor(minY), (int)MathF.Ceiling(maxX) - 1, (int)MathF.Ceiling(maxY) - 1);
     }
 
-    /// <summary>A component of the output position for vertex <paramref name="index"/>: a constant, or the F32 attribute
-    /// component the program copies it from (missing components read 0, w reads 1, as the vertex fetch fills them).</summary>
-    private static bool PositionComponent(DrawCommand draw, GeneratedShader gen, ValueSource? source, uint index, out float value)
+    /// <summary>A component of the output position for vertex <paramref name="index"/>: the sum of its terms, each a
+    /// constant times the F32 attribute component it names (missing components read 0, w reads 1, as the vertex fetch
+    /// fills them) times the uniform word it names (read from the draw's vertex uniform data).</summary>
+    private static bool PositionComponent(DrawCommand draw, GeneratedShader gen, IReadOnlyDictionary<int, int> uniformOffsets, ValueSource? source, uint index, out float value)
     {
         value = 0;
         if (source is not { } known)
@@ -282,20 +292,49 @@ public sealed unsafe partial class VulkanRenderer
             return false;
         }
 
-        if (known.IsConstant)
+        foreach (ValueTerm term in known.Terms)
         {
-            value = known.Constant;
-            return true;
+            float termValue = term.Factor;
+            if (term.AttrWord >= 0)
+            {
+                if (!AttributeWord(draw, gen, term.AttrWord, index, out float attribute))
+                {
+                    return false;
+                }
+
+                termValue *= attribute;
+            }
+
+            if (term.SaWord >= 0)
+            {
+                ReadOnlySpan<byte> uniforms = draw.VertexUniformSpan;
+                if (!uniformOffsets.TryGetValue(term.SaWord, out int offset) || offset < 0 || offset + 4 > uniforms.Length)
+                {
+                    return false;
+                }
+
+                termValue *= BitConverter.ToSingle(uniforms.Slice(offset, 4));
+            }
+
+            value += termValue;
         }
 
+        return true;
+    }
+
+    /// <summary>Primary attribute word <paramref name="attrWord"/> of vertex <paramref name="index"/>, when it is an F32
+    /// attribute of a stream indexed per vertex (missing components read 0, w reads 1).</summary>
+    private static bool AttributeWord(DrawCommand draw, GeneratedShader gen, int attrWord, uint index, out float value)
+    {
+        value = 0;
         foreach (VertexInputInfo input in gen.VertexInputs)
         {
-            if (input.Kind != 'f' || input.RawSize != 0 || input.LocationCount != 1 || known.AttrWord < input.RegIndex || known.AttrWord >= input.RegIndex + 4)
+            if (input.Kind != 'f' || input.RawSize != 0 || input.LocationCount != 1 || attrWord < input.RegIndex || attrWord >= input.RegIndex + 4)
             {
                 continue;
             }
 
-            int component = known.AttrWord - (int)input.RegIndex;
+            int component = attrWord - (int)input.RegIndex;
             foreach (GxmVertexAttribute attribute in draw.VertexProgram.Attributes)
             {
                 if (attribute.RegIndex != input.RegIndex || attribute.StreamIndex >= draw.VertexProgram.Streams.Length || attribute.StreamIndex >= draw.Streams.Length)
