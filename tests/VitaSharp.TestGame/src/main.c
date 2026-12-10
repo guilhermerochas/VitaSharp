@@ -151,7 +151,9 @@ static void run_all(void)
     }
     if (area_in_run("input"))
     {
-        test_input_run(20);
+        /* 600 frames: the automatic run's steps (build/testgame-run.sh --input) reach frame 380 after the window
+         * opens; a person at 60 fps has 1200 frames in the 20 s */
+        test_input_run_frames(20, 600);
         results_write_file(false);
     }
     if (area_in_run("perf"))

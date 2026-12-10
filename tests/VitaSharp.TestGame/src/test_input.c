@@ -17,6 +17,8 @@
 #include "gfx.h"
 
 #define AREA "input"
+/* An automatic run that gets no frames at all for this long is a frozen run: a timeout, not an input failure. */
+#define INPUT_SAFETY_SECONDS 300
 
 /*
  * libsystemgesture's primitive recognizer (VitaSDK has the stubs, not the header): the game hands it its own
@@ -87,6 +89,23 @@ static float vector_length(SceFVector3 vector)
 static bool stick_moved(int x, int y)
 {
     return x < STICK_LOW || x > STICK_HIGH || y < STICK_LOW || y > STICK_HIGH;
+}
+
+/* Items seen so far (every button, both sticks, both touch panels and the tilt); only reported in the log line that
+ * closes the window. */
+static int seen_count(const InputSeen *seen)
+{
+    int count = 0;
+    for (size_t index = 0; index < ARRAY_COUNT(BUTTONS); index++)
+    {
+        count += seen->buttons[index] ? 1 : 0;
+    }
+    count += seen->leftStick ? 1 : 0;
+    count += seen->rightStick ? 1 : 0;
+    count += seen->frontTouch ? 1 : 0;
+    count += seen->backTouch ? 1 : 0;
+    count += seen->tilt ? 1 : 0;
+    return count;
 }
 
 static bool everything_seen(const InputSeen *seen)
@@ -232,6 +251,15 @@ static void check_gesture_contact_lock(void)
 
 void test_input_run(int timeoutSeconds)
 {
+    test_input_run_frames(timeoutSeconds, 0);
+}
+
+/* The window closes when every item was seen, or when timeoutSeconds have passed AND minFrames frames were presented
+ * (a person at 60 fps has 20 s = 1200 frames, so the time rules; an automatic run feeds its steps by frame number
+ * (--input ...@fN), so a host too busy to present them in time must get the frames, not lose them to the clock). A
+ * frozen run is cut by INPUT_SAFETY_SECONDS and reported as a timeout, never as buttons nobody pressed. */
+void test_input_run_frames(int timeoutSeconds, int minFrames)
+{
     results_clear_area(AREA);
     check_gesture_contact_lock();
     test_input_gesture_run();
@@ -325,11 +353,26 @@ void test_input_run(int timeoutSeconds)
 
     uint64_t start = time_now_us();
     uint64_t deadline = start + (uint64_t)timeoutSeconds * 1000000ull;
+    uint64_t safetyDeadline = start + INPUT_SAFETY_SECONDS * 1000000ull;
+    uint64_t openFrame = gfx_frame_count();
+    uint64_t lastNewFrame = openFrame;
+    int lastSeenCount = 0;
     bool stopped = false;
+    bool timedOut = false;
     log_line("VSTEST input window opens at frame %llu for %d s", (unsigned long long)gfx_frame_count(),
              timeoutSeconds);
-    while (time_now_us() < deadline && !everything_seen(&seen))
+    while (!everything_seen(&seen))
     {
+        uint64_t now = time_now_us();
+        if (now >= deadline && (int)(gfx_frame_count() - openFrame) >= minFrames)
+        {
+            break;
+        }
+        if (now >= safetyDeadline)
+        {
+            timedOut = true;
+            break;
+        }
         memset(&pad, 0, sizeof(pad));
         sceCtrlPeekBufferPositive(0, &pad, 1);
         if ((pad.buttons & SCE_CTRL_START) && (pad.buttons & SCE_CTRL_SELECT))
@@ -388,22 +431,47 @@ void test_input_run(int timeoutSeconds)
                 seen.tilt = true;
             }
         }
-        int secondsLeft = (int)((deadline - time_now_us()) / 1000000ull);
+        int count = seen_count(&seen);
+        if (count != lastSeenCount)
+        {
+            lastSeenCount = count;
+            lastNewFrame = gfx_frame_count();
+        }
+        uint64_t afterPoll = time_now_us();
+        int secondsLeft = afterPoll < deadline ? (int)((deadline - afterPoll) / 1000000ull) : 0;
         draw_checklist(&seen, secondsLeft, &pad);
     }
 
+    uint64_t windowFrames = gfx_frame_count() - openFrame;
+    double windowSeconds = (double)(time_now_us() - start) / 1000000.0;
+    double windowFps = windowSeconds > 0.0 ? (double)windowFrames / windowSeconds : 0.0;
+    log_line("VSTEST input window closed at frame %llu after %.1f s (%llu frames, %.1f frames/s; seen %d of %d, last new item at frame %llu%s)",
+             (unsigned long long)gfx_frame_count(), windowSeconds, (unsigned long long)windowFrames, windowFps,
+             seen_count(&seen), (int)ARRAY_COUNT(BUTTONS) + 5, (unsigned long long)lastNewFrame,
+             timedOut ? ", TIMEOUT" : stopped ? ", stopped" : "");
+
     ResultStatus missing = stopped ? RESULT_SKIP : RESULT_FAIL;
+    char timeoutText[96];
+    timeoutText[0] = ' ';
+    if (timedOut)
+    {
+        snprintf(timeoutText, sizeof(timeoutText), "timeout: window cut after %d s at %llu frames (%.1f frames/s)",
+                 INPUT_SAFETY_SECONDS, (unsigned long long)windowFrames, windowFps);
+    }
     for (size_t index = 0; index < ARRAY_COUNT(BUTTONS); index++)
     {
         result_add(AREA, BUTTONS[index].check, seen.buttons[index] ? RESULT_OK : missing,
-                   seen.buttons[index] ? "seen" : "not pressed");
+                   seen.buttons[index] ? "seen" : timedOut ? timeoutText : "not pressed");
     }
-    result_add(AREA, "left_stick", seen.leftStick ? RESULT_OK : missing, seen.leftStick ? "moved" : "not moved");
-    result_add(AREA, "right_stick", seen.rightStick ? RESULT_OK : missing, seen.rightStick ? "moved" : "not moved");
-    result_add(AREA, "touch_front", seen.frontTouch ? RESULT_OK : missing, "last %d,%d", seen.frontX, seen.frontY);
-    result_add(AREA, "touch_back", seen.backTouch ? RESULT_OK : missing, "last %d,%d", seen.backX, seen.backY);
-    result_add(AREA, "motion_tilt", seen.tilt ? RESULT_OK : missing, "max change %.2f g, gyro %.2f rad/s",
-               (double)seen.maxTiltChange, (double)seen.maxGyro);
+    result_add(AREA, "left_stick", seen.leftStick ? RESULT_OK : missing, seen.leftStick ? "moved" : timedOut ? timeoutText : "not moved");
+    result_add(AREA, "right_stick", seen.rightStick ? RESULT_OK : missing, seen.rightStick ? "moved" : timedOut ? timeoutText : "not moved");
+    result_add(AREA, "touch_front", seen.frontTouch ? RESULT_OK : missing, "last %d,%d%s", seen.frontX, seen.frontY,
+               !seen.frontTouch && timedOut ? " (timeout: window cut by the safety limit)" : "");
+    result_add(AREA, "touch_back", seen.backTouch ? RESULT_OK : missing, "last %d,%d%s", seen.backX, seen.backY,
+               !seen.backTouch && timedOut ? " (timeout: window cut by the safety limit)" : "");
+    result_add(AREA, "motion_tilt", seen.tilt ? RESULT_OK : missing, "max change %.2f g, gyro %.2f rad/s%s",
+               (double)seen.maxTiltChange, (double)seen.maxGyro,
+               !seen.tilt && timedOut ? " (timeout: window cut by the safety limit)" : "");
 }
 
 void test_input_live_screen(void)
