@@ -126,4 +126,24 @@ public sealed class CaptureCrashSalvageTests : IDisposable
         Assert.False(File.Exists(Path.Combine(live, "crash.txt")));
         Assert.True(File.Exists(CaptureCrashSafety.ControlPath(live)));
     }
+
+    /// <summary>
+    /// The launcher, once the game process ended: it closes the capture that process left open and its log says where
+    /// the recording went; a process that left none gives no line (the neighbour: a game closed in order, or one that
+    /// was not recording). Before, the launcher left the capture open: a folder with only the cut files.
+    /// </summary>
+    [Fact]
+    public void TheLauncherSaysWhereTheCaptureOfItsCrashedGameWent()
+    {
+        string folder = OpenCapture("TEST00000_launcher_tudo", DeadPid);
+
+        Assert.Null(VitaSharp.Desktop.Launcher.MainWindow.SalvageCaptureOf(Root, DeadPid - 2, 1));
+        string? line = VitaSharp.Desktop.Launcher.MainWindow.SalvageCaptureOf(Root, DeadPid, 1);
+
+        Assert.Equal(VitaSharp.Desktop.Launcher.Ui.Strings.CaptureSalvaged(folder + ".zip"), line);
+        Assert.True(File.Exists(Path.Combine(folder, "crash.txt")), "no crash.txt");
+        Assert.True(File.Exists(Path.Combine(folder, "report.txt")), "no report.txt");
+        Assert.True(File.Exists(folder + ".zip"), "no zip");
+        Assert.Empty(Directory.GetFiles(Root, "*" + CaptureCrashSafety.ControlSuffix));
+    }
 }

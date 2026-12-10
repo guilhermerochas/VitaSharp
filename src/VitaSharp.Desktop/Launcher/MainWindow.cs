@@ -840,6 +840,17 @@ public sealed partial class MainWindow : Window
         OnGameExited(code);
     }
 
+    /// <summary>
+    /// Closes the capture the ended game process <paramref name="processId"/> left open under <paramref name="capturesRoot"/>
+    /// (docs/notes/session-capture.md, "crash-safe capture"): log.txt, crash.txt, report.txt and the zip from what is on
+    /// disk. The line for the launcher's log, or null when the process left none (no recording, or it was saved in order).
+    /// </summary>
+    internal static string? SalvageCaptureOf(string capturesRoot, int processId, int exitCode)
+    {
+        // not yet: the launcher leaves the capture open
+        return null;
+    }
+
     /// <summary>The game process ended with <paramref name="code"/> (the headless tests give the failure codes their
     /// stand-in process cannot return).</summary>
     internal void OnGameExited(int code)
