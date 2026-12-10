@@ -163,10 +163,22 @@ public sealed partial class NetAdhoc
             int listening = _ptp.Values.Count(s => s.State == PtpStateListen);
             int connecting = _ptp.Values.Count(s => s.State == PtpStateSynSent);
             int closedByPeer = _ptp.Values.Count(s => s.PeerClosed);
-            return $"library {(_inited ? "on" : "off")}, control {(_ctlInited ? "on" : "off")}, "
+            var line = new StringBuilder($"library {(_inited ? "on" : "off")}, control {(_ctlInited ? "on" : "off")}, "
                 + $"PDP sockets {_pdp.Count} (datagrams sent {Interlocked.Read(ref PdpFramesSent)} received {PdpFramesReceived}), "
                 + $"PTP sockets {_ptp.Count} ({established} connected, {listening} listening, {connecting} connecting, "
-                + $"{closedByPeer} closed by the peer; frames sent {Interlocked.Read(ref PtpFramesSent)} received {PtpFramesReceived})";
+                + $"{closedByPeer} closed by the peer; frames sent {Interlocked.Read(ref PtpFramesSent)} received {PtpFramesReceived})");
+
+            // per connection: the data the peer has not acknowledged and the resends (a stuck stream shows here)
+            foreach ((int id, PtpSocket socket) in _ptp.OrderBy(e => e.Key))
+            {
+                if (socket.State == PtpStateEstablished)
+                {
+                    line.Append($"; PTP connection {id}: unacked {socket.Unacknowledged} bytes, resent {socket.ResentFrames} frames, "
+                        + $"retries {socket.Retries}/{RetransmitLimit(socket)}");
+                }
+            }
+
+            return line.ToString();
         }
     }
 

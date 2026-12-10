@@ -1,8 +1,9 @@
 /*
  * System: RTC and calendar helpers, system parameters (language, enter button, time zone, date format), power and
- * battery, display refresh, memory, network presence (no traffic), the system-only registry syscalls and shader
- * compiler module refused to a game, Near without a shell, SceNpBasic's friend list contract, the store's empty store
- * check signed out, the message library (sysmodule 0x26), and the message and IME dialogs.
+ * battery, display refresh, memory, network presence (no traffic), PSP ad hoc PTP with no ad hoc network, the
+ * system-only registry syscalls and shader compiler module refused to a game, Near without a shell, SceNpBasic's
+ * friend list contract, the store's empty store check signed out, the message library (sysmodule 0x26), and the
+ * message and IME dialogs.
  */
 #include <stdio.h>
 #include <string.h>
@@ -18,6 +19,7 @@
 #include <psp2/message_dialog.h>
 #include <psp2/net/net.h>
 #include <psp2/net/netctl.h>
+#include <psp2/pspnet_adhoc.h>
 #include <psp2/power.h>
 #include <psp2/rtc.h>
 #include <psp2/sysmodule.h>
@@ -354,6 +356,34 @@ static void check_display_and_memory(void)
     result_check(AREA, "kernel_model", model == 0x10000 || model == 0x20000, "0x%X", (unsigned int)model);
 }
 
+/*
+ * PSP ad hoc PTP with no ad hoc network (sceNet up, no group joined): a socket opens, a non-blocking connect finds
+ * nobody (WOULD_BLOCK, nothing to resend to), a send on it before any connection is NOT_CONNECTED, and it closes.
+ */
+static void check_adhoc_ptp_no_medium(void)
+{
+    int loadResult = sceSysmoduleLoadModule(SCE_SYSMODULE_PSPNET_ADHOC);
+    int initResult = sceNetAdhocInit();
+    SceNetEtherAddr own;
+    memset(&own, 0, sizeof(own));
+    sceNetGetMacAddress(&own, 0);
+    SceNetEtherAddr peer = {{0x00, 0x1F, 0xA7, 0x12, 0x34, 0x56}};
+    int ptpSocket = sceNetAdhocPtpOpen(&own, 0, &peer, 0x30A, 0x2000, 50000, 10, 0);
+    int connectResult = sceNetAdhocPtpConnect(ptpSocket, 0, SCE_NET_ADHOC_F_NONBLOCK);
+    char data[16] = "ad hoc";
+    int length = (int)sizeof(data);
+    int sendResult = sceNetAdhocPtpSend(ptpSocket, data, &length, 0, SCE_NET_ADHOC_F_NONBLOCK);
+    int closeResult = sceNetAdhocPtpClose(ptpSocket, 0);
+    sceNetAdhocTerm();
+    result_check(AREA, "adhoc_ptp_no_medium",
+                 loadResult >= 0 && initResult == 0 && ptpSocket > 0 &&
+                     connectResult == (int)SCE_ERROR_NET_ADHOC_WOULD_BLOCK &&
+                     sendResult == (int)SCE_ERROR_NET_ADHOC_NOT_CONNECTED && closeResult == 0,
+                 "load 0x%08X, init 0x%08X, open %d, connect 0x%08X, send 0x%08X, close 0x%08X",
+                 (unsigned int)loadResult, (unsigned int)initResult, ptpSocket, (unsigned int)connectResult,
+                 (unsigned int)sendResult, (unsigned int)closeResult);
+}
+
 static void check_network(void)
 {
     int loadResult = sceSysmoduleLoadModule(SCE_SYSMODULE_NET);
@@ -377,6 +407,7 @@ static void check_network(void)
     int stateResult = sceNetCtlInetGetState(&state);
     /* Any state is fine (no network is needed); the call must answer with a known one. */
     result_check(AREA, "netctl_inet_state", stateResult >= 0 && state >= 0 && state <= 3, "state %d", state);
+    check_adhoc_ptp_no_medium();
     sceNetCtlTerm();
     sceNetTerm();
 }

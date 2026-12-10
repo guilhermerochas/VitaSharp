@@ -13,9 +13,10 @@ namespace VitaSharp.Core.Hle.Modules;
 /// rexmt_int until the timeout, so the peer may start listening later), the listener queues it up to its backlog and
 /// sceNetAdhocPtpAccept makes the connected socket and answers SYN-ACK; then the data is a byte stream with a window
 /// the size of the peer's receive buffer (a send takes what fits, *len says how much), every data frame is acknowledged
-/// on arrival (sceNetAdhocPtpFlush waits for that) and every read frees window. Closing sends FIN: the peer's receive
-/// drains what is left, then DISCONNECTED. With no medium (ad hoc off) no peer ever answers: a connect or an accept
-/// times out (WOULD_BLOCK when non-blocking), a socket that never connected cannot send or receive (NOT_CONNECTED).
+/// on arrival (sceNetAdhocPtpFlush waits for that) and every read frees window; data not acknowledged goes again every
+/// rexmt_int, up to rexmt_cnt times, then the connection drops (<see cref="RetransmitPtp"/>). Closing sends FIN: the
+/// peer's receive drains what is left, then DISCONNECTED. With no medium (ad hoc off) no peer ever answers: a connect
+/// or an accept times out (WOULD_BLOCK when non-blocking), a socket that never connected cannot send or receive (NOT_CONNECTED).
 /// The PSP's own on-air PTP header is not reproduced (it matters only to talk with a real PSP or Vita).
 /// </summary>
 public sealed partial class NetAdhoc
@@ -48,6 +49,9 @@ public sealed partial class NetAdhoc
         [SnapshotMissing(0u)] // states of builds before it: 0 = the module's default interval (DefaultRetransmitUs)
         public uint RetransmitUs;
 
+        [SnapshotMissing(0)] // states of builds before it: 0 = the module's default count (DefaultRetransmitCount)
+        public int RetransmitCount;
+
         // the connection (in flight on the network: not kept in save states, as the PDP inboxes)
 
         /// <summary>The peer's receive buffer: the send window.</summary>
@@ -77,6 +81,22 @@ public sealed partial class NetAdhoc
         /// <summary>The listening socket's connection requests.</summary>
         [SnapshotIgnore]
         public Queue<PtpRequest> Pending = new();
+
+        /// <summary>The bytes sent and not acknowledged yet (stream offsets Delivered to Sent): what a resend sends.</summary>
+        [SnapshotIgnore]
+        public List<byte> Unconfirmed = new();
+
+        /// <summary>When (<see cref="PtpClockUs"/>) the unacknowledged data was last sent or last acknowledged in part.</summary>
+        [SnapshotIgnore]
+        public long LastSendUs;
+
+        /// <summary>Resends since the peer last acknowledged new data (the connection drops past rexmt_cnt).</summary>
+        [SnapshotIgnore]
+        public int Retries;
+
+        /// <summary>Data frames sent again, for the F8 capture.</summary>
+        [SnapshotIgnore]
+        public long ResentFrames;
 
         public uint Unacknowledged => Sent - Delivered;
 
@@ -164,6 +184,7 @@ public sealed partial class NetAdhoc
                 BufferSize = bufsize,
                 State = PtpStateClosed,
                 RetransmitUs = rexmtInt,
+                RetransmitCount = rexmtCnt,
             };
             GuestMemory.ReadSpan(daddr, 6).CopyTo(socket.Peer);
             _ptp[id] = socket;
@@ -213,6 +234,7 @@ public sealed partial class NetAdhoc
                 State = PtpStateListen,
                 Backlog = Math.Max(backlog, 1),
                 RetransmitUs = rexmtInt,
+                RetransmitCount = rexmtCnt,
             };
             ListenToMedium();
             return id;
@@ -311,9 +333,86 @@ public sealed partial class NetAdhoc
     [SnapshotIgnore]
     internal Func<long> PtpClockUs = static () => Environment.TickCount64 * 1000;
 
-    /// <summary>Resends the data of every connection whose oldest unacknowledged byte waited past its rexmt_int.</summary>
+    /// <summary>The resend tries when the game gives no rexmt_cnt.</summary>
+    const int DefaultRetransmitCount = 10;
+
+    /// <summary>How often the resend timer looks at the connections with unacknowledged data.</summary>
+    const int RetransmitTickMs = 20;
+
+    /// <summary>Runs <see cref="RetransmitPtp"/> while some connection has unacknowledged data; null otherwise.</summary>
+    [SnapshotIgnore]
+    Timer? _ptpResendTimer;
+
+    /// <summary>Starts the resend timer (the caller holds the lock).</summary>
+    void StartPtpResends()
+    {
+        _ptpResendTimer ??= new Timer(_ => RetransmitPtp(), null, RetransmitTickMs, RetransmitTickMs);
+    }
+
+    /// <summary>
+    /// Resends the data of every connection whose unacknowledged bytes waited past its rexmt_int, as pspnet_adhoc's
+    /// TCP-like PTP: everything from the oldest unacknowledged byte goes again (the receiver drops what comes out of
+    /// order), up to rexmt_cnt times without progress; one more timeout drops the connection (send, receive and flush
+    /// give DISCONNECTED). Stops its timer once no connection waits for an acknowledgement.
+    /// </summary>
     internal void RetransmitPtp()
     {
+        lock (_lock)
+        {
+            long now = PtpClockUs();
+            bool waiting = false;
+            bool dropped = false;
+            foreach (PtpSocket socket in _ptp.Values)
+            {
+                if (socket.State != PtpStateEstablished || socket.PeerClosed || socket.Deleted || socket.Unacknowledged == 0)
+                {
+                    continue;
+                }
+
+                waiting = true;
+                long interval = socket.RetransmitUs > 0 ? socket.RetransmitUs : DefaultRetransmitUs;
+                if (now - socket.LastSendUs < interval)
+                {
+                    continue;
+                }
+
+                if (socket.Retries >= RetransmitLimit(socket))
+                {
+                    socket.PeerClosed = true; // the peer is gone: the connection drops
+                    dropped = true;
+                    continue;
+                }
+
+                socket.Retries++;
+                socket.LastSendUs = now;
+                ResendUnconfirmed(socket);
+            }
+
+            if (dropped)
+            {
+                Monitor.PulseAll(_lock);
+            }
+
+            if (!waiting && _ptpResendTimer != null)
+            {
+                _ptpResendTimer.Dispose();
+                _ptpResendTimer = null;
+            }
+        }
+    }
+
+    static int RetransmitLimit(PtpSocket socket) => socket.RetransmitCount > 0 ? socket.RetransmitCount : DefaultRetransmitCount;
+
+    /// <summary>Sends again the unacknowledged bytes of <paramref name="socket"/>, in data frames from the oldest.</summary>
+    void ResendUnconfirmed(PtpSocket socket)
+    {
+        ReadOnlySpan<byte> bytes = System.Runtime.InteropServices.CollectionsMarshal.AsSpan(socket.Unconfirmed);
+        for (int at = 0; at < bytes.Length; at += PtpChunkMax)
+        {
+            ReadOnlySpan<byte> chunk = bytes.Slice(at, Math.Min(PtpChunkMax, bytes.Length - at));
+            SendPtp(socket, PtpData, socket.Delivered + (uint)at, 0, chunk);
+            socket.ResentFrames++;
+        }
     }
 
     /// <summary>(int id, SceNetEtherAddr *addr, SceUShort16 *port, unsigned int timeout, int flag): the oldest
@@ -375,6 +474,7 @@ public sealed partial class NetAdhoc
                 PeerBufferSize = request.PeerBufferSize,
                 State = PtpStateEstablished,
                 RetransmitUs = listener.RetransmitUs,
+                RetransmitCount = listener.RetransmitCount,
             };
             _ptp[connectionId] = connection;
             SendPtp(connection, PtpSynAck, connection.BufferSize, 0, []);
@@ -469,12 +569,21 @@ public sealed partial class NetAdhoc
 
             int count = (int)Math.Min((uint)length, socket.Window);
             ReadOnlySpan<byte> bytes = GuestMemory.ReadSpan(data, count);
+            if (socket.Unacknowledged == 0)
+            {
+                socket.LastSendUs = PtpClockUs();
+                socket.Retries = 0;
+            }
+
             for (int at = 0; at < count; at += PtpChunkMax)
             {
                 ReadOnlySpan<byte> chunk = bytes.Slice(at, Math.Min(PtpChunkMax, count - at));
                 SendPtp(socket, PtpData, socket.Sent, 0, chunk);
                 socket.Sent += (uint)chunk.Length;
             }
+
+            socket.Unconfirmed.AddRange(bytes); // kept until acknowledged: a lost frame goes again (RetransmitPtp)
+            StartPtpResends();
 
             len.Value = count;
             return 0;
@@ -956,10 +1065,13 @@ public sealed partial class NetAdhoc
                     return;
                 }
 
-                if (first == connection.ReceivedTotal && connection.Received.Count + data.Length <= connection.BufferSize)
+                // the frame at the next expected offset, or a resent one that starts before it and goes past it (a
+                // resend cuts the stream from the oldest unacknowledged byte, maybe not where the first send did)
+                uint known = connection.ReceivedTotal - first;
+                if (known < (uint)data.Length && connection.Received.Count + data.Length - (int)known <= connection.BufferSize)
                 {
-                    connection.Received.AddRange(data.ToArray());
-                    connection.ReceivedTotal += (uint)data.Length;
+                    connection.Received.AddRange(data[(int)known..]);
+                    connection.ReceivedTotal += (uint)data.Length - known;
                     connection.PeerClosed |= connection.PeerFinAt >= 0 && connection.ReceivedTotal >= connection.PeerFinAt;
                 }
 
@@ -971,7 +1083,15 @@ public sealed partial class NetAdhoc
                     return;
                 }
 
-                connection.Delivered = Math.Max(connection.Delivered, Math.Min(first, connection.Sent));
+                uint delivered = Math.Max(connection.Delivered, Math.Min(first, connection.Sent));
+                if (delivered != connection.Delivered)
+                {
+                    connection.Unconfirmed.RemoveRange(0, (int)(delivered - connection.Delivered));
+                    connection.Delivered = delivered;
+                    connection.Retries = 0;
+                    connection.LastSendUs = PtpClockUs();
+                }
+
                 connection.PeerRead = Math.Max(connection.PeerRead, Math.Min(second, connection.Sent));
                 break;
             case PtpFin:
