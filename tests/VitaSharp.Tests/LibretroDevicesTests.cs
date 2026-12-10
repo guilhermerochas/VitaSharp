@@ -284,10 +284,32 @@ public sealed unsafe partial class LibretroDevicesTests : IDisposable
     [Fact]
     public void TheCamerasAreTheOnesOfTheOptions()
     {
+        TheCamerasAreTheOnesOfTheOptionsCore(() => { });
+    }
+
+    /// <summary>The emulator's log is process-wide: while this test has its log callback installed, a camera test of
+    /// another class that runs at the same time (CameraSetupTests: "Camera: picture ... could not be read") writes into
+    /// it too. The same walk with such a writer on another thread between the load and the check: the lines of other
+    /// threads are not this test's.</summary>
+    [Fact]
+    public void TheCamerasAreTheOnesOfTheOptionsWhateverOtherThreadsLog()
+    {
+        TheCamerasAreTheOnesOfTheOptionsCore(() =>
+        {
+            // a thread of its own: Task.Run(...).Wait() may run the task inline on the test's thread
+            var writer = new Thread(() => Log.Warn("Camera: picture 'another-test.png' could not be read: made up (grey frames)"));
+            writer.Start();
+            writer.Join();
+        });
+    }
+
+    private void TheCamerasAreTheOnesOfTheOptionsCore(Action otherWriter)
+    {
         string picture = Path.Combine(_root, "front.png");
         VitaSharp.Desktop.Program.WriteBgraPng(picture, [0x30, 0x20, 0x10, 0xFF, 0, 0, 0, 0xFF], 2, 1);
         Option(CoreOptions.CameraFront, picture);
         HostServices host = Load();
+        otherWriter();
         Assert.DoesNotContain(s_log, line => line.Contains("Camera:", StringComparison.Ordinal));
 
         using ICameraStream front = host.Camera!.Open(CameraFacing.Front, 640, 480, 30)!;
