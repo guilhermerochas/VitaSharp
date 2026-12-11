@@ -10,6 +10,7 @@ using VitaSharp.Core.Host;
 using VitaSharp.Core.Input;
 using VitaSharp.Core.Localization;
 using VitaSharp.Desktop.Input;
+using VitaSharp.Desktop.Launcher.Ui;
 
 namespace VitaSharp.Desktop.Launcher;
 
@@ -42,6 +43,39 @@ public sealed class ControllerSettingsPanel : UserControl
     volatile bool _devicesChanged = true;
     readonly HashSet<int> _knownPads = new();
     bool _firstSync = true;
+
+    /// <summary>The list's binding columns: the keyboard's and the controller's.</summary>
+    internal enum MappingColumn
+    {
+        Keyboard, Controller
+    }
+
+    /// <summary>The list's rows in order (the arrows follow the list, not the enum).</summary>
+    readonly List<VitaControl> _rowOrder = new();
+    readonly Dictionary<VitaControl, Control> _rowViews = new();
+    readonly Dictionary<VitaControl, Border> _rowIcons = new();
+    readonly HashSet<VitaControl> _liveRows = new();
+    VitaControl _selectedRow = VitaControl.Cross;
+    MappingColumn _column = MappingColumn.Keyboard;
+    MappingColumn _listenColumn;
+    /// <summary>PS TV model chosen above the picture: its DualShock extras are mapped, the touch areas and the top edge
+    /// (which it does not have) are dimmed.</summary>
+    bool _psTv;
+    readonly Button _modelVita, _modelTv, _sideFront, _sideBack;
+    readonly TextBlock _padNote;
+    /// <summary>The page's parts, laid out in one or two columns by the width (<see cref="LayoutBody"/>).</summary>
+    readonly Border _pictureCard, _optionsCard, _listCard;
+    readonly StackPanel _bodyStack;
+    readonly ScrollViewer _bodyScroll;
+    readonly Grid _body;
+    bool? _wide;
+    /// <summary>The controller column's pad (when it is not the selected device) and the D-pad / face buttons seen
+    /// last, for moving through the list with a controller.</summary>
+    readonly PadSnapshot _columnSnap = new();
+    readonly bool[] _navPrevious = new bool[PadSnapshot.ButtonCount];
+    /// <summary>When the controller's D-pad last moved through the list (Environment.TickCount64).</summary>
+    long _lastPadMove = long.MinValue / 2;
+    const long PadListMs = 10_000;
 
     readonly ComboBox _device;
     readonly TextBlock _deviceInfo, _status, _hint;
@@ -83,7 +117,6 @@ public sealed class ControllerSettingsPanel : UserControl
     readonly PadSnapshot _snap = new(), _baseline = new();
     VitaControl? _listen;
     ListenMode _listenMode;
-    readonly Queue<VitaControl> _sequence = new();
     DateTime _listenUntil, _listenSince;
     /// <summary>The controller recording in progress (a hotkey waits for its whole combination), null otherwise.</summary>
     BindingRecorder? _recorder;
@@ -136,8 +169,14 @@ public sealed class ControllerSettingsPanel : UserControl
         deviceRow.Children.Add(reset);
         RefreshSaveState();
 
-        _layout = new VitaLayoutView { MinHeight = 300 };
+        _layout = new VitaLayoutView { MinHeight = 240 };
         _layout.ControlClicked += OnLayoutClicked;
+        Control model;
+        (model, _modelVita, _modelTv) = Segment(Loc.Get("CsModelVita"), Loc.Get("CsModelTv"), SetModel);
+        Control face;
+        (face, _sideFront, _sideBack) = Segment(Loc.Get("CsSideFront"), Loc.Get("CsSideBack"), back => SetSide(back ? VitaLayoutSide.Back : VitaLayoutSide.Front));
+        StyleSegment(_modelVita, _modelTv, secondChosen: false);
+        StyleSegment(_sideFront, _sideBack, secondChosen: false);
         _status = new TextBlock { TextWrapping = TextWrapping.Wrap, MinHeight = 20 };
         _hint = new TextBlock
         {
@@ -147,16 +186,9 @@ public sealed class ControllerSettingsPanel : UserControl
             Text = Loc.Get("CsHint"),
         };
 
-        var left = new DockPanel();
-        var leftBottom = new StackPanel { Spacing = 6, Margin = new Thickness(0, 8, 0, 0) };
-        leftBottom.Children.Add(_status);
-        leftBottom.Children.Add(_hint);
-        DockPanel.SetDock(leftBottom, Dock.Bottom);
-        left.Children.Add(leftBottom);
-        left.Children.Add(new Border { Background = LauncherTheme.Panel, CornerRadius = new CornerRadius(10), Padding = new Thickness(8), Child = _layout });
-
-        // right side: bindings + options
-        _bindingRows = new StackPanel { Spacing = 2 };
+        // the list: one row per Vita control, its keyboard and controller bindings side by side
+        _bindingRows = new StackPanel { Spacing = 0 };
+        _padNote = new TextBlock { Foreground = LauncherTheme.Muted, FontSize = 12, VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap };
         _swap = new CheckBox { Content = Loc.Get("CsSwap") };
         _swap.IsCheckedChanged += (_, _) => Edit(p => p.SwapConfirm = _swap.IsChecked == true);
         _triggers = new CheckBox { Content = Loc.Get("CsTriggers") };
@@ -265,23 +297,48 @@ public sealed class ControllerSettingsPanel : UserControl
         options.Children.Add(Row(Loc.Get("CsDeadzone"), _dzR, _dzRText));
         options.Children.Add(Row(Loc.Get("CsSensitivity"), _sensR, _sensRText));
         options.Children.Add(_invertR);
-        options.Children.Add(Header(Loc.Get("CsHeaderMapping")));
-        options.Children.Add(_bindingRows);
 
-        var right = new Border
-        {
-            Background = LauncherTheme.Panel,
-            CornerRadius = new CornerRadius(10),
-            Padding = new Thickness(12),
-            Width = 360,
-            Margin = new Thickness(12, 0, 0, 0),
-            Child = new ScrollViewer { Content = options, HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled },
-        };
+        // left: the console (model and face above it), the status, the hint and the device's options
+        var pictureBar = new WrapPanel { Orientation = Orientation.Horizontal, ItemSpacing = 10, LineSpacing = 6, Margin = new Thickness(0, 0, 0, 6) };
+        pictureBar.Children.Add(model);
+        pictureBar.Children.Add(face);
+        var picture = new DockPanel();
+        DockPanel.SetDock(pictureBar, Dock.Top);
+        picture.Children.Add(pictureBar);
+        picture.Children.Add(_layout);
+        _pictureCard = new Border { Background = LauncherTheme.Panel, CornerRadius = new CornerRadius(10), Padding = new Thickness(10), Child = picture };
+        _optionsCard = new Border { Background = LauncherTheme.Panel, CornerRadius = new CornerRadius(10), Padding = new Thickness(12), Child = options };
+        _bodyStack = new StackPanel { Spacing = 8 };
+        _bodyScroll = new ScrollViewer { Content = _bodyStack, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
 
-        var body = new DockPanel { Margin = new Thickness(0, 10, 0, 0) };
-        DockPanel.SetDock(right, Dock.Right);
-        body.Children.Add(right);
-        body.Children.Add(left);
+        // right: the list with its column titles and, below it, Clear and the controller of the controller column
+        var columns = RowGrid();
+        columns.Margin = new Thickness(13, 8, 8, 6);
+        AddCell(columns, 1, ColumnTitle(Loc.Get("CsColumnVita")));
+        AddCell(columns, 2, ColumnTitle(Loc.Get("CsColumnKeyboard")));
+        AddCell(columns, 3, ColumnTitle(Loc.Get("CsColumnController")));
+        var clearSelected = new Button { Content = Loc.Get("CsClearSelected"), VerticalAlignment = VerticalAlignment.Center };
+        ToolTip.SetTip(clearSelected, Loc.Get("CsClearSelectedTip"));
+        clearSelected.Click += (_, _) => ClearSelected();
+        var foot = new DockPanel { Margin = new Thickness(12, 8) };
+        DockPanel.SetDock(clearSelected, Dock.Left);
+        foot.Children.Add(clearSelected);
+        _padNote.Margin = new Thickness(10, 0, 0, 0);
+        foot.Children.Add(_padNote);
+        var list = new DockPanel();
+        DockPanel.SetDock(columns, Dock.Top);
+        DockPanel.SetDock(foot, Dock.Bottom);
+        list.Children.Add(columns);
+        list.Children.Add(foot);
+        list.Children.Add(new ScrollViewer { Content = _bindingRows, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled });
+        _listCard = new Border { Background = LauncherTheme.Panel, CornerRadius = new CornerRadius(10), Child = list };
+
+        // wide: the console and the options on the left, the list on the right; narrow: one column, the list under
+        // the console with its own height
+        var body = new Grid { Margin = new Thickness(0, 10, 0, 0) };
+        _body = body;
+        LayoutBody(wide: false);
+        body.SizeChanged += (_, e) => LayoutBody(e.NewSize.Width >= WideLayoutWidth);
 
         var root = new DockPanel();
         var top = new StackPanel { Spacing = 6 };
@@ -297,6 +354,7 @@ public sealed class ControllerSettingsPanel : UserControl
         // frame of this page took longer than 16 ms to render (ui-render hung on a loaded macOS CI runner)
         _timer = new FramePacedTimer(TimeSpan.FromMilliseconds(16), DispatcherPriority.Input, Tick);
         _timer.Start();
+        _layout.SelectedControl = _selectedRow;
         SyncDevices();
         if (_pads == null)
         {
@@ -334,6 +392,83 @@ public sealed class ControllerSettingsPanel : UserControl
         p.Children.Add(value);
         return p;
     }
+
+    /// <summary>Two buttons side by side, one of them chosen (PS Vita / PS TV, front / back).</summary>
+    static (Control Panel, Button First, Button Second) Segment(string first, string second, Action<bool> chose)
+    {
+        var a = new Button { Content = first, Padding = new Thickness(12, 4), CornerRadius = new CornerRadius(8, 0, 0, 8) };
+        var b = new Button { Content = second, Padding = new Thickness(12, 4), CornerRadius = new CornerRadius(0, 8, 8, 0) };
+        a.Click += (_, _) => chose(false);
+        b.Click += (_, _) => chose(true);
+        var panel = new StackPanel { Orientation = Orientation.Horizontal };
+        panel.Children.Add(a);
+        panel.Children.Add(b);
+        return (panel, a, b);
+    }
+
+    static void StyleSegment(Button first, Button second, bool secondChosen)
+    {
+        first.Background = secondChosen ? Brushes.Transparent : LauncherTheme.Accent;
+        first.Foreground = secondChosen ? LauncherTheme.Text : LauncherTheme.OnAccent;
+        second.Background = secondChosen ? LauncherTheme.Accent : Brushes.Transparent;
+        second.Foreground = secondChosen ? LauncherTheme.OnAccent : LauncherTheme.Text;
+    }
+
+    /// <summary>The list's grid: icon, Vita control, keyboard, controller.</summary>
+    static Grid RowGrid() => new() { ColumnDefinitions = new ColumnDefinitions("28,1.2*,*,*") };
+
+    static void AddCell(Grid grid, int column, Control cell)
+    {
+        Grid.SetColumn(cell, column);
+        grid.Children.Add(cell);
+    }
+
+    /// <summary>The width from which the list goes beside the console instead of under it.</summary>
+    const double WideLayoutWidth = 860;
+
+    /// <summary>Puts the console, the list and the options in one or two columns.</summary>
+    void LayoutBody(bool wide)
+    {
+        if (_wide == wide)
+        {
+            return;
+        }
+
+        _wide = wide;
+        _bodyStack.Children.Clear();
+        _body.Children.Clear();
+        _bodyStack.Children.Add(_pictureCard);
+        _bodyStack.Children.Add(_status);
+        _bodyStack.Children.Add(_hint);
+        if (wide)
+        {
+            _body.ColumnDefinitions = new ColumnDefinitions("*,1.15*");
+            _listCard.Height = double.NaN;
+            _listCard.Margin = new Thickness(12, 0, 0, 0);
+            _bodyStack.Children.Add(_optionsCard);
+            Grid.SetColumn(_listCard, 1);
+            _body.Children.Add(_bodyScroll);
+            _body.Children.Add(_listCard);
+        }
+        else
+        {
+            _body.ColumnDefinitions = new ColumnDefinitions("*");
+            _listCard.Height = 440;
+            _listCard.Margin = default;
+            _bodyStack.Children.Add(_listCard);
+            _bodyStack.Children.Add(_optionsCard);
+            _body.Children.Add(_bodyScroll);
+        }
+    }
+
+    static TextBlock ColumnTitle(string text) => new()
+    {
+        Text = text,
+        FontSize = 11,
+        FontWeight = FontWeight.SemiBold,
+        Foreground = LauncherTheme.Muted,
+        Margin = new Thickness(4, 0),
+    };
 
     // ------------------------------------------------------------------ lifecycle
 
@@ -461,7 +596,19 @@ public sealed class ControllerSettingsPanel : UserControl
     {
         CancelListen();
         _current = d;
-        if (!_working.TryGetValue(d.Id, out var p))
+        ControllerProfile p = ProfileOf(d);
+        _profile = p;
+        _compiled = new CompiledProfile(p);
+        _status.Text = "";
+        RefreshDeviceInfo();
+        RefreshOptions();
+        RefreshBindings();
+    }
+
+    /// <summary>A device's profile as edited on this screen (loaded on first use, kept until saved).</summary>
+    ControllerProfile ProfileOf(DeviceItem d)
+    {
+        if (!_working.TryGetValue(d.Id, out ControllerProfile? p))
         {
             p = d.IsKeyboard ? _store.KeyboardProfile()
                 : d.Pad is { } pad ? _store.ProfileFor(pad.Guid, pad.Name, pad.Kind, pad.IsGamepad)
@@ -475,29 +622,58 @@ public sealed class ControllerSettingsPanel : UserControl
             }
             _working[d.Id] = p;
         }
-        _profile = p;
-        _compiled = new CompiledProfile(p);
-        _status.Text = "";
-        RefreshDeviceInfo();
-        RefreshOptions();
-        RefreshBindings();
+
+        return p;
     }
+
+    /// <summary>The keyboard's profile as edited on this screen (the list's keyboard column).</summary>
+    ControllerProfile KeyboardWorking()
+    {
+        if (!_working.TryGetValue(ControllerProfile.KeyboardId, out ControllerProfile? keyboard))
+        {
+            keyboard = _store.KeyboardProfile();
+            _working[ControllerProfile.KeyboardId] = keyboard;
+        }
+
+        return keyboard;
+    }
+
+    /// <summary>The device of the list's controller column: the selected controller, else the first one connected
+    /// (null: no controller).</summary>
+    DeviceItem? ControllerColumnDevice()
+    {
+        if (_current is { IsKeyboard: false })
+        {
+            return _current;
+        }
+
+        if (_device.ItemsSource is IEnumerable<DeviceItem> items)
+        {
+            foreach (DeviceItem item in items)
+            {
+                if (!item.IsKeyboard && item.Pad != null)
+                {
+                    return item;
+                }
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>The profile a list column edits, null for the controller column without a controller.</summary>
+    ControllerProfile? ColumnProfile(MappingColumn column)
+        => column == MappingColumn.Keyboard ? KeyboardWorking() : ControllerColumnDevice() is { } d ? ProfileOf(d) : null;
+
+    ControllerKind ColumnKind(MappingColumn column)
+        => column == MappingColumn.Keyboard ? ControllerKind.Keyboard : ControllerColumnDevice()?.Kind ?? ControllerKind.Generic;
 
     // ------------------------------------------------------------------ editing
 
     /// <summary>The keyboard profile as edited on this screen (the stored one until it is changed), compiled.</summary>
     CompiledProfile KeyboardCompiled()
     {
-        if (_keyboardCompiled == null)
-        {
-            if (!_working.TryGetValue(ControllerProfile.KeyboardId, out ControllerProfile? keyboard))
-            {
-                keyboard = _store.KeyboardProfile();
-            }
-
-            _keyboardCompiled = new CompiledProfile(keyboard);
-        }
-
+        _keyboardCompiled ??= new CompiledProfile(KeyboardWorking());
         return _keyboardCompiled;
     }
 
@@ -508,11 +684,26 @@ public sealed class ControllerSettingsPanel : UserControl
             return;
         }
 
-        change(_profile);
-        _compiled = new CompiledProfile(_profile);
+        EditProfile(_profile, change, refreshOptions: false);
+    }
+
+    /// <summary>Changes one profile of this screen (the selected device's or a list column's) and refreshes.</summary>
+    void EditProfile(ControllerProfile target, Action<ControllerProfile> change, bool refreshOptions)
+    {
+        change(target);
+        if (ReferenceEquals(target, _profile))
+        {
+            _compiled = new CompiledProfile(_profile);
+        }
+
         _keyboardCompiled = null;
-        _dirty.Add(_profile.Id);
-        _reset.Remove(_profile.Id);
+        _dirty.Add(target.Id);
+        _reset.Remove(target.Id);
+        if (refreshOptions)
+        {
+            RefreshOptions();
+        }
+
         RefreshBindings();
         RefreshDeviceInfo();
         RefreshSaveState();
@@ -593,98 +784,494 @@ public sealed class ControllerSettingsPanel : UserControl
         _updatingUi = false;
     }
 
-    string Describe(VitaControl c)
-    {
-        var kind = _current?.Kind ?? ControllerKind.Generic;
-        var list = _profile.Get(c).Select(b => ControlNames.Describe(b, kind))
-            .Concat(_profile.GetCombos(c).Select(k => ControlNames.Describe(k, kind))).ToList();
-        return list.Count == 0 ? "\u2014" : string.Join(", ", list);
-    }
-
     string ListeningText => _listenMode switch
     {
         ListenMode.Add => Loc.Get("CsListenAdd"),
-        _ when _recorder is { RecordsCombination: true, Parts.Count: > 0 } recorder => string.Join(" + ", recorder.Parts.Select(b => ControlNames.Describe(b, _current?.Kind ?? ControllerKind.Generic))) + "\u2026",
+        _ when _recorder is { RecordsCombination: true, Parts.Count: > 0 } recorder => string.Join(" + ", recorder.Parts.Select(b => ControlNames.Describe(b, ColumnKind(MappingColumn.Controller)))) + "\u2026",
         ListenMode.Combo => Loc.Get("CsListenCombo"),
         _ => Loc.Get("CsListen"),
+    };
+
+    // ------------------------------------------------------------------ the list
+
+    /// <summary>The list's sections and their rows: the handheld's buttons, its top edge, the sticks, the touch areas,
+    /// the virtual motion, the AR cards' keys, the PS TV's DualShock extras and the emulator's shortcuts. A control
+    /// missing here (a new one) goes to the end, so every control always has a row.</summary>
+    static readonly (string Title, VitaControl[] Controls)[] s_sections = BuildSections();
+
+    static (string Title, VitaControl[] Controls)[] BuildSections()
+    {
+        var sections = new List<(string Title, VitaControl[] Controls)>
+        {
+            ("CsSectionButtons", [VitaControl.Up, VitaControl.Down, VitaControl.Left, VitaControl.Right, VitaControl.Triangle,
+                VitaControl.Circle, VitaControl.Cross, VitaControl.Square, VitaControl.L, VitaControl.R, VitaControl.Select,
+                VitaControl.Start, VitaControl.PS]),
+            ("CsSectionTopEdge", [VitaControl.Power, VitaControl.VolumeUp, VitaControl.VolumeDown]),
+            ("CsSectionLeftStick", [VitaControl.LStickUp, VitaControl.LStickDown, VitaControl.LStickLeft, VitaControl.LStickRight]),
+            ("CsSectionRightStick", [VitaControl.RStickUp, VitaControl.RStickDown, VitaControl.RStickLeft, VitaControl.RStickRight]),
+            ("CsSectionTouch", [VitaControl.TouchFront, VitaControl.TouchBack]),
+            ("CsHeaderTilt", [VitaControl.TiltForward, VitaControl.TiltBack, VitaControl.TiltLeft, VitaControl.TiltRight,
+                VitaControl.TwistLeft, VitaControl.TwistRight, VitaControl.MotionRecenter]),
+            ("CsHeaderArCards", [VitaControl.ArZoomIn, VitaControl.ArZoomOut, VitaControl.ArGrabCard, VitaControl.ArPadMove, VitaControl.ArPanel]),
+            ("CsSectionPsTv", [VitaControl.L2, VitaControl.R2, VitaControl.L3, VitaControl.R3]),
+            ("CsHeaderHotkeys", [VitaControl.PauseEmulation]),
+        };
+        var listed = new HashSet<VitaControl>();
+        foreach (var section in sections)
+        {
+            listed.UnionWith(section.Controls);
+        }
+
+        var rest = new List<VitaControl>();
+        foreach (VitaControl control in VitaControls.All)
+        {
+            if (!listed.Contains(control))
+            {
+                rest.Add(control);
+            }
+        }
+
+        if (rest.Count > 0)
+        {
+            var last = sections[^1];
+            sections[^1] = (last.Title, [.. last.Controls, .. rest]);
+        }
+
+        return sections.ToArray();
+    }
+
+    /// <summary>A control the chosen model does not have: the PS TV's extras on the handheld, the touch areas and the
+    /// top edge on the PS TV. Its row is dimmed and does not record.</summary>
+    bool IsAbsent(VitaControl c) => _psTv
+        ? c is VitaControl.TouchFront or VitaControl.TouchBack or VitaControl.Power or VitaControl.VolumeUp or VitaControl.VolumeDown
+        : c is VitaControl.L2 or VitaControl.R2 or VitaControl.L3 or VitaControl.R3;
+
+    static string Icon(VitaControl c) => c switch
+    {
+        VitaControl.Up => "\u2191",
+        VitaControl.Down => "\u2193",
+        VitaControl.Left => "\u2190",
+        VitaControl.Right => "\u2192",
+        VitaControl.Triangle => "\u25B3",
+        VitaControl.Circle => "\u25CB",
+        VitaControl.Cross => "\u2715",
+        VitaControl.Square => "\u25A1",
+        VitaControl.Select => "SE",
+        VitaControl.Start => "ST",
+        VitaControl.Power => "\u23FB",
+        VitaControl.VolumeUp => "+",
+        VitaControl.VolumeDown => "\u2212",
+        >= VitaControl.LStickUp and <= VitaControl.RStickRight => "\u25C9",
+        VitaControl.TouchFront => "\u25A2",
+        VitaControl.TouchBack => "\u25A3",
+        >= VitaControl.TiltForward and <= VitaControl.MotionRecenter => "\u21BB",
+        >= VitaControl.ArZoomIn and <= VitaControl.ArPanel => "AR",
+        VitaControl.PauseEmulation => "\u275A\u275A",
+        _ => c.ToString(),
     };
 
     void RefreshBindings()
     {
         _bindingRows.Children.Clear();
-        foreach (var c in VitaControls.All)
+        _rowOrder.Clear();
+        _rowViews.Clear();
+        _rowIcons.Clear();
+        _liveRows.Clear();
+        _motionRowsHeader = null;
+        _hotkeyRowsHeader = null;
+        ControllerProfile keyboard = KeyboardWorking();
+        DeviceItem? controller = ControllerColumnDevice();
+        ControllerProfile? pad = controller != null ? ProfileOf(controller) : null;
+        foreach (var (title, controls) in s_sections)
         {
-            if (c == VitaControl.TiltForward)
+            var header = Header(Loc.Get(title));
+            header.FontSize = 12;
+            header.Foreground = LauncherTheme.Muted;
+            header.Margin = new Thickness(14, 10, 8, 2);
+            if (controls[0] == VitaControl.TiltForward)
             {
-                var h = Header(Loc.Get("CsHeaderTilt"));
-                h.FontSize = 13;
-                _motionRowsHeader = h;
-                _bindingRows.Children.Add(h);
+                _motionRowsHeader = header;
             }
-            if (c == VitaControl.ArZoomIn)
+
+            if (controls[0] == VitaControl.PauseEmulation)
             {
-                // new: the virtual Vita of "Ativar cartas VR" (only read while the option is on)
-                var h = Header(Loc.Get("CsHeaderArCards"));
-                h.FontSize = 13;
-                _bindingRows.Children.Add(h);
+                _hotkeyRowsHeader = header;
             }
-            if (c == VitaControl.PauseEmulation)
+
+            _bindingRows.Children.Add(header);
+            foreach (VitaControl control in controls)
             {
-                // host hotkeys: handled by the emulator, never seen by the game
-                var h = Header(Loc.Get("CsHeaderHotkeys"));
-                h.FontSize = 13;
-                _hotkeyRowsHeader = h;
-                _bindingRows.Children.Add(h);
+                _rowOrder.Add(control);
+                Control row = BuildRow(control, keyboard, pad, controller);
+                _rowViews[control] = row;
+                _bindingRows.Children.Add(row);
             }
-            bool listening = _listen == c;
-            // long names and key lists wrap to a second line instead of being cut
-            var name = new TextBlock { Text = ControlNames.Label(c), Width = 140, VerticalAlignment = VerticalAlignment.Center, FontSize = 13, TextWrapping = TextWrapping.Wrap };
-            var value = new TextBlock
+        }
+
+        _padNote.Text = controller == null ? Loc.Get("CsNoControllerColumn") : Loc.Format("CsControllerColumnIs", controller.Label);
+    }
+
+    Control BuildRow(VitaControl c, ControllerProfile keyboard, ControllerProfile? pad, DeviceItem? controller)
+    {
+        bool selected = c == _selectedRow;
+        bool absent = IsAbsent(c);
+        var grid = RowGrid();
+        grid.MinHeight = 32;
+        var icon = new Border
+        {
+            Width = 24,
+            Height = 24,
+            CornerRadius = new CornerRadius(6),
+            Background = Kit.B(static p => p.Background),
+            BorderBrush = Kit.B(static p => p.BorderStrong),
+            BorderThickness = new Thickness(1),
+            VerticalAlignment = VerticalAlignment.Center,
+            HorizontalAlignment = HorizontalAlignment.Left,
+            Child = new TextBlock
             {
-                Text = listening ? ListeningText : Describe(c),
-                Foreground = listening ? new SolidColorBrush(Color.Parse("#FFB547")) : LauncherTheme.Muted,
+                Text = Icon(c),
+                FontSize = 11,
+                FontWeight = FontWeight.Bold,
+                HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center,
-                TextWrapping = TextWrapping.Wrap,
-                FontSize = 13,
-            };
-            var rowContent = new DockPanel();
-            DockPanel.SetDock(name, Dock.Left);
-            rowContent.Children.Add(name);
-            rowContent.Children.Add(value);
-            var row = new Button
+            },
+        };
+        _rowIcons[c] = icon;
+        AddCell(grid, 0, icon);
+        var name = new TextBlock { Text = ControlNames.Label(c), FontSize = 13, VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(4, 0) };
+        if (absent)
+        {
+            name.Inlines = new Avalonia.Controls.Documents.InlineCollection
             {
-                Content = rowContent,
-                HorizontalAlignment = HorizontalAlignment.Stretch,
-                HorizontalContentAlignment = HorizontalAlignment.Stretch,
-                Padding = new Thickness(8, 3),
-                Background = _layout.SelectedControl == c || listening ? new SolidColorBrush(Color.Parse("#2A3550")) : Brushes.Transparent,
+                new Avalonia.Controls.Documents.Run(ControlNames.Label(c)),
+                new Avalonia.Controls.Documents.Run("  " + Loc.Get(_psTv ? "CsTagNotOnPsTv" : "CsTagPsTvOnly")) { FontSize = 11, Foreground = LauncherTheme.Muted },
             };
-            ToolTip.SetTip(row, c == VitaControl.PauseEmulation
-                ? Loc.Get("CsPauseTip")
-                : Loc.Get("CsRemapTip"));
-            row.Click += (_, _) => BeginListen(c, ListenMode.Replace);
-            var add = new Button { Content = "+", Padding = new Thickness(8, 3), VerticalAlignment = VerticalAlignment.Center };
+        }
+
+        AddCell(grid, 1, name);
+        AddCell(grid, 2, BindingCell(c, MappingColumn.Keyboard, keyboard, ControllerKind.Keyboard));
+        AddCell(grid, 3, pad != null && controller != null
+            ? BindingCell(c, MappingColumn.Controller, pad, controller.Kind)
+            : new TextBlock { Text = "\u2014", Foreground = LauncherTheme.Muted, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0) });
+        var row = new Border
+        {
+            Child = grid,
+            Padding = new Thickness(10, 2, 8, 2),
+            BorderThickness = new Thickness(3, 0, 0, 0),
+            BorderBrush = selected ? LauncherTheme.Accent : Brushes.Transparent,
+            Background = selected ? Kit.B(static p => p.Highlight) : Brushes.Transparent,
+            Opacity = absent ? 0.42 : 1,
+            Cursor = new Cursor(StandardCursorType.Hand),
+        };
+        ToolTip.SetTip(row, c == VitaControl.PauseEmulation ? Loc.Get("CsPauseTip") : Loc.Get("CsRemapTip"));
+        row.PointerPressed += (_, e) =>
+        {
+            ChooseFromList(c, _column);
+            e.Handled = true;
+        };
+        return row;
+    }
+
+    /// <summary>A control's bindings in one column: a chip per binding (with an x to remove it and a warning when another
+    /// control uses the same input), "+" on the selected row to add one, a circled plus for a controller hotkey's combination.</summary>
+    Control BindingCell(VitaControl c, MappingColumn column, ControllerProfile profile, ControllerKind kind)
+    {
+        bool current = c == _selectedRow && _column == column;
+        bool listening = _listen == c && _listenColumn == column;
+        var wrap = new WrapPanel { Orientation = Orientation.Horizontal, ItemSpacing = 4, LineSpacing = 3, VerticalAlignment = VerticalAlignment.Center };
+        if (listening)
+        {
+            wrap.Children.Add(new TextBlock { Text = ListeningText, Foreground = Kit.B(static p => p.Warn), FontSize = 12, FontWeight = FontWeight.SemiBold });
+        }
+        else if (profile.Bindings.TryGetValue(c.ToString(), out List<string>? bindings) && bindings.Count > 0)
+        {
+            foreach (string raw in bindings.ToArray())
+            {
+                wrap.Children.Add(Chip(c, profile, kind, raw));
+            }
+        }
+        else
+        {
+            wrap.Children.Add(new TextBlock { Text = "\u2014", Foreground = LauncherTheme.Muted, FontSize = 12 });
+        }
+
+        if (c == _selectedRow && !listening && !IsAbsent(c))
+        {
+            var add = new Button { Content = "+", Padding = new Thickness(6, 0), FontSize = 12, MinHeight = 0 };
             ToolTip.SetTip(add, Loc.Get("CsAddTip"));
-            add.Click += (_, _) => BeginListen(c, ListenMode.Add);
-            var clear = new Button { Content = "\u00D7", Padding = new Thickness(8, 3), VerticalAlignment = VerticalAlignment.Center };
-            ToolTip.SetTip(clear, Loc.Get("CsClearTip"));
-            clear.Click += (_, _) => { CancelListen(); Edit(p => p.Set(c, null)); };
-            var line = new DockPanel();
-            DockPanel.SetDock(clear, Dock.Right);
-            DockPanel.SetDock(add, Dock.Right);
-            line.Children.Add(clear);
-            line.Children.Add(add);
-            if (VitaControls.IsHotkey(c) && _current is { IsKeyboard: false })
+            add.Click += (_, _) =>
+            {
+                _column = column;
+                BeginListen(c, ListenMode.Add, column);
+            };
+            wrap.Children.Add(add);
+            if (column == MappingColumn.Controller && VitaControls.IsHotkey(c))
             {
                 // a controller binds a hotkey to buttons held together, so no button the game uses is given up
-                var combo = new Button { Content = "\u2295", Padding = new Thickness(8, 3), VerticalAlignment = VerticalAlignment.Center };
+                var combo = new Button { Content = "\u2295", Padding = new Thickness(6, 0), FontSize = 12, MinHeight = 0 };
                 ToolTip.SetTip(combo, Loc.Get("CsComboTip"));
-                combo.Click += (_, _) => BeginListen(c, ListenMode.Combo);
-                DockPanel.SetDock(combo, Dock.Right);
-                line.Children.Add(combo);
+                combo.Click += (_, _) =>
+                {
+                    _column = column;
+                    BeginListen(c, ListenMode.Combo, column);
+                };
+                wrap.Children.Add(combo);
             }
-            line.Children.Add(row);
-            _bindingRows.Children.Add(line);
+        }
+
+        var cell = new Border
+        {
+            Child = wrap,
+            CornerRadius = new CornerRadius(6),
+            Padding = new Thickness(4, 2),
+            Margin = new Thickness(2, 1),
+            BorderThickness = new Thickness(1),
+            BorderBrush = current ? LauncherTheme.Accent : Brushes.Transparent,
+            Background = current ? Kit.B(static p => p.Accent, 0.08) : Brushes.Transparent,
+        };
+        cell.PointerPressed += (_, e) =>
+        {
+            ChooseFromList(c, column);
+            e.Handled = true;
+        };
+        return cell;
+    }
+
+    Control Chip(VitaControl c, ControllerProfile profile, ControllerKind kind, string raw)
+    {
+        string text = InputBinding.TryParse(raw, out InputBinding binding) ? ControlNames.Describe(binding, kind)
+            : InputCombo.TryParse(raw, out InputCombo combo) ? ControlNames.Describe(combo, kind)
+            : raw;
+        List<string> others = OtherControlsUsing(profile, c, raw);
+        bool warn = others.Count > 0;
+        var remove = new Button { Content = "\u00D7", Padding = new Thickness(3, 0), FontSize = 11, MinHeight = 0, Background = Brushes.Transparent, BorderThickness = default };
+        ToolTip.SetTip(remove, Loc.Get("CsRemoveOneTip"));
+        remove.Click += (_, _) =>
+        {
+            CancelListen();
+            EditProfile(profile, p => RemoveBinding(p, c, raw), refreshOptions: false);
+        };
+        var content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2 };
+        content.Children.Add(new TextBlock { Text = (warn ? "\u26A0 " : "") + text, FontSize = 11.5, FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center, MaxWidth = 84, TextTrimming = TextTrimming.CharacterEllipsis });
+        content.Children.Add(remove);
+        var chip = new Border
+        {
+            Child = content,
+            CornerRadius = new CornerRadius(5),
+            Padding = new Thickness(6, 1, 2, 1),
+            BorderThickness = new Thickness(1),
+            Background = warn ? Kit.B(static p => p.Warn, 0.1) : Kit.B(static p => p.SurfaceHigh),
+            BorderBrush = warn ? Kit.B(static p => p.Warn) : Kit.B(static p => p.HighlightBorder),
+        };
+        if (warn)
+        {
+            ToolTip.SetTip(chip, Loc.Format("CsAlsoUsedBy", string.Join(", ", others)));
+        }
+
+        return chip;
+    }
+
+    /// <summary>The other controls of the same profile bound to the same input (a key repeated on two controls).</summary>
+    static List<string> OtherControlsUsing(ControllerProfile profile, VitaControl c, string raw)
+    {
+        var others = new List<string>();
+        foreach (VitaControl other in VitaControls.All)
+        {
+            if (other != c && profile.Bindings.TryGetValue(other.ToString(), out List<string>? list) && list.Contains(raw))
+            {
+                others.Add(ControlNames.Label(other));
+            }
+        }
+
+        return others;
+    }
+
+    static void RemoveBinding(ControllerProfile profile, VitaControl c, string raw)
+    {
+        string key = c.ToString();
+        if (profile.Bindings.TryGetValue(key, out List<string>? list) && list.Remove(raw) && list.Count == 0)
+        {
+            profile.Bindings.Remove(key);
+        }
+    }
+
+    /// <summary>A row (or one of its cells) picked with the mouse: select it and wait for its new input.</summary>
+    void ChooseFromList(VitaControl c, MappingColumn column)
+    {
+        _column = column;
+        CancelListen();
+        SelectRow(c);
+        ListenSelected(ListenMode.Replace);
+    }
+
+    /// <summary>Selects a row: the picture outlines the control and turns to the face that has it.</summary>
+    void SelectRow(VitaControl c)
+    {
+        _selectedRow = c;
+        _layout.SelectedControl = c;
+        if (VitaLayoutView.FaceOf(c, _psTv) is { } face && face != _layout.Side)
+        {
+            SetSide(face);
+        }
+
+        RefreshBindings();
+        ShowSelection();
+        if (_rowViews.TryGetValue(c, out Control? row))
+        {
+            row.BringIntoView();
+        }
+    }
+
+    void MoveRow(int delta)
+    {
+        int index = _rowOrder.IndexOf(_selectedRow);
+        int next = Math.Clamp(index + delta, 0, _rowOrder.Count - 1);
+        SelectRow(_rowOrder[next]);
+    }
+
+    void SwitchColumn()
+    {
+        _column = _column == MappingColumn.Keyboard ? MappingColumn.Controller : MappingColumn.Keyboard;
+        RefreshBindings();
+        ShowSelection();
+    }
+
+    /// <summary>Waits for the selected row's new input in the chosen column (not on a control the model lacks, nor on
+    /// the controller column without a controller).</summary>
+    void ListenSelected(ListenMode mode)
+    {
+        if (IsAbsent(_selectedRow))
+        {
+            _status.Text = _psTv
+                ? Loc.Format("CsNotOnPsTv", ControlNames.Label(_selectedRow))
+                : Loc.Format("CsOnlyOnPsTv", ControlNames.Label(_selectedRow));
+            return;
+        }
+
+        BeginListen(_selectedRow, mode, _column);
+    }
+
+    void ClearSelected()
+    {
+        if (ColumnProfile(_column) is not { } profile)
+        {
+            return;
+        }
+
+        CancelListen();
+        VitaControl c = _selectedRow;
+        EditProfile(profile, p => p.Set(c, null), refreshOptions: false);
+        ShowSelection();
+    }
+
+    /// <summary>The status line for the selected row: its keyboard and controller bindings.</summary>
+    void ShowSelection()
+    {
+        string keyboard = DescribeIn(MappingColumn.Keyboard, _selectedRow);
+        string controller = DescribeIn(MappingColumn.Controller, _selectedRow);
+        _status.Text = Loc.Format("CsSelectionStatus", ControlNames.Label(_selectedRow), keyboard, controller);
+    }
+
+    string DescribeIn(MappingColumn column, VitaControl c)
+    {
+        if (ColumnProfile(column) is not { } profile)
+        {
+            return "\u2014";
+        }
+
+        ControllerKind kind = ColumnKind(column);
+        var list = profile.Get(c).Select(b => ControlNames.Describe(b, kind))
+            .Concat(profile.GetCombos(c).Select(k => ControlNames.Describe(k, kind))).ToList();
+        return list.Count == 0 ? "\u2014" : string.Join(", ", list);
+    }
+
+    void SetModel(bool psTv)
+    {
+        _psTv = psTv;
+        _layout.PsTvModel = psTv;
+        StyleSegment(_modelVita, _modelTv, psTv);
+        CancelListen();
+        RefreshBindings();
+    }
+
+    void SetSide(VitaLayoutSide side)
+    {
+        _layout.Side = side;
+        StyleSegment(_sideFront, _sideBack, side == VitaLayoutSide.Back);
+    }
+
+    /// <summary>
+    /// The list from the keyboard: Up / Down move through the rows, Left / Right switch between the keyboard and the controller
+    /// column, Enter waits for the new input, Delete clears the binding. False when the key is not one of them.
+    /// </summary>
+    bool NavigateWithKey(Key key)
+    {
+        switch (key)
+        {
+            case Key.Up:
+                MoveRow(-1);
+                return true;
+            case Key.Down:
+                MoveRow(1);
+                return true;
+            case Key.Left or Key.Right:
+                SwitchColumn();
+                return true;
+            case Key.Enter:
+                ListenSelected(ListenMode.Replace);
+                return true;
+            case Key.Delete:
+                ClearSelected();
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    /// <summary>
+    /// The list from a controller (its button just pressed): the D-pad moves through the rows and switches the column,
+    /// South waits for the new input, East cancels a keyboard recording (a controller recording records East). South
+    /// and East only act while the D-pad is in use (moved in the last <see cref="PadListMs"/>): pressing the buttons to
+    /// watch them light up on the picture must not start a recording.
+    /// </summary>
+    internal void PadNavigate(PadButton button)
+    {
+        bool dpad = button is PadButton.DpadUp or PadButton.DpadDown or PadButton.DpadLeft or PadButton.DpadRight;
+        long now = Environment.TickCount64;
+        if (dpad)
+        {
+            _lastPadMove = now;
+        }
+        else if (now - _lastPadMove > PadListMs)
+        {
+            return;
+        }
+
+        if (_listen != null)
+        {
+            if (button == PadButton.East && _listenColumn == MappingColumn.Keyboard)
+            {
+                CancelListen();
+                _status.Text = Loc.Get("CsCancelled");
+            }
+
+            return;
+        }
+
+        switch (button)
+        {
+            case PadButton.DpadUp:
+                MoveRow(-1);
+                break;
+            case PadButton.DpadDown:
+                MoveRow(1);
+                break;
+            case PadButton.DpadLeft or PadButton.DpadRight:
+                SwitchColumn();
+                break;
+            case PadButton.South:
+                ListenSelected(ListenMode.Replace);
+                break;
         }
     }
 
@@ -710,46 +1297,45 @@ public sealed class ControllerSettingsPanel : UserControl
             _status.Text = Loc.Format("CsTouchPoint", ControlNames.Label(c), normalised.X, normalised.Y);
             return;
         }
-        _sequence.Clear();
-        if (c is VitaControl.LStickUp or VitaControl.RStickUp)
-        {
-            // a stick: bind up, down, left, right in turn
-            for (var d = c + 1; d <= c + 3; d++)
-            {
-                _sequence.Enqueue(d);
-            }
-        }
-        BeginListen(c, ListenMode.Replace, keepSequence: true);
+
+        // the picture picks the same row as the list: each quarter of a stick is one of its directions
+        ChooseFromList(c, _column);
     }
 
-    /// <summary>Starts waiting for the input to bind to <paramref name="c"/>.</summary>
+    /// <summary>Starts waiting for the input to bind to <paramref name="c"/> (a combination records on the
+    /// controller column, the rest on the selected device's column).</summary>
     public void BeginListen(VitaControl c, ListenModeArg mode = ListenModeArg.Replace) =>
         BeginListen(c, mode switch
         {
             ListenModeArg.Add => ListenMode.Add,
             ListenModeArg.Combo => ListenMode.Combo,
             _ => ListenMode.Replace
-        });
+        }, mode == ListenModeArg.Combo || _current is { IsKeyboard: false } ? MappingColumn.Controller : MappingColumn.Keyboard);
 
     public enum ListenModeArg
     {
         Replace, Add, Combo
     }
 
-    void BeginListen(VitaControl c, ListenMode mode, bool keepSequence = false)
+    void BeginListen(VitaControl c, ListenMode mode, MappingColumn column)
     {
-        if (!keepSequence)
+        DeviceItem? controller = ControllerColumnDevice();
+        if (column == MappingColumn.Controller && controller == null)
         {
-            _sequence.Clear();
+            _status.Text = Loc.Get("CsNoControllerColumn");
+            return;
         }
 
         _listen = c;
         _listenMode = mode;
+        _listenColumn = column;
+        _column = column;
+        _selectedRow = c;
         _listenUntil = DateTime.UtcNow.AddSeconds(8);
         _listenSince = DateTime.UtcNow;
         _layout.ListeningControl = c;
         _layout.SelectedControl = c;
-        if (_current?.Pad is { } pad && _pads != null)
+        if (column == MappingColumn.Controller && controller?.Pad is { } pad && _pads != null)
         {
             _pads.TryGetState(pad.InstanceId, _baseline);
         }
@@ -764,9 +1350,9 @@ public sealed class ControllerSettingsPanel : UserControl
             ListenMode.Combo => RecordMode.Combo,
             _ => RecordMode.Replace,
         };
-        _recorder = _current is { IsKeyboard: false } ? new BindingRecorder(c, recordMode, controller: true, _baseline) : null;
+        _recorder = column == MappingColumn.Controller ? new BindingRecorder(c, recordMode, controller: true, _baseline) : null;
         bool holdCombo = _recorder is { RecordsCombination: true };
-        _status.Text = Loc.Format("CsListenStatus", ControlNames.Label(c), Loc.Get(_current?.IsKeyboard == true ? "CsPressKey" : holdCombo ? "CsHoldCombo" : "CsPressButton"));
+        _status.Text = Loc.Format("CsListenStatus", ControlNames.Label(c), Loc.Get(column == MappingColumn.Keyboard ? "CsPressKey" : holdCombo ? "CsHoldCombo" : "CsPressButton"));
         RefreshBindings();
         Focus();
     }
@@ -780,7 +1366,6 @@ public sealed class ControllerSettingsPanel : UserControl
 
         _listen = null;
         _recorder = null;
-        _sequence.Clear();
         _layout.ListeningControl = null;
         RefreshBindings();
     }
@@ -789,10 +1374,17 @@ public sealed class ControllerSettingsPanel : UserControl
     {
         var c = _listen!.Value;
         var mode = _listenMode;
+        MappingColumn column = _listenColumn;
         _listen = null;
         _recorder = null;
         _layout.ListeningControl = null;
-        Edit(p =>
+        if (ColumnProfile(column) is not { } target)
+        {
+            RefreshBindings();
+            return;
+        }
+
+        EditProfile(target, p =>
         {
             if (mode == ListenMode.Add)
             {
@@ -802,17 +1394,10 @@ public sealed class ControllerSettingsPanel : UserControl
             {
                 p.Set(c, b);
             }
-        });
-        var kind = _current?.Kind ?? ControllerKind.Generic;
-        var shared = VitaControls.All.Where(o => o != c && _profile.Has(o, b)).Select(ControlNames.Label).ToList();
-        _status.Text = $"{ControlNames.Label(c)} = {ControlNames.Describe(b, kind)}"
+        }, refreshOptions: false);
+        var shared = VitaControls.All.Where(o => o != c && target.Has(o, b)).Select(ControlNames.Label).ToList();
+        _status.Text = $"{ControlNames.Label(c)} = {ControlNames.Describe(b, ColumnKind(column))}"
                        + (shared.Count > 0 ? Loc.Format("CsAlsoPresses", string.Join(", ", shared)) : "");
-        if (_sequence.Count > 0)
-        {
-            // next direction of the stick: wait until the stick is back near the centre first
-            var next = _sequence.Dequeue();
-            DispatcherTimer.RunOnce(() => BeginListen(next, ListenMode.Replace, keepSequence: true), TimeSpan.FromMilliseconds(350));
-        }
     }
 
     /// <summary>A controller recording finished: a single input goes through <see cref="Bound"/>; a combination
@@ -829,8 +1414,12 @@ public sealed class ControllerSettingsPanel : UserControl
         _listen = null;
         _recorder = null;
         _layout.ListeningControl = null;
-        Edit(p => BindingRecorder.Apply(p, c, recorded));
-        _status.Text = Loc.Format("CsHeldTogether", ControlNames.Label(c), ControlNames.Describe(combo, _current?.Kind ?? ControllerKind.Generic));
+        if (ColumnProfile(MappingColumn.Controller) is { } target)
+        {
+            EditProfile(target, p => BindingRecorder.Apply(p, c, recorded), refreshOptions: false);
+        }
+
+        _status.Text = Loc.Format("CsHeldTogether", ControlNames.Label(c), ControlNames.Describe(combo, ColumnKind(MappingColumn.Controller)));
     }
 
     void OnKeyDown(object? sender, KeyEventArgs e)
@@ -845,13 +1434,18 @@ public sealed class ControllerSettingsPanel : UserControl
                 e.Handled = true;
                 return;
             }
-            if (_current?.IsKeyboard == true && name != null)
+            if (_listenColumn == MappingColumn.Keyboard && name != null)
             {
                 Bound(InputBinding.OfKey(name));
                 e.Handled = true;
                 return;
             }
         }
+        else if (e.Source is not TextBox && e.Source is not Slider && e.Source is not ComboBox && NavigateWithKey(e.Key))
+        {
+            e.Handled = true;
+        }
+
         if (name != null)
         {
             // the keyboard drives the Vita together with the controller (as in the game): its keys always count
@@ -872,7 +1466,7 @@ public sealed class ControllerSettingsPanel : UserControl
     /// </summary>
     void OnPointerPressedListen(object? sender, PointerPressedEventArgs e)
     {
-        if (_listen == null || _current?.IsKeyboard != true || (DateTime.UtcNow - _listenSince).TotalMilliseconds < 250)
+        if (_listen == null || _listenColumn != MappingColumn.Keyboard || (DateTime.UtcNow - _listenSince).TotalMilliseconds < 250)
         {
             return;
         }
@@ -895,6 +1489,7 @@ public sealed class ControllerSettingsPanel : UserControl
         Bound(InputBinding.OfKey(name));
         e.Handled = true;
     }
+
     void OnKeyUp(object? sender, KeyEventArgs e)
     {
         if (KeyNames.FromAvalonia(e.PhysicalKey, e.Key) is { } name)
@@ -931,21 +1526,25 @@ public sealed class ControllerSettingsPanel : UserControl
     internal VitaLayoutView Layout => _layout;
 
     /// <summary>Tests: the control chosen in the list / on the picture.</summary>
-    internal VitaControl? SelectedControl => _layout.SelectedControl;
+    internal VitaControl? SelectedControl => _selectedRow;
+
+    /// <summary>Tests: the list column chosen.</summary>
+    internal MappingColumn SelectedColumn => _column;
 
     /// <summary>Tests: the control waiting for its new input, null when none.</summary>
     internal VitaControl? ListeningControl => _listen;
 
     /// <summary>Tests: the controls listed, in the list's order.</summary>
-    internal IReadOnlyList<VitaControl> ListedControls => VitaControls.All;
-
-    /// <summary>Tests: a button of the selected controller pressed while the list is not recording.</summary>
-    internal void PadNavigate(PadButton button)
-    {
-    }
+    internal IReadOnlyList<VitaControl> ListedControls => _rowOrder;
 
     /// <summary>Tests: the keyboard bindings of a control as edited on this screen.</summary>
-    internal IReadOnlyList<InputBinding> KeyboardBindings(VitaControl c) => KeyboardCompiled().Profile.Get(c).ToList();
+    internal IReadOnlyList<InputBinding> KeyboardBindings(VitaControl c) => KeyboardWorking().Get(c).ToList();
+
+    /// <summary>Tests: chooses the PS TV (true) or the handheld model above the picture.</summary>
+    internal void ChooseModel(bool psTv) => SetModel(psTv);
+
+    /// <summary>Tests: shows the front or the back of the console.</summary>
+    internal void ChooseFace(VitaLayoutSide side) => SetSide(side);
 
     /// <summary>Runs one update immediately (tests render right after changing the state).</summary>
     public void Pump() => Tick();
@@ -994,6 +1593,14 @@ public sealed class ControllerSettingsPanel : UserControl
 
         var keys = _current?.IsKeyboard == true ? _keys : null;
 
+        // the controller of the list's controller column records the bindings and moves through the list
+        PadSnapshot? columnPad = null;
+        if (ControllerColumnDevice()?.Pad is { } columnInfo && _pads != null)
+        {
+            columnPad = pad != null && columnInfo.InstanceId == _current?.Pad?.InstanceId ? pad
+                : _pads.TryGetState(columnInfo.InstanceId, _columnSnap) ? _columnSnap : null;
+        }
+
         if (_listen != null)
         {
             if (DateTime.UtcNow > _listenUntil)
@@ -1001,12 +1608,12 @@ public sealed class ControllerSettingsPanel : UserControl
                 CancelListen();
                 _status.Text = Loc.Get("CsNoInput");
             }
-            else if (pad != null && _recorder is { } recorder)
+            else if (columnPad != null && _recorder is { } recorder)
             {
                 // a pad binding of the other view (raw vs gamepad) would never fire: InputCapture follows the device.
                 // A hotkey waits for its whole combination (every button released): L3, then R3 is "L3 + R3" only.
                 int partsBefore = recorder.Parts.Count;
-                if (recorder.Update(pad, Environment.TickCount64) is { } recorded)
+                if (recorder.Update(columnPad, Environment.TickCount64) is { } recorded)
                 {
                     Recorded(recorded);
                 }
@@ -1016,6 +1623,11 @@ public sealed class ControllerSettingsPanel : UserControl
                     RefreshBindings();
                 }
             }
+        }
+
+        if (columnPad != null)
+        {
+            NavigateWithPad(columnPad);
         }
 
         // the live picture is what the game would get: the keyboard's keys and the selected controller summed
@@ -1074,8 +1686,61 @@ public sealed class ControllerSettingsPanel : UserControl
             _status.Text = Loc.Format("CsPressed", Pressed(m.State.Buttons)) + (m.FrontCount > 0 ? Loc.Format("CsFrontTouch", m.FrontCount) : "") + (m.BackCount > 0 ? Loc.Format("CsBackTouch", m.BackCount) : "");
         }
 
+        if (_ticks % 3 == 0)
+        {
+            ShowLiveRows(m, V);
+        }
+
         TickedForTests?.Invoke();
     }
+
+    static readonly PadButton[] s_navigationButtons = [PadButton.DpadUp, PadButton.DpadDown, PadButton.DpadLeft, PadButton.DpadRight, PadButton.South, PadButton.East];
+
+    /// <summary>The list's buttons of the controller just pressed (the state is followed while recording too, so a
+    /// button held across the end of a recording does not act again).</summary>
+    void NavigateWithPad(PadSnapshot pad)
+    {
+        foreach (PadButton button in s_navigationButtons)
+        {
+            bool down = pad.Buttons[(int)button];
+            bool pressed = down && !_navPrevious[(int)button];
+            _navPrevious[(int)button] = down;
+            if (pressed)
+            {
+                PadNavigate(button);
+            }
+        }
+    }
+
+    /// <summary>Lights the icon of the rows pressed right now (the same input as the picture).</summary>
+    void ShowLiveRows(in MappedInput m, Func<VitaControl, float> value)
+    {
+        foreach (var (control, icon) in _rowIcons)
+        {
+            VitaButtons bit = VitaControls.Button(control);
+            bool live = bit != 0 ? (m.State.Buttons & bit) != 0
+                : control == VitaControl.TouchFront ? m.FrontCount > 0
+                : control == VitaControl.TouchBack ? m.BackCount > 0
+                : control is >= VitaControl.LStickUp and <= VitaControl.RStickRight && value(control) >= 0.5f;
+            if (live == _liveRows.Contains(control))
+            {
+                continue;
+            }
+
+            if (live)
+            {
+                _liveRows.Add(control);
+                icon.Background = LiveBrush;
+            }
+            else
+            {
+                _liveRows.Remove(control);
+                icon.Background = Kit.B(static p => p.Background);
+            }
+        }
+    }
+
+    static readonly IBrush LiveBrush = new SolidColorBrush(Color.Parse("#3D7BFF"));
 
     /// <summary>Tests: runs at the end of every live-preview tick.</summary>
     internal Action? TickedForTests { get; set; }

@@ -718,7 +718,7 @@
     <value>{0} = {1} (held together)</value>
   </data>
   <data name="CsHint" xml:space="preserve">
-    <value>Click a control (or a row on the right) and press a button, move a stick or press a key. Esc cancels. Clicking a stick maps its four directions in sequence. Right click on the screen or the rear touchpad places the touch point.</value>
+    <value>Choose a row (↑ ↓; ← → switch between Keyboard and Controller) or click the console. Enter waits for the next key or button, Del clears, Esc cancels. With a controller: the D-pad moves, South (A/✕) records, East (B/○) cancels. Right click on the screen or the rear touch pad places the touch point.</value>
   </data>
   <data name="CsHoldCombo" xml:space="preserve">
     <value>hold two or more buttons together and release</value>
@@ -4167,5 +4167,77 @@ Copy: the old folder stays as it is. Move: each file leaves the old folder after
   </data>
   <data name="MHeatNoticeDetail" xml:space="preserve">
     <value>At most once a day, when heat slows a game down</value>
+  </data>
+  <data name="CsModelVita" xml:space="preserve">
+    <value>PS Vita</value>
+  </data>
+  <data name="CsModelTv" xml:space="preserve">
+    <value>PS TV</value>
+  </data>
+  <data name="CsSideFront" xml:space="preserve">
+    <value>Front</value>
+  </data>
+  <data name="CsSideBack" xml:space="preserve">
+    <value>Back</value>
+  </data>
+  <data name="CsColumnVita" xml:space="preserve">
+    <value>Vita control</value>
+  </data>
+  <data name="CsColumnKeyboard" xml:space="preserve">
+    <value>Keyboard</value>
+  </data>
+  <data name="CsColumnController" xml:space="preserve">
+    <value>Controller</value>
+  </data>
+  <data name="CsClearSelected" xml:space="preserve">
+    <value>Clear</value>
+  </data>
+  <data name="CsClearSelectedTip" xml:space="preserve">
+    <value>Removes the chosen row's mappings in the marked column (Del)</value>
+  </data>
+  <data name="CsNoControllerColumn" xml:space="preserve">
+    <value>No controller connected</value>
+  </data>
+  <data name="CsControllerColumnIs" xml:space="preserve">
+    <value>Controller column: {0}</value>
+  </data>
+  <data name="CsSectionButtons" xml:space="preserve">
+    <value>Buttons</value>
+  </data>
+  <data name="CsSectionTopEdge" xml:space="preserve">
+    <value>Top edge</value>
+  </data>
+  <data name="CsSectionLeftStick" xml:space="preserve">
+    <value>Left stick</value>
+  </data>
+  <data name="CsSectionRightStick" xml:space="preserve">
+    <value>Right stick</value>
+  </data>
+  <data name="CsSectionTouch" xml:space="preserve">
+    <value>Touch</value>
+  </data>
+  <data name="CsSectionPsTv" xml:space="preserve">
+    <value>PS TV only (DualShock)</value>
+  </data>
+  <data name="CsTagPsTvOnly" xml:space="preserve">
+    <value>PS TV only</value>
+  </data>
+  <data name="CsTagNotOnPsTv" xml:space="preserve">
+    <value>not on the PS TV</value>
+  </data>
+  <data name="CsNotOnPsTv" xml:space="preserve">
+    <value>{0}: the PS TV does not have this control (choose PS Vita above the picture).</value>
+  </data>
+  <data name="CsOnlyOnPsTv" xml:space="preserve">
+    <value>{0}: only the PS TV has this control (choose PS TV above the picture).</value>
+  </data>
+  <data name="CsAlsoUsedBy" xml:space="preserve">
+    <value>Also used by: {0}</value>
+  </data>
+  <data name="CsRemoveOneTip" xml:space="preserve">
+    <value>Remove this mapping</value>
+  </data>
+  <data name="CsSelectionStatus" xml:space="preserve">
+    <value>{0} · Keyboard: {1} · Controller: {2} — Enter records a new key or button in the marked column.</value>
   </data>
 </root>

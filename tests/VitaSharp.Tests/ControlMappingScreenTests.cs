@@ -198,6 +198,61 @@ public sealed class ControlMappingScreenTests : IDisposable
         }
     }
 
+    /// <summary>Neighbour of (b): pressing a controller's buttons to watch them light up never starts a recording; South
+    /// records only while the D-pad is moving through the list.</summary>
+    [Fact]
+    public void TheControllersButtonsAloneDoNotStartARecording()
+    {
+        string data = PrepareData();
+        using var pads = new SdlGamepads(null);
+        var panel = new ControllerSettingsPanel(data, pads);
+        Assert.True(panel.SelectDevice(ControllerProfile.KeyboardId));
+        panel.PadNavigate(PadButton.South);
+        Assert.Null(panel.ListeningControl);
+        panel.PadNavigate(PadButton.DpadDown);
+        VitaControl? selected = panel.SelectedControl;
+        panel.PadNavigate(PadButton.South);
+        Assert.Equal(selected, panel.ListeningControl);
+    }
+
+    /// <summary>Neighbour of (b): the PS TV's extras do not record on the handheld model, and the touch areas and the
+    /// top edge do not record on the PS TV.</summary>
+    [Fact]
+    public void ARowTheModelLacksDoesNotRecord()
+    {
+        string data = PrepareData();
+        using var pads = new SdlGamepads(null);
+        var panel = new ControllerSettingsPanel(data, pads);
+        var window = new Window { Content = panel, Width = 1280, Height = 800 };
+        window.Show();
+        try
+        {
+            Assert.True(panel.SelectDevice(ControllerProfile.KeyboardId));
+            Assert.Contains(VitaControl.L2, panel.ListedControls);
+            for (int step = 0; step < VitaControls.Count && panel.SelectedControl != VitaControl.L2; step++)
+            {
+                Press(window, Key.Down, PhysicalKey.ArrowDown);
+            }
+
+            Assert.Equal(VitaControl.L2, panel.SelectedControl);
+            Press(window, Key.Enter, PhysicalKey.Enter);
+            Assert.Null(panel.ListeningControl);
+
+            panel.ChooseModel(true);
+            Press(window, Key.Enter, PhysicalKey.Enter);
+            Assert.Equal(VitaControl.L2, panel.ListeningControl);
+            Press(window, Key.Escape, PhysicalKey.Escape);
+
+            panel.Layout.ClickAt(VitaLayoutView.RegionCenter(VitaControl.Power, panel.Layout.Side, psTv: true)!.Value);
+            Assert.Equal(VitaControl.Power, panel.SelectedControl);
+            Assert.Null(panel.ListeningControl);
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
     /// <summary>Neighbour of (b): Delete clears the selected row's binding in the chosen column, Escape while
     /// recording keeps the old one.</summary>
     [Fact]

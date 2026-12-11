@@ -71,8 +71,55 @@ public sealed class HostInput : IMotionSource, IMultiControllerInput, IControlle
     /// <summary>True when SDL reads the controllers; otherwise the window feeds them through <see cref="SetFallbackPad"/>.</summary>
     public bool ControllersAvailable => _pads != null;
 
-    /// <summary>The F8 capture's "input:" line (context.txt).</summary>
-    public string CaptureLine() => "";
+    /// <summary>
+    /// The F8 capture's "input:" line (context.txt): the keyboard's mapping and each connected controller's, control by
+    /// control as input.json stores them, and whether it is the saved one or the default (no path, no GUID).
+    /// </summary>
+    public string CaptureLine()
+    {
+        var line = new System.Text.StringBuilder();
+        lock (_lock)
+        {
+            line.Append("keyboard (").Append(_store.Config.Keyboard != null ? "saved" : "default").Append("): ");
+            AppendBindings(line, _keyboard.Profile);
+            if (_pads != null)
+            {
+                foreach (PadInfo info in _pads.Devices)
+                {
+                    bool saved = _store.FindSaved(info.Guid, info.Name) != null;
+                    line.Append(" | controller '").Append(info.Name).Append("' (").Append(saved ? "saved" : "default").Append("): ");
+                    AppendBindings(line, ProfileFor(info).Profile);
+                }
+            }
+        }
+
+        return line.ToString();
+    }
+
+    static void AppendBindings(System.Text.StringBuilder line, ControllerProfile profile)
+    {
+        bool first = true;
+        foreach (VitaControl control in VitaControls.All)
+        {
+            if (!profile.Bindings.TryGetValue(control.ToString(), out List<string>? bindings) || bindings.Count == 0)
+            {
+                continue;
+            }
+
+            if (!first)
+            {
+                line.Append(' ');
+            }
+
+            first = false;
+            line.Append(control).Append('=').Append(string.Join(',', bindings));
+        }
+
+        if (first)
+        {
+            line.Append("(none)");
+        }
+    }
 
     public void KeyChanged(string key, bool down)
     {
