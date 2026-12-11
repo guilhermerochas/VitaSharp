@@ -269,7 +269,8 @@ public sealed class SystemGestureContactLockTests(GuestMemoryFixture fixture) : 
     }
 
     /// <summary>The neighbour that must not change: reports with info 0 in samples with status 0 (all the touch driver
-    /// of the emulator writes) follow BEGIN, ACTIVE, END and a drag as before, whatever the time between updates.</summary>
+    /// of the emulator writes) follow BEGIN, ACTIVE, END and a drag as before while the updates come at most 200 ms
+    /// apart (FW 3.74 locks a panel only past 200 ms: <see cref="APanelSampleMoreThan200msAfterThePreviousUpdateLocksItsContacts"/>).</summary>
     [Fact]
     public void PlainReportsAreNeverLocked()
     {
@@ -278,7 +279,7 @@ public sealed class SystemGestureContactLockTests(GuestMemoryFixture fixture) : 
         Frame([(5, 100, 100, 0)]);
         Assert.Equal([(BEGIN, (ushort)5)], Primitives());
         Assert.Equal(BEGIN, Assert.Single(Events(drag)).State);
-        _timestamp += 600_000; // a long frame: the 200 ms rule of the firmware is not applied
+        _timestamp += 184_000; // a long frame of exactly 200 ms: not past the firmware's limit
         Frame([(5, 120, 100, 0)]);
         Assert.Equal([(ACTIVE, (ushort)5)], Primitives());
         Assert.Equal(ACTIVE, Assert.Single(Events(drag)).State);

@@ -210,6 +210,64 @@ static void check_gesture_null_args(void)
 }
 
 /*
+ * The panel delay lock of libsystemgesture (FW 3.74): a panel whose sample comes more than 200 ms (SceTouchData
+ * timeStamp) after the sample of the previous update locks every contact of it; the live primitive leaves once in
+ * state 4, when the game presented two or more frames in between (it stopped calling the update while its frames went
+ * on). The neighbours that must not change: 150 ms between the samples is a plain ACTIVE, and a game the host runs
+ * slowly that updates every frame (one frame, 300 ms between the samples) never locks. The timestamps are the test's
+ * own, never the host's clock, and every presented frame has been flipped before the next update, so a busy host
+ * changes nothing.
+ */
+static void gesture_present(int count)
+{
+    for (int i = 0; i < count; i++)
+    {
+        gfx_frame_begin(COLOR_BACKGROUND);
+        gfx_frame_end();
+    }
+    sceGxmDisplayQueueFinish();
+}
+
+static void check_gesture_panel_delay(SceTouchData *touch, uint64_t *timestamp)
+{
+    int late[4];
+    gesture_present(0);
+    late[0] = gesture_step(touch, timestamp, 23, 0, 23);
+    gesture_present(3);
+    *timestamp += 234000; /* the next sample 250 ms after this one */
+    late[1] = gesture_step(touch, timestamp, 23, 0, 23);
+    late[2] = gesture_step(touch, timestamp, 23, 0, 23);
+    late[3] = gesture_step(touch, timestamp, 0, 0, 23);
+    result_check(AREA, "gesture_panel_delay_lock",
+                 late[0] == GESTURE_BEGIN && late[1] == GESTURE_LOCKED && late[2] == 0 && late[3] == 0,
+                 "states %d %d %d %d", late[0], late[1], late[2], late[3]);
+
+    int prompt[3];
+    prompt[0] = gesture_step(touch, timestamp, 24, 0, 24);
+    gesture_present(3);
+    *timestamp += 134000; /* the next sample 150 ms after this one */
+    prompt[1] = gesture_step(touch, timestamp, 24, 0, 24);
+    prompt[2] = gesture_step(touch, timestamp, 0, 0, 24);
+    result_check(AREA, "gesture_panel_150ms_unchanged",
+                 prompt[0] == GESTURE_BEGIN && prompt[1] == GESTURE_ACTIVE && prompt[2] == GESTURE_END,
+                 "states %d %d %d", prompt[0], prompt[1], prompt[2]);
+
+    int slow[5];
+    slow[0] = gesture_step(touch, timestamp, 25, 0, 25);
+    for (int i = 1; i < 4; i++)
+    {
+        gesture_present(1);
+        *timestamp += 284000; /* one frame, 300 ms after the previous sample */
+        slow[i] = gesture_step(touch, timestamp, 25, 0, 25);
+    }
+    slow[4] = gesture_step(touch, timestamp, 0, 0, 25);
+    result_check(AREA, "gesture_panel_slow_frames_unchanged",
+                 slow[0] == GESTURE_BEGIN && slow[1] == GESTURE_ACTIVE && slow[2] == GESTURE_ACTIVE &&
+                     slow[3] == GESTURE_ACTIVE && slow[4] == GESTURE_END,
+                 "states %d %d %d %d %d", slow[0], slow[1], slow[2], slow[3], slow[4]);
+}
+
+/*
  * The contact lock of libsystemgesture (FW 3.74): a report with info 1 locks its contact. The live primitive leaves
  * once in state 4, the id begins nothing while it stays down, and after one update without it a press begins again.
  * The neighbour that must not change: a plain contact (info 0) goes BEGIN, ACTIVE, END.
@@ -241,6 +299,8 @@ static void check_gesture_contact_lock(void)
                  locked[0] == GESTURE_BEGIN && locked[1] == GESTURE_LOCKED && locked[2] == 0 && locked[3] == 0 &&
                      locked[4] == GESTURE_BEGIN,
                  "states %d %d %d %d %d", locked[0], locked[1], locked[2], locked[3], locked[4]);
+    gesture_step(&touch, &timestamp, 0, 0, 22);
+    check_gesture_panel_delay(&touch, &timestamp);
     check_gesture_null_args();
     sceSystemGestureFinalizePrimitiveTouchRecognizer();
     if (loaded >= 0)
