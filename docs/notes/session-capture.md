@@ -207,7 +207,11 @@ still leaves something to close the capture from (`CaptureCrashSafety` in
   - the next start of the emulator (`Runner.CollectDeadCaptures` before the session log replaces the dead `last.log`,
     `FinishDeadCaptures` in the background once the log is open): a run without the launcher, or a launcher that died;
   - the libretro core at the next game it loads (`CoreCapture`, in the background; the frontend is the process that
-    died, so nothing closes it before).
+    died, so nothing closes it before);
+  - the next game start on Android (`DeadCaptures` in `src/VitaSharp.Mobile.Core/Capture/`, called by
+    `EmulationSession` before `SessionLog.Open` replaces the dead `last.log`, the rest in the background once the log
+    is open; the app has no launcher that outlives the game, so a phone that died recording waits for the next game;
+    the log says `[capture] dead captures collected: N`).
   A capture of a process still alive is never touched (`CaptureCrashSafety.IsOrphan`). The WAVs of `audio/` keep the
   sizes of their opening (most players read them as they are).
 

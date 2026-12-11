@@ -83,9 +83,20 @@ public sealed partial class EmulationSession : IDisposable
         var data = AppServices.Data;
         var prefs = AppServices.Prefs;
         _settings = EffectiveSettings.Resolve(prefs, AppServices.GameSettingsFor(game.TitleId));
+        // recordings a dead game process left open (the app died while recording; no launcher outlives it): their log
+        // and crash record are read before this session's log takes last.log's place and its crash record is armed;
+        // the analysis and the zip once the log is open, in the background
+        string capturesRoot = Path.Combine(data.Root, "captures");
+        List<VitaSharp.Core.Capture.CaptureCrashSalvage.Claimed> deadCaptures = VitaSharp.Mobile.Core.Capture.DeadCaptures.Collect(capturesRoot);
         SessionLog.Open(data.Logs, game.TitleId);
         // a SIGSEGV/SIGILL/SIGBUS of the previous session (its record in logs/) becomes a FATAL line; this one is armed
         VitaSharp.Core.Util.NativeCrashRecord.Open(data.Logs);
+        Log.Info(VitaSharp.Mobile.Core.Capture.DeadCaptures.Summary(deadCaptures.Count));
+        if (deadCaptures.Count > 0)
+        {
+            _ = Task.Run(() => VitaSharp.Mobile.Core.Capture.DeadCaptures.Finish(deadCaptures));
+        }
+
         foreach (var line in RuntimeReport.Lines())
             Log.Info(line);
         Log.Info($"Game {game.TitleId} '{game.Title}' {game.Version}: CPU {(_settings.CpuBackend.Length > 0 ? _settings.CpuBackend : "auto")}, " +
@@ -213,7 +224,7 @@ public sealed partial class EmulationSession : IDisposable
         // "Gravar tudo" (pause menu, every build): the session capture into files/captures (docs/notes/session-capture.md)
         Capture = new Core.Capture.SessionCapture(_emu, new Core.Capture.SessionCaptureOptions
         {
-            Root = Path.Combine(data.Root, "captures"),
+            Root = capturesRoot,
             Platform = "android",
             SetPresentTap = tap => _rendererOptions.PresentTap = tap,
             DumpHeader = DumpHeader,
