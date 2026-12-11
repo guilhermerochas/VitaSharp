@@ -1,4 +1,4 @@
-<!-- pair: user-guide.md sha256=4cc63818f39471af84c25060786b0a69dae23197c1b05ffcfcf6fdecf0d613da -->
+<!-- pair: user-guide.md sha256=5a86f4c6f30d6adc5f35e42373bb4bcbdcd4d4de7d824335517a080fb805ee62 -->
 # Guia do usuário
 
 [English](user-guide.md) | **Português**
@@ -152,7 +152,9 @@ código não é percorrido de novo: o cache já diz o que ele executa, e o percu
 prontos, ou depois de no máximo 0,5 s (`VITASHARP_PRECOMPILE_BOOT_MS`, `0` = sem espera, `all` = sem limite): o resto
 deles segue em segundo plano na mesma ordem, e o que o jogo alcança antes o JIT compila; depois, algumas threads de prioridade baixa traduzem o código perto do que o jogo executa (alguns blocos
 além de cada bloco que ele alcança, e o resto da função dele, achada pelo índice de funções `.ARM.exidx`), no máximo
-64 MB da arena de código. O código pré-compilado é publicado quando o jogo chega nele pela primeira vez. As linhas de
+64 MB da arena de código. No celular (Android, ou `--phone-profile`) esse trabalho em segundo plano aloca no máximo
+256 KB por segundo depois que o jogo roda (`VITASHARP_PRECOMPILE_GAMEPLAY`: KB por segundo, `full` ou `0` = sem
+limite; sem limite por padrão no desktop): o lixo dele fazia as coletas do jogo pararem ~90 ms cada. O código pré-compilado é publicado quando o jogo chega nele pela primeira vez. As linhas de
 log `ARM code precompilation: boot step ...` e, no fim, `... % of the run blocks were precompiled` dão o tempo e a
 cobertura, e `Startup split:` (no primeiro quadro) para onde foi o tempo até o primeiro quadro. O Android espera a
 mesma etapa atrás da tela de carregamento (a opção fica nos ajustes do app e nos de cada jogo), que então fica até o

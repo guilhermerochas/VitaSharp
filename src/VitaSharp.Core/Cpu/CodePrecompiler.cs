@@ -178,27 +178,155 @@ public sealed class CodePrecompiler
         /// </summary>
         public static long GameplayBytesPerSecond(string? value, bool phone)
         {
-            return 0;
+            long fallback = phone ? PhoneGameplayKilobytesPerSecond * 1024L : 0;
+            if (string.IsNullOrWhiteSpace(value))
+            {
+                return fallback;
+            }
+
+            if (string.Equals(value.Trim(), "full", StringComparison.OrdinalIgnoreCase))
+            {
+                return 0;
+            }
+
+            bool number = long.TryParse(value, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out long kilobytes);
+            return number && kilobytes >= 0 && kilobytes <= long.MaxValue / 1024 ? kilobytes * 1024 : fallback;
         }
 
         /// <summary>The allocation budget of the background translation, bytes per second (0: no limit).</summary>
         public long BytesPerSecond { get; }
 
+        private readonly object _pace = new();
+        private double _allowance = double.NaN; // bytes the background may still allocate now (NaN: not started)
+        private TimeSpan _refilled;
+        private int _paced;
+        private long _allocated;
+        private readonly ConcurrentDictionary<CodePrecompiler, byte> _runs = new();
+
         /// <summary>Bytes the background translation allocated so far on the managed heap.</summary>
-        public long AllocatedBytes => 0;
+        public long AllocatedBytes => Interlocked.Read(ref _allocated);
 
         /// <summary>Bytes allocated per block translated in the background, on average (0: none yet).</summary>
-        public long BytesPerBlock => 0;
+        public long BytesPerBlock => Translated is var translated and > 0 ? AllocatedBytes / translated : 0;
 
         /// <summary>Threads waiting for the allocation budget now.</summary>
-        public int Paced => 0;
+        public int Paced => Volatile.Read(ref _paced);
 
-        /// <summary>Blocks queued and not translated yet by the runs under this budget.</summary>
-        public long BlocksLeft => 0;
+        /// <summary>Blocks queued and not translated yet by the runs under this budget (report time: walks the runs).</summary>
+        public long BlocksLeft
+        {
+            get
+            {
+                long left = 0;
+                foreach (CodePrecompiler run in _runs.Keys)
+                {
+                    left += run.QueuedBlocks;
+                }
+
+                return left;
+            }
+        }
+
+        internal void Register(CodePrecompiler run)
+        {
+            _runs.TryAdd(run, 0);
+        }
+
+        internal void Forget(CodePrecompiler run)
+        {
+            _runs.TryRemove(run, out _);
+        }
+
+        /// <summary>
+        /// Waits, before a background thread takes more work, until the allocation budget has room
+        /// (<see cref="BytesPerSecond"/>, a token bucket that holds at most one second of it); false: cancelled. What a
+        /// game reaches before its translation the JIT compiles anyway, as Ryujinx's PTC translates its cache while the
+        /// game loads and only on demand after; the garbage of speculative translation does not pause the game.
+        /// </summary>
+        internal bool WaitForAllocation(CancellationToken cancel)
+        {
+            if (BytesPerSecond == 0)
+            {
+                return true;
+            }
+
+            bool counted = false;
+            try
+            {
+                while (true)
+                {
+                    double waitMs;
+                    lock (_pace)
+                    {
+                        Refill();
+                        if (_allowance > 0)
+                        {
+                            return true;
+                        }
+
+                        waitMs = -_allowance * 1000.0 / BytesPerSecond;
+                    }
+
+                    if (!counted)
+                    {
+                        counted = true;
+                        Interlocked.Increment(ref _paced);
+                    }
+
+                    if (cancel.WaitHandle.WaitOne((int)Math.Clamp(waitMs, 1, 100)))
+                    {
+                        return false;
+                    }
+                }
+            }
+            finally
+            {
+                if (counted)
+                {
+                    Interlocked.Decrement(ref _paced);
+                }
+            }
+        }
+
+        /// <summary>A background step allocated <paramref name="bytes"/>: they count against the budget.</summary>
+        internal void Spend(long bytes)
+        {
+            Interlocked.Add(ref _allocated, bytes);
+            if (BytesPerSecond == 0)
+            {
+                return;
+            }
+
+            lock (_pace)
+            {
+                Refill();
+                _allowance -= bytes;
+            }
+        }
+
+        /// <summary>Adds the budget of the time since the last refill, up to one second of it (under <see cref="_pace"/>).</summary>
+        private void Refill()
+        {
+            TimeSpan now = _clock();
+            if (double.IsNaN(_allowance))
+            {
+                _allowance = BytesPerSecond;
+                _refilled = now;
+                return;
+            }
+
+            if (now > _refilled)
+            {
+                _allowance = Math.Min(BytesPerSecond, _allowance + (now - _refilled).TotalSeconds * BytesPerSecond);
+                _refilled = now;
+            }
+        }
 
         /// <summary>The "PERF precompile" line of the log and the F8 report.</summary>
         public string Line() =>
-            $"PERF precompile: {Translated} blocks translated in the background so far; {Busy} of {Slots} background slots busy now, {Waiting} threads waiting for one";
+            $"PERF precompile: {Translated} blocks translated in the background so far ({BytesPerBlock} B allocated per block), {BlocksLeft} blocks left; "
+            + $"{Busy} of {Slots} background slots busy now, {Waiting} threads waiting for one; "
+            + (BytesPerSecond > 0 ? $"allocation budget {BytesPerSecond / 1024} KB/s while the game runs, {Paced} threads waiting for it" : "no allocation budget");
 
         public int Slots { get; }
 
@@ -286,6 +414,22 @@ public sealed class CodePrecompiler
     {
         _stop.Cancel();
         _work.Release(64);
+        _budget.Forget(this);
+    }
+
+    /// <summary>Blocks queued by this run and not translated yet (<see cref="BackgroundBudget.BlocksLeft"/>).</summary>
+    public long QueuedBlocks
+    {
+        get
+        {
+            long queued = 0;
+            for (int i = 0; i < Levels; i++)
+            {
+                queued += Volatile.Read(ref _outstanding[i]);
+            }
+
+            return queued;
+        }
     }
 
     private static ulong Key(uint pc, bool thumb) => pc | (thumb ? 1ul << 32 : 0);
@@ -345,6 +489,7 @@ public sealed class CodePrecompiler
     {
         var run = new CodePrecompiler(cache, space, follow, functionStart, pointersOf);
         run._budget = budget ?? BackgroundBudget.Shared;
+        run._budget.Register(run);
         foreach (((uint Pc, bool Thumb) target, Priority priority) in seeds)
         {
             if (priority == Priority.Cached && functionStart?.Invoke(target.Pc) is { } function and not 0)
@@ -458,7 +603,14 @@ public sealed class CodePrecompiler
 
             // in the background, a thread translates only while it holds a slot of the process's budget, so the runs
             // of later module loads do not add threads translating at once
+            // and, once the game runs, only while the allocation budget has room: the garbage of the translation is
+            // what the game's collections pause for (VITASHARP_PRECOMPILE_GAMEPLAY)
             bool background = Volatile.Read(ref _foreground) == 0;
+            if (background && !_budget.WaitForAllocation(_stop.Token))
+            {
+                break;
+            }
+
             if (background && !_budget.Enter(_stop.Token))
             {
                 break;
@@ -472,12 +624,14 @@ public sealed class CodePrecompiler
             }
             finally
             {
+                long allocated = GC.GetAllocatedBytesForCurrentThread() - allocatedBefore;
                 if (background)
                 {
                     _budget.Exit();
+                    _budget.Spend(allocated);
                 }
 
-                Util.AllocLedger.Add(s_allocations, GC.GetAllocatedBytesForCurrentThread() - allocatedBefore);
+                Util.AllocLedger.Add(s_allocations, allocated);
             }
 
             if (!worked)

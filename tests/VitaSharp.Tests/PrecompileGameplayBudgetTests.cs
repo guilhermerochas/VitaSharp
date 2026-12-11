@@ -75,8 +75,10 @@ public sealed class PrecompileGameplayBudgetTests(GuestMemoryFixture fixture, IT
         uint code = WriteChain();
         using JitTestState.Scope jitOn = JitTestState.Enable();
         string oldMode = Jit.Mode;
-        TimeSpan now = TimeSpan.Zero;
-        var budget = new CodePrecompiler.BackgroundBudget(1, BytesPerSecond, () => now);
+        // stopped at first; then every reading is one second later (a step's bytes are always paid back)
+        bool stopped = true;
+        long seconds = 0;
+        var budget = new CodePrecompiler.BackgroundBudget(1, BytesPerSecond, () => TimeSpan.FromSeconds(Volatile.Read(ref stopped) ? 0 : Interlocked.Increment(ref seconds)));
         CodePrecompiler? run = null;
         try
         {
@@ -95,7 +97,7 @@ public sealed class PrecompileGameplayBudgetTests(GuestMemoryFixture fixture, IT
             Assert.Contains($"{Blocks - translated} blocks left", budget.Line());
 
             // time passes: the rest follows, nothing is lost
-            now = TimeSpan.FromHours(1);
+            Volatile.Write(ref stopped, false);
             Assert.True(run.WaitFinished(TimeSpan.FromMinutes(1)), "the precompilation did not finish once time passed");
             Assert.Equal(Blocks, budget.Translated);
             Assert.Equal(0, budget.BlocksLeft);

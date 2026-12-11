@@ -1,4 +1,4 @@
-<!-- pair: user-guide.pt-BR.md sha256=b7fa3ef683f96fe34aaae5a7abc3eb1f7931263e0d39c0d049a426f32947ac48 -->
+<!-- pair: user-guide.pt-BR.md sha256=dd99ee996b743148d82a58b8e24959e66bf3e9157245743d7ec8f5491e013304 -->
 # User guide
 
 **English** | [Português](user-guide.pt-BR.md)
@@ -150,7 +150,10 @@ says what it runs, and the walk only translated code that never ran). The game s
 after at most 0.5 s (`VITASHARP_PRECOMPILE_BOOT_MS`, `0` = no wait, `all` = no limit): the rest of them follows in the
 background in the same order, and what the game reaches first the JIT compiles; then a few low-priority
 threads translate the code near what the game runs (a few blocks past every block it reaches, and the rest of its
-function, found through the `.ARM.exidx` function index), at most 64 MB of the code arena. Precompiled code is
+function, found through the `.ARM.exidx` function index), at most 64 MB of the code arena. On a phone (Android, or
+`--phone-profile`) that background work allocates at most 256 KB per second once the game runs
+(`VITASHARP_PRECOMPILE_GAMEPLAY`: KB per second, `full` or `0` = no limit; no limit by default on a desktop): its
+garbage made the game's collections pause ~90 ms each. Precompiled code is
 published when the game first reaches it. The log lines `ARM code precompilation: boot step ...` and, at the end,
 `... % of the run blocks were precompiled` give the time and the coverage, and `Startup split:` (at the first frame)
 where the time to the first frame went. Android waits for the same step behind its loading screen (the option is in
