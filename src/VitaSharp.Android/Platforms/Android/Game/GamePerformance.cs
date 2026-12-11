@@ -82,7 +82,8 @@ public sealed partial class GamePerformance : IDisposable
         bool spare = System.Environment.GetEnvironmentVariable(EnvVars.AndroidHelpers)?.Trim().ToLowerInvariant() == "spare";
         bool gxmBig = System.Environment.GetEnvironmentVariable(EnvVars.AndroidGxmThread)?.Trim().ToLowerInvariant() == "big";
         PlacementPolicy policy = ThreadPlacementPlanner.ParsePolicy(System.Environment.GetEnvironmentVariable(EnvVars.AndroidPlacement));
-        _planner = new ThreadPlacementPlanner(topology, spare, gxmBig, policy);
+        bool misfit = ThreadPlacementPlanner.ParseMisfit(System.Environment.GetEnvironmentVariable(EnvVars.AndroidPlacementMisfit));
+        _planner = new ThreadPlacementPlanner(topology, spare, gxmBig, policy, misfit);
         if (_planner.CanPlace)
         {
             VitaSharp.Core.Capture.CaptureContext.HostCpuPlacement = PlacementLines;
@@ -241,7 +242,7 @@ public sealed partial class GamePerformance : IDisposable
         lock (_applied)
         {
             string clusters = string.Join(", ", planner.Topology.Clusters.Select(c => FormattableString.Invariant($"{c} cap {c.Capacity}")));
-            lines.Add(VitaSharp.Core.Capture.CpuPlacementReport.PlanLine(clusters, planner.Policy.ToString().ToLowerInvariant(), planner.MainChanges));
+            lines.Add(VitaSharp.Core.Capture.CpuPlacementReport.PlanLine(clusters, planner.Policy.ToString().ToLowerInvariant() + (planner.PromoteMisfits ? " + misfit rule" : ""), planner.MainChanges));
             foreach (ThreadSample s in _lastSamples)
             {
                 if (s.Kind is not (ThreadKind.Guest or ThreadKind.Gpu) || !_lastPlan.Placements.TryGetValue(s.Tid, out Placement p))
@@ -252,6 +253,22 @@ public sealed partial class GamePerformance : IDisposable
                 string cpus = CpuTopology.Ranges(_applied.GetValueOrDefault(s.Tid, planner.MaskOf(p)));
                 lines.Add(VitaSharp.Core.Capture.CpuPlacementReport.ThreadLine(s.Tid, s.Name, s.Kind.ToString().ToLowerInvariant(), cpus,
                     planner.MovesOf(s.Tid), s.Tid == _lastPlan.MainTid, _fastCoreLoads.GetValueOrDefault(s.Tid)));
+            }
+
+            // the steps before the stop (report.txt "CPU placement" history: load, cores before -> given, misfit rule)
+            foreach (PlacementStepRecord[] step in planner.History)
+            {
+                foreach (PlacementStepRecord r in step)
+                {
+                    if (r.Load < 0.02 && r.Before == r.After)
+                    {
+                        continue;
+                    }
+
+                    lines.Add(VitaSharp.Core.Capture.CpuPlacementReport.StepLine(r.Step, r.Tid, r.Name, r.Kind.ToString().ToLowerInvariant(), r.Load,
+                        CpuTopology.Ranges(r.Before == Placement.Unchanged ? planner.Topology.AllMask : planner.MaskOf(r.Before)),
+                        CpuTopology.Ranges(planner.MaskOf(r.After)), r.Misfit));
+                }
             }
         }
         return lines;
@@ -266,7 +283,7 @@ public sealed partial class GamePerformance : IDisposable
             var busiest = _lastSamples.Where(s => s.Kind is ThreadKind.Guest or ThreadKind.Gpu && _lastPlan.Placements.ContainsKey(s.Tid))
                 .OrderByDescending(s => _fastCoreLoads.GetValueOrDefault(s.Tid)).Take(6)
                 .Select(s => FormattableString.Invariant($"'{s.Name}' {CpuTopology.Ranges(planner.MaskOf(_lastPlan.Placements[s.Tid]))} {_fastCoreLoads.GetValueOrDefault(s.Tid):0.00} moves {planner.MovesOf(s.Tid)}"));
-            return $"ADPF/placement summary: policy {planner.Policy.ToString().ToLowerInvariant()} ({EnvVars.AndroidPlacement}), main guest thread changes {planner.MainChanges}; "
+            return $"ADPF/placement summary: policy {planner.Policy.ToString().ToLowerInvariant()} ({EnvVars.AndroidPlacement}), misfit rule {(planner.PromoteMisfits ? "on" : "off")} ({EnvVars.AndroidPlacementMisfit}), main guest thread changes {planner.MainChanges}; "
                 + string.Join(", ", busiest);
         }
     }

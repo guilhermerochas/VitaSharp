@@ -123,6 +123,8 @@ public sealed class ThreadPlacementPlanner
     private int _stepsSinceMainChange;
     private bool _shadersOnBig;
     private readonly Queue<PlacementStepRecord[]> _history = new();
+    private readonly HashSet<int> _misfits = new();
+    private int _step;
 
     public ThreadPlacementPlanner(CpuTopology topology, bool spareFastCoresForGuests = false, bool gpuSubmitterOnFastCores = false,
         PlacementPolicy policy = PlacementPolicy.Fit, bool promoteMisfits = false)
@@ -253,6 +255,26 @@ public sealed class ThreadPlacementPlanner
     private double PossibleDemand(ThreadSample thread) =>
         Policy == PlacementPolicy.Raw ? thread.Load : thread.Load * SpeedRange(PlacementOf(thread.Tid)).Fastest;
 
+    /// <summary>The misfit rule (<see cref="PromoteMisfits"/>): the thread's work, in units of the fastest core off the
+    /// fast cluster, fills at least <see cref="MisfitLoad"/> of one, and it ran only off the fast cores (or was promoted
+    /// by this rule and its work still fills that much, so it does not flap back at the next step).</summary>
+    private bool IsMisfit(ThreadSample thread)
+    {
+        if (!PromoteMisfits || Policy == PlacementPolicy.Raw)
+        {
+            return false;
+        }
+
+        bool offTheFastCores = PlacementOf(thread.Tid) is Placement.NotBig or Placement.Mid;
+        if (!offTheFastCores && !_misfits.Contains(thread.Tid))
+        {
+            return false;
+        }
+
+        double slowSpeed = SpeedRange(Placement.NotBig).Fastest;
+        return PossibleDemand(thread) / slowSpeed >= MisfitLoad;
+    }
+
     /// <param name="threads">The registered threads and their loads over the last window.</param>
     /// <param name="gpuSubmitterTid">The guest thread that began the last GXM scene (0: none yet).</param>
     public PlacementPlan Plan(IReadOnlyList<ThreadSample> threads, int gpuSubmitterTid = 0)
@@ -282,9 +304,16 @@ public sealed class ThreadPlacementPlanner
             placements[gpu.Tid] = !pinHot ? Placement.All : hot.Count <= slots ? Placement.Big : Placement.Mid;
         }
         var others = new List<int>();
+        var misfits = new HashSet<int>();
         foreach (ThreadSample g in guests.Where(g => g.Tid != _main).OrderByDescending(PossibleDemand).ThenBy(g => g.Order))
         {
-            bool busy = PossibleDemand(g) >= HotLoad;
+            bool misfit = IsMisfit(g);
+            bool busy = PossibleDemand(g) >= HotLoad || misfit;
+            if (misfit)
+            {
+                misfits.Add(g.Tid);
+            }
+
             if (GpuSubmitterOnFastCores && g.Tid == gpuSubmitterTid)
             {
                 hot.Add(g.Tid);
@@ -340,6 +369,9 @@ public sealed class ThreadPlacementPlanner
             }
         }
 
+        Record(threads, placements, misfits);
+        _misfits.Clear();
+        _misfits.UnionWith(misfits);
         Remember(placements);
         return new PlacementPlan(placements, hot.ToArray(), _main, gpu.Tid, _shadersOnBig);
     }
@@ -402,6 +434,29 @@ public sealed class ThreadPlacementPlanner
         _challenger = 0;
         _challengerSteps = 0;
         _stepsSinceMainChange = 0;
+    }
+
+    /// <summary>Adds this step to <see cref="History"/> (before <see cref="Remember"/>: the placement the loads were
+    /// measured under is still the previous one).</summary>
+    private void Record(IReadOnlyList<ThreadSample> threads, Dictionary<int, Placement> placements, HashSet<int> misfits)
+    {
+        int step = _step++;
+        var records = new List<PlacementStepRecord>();
+        foreach (ThreadSample t in threads)
+        {
+            if (t.Kind is not (ThreadKind.Guest or ThreadKind.Gpu) || !placements.TryGetValue(t.Tid, out Placement after))
+            {
+                continue;
+            }
+
+            records.Add(new PlacementStepRecord(step, t.Tid, t.Name, t.Kind, t.Load, PlacementOf(t.Tid), after, misfits.Contains(t.Tid)));
+        }
+
+        _history.Enqueue(records.ToArray());
+        while (_history.Count > HistorySteps)
+        {
+            _history.Dequeue();
+        }
     }
 
     /// <summary>Keeps each thread's placement (the next step's loads were measured under it) and counts the moves; a
