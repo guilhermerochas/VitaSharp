@@ -301,7 +301,18 @@ internal static class KernelSnapshot
     /// modules end with it; neither is a difference. With a kernel process on both sides, every kernel module still
     /// counts (two different plugin lists are refused).
     /// </summary>
-    internal static string? ModuleDifference(Emulator emu, byte[] objects)
+    internal static string? ModuleDifference(Emulator emu, byte[] objects) => ModuleDifference(emu, objects, out _, out _);
+
+    /// <summary>
+    /// <see cref="ModuleDifference(Emulator, byte[])"/>, with the module manager's preloads of this build the state does
+    /// not have (<paramref name="absentPreloads"/>, <see cref="LoadedModule.LoaderPreload"/>): no difference, as the
+    /// firmware's kernel modules above. A state of a build before a preload (libSceFt2 and libshellsvc for games since
+    /// 14/11/2026) is of a process that did not have it: its memory has no module there and its program never called
+    /// it, so the load unloads it (<see cref="UnloadAbsentPreloads"/>) and the process is the saved one. A module the
+    /// program loaded itself still counts. <paramref name="moduleLists"/>: the state's modules and this session's, for
+    /// the log and the F8 capture.
+    /// </summary>
+    internal static string? ModuleDifference(Emulator emu, byte[] objects, out List<LoadedModule> absentPreloads, out string moduleLists)
     {
         var saved = new List<(string Path, uint Segment, int Owner)>();
         bool stateKernel = false;
@@ -328,8 +339,16 @@ internal static class KernelSnapshot
 
         FirmwareKernelModules? firmware = emu.FirmwareKernelIfShown;
         var unmatched = new List<LoadedModule>();
+        var stateModules = new List<string>(saved.Count);
+        foreach ((string path, uint segment, int _) in saved)
+        {
+            stateModules.Add($"{path} at 0x{segment:X8}");
+        }
+
+        var sessionModules = new List<string>();
         foreach (ModuleObject mo in emu.Kernel.Objects.Snapshot().OfType<ModuleObject>())
         {
+            sessionModules.Add(Describe(mo.Module) + (mo.Module.LoaderPreload ? " preload" : ""));
             uint segment = mo.Module.Segments.TryGetValue(0, out SegmentInfo segmentInfo) ? segmentInfo.Address : 0;
             int index = saved.FindIndex(s => s.Path == mo.Module.Path && s.Segment == segment);
             if (index >= 0)
@@ -358,6 +377,9 @@ internal static class KernelSnapshot
             unmatched.RemoveAll(firmware.Modules.Contains);
         }
 
+        absentPreloads = unmatched.FindAll(module => module.LoaderPreload);
+        unmatched.RemoveAll(module => module.LoaderPreload);
+        moduleLists = $"state modules: {string.Join(", ", stateModules)}; session modules: {string.Join(", ", sessionModules)}";
         if (saved.Count == 0 && unmatched.Count == 0)
         {
             return null;
@@ -373,10 +395,37 @@ internal static class KernelSnapshot
         if (unmatched.Count > 0)
         {
             why.Add($"{unmatched.Count} module(s) were loaded here and are not in the state: "
-                + string.Join(", ", unmatched.Select(m => $"{m.Name} ({m.Path} at 0x{(m.Segments.TryGetValue(0, out SegmentInfo segment) ? segment.Address : 0):X8})")));
+                + string.Join(", ", unmatched.Select(Describe)));
         }
 
         return string.Join("; ", why) + "; restart the game and load the state again";
+    }
+
+    /// <summary>A module as the module checks name it: "name (path at 0x first segment)".</summary>
+    internal static string Describe(LoadedModule module)
+    {
+        uint segment = module.Segments.TryGetValue(0, out SegmentInfo segmentInfo) ? segmentInfo.Address : 0;
+        return $"{module.Name} ({module.Path} at 0x{segment:X8})";
+    }
+
+    /// <summary>
+    /// With every thread stopped, before the state's memory is restored: unloads the module manager's preloads of this
+    /// build the state does not have (<see cref="ModuleDifference(Emulator, byte[], out List{LoadedModule}, out string)"/>),
+    /// from the process that holds each (module list, library database, translated code, segments), so the state's
+    /// process is restored as it was saved, without them. Returns them.
+    /// </summary>
+    internal static List<LoadedModule> UnloadAbsentPreloads(Emulator emu, IReadOnlyList<Emulator> processes, byte[] objects)
+    {
+        ModuleDifference(emu, objects, out List<LoadedModule> absentPreloads, out _);
+        foreach (LoadedModule module in absentPreloads)
+        {
+            Emulator holder = processes.FirstOrDefault(process => process.Kernel.Modules.Values.Contains(module)) ?? emu;
+            string described = Describe(module);
+            holder.UnloadModule(module);
+            Log.Info($"Load state: {described}, preloaded by this build's module manager, is not in the state (a build before the preload saved it): unloaded, as at the saved moment");
+        }
+
+        return absentPreloads;
     }
 
     /// <summary>Whether the state's object table (<paramref name="objects"/>, the kernel.objects section) has the record

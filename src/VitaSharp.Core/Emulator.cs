@@ -1801,8 +1801,7 @@ public sealed partial class Emulator : IDisposable
             }
 
             LoadedModule loadedModule = LoadModule(path);
-            _startFirst.AddRange(LoadFirmwareDependencies(loadedModule));
-            _startFirst.Add(loadedModule);
+            AddLoaderPreload(loadedModule);
         }
     }
 
@@ -1853,9 +1852,23 @@ public sealed partial class Emulator : IDisposable
 
             LoadedModule loadedModule = LoadModule(path);
             Log.Info($"  {path} preloaded for {MainModule.Name} (LLE)");
-            _startFirst.AddRange(LoadFirmwareDependencies(loadedModule));
-            _startFirst.Add(loadedModule);
+            AddLoaderPreload(loadedModule);
         }
+    }
+
+    /// <summary>A module the module manager preloaded on its own and the firmware modules it needs: started first, and
+    /// marked <see cref="LoadedModule.LoaderPreload"/> (a save state of a build that did not preload it has none of them).</summary>
+    private void AddLoaderPreload(LoadedModule loadedModule)
+    {
+        List<LoadedModule> dependencies = LoadFirmwareDependencies(loadedModule);
+        foreach (LoadedModule dependency in dependencies)
+        {
+            dependency.LoaderPreload = true;
+        }
+
+        loadedModule.LoaderPreload = true;
+        _startFirst.AddRange(dependencies);
+        _startFirst.Add(loadedModule);
     }
 
     /// <summary>
@@ -2341,6 +2354,13 @@ public sealed partial class Emulator : IDisposable
             return kernel == null ? null : Volatile.Read(ref kernel._firmwareKernel);
         }
     }
+
+    /// <summary>
+    /// How the last save state load compared the state's modules with this session's (null before any load): refused or
+    /// loaded, the module manager's preloads of this build the state did not have and the load unloaded, the reason
+    /// of a refusal, and both module lists. The F8 capture's context.txt and report.txt carry it.
+    /// </summary>
+    public string? StateModuleCheck { get; internal set; }
 
     /// <summary>SCE_KERNEL_START_SUCCESS, _NO_RESIDENT and _FAILED: what module_start returns.</summary>
     public const int ModuleStartSuccess = 0, ModuleStartNoResident = 1, ModuleStartFailed = 2;
