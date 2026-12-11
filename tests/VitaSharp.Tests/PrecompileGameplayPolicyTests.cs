@@ -65,7 +65,7 @@ public sealed class PrecompileGameplayPolicyTests(GuestMemoryFixture fixture, IT
     public void PolicyComesFromTheKey(string? value, bool phone, CodePrecompiler.GameplayPolicy expected)
     {
         Assert.Equal(expected, CodePrecompiler.BackgroundBudget.ParseGameplayPolicy(value, phone));
-        CodePrecompiler.BackgroundBudget budget = CodePrecompiler.BackgroundBudget.ForGameplay(value, phone);
+        var budget = CodePrecompiler.BackgroundBudget.ForGameplay(value, phone);
         Assert.Equal(expected, budget.Policy);
         // one background thread translates unless everything is (as before)
         Assert.Equal(expected == CodePrecompiler.GameplayPolicy.Full ? CodePrecompiler.BackgroundWorkers : 1, budget.Slots);
@@ -146,7 +146,7 @@ public sealed class PrecompileGameplayPolicyTests(GuestMemoryFixture fixture, IT
         using JitTestState.Scope jitOn = JitTestState.Enable();
         string oldMode = Jit.Mode;
         // the clock stands still: once the first second's budget is spent nothing more is translated
-        CodePrecompiler.BackgroundBudget budget = CodePrecompiler.BackgroundBudget.ForGameplay("1", phone: true, () => TimeSpan.Zero);
+        var budget = CodePrecompiler.BackgroundBudget.ForGameplay("1", phone: true, () => TimeSpan.Zero);
         var runs = new List<CodePrecompiler>();
         const int Runs = 3;
         int threads = Runs * Math.Min(2, CodePrecompiler.BackgroundWorkers);

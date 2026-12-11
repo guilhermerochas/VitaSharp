@@ -45,7 +45,7 @@ public sealed class SaveStateKeepCodeTests(GuestMemoryFixture fixture)
         (uint Pc, bool Thumb)[] starts = [(code, false), (code + 0x100, true), (code + 0x200, false)];
 
         var cache = new BlockCache();
-        var frontend = NativeArm64Compiler.NewFrontend();
+        VitaSharp.Core.Cpu.Native.ArmFrontend frontend = NativeArm64Compiler.NewFrontend();
         var before = new Dictionary<uint, string>();
         foreach ((uint pc, bool thumb) in starts)
         {

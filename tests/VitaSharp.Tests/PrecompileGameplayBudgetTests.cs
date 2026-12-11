@@ -107,7 +107,7 @@ public sealed class PrecompileGameplayBudgetTests(GuestMemoryFixture fixture, IT
             // the same code as an unpaced run translates (a new cache, the same blocks)
             var unpacedCache = new BlockCache();
             var unpaced = new CodePrecompiler.BackgroundBudget(1);
-            CodePrecompiler other = CodePrecompiler.Run(unpacedCache, AddressSpace.Current, Seeds(code), null, null, 1, null, CancellationToken.None, budget: unpaced);
+            var other = CodePrecompiler.Run(unpacedCache, AddressSpace.Current, Seeds(code), null, null, 1, null, CancellationToken.None, budget: unpaced);
             try
             {
                 Assert.True(other.WaitFinished(TimeSpan.FromMinutes(1)));
@@ -140,7 +140,7 @@ public sealed class PrecompileGameplayBudgetTests(GuestMemoryFixture fixture, IT
         try
         {
             Assert.True(Jit.Select("native"));
-            CodePrecompiler run = CodePrecompiler.Run(new BlockCache(), AddressSpace.Current, Seeds(code), null, null, 1, null, CancellationToken.None, budget: budget);
+            var run = CodePrecompiler.Run(new BlockCache(), AddressSpace.Current, Seeds(code), null, null, 1, null, CancellationToken.None, budget: budget);
             Assert.True(SpinWait.SpinUntil(() => run.Finished || budget.Paced > 0, TimeSpan.FromMinutes(1)));
             Assert.Equal(1, budget.Paced);
             run.Stop();
