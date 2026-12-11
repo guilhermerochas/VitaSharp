@@ -152,6 +152,12 @@ public sealed class Watchdog : IDisposable
                 Log.Info(window);
             }
 
+            // VITASHARP_GC_TRACE=1: each GC's suspension, marking by root kind and promotion over the same minute
+            if (VitaSharp.Core.Util.GcPhaseTrace.Line() is { } gcPhases)
+            {
+                Log.Info(gcPhases);
+            }
+
             _perfAt = now;
             _perfFrames = frames;
             _perfCpu = cpu;

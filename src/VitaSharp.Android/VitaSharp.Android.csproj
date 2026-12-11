@@ -157,6 +157,16 @@
     line reports the young generation before the last GC to tell which one ran. Measured (Killzone slot 1, gameplay):
     GC pause 5.5-10.9% -> 2.3-2.5%, fps 19.5-24.3 -> 27-28.7 (median 30).
   -->
+  <!--
+    EventSource support for the PERF gc phases trace (VITASHARP_GC_TRACE=1 in config/env.txt, off by default;
+    Util/GcPhaseTrace.cs): Native AOT raises the runtime's GC events (suspension, marking by root kind, heap stats) to an
+    in-process EventListener only when ILC links the EventPipe-enabled runtime, which this feature switch does. Nothing
+    listens unless the variable is set. Cost: see docs/android/README.md ("GC phases trace");
+    -p:VitaSharpEventSource=false builds without it (the line then says no GC event came).
+  -->
+  <PropertyGroup Condition="'$(VitaSharpAndroidRuntime)' == 'nativeaot' and '$(VitaSharpEventSource)' != 'false'">
+    <EventSourceSupport>true</EventSourceSupport>
+  </PropertyGroup>
   <PropertyGroup Condition="'$(VitaSharpGcGen0Size)' == ''">
     <VitaSharpGcGen0Size>0x400000</VitaSharpGcGen0Size>
   </PropertyGroup>

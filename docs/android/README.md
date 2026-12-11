@@ -224,6 +224,15 @@ another needs an uninstall first. Only arm64 for now (no x86_64 artifact).
   7, all collections 67-76 -> 45-50, GC pause 371-408 -> 211-253 ms; the longest young pause did not drop). The server GC
   (`DOTNET_gcServer=1`, dedicated GC threads) was measured on the PC in the same boot and not taken: fewer
   collections (17) but 17-58 ms each, longer single pauses than the workstation GC's 3-10 ms.
+- **GC phases trace** (any platform): `VITASHARP_GC_TRACE=1` (`config/env.txt` on the phone, off by default) makes
+  every periodic report add `PERF gc phases`: per generation, the blocking GCs since the previous report with their
+  pause, the thread suspension inside it and the GC itself (p50/p90/max), the mean marking time by root kind (thread
+  stacks, finalization queue, handles, the older generations' cards), the mean and largest promotion, and the threads
+  that set the GCs off (name and, on Linux/Android, nice value). The log's start has `GC config:` (the runtime's GC
+  settings) whether the trace is on or not, and the F8 report repeats the last line. It reads the runtime's GC events
+  through an in-process `EventListener`; Native AOT raises them only with `EventSourceSupport`, which the Android
+  Native AOT build turns on (`-p:VitaSharpEventSource=false` leaves it out; the line then says no event came).
+  Cost: SIZE_COST.
 
 ## CPU cores and ADPF
 

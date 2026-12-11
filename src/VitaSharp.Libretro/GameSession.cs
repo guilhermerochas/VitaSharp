@@ -58,6 +58,12 @@ internal sealed partial class GameSession : IDisposable
         try
         {
             Log.Info(HostTimerResolution.Line());
+            // the GC's configuration, and VITASHARP_GC_TRACE=1 starts the PERF gc phases trace
+            foreach (string line in GcPhaseTrace.StartupLines())
+            {
+                Log.Info(line);
+            }
+
             _emulator.Host.Audio = _sound;
             _emulator.Gpu.Backend = NewDisplay();
             _emulator.Fatal += (thread, failure) =>

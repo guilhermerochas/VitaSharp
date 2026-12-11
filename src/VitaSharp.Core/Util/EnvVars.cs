@@ -792,6 +792,12 @@ public static class EnvVars
     /// <summary>=0: the guest clock counts the host's garbage-collector pauses again (A/B); default: they are left out,
     /// as on the console no time passes while the whole emulated machine is stopped (Util/GuestClock.cs HostElapsed).</summary>
     public const string GcPauseClock = "VITASHARP_GC_PAUSE_CLOCK";
+    /// <summary>=1: the periodic reports add "PERF gc phases": every blocking GC's pause split into suspension, GC time,
+    /// marking by root kind (stacks, finalization queue, handles, older generations' cards) and promoted bytes, per
+    /// generation, and the threads that set the GCs off (Util/GcPhaseTrace.cs; runtime GC events through an
+    /// EventListener, Native AOT only with EventSourceSupport). Default off: the listener costs allocations of the
+    /// runtime's own event dispatch.</summary>
+    public const string GcTrace = "VITASHARP_GC_TRACE";
     /// <summary>=&lt;uid&gt;[-&lt;last uid&gt;] (hex): GAPTRACE log lines of those guest threads' slow stretches of guest code
     /// and slow HLE calls, with the host costs in each (JIT, page faults, runtime pauses, lag clock, thread CPU time;
     /// Kernel/GuestThread.GapTrace.cs, docs/notes/debug-mode.md).</summary>
