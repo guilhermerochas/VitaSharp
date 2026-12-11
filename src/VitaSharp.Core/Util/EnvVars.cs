@@ -707,7 +707,9 @@ public static class EnvVars
     /// <summary>Path of a raw image file (512-byte sectors) in the game card slot at the block level: an SD card in a
     /// game card slot adapter (an image without the SCE master block, SceSdif host 1 an SD device) or a game card's raw
     /// dump (with it, an MMC device); the "sdstor0:gcd-..."/"ext-..." devices. Unset = none (a game card dump served
-    /// at the file level still fills the slot). The file is read and written.</summary>
+    /// at the file level still fills the slot). The file is read and written. A game card image (.vci or .psv, told by
+    /// its header) is an inserted card: the raw card behind the header, its keys authenticate it, its gro0:/grw0: are
+    /// mounted (Host/GameCardSlot.cs), and the file is only read (writes stay in memory). Desktop: --gamecard=.</summary>
     public const string GameCardImage = "VITASHARP_GAMECARD_IMAGE";
     /// <summary>A PC on the USB cable for the system's MTP service (Content Manager over USB): "mtp" plugs one in when the
     /// device's MTP port starts; it enumerates the device and opens a session (GetDeviceInfo, then OpenSession), as a PC's

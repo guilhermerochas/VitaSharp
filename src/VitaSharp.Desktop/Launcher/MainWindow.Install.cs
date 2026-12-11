@@ -271,7 +271,7 @@ public sealed partial class MainWindow
         {
             Title = S.PickVpkTitle,
             AllowMultiple = true,
-            FileTypeFilter = [new FilePickerFileType(S.VpkFileType) { Patterns = ["*.vpk", "*.zip", "*.vci"] }, FilePickerFileTypes.All],
+            FileTypeFilter = [new FilePickerFileType(S.VpkFileType) { Patterns = ["*.vpk", "*.zip", .. GameCardImage.FilePatterns] }, FilePickerFileTypes.All],
         });
         foreach (var f in files)
         {
@@ -280,7 +280,7 @@ public sealed partial class MainWindow
                 continue;
             }
 
-            if (VciInstaller.IsVci(path))
+            if (GameCardImage.IsCardImage(path))
             {
                 EnqueueVci(path);
             }
@@ -355,7 +355,7 @@ public sealed partial class MainWindow
         var lic = items.FirstOrDefault(p => p.EndsWith(".bin", StringComparison.OrdinalIgnoreCase) || p.EndsWith(".rif", StringComparison.OrdinalIgnoreCase));
         var archives = items.Where(p => File.Exists(p) && (p.EndsWith(".vpk", StringComparison.OrdinalIgnoreCase) || p.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))).ToList();
         // game card images, told by their header
-        var cards = items.Where(p => File.Exists(p) && VciInstaller.IsVci(p)).ToList();
+        var cards = items.Where(p => File.Exists(p) && GameCardImage.IsCardImage(p)).ToList();
         foreach (var card in cards)
         {
             EnqueueVci(card);
@@ -444,7 +444,7 @@ public sealed partial class MainWindow
         },
     });
 
-    /// <summary>A game card image (.vci): its application goes to ux0:app with the license derived from the card.</summary>
+    /// <summary>A game card image (.vci, .psv): its application goes to ux0:app with the license derived from the card.</summary>
     internal void EnqueueVci(string vci) => Enqueue(new InstallJob
     {
         Name = Path.GetFileName(vci),

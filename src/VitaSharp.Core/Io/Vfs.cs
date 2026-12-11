@@ -216,6 +216,19 @@ public sealed class Vfs
 
     public bool IsMounted(string device) => _mounts.ContainsKey(device.TrimEnd(':'));
 
+    /// <summary>
+    /// A game card in the slot (a card image, Host/GameCardSlot.cs): its gro0 (read-only, as on the card) and grw0 are
+    /// the unit's devices from the given host folders, in place of a card dump in &lt;fs&gt;/gro0.
+    /// </summary>
+    public void InsertGameCard(string gro0Host, string grw0Host)
+    {
+        Mount("gro0", gro0Host);
+        MarkReadOnly("gro0");
+        Mount("grw0", grw0Host);
+        _systemDevices.Add("gro0");
+        _systemDevices.Add("grw0");
+    }
+
     /// <summary>Additional read-only layers searched before app0 (e.g. installed patches).</summary>
     public void AddApp0Overlay(string hostPath) => _app0Overlays.Insert(0, hostPath);
 

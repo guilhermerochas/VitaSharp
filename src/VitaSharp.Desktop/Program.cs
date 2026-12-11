@@ -41,6 +41,15 @@ public static class Program
             return Updater.ApplyCli(args.Skip(1).ToArray());
         }
 
+        // --gamecard=<card.vci|card.psv> (or VITASHARP_GAMECARD_IMAGE): a game card image in the slot, as an inserted card
+        // (Core/Host/GameCardSlot.cs); every process the launcher starts inherits it
+        string? gameCard = args.FirstOrDefault(a => a.StartsWith("--gamecard=", StringComparison.Ordinal));
+        if (gameCard != null)
+        {
+            Environment.SetEnvironmentVariable(EnvVars.GameCardImage, Path.GetFullPath(gameCard["--gamecard=".Length..]));
+            args = args.Where(a => a != gameCard).ToArray();
+        }
+
         // --phone-profile (or VITASHARP_PHONE_PROFILE=1): what the Android build turns on (Core/Util/PhoneProfile.cs)
         if (args.Contains("--phone-profile"))
         {
@@ -74,7 +83,7 @@ public static class Program
 
         switch (args[0])
         {
-            case "install" when args.Length >= 2 && VciInstaller.IsVci(args[1]):
+            case "install" when args.Length >= 2 && GameCardImage.IsCardImage(args[1]):
                 return InstallVciCli(args[1]);
             case "install" when args.Length >= 2 && IsArchive(args[1]):
                 return InstallVpkCli(args[1], args.Skip(2).ToArray());
@@ -509,7 +518,7 @@ public static class Program
         }
     }
 
-    /// <summary>install &lt;card.vci&gt;: a game card image; its application goes to ux0:app with its license.</summary>
+    /// <summary>install &lt;card.vci|card.psv&gt;: a game card image; its application goes to ux0:app with its license.</summary>
     static int InstallVciCli(string vci)
     {
         try
@@ -1162,7 +1171,7 @@ public static class Program
         Console.WriteLine("  install <game.pkg> <work.bin|.rif|zRIF>   install a PS Vita package into the virtual ux0");
         Console.WriteLine("  install <psp-or-ps1.pkg> [<your .rif>] [--act=<act.dat>]  install a PSP / PSone Classic package (your own license optional)");
         Console.WriteLine("  install <game.vpk|.zip> [--license=<work.bin|.rif>] [--force]");
-        Console.WriteLine("  install <card.vci>                         install the game of a game card image into the virtual ux0");
+        Console.WriteLine("  install <card.vci|card.psv>                install the game of a game card image into the virtual ux0");
         Console.WriteLine("                                       install a VPK/content zip (app, patch or add-on, by param.sfo category)");
         Console.WriteLine("  install-firmware <PSVUPDAT.PUP>       install the official system software (os0/vs0/sa0/pd0) into the data folder");
         Console.WriteLine("  install-firmware <folder>|--vita3k   copy a firmware already installed elsewhere (e.g. Vita3K's)");
@@ -1179,6 +1188,7 @@ public static class Program
         Console.WriteLine("  registry [prefix] [path=value]       list / set the system registry (firmware template + written values)");
         Console.WriteLine("  run <game.vpk> [--reinstall] [options]  install the VPK if needed, then boot it");
         Console.WriteLine("  --data=<folder>                      use another data folder (default: " + DataPaths.DefaultRoot() + ")");
+        Console.WriteLine("  --gamecard=<card.vci|card.psv>       put a game card image in the slot (VITASHARP_GAMECARD_IMAGE): its game runs from the card");
         Console.WriteLine("  test <scenario.txt> [options]        run an automated scenario (frames, contact sheet, report); run options given here win over the scenario's args=");
         ReplayGpu.PrintUsage();
         VerifyCapture.PrintUsage();

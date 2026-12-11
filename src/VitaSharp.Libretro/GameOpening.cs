@@ -66,7 +66,10 @@ internal sealed class GameOpening : IDisposable
 
     private bool IsPkg => Path.GetExtension(GameFile).Equals(".pkg", StringComparison.OrdinalIgnoreCase);
 
-    private bool IsPackage => IsPkg || Path.GetExtension(GameFile).ToLowerInvariant() is ".vpk" or ".zip";
+    /// <summary>A game card image (.vci or .psv), told by its header: installed like a package.</summary>
+    private bool IsCardImage => GameCardImage.IsCardImage(GameFile);
+
+    private bool IsPackage => IsPkg || IsCardImage || Path.GetExtension(GameFile).ToLowerInvariant() is ".vpk" or ".zip";
 
     private bool HasFirmware => FirmwareInfo.Read(FsRoot)?.Partitions.Contains("vs0") == true;
 
@@ -213,6 +216,12 @@ internal sealed class GameOpening : IDisposable
 
     private Content Inspect()
     {
+        if (IsCardImage)
+        {
+            (string titleId, string title) = VciInstaller.Identify(GameFile);
+            return new Content(titleId, title, true, FirmwareLayout.Applications.OnDevice(Ux0, titleId), null);
+        }
+
         if (!IsPkg)
         {
             IReadOnlyList<VpkContentInfo> contents = VpkInstaller.Inspect(GameFile, Ux0);
@@ -322,7 +331,11 @@ internal sealed class GameOpening : IDisposable
 
     private void Write(Content content, byte[]? license)
     {
-        if (license == null)
+        if (IsCardImage)
+        {
+            VciInstaller.Install(GameFile, Ux0, static message => Log.Info($"libretro: {message}"), Show, _stop.Token);
+        }
+        else if (license == null)
         {
             VpkInstaller.Install(GameFile, Ux0, new VpkInstallOptions { Progress = Show }, _stop.Token);
         }
@@ -341,19 +354,27 @@ internal sealed class GameOpening : IDisposable
     /// another one it may be of a VitaSharp that is installing.</summary>
     private void DeleteLeftovers()
     {
-        string leftovers = Path.Combine(Ux0, VpkInstaller.TemporaryFolder);
-        if (Path.GetDirectoryName(Path.GetFullPath(FsRoot)) != Path.GetFullPath(_ownFolder) || !Directory.Exists(leftovers))
+        if (Path.GetDirectoryName(Path.GetFullPath(FsRoot)) != Path.GetFullPath(_ownFolder))
         {
             return;
         }
 
-        try
+        foreach (string folder in new[] { VpkInstaller.TemporaryFolder, VciInstaller.TemporaryFolder })
         {
-            Directory.Delete(leftovers, true);
-        }
-        catch (Exception failure) when (failure is IOException or UnauthorizedAccessException)
-        {
-            Log.Warn($"libretro: files of an interrupted installation stay: {failure.GetType().Name}");
+            string leftovers = Path.Combine(Ux0, folder);
+            if (!Directory.Exists(leftovers))
+            {
+                continue;
+            }
+
+            try
+            {
+                Directory.Delete(leftovers, true);
+            }
+            catch (Exception failure) when (failure is IOException or UnauthorizedAccessException)
+            {
+                Log.Warn($"libretro: files of an interrupted installation stay: {failure.GetType().Name}");
+            }
         }
     }
 

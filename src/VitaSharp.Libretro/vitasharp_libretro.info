@@ -1,7 +1,7 @@
 # Software Information
 display_name = "Sony - PlayStation Vita (VitaSharp)"
 authors = "VitaSharp"
-supported_extensions = "vpk|zip|pkg|bin|self"
+supported_extensions = "vpk|zip|pkg|vci|psv|bin|self"
 corename = "VitaSharp"
 categories = "Emulator"
 license = "GPLv3"

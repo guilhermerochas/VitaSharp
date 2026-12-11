@@ -356,14 +356,14 @@ public sealed partial class Emulator
         key = null;
         if (IsKernelProcess || Vita.KernelProcess is not { } kernel)
         {
-            return LicenseTitleKey.Get(license, activation, SecureProcessorRifKey, out key);
+            return LicenseTitleKey.Get(license, activation, SecureProcessorRifKey, Host.GameCardImage?.Card, out key);
         }
 
         FirmwareKernelModules firmware = kernel.FirmwareKernel;
         uint library = SystemServicesVsh.NpDrmForDriverNid;
         if (!firmware.IsPatched(library, NpDrmGetRifInfoNid) && !firmware.IsPatched(library, NpDrmGetRifVitaKeyNid))
         {
-            return LicenseTitleKey.Get(license, activation, SecureProcessorRifKey, out key);
+            return LicenseTitleKey.Get(license, activation, SecureProcessorRifKey, Host.GameCardImage?.Card, out key);
         }
 
         SystemServicesVsh npdrm = kernel.Hle.Modules.OfType<SystemServicesVsh>().First();
@@ -415,7 +415,7 @@ public sealed partial class Emulator
     private int DirectRifVitaKey(byte[] license, byte[] activation, uint keyAddress)
     {
         GuestMemory.Fill(keyAddress, 0, 0x10);
-        int error = LicenseTitleKey.Get(license, activation, SecureProcessorRifKey, out byte[]? key);
+        int error = LicenseTitleKey.Get(license, activation, SecureProcessorRifKey, Host.GameCardImage?.Card, out byte[]? key);
         if (error == 0 && key != null)
         {
             key.AsSpan(0, 0x10).CopyTo(GuestMemory.Span(keyAddress, 0x10));

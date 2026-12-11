@@ -22,7 +22,7 @@ internal static unsafe partial class RetroCore
     private static readonly byte* s_version = (byte*)Marshal.StringToCoTaskMemUTF8(SaveStateFile.EmulatorVersion);
 
     /// <summary>Packages, and the executables inside an application's folder (eboot.bin and the other SELFs).</summary>
-    private static readonly byte* s_extensions = (byte*)Marshal.StringToCoTaskMemUTF8("vpk|zip|pkg|bin|self");
+    private static readonly byte* s_extensions = (byte*)Marshal.StringToCoTaskMemUTF8("vpk|zip|pkg|vci|psv|bin|self");
 
     /// <summary>The guest's speed while the frontend fast-forwards without a limit of its own, times the Vita's.</summary>
     private const double UnlimitedSpeed = 4;

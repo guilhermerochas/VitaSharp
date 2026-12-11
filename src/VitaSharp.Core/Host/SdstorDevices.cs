@@ -207,7 +207,8 @@ public static class SdstorDevices
         yield return DeviceLine("eMMC (sdstor0:int, sdif host 0)", host.EmmcImage);
         yield return DeviceLine("memory card (sdstor0:xmc, msif)", host.MemoryCardImage);
         yield return host.GameCardImage is { } slot
-            ? DeviceLine("game card slot (sdstor0:gcd, sdif host 1)", slot, IsSdCard(slot) ? "SD card" : "game card (MMC)")
+            ? DeviceLine("game card slot (sdstor0:gcd, sdif host 1)", slot, IsSdCard(slot) ? "SD card"
+                : slot.Card is { } card ? $"game card (MMC) from a {card.Label} image, authenticated with its keys" : "game card (MMC)")
             : "block device game card slot (sdstor0:gcd, sdif host 1): no image (a game card dump on gro0: fills the slot at the file level)";
     }
 
