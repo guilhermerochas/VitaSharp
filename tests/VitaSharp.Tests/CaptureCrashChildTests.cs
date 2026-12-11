@@ -93,7 +93,7 @@ public sealed class CaptureCrashChildTests(GuestMemoryFixture fixture) : IDispos
     /// control file left. Before, nothing closed it: the folder kept only the cut files.
     /// </summary>
     [Fact]
-    public void ACaptureOfAKilledProcessIsClosedAtTheNextStart()
+    public async Task ACaptureOfAKilledProcessIsClosedAtTheNextStart()
     {
         string root = Path.Combine(_root, "captures");
         Directory.CreateDirectory(root);
@@ -120,7 +120,12 @@ public sealed class CaptureCrashChildTests(GuestMemoryFixture fixture) : IDispos
         try
         {
             HleHarness.Until(() => File.Exists(ready) && File.ReadAllText(ready).Length > 0 || child.HasExited, "the child to record");
-            Assert.True(File.Exists(ready), "the child ended before it recorded:\n" + (child.WaitForExit(30_000) ? output.Result + errors.Result : ""));
+            if (!File.Exists(ready))
+            {
+                bool ended = child.WaitForExit(30_000);
+                string details = ended ? await output + await errors : "";
+                Assert.Fail("the child ended before it recorded:\n" + details);
+            }
             int pid = int.Parse(File.ReadAllText(ready), System.Globalization.CultureInfo.InvariantCulture);
             using (var testHost = Process.GetProcessById(pid))
             {
