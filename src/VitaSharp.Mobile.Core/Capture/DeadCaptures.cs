@@ -20,17 +20,30 @@ public static class DeadCaptures
     /// </summary>
     public static List<CaptureCrashSalvage.Claimed> Collect(string capturesRoot)
     {
-        return [];
+        try
+        {
+            return CaptureCrashSalvage.CollectOrphans(capturesRoot, Closer);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            // the captures folder cannot be read (none yet, or no access to the shared storage): nothing to close, the
+            // game starts as before
+            return [];
+        }
     }
 
     /// <summary>The rest of <see cref="Collect"/> (the analysis, the privacy pass and the zip), once the log is open.</summary>
     public static void Finish(List<CaptureCrashSalvage.Claimed> captures, CapturePrivacy? privacy = null, bool zip = true)
     {
+        foreach (CaptureCrashSalvage.Claimed claimed in captures)
+        {
+            CaptureCrashSalvage.Finish(claimed, privacy, zip);
+        }
     }
 
     /// <summary>The session log's line: how many dead captures this start collected (0 included).</summary>
     public static string Summary(int collected)
     {
-        return "";
+        return $"[capture] dead captures collected: {collected}";
     }
 }
