@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using VitaSharp.Core.Hle;
 using VitaSharp.Core.Kernel;
+using VitaSharp.Core.Loader;
 using VitaSharp.Core.Memory;
 using VitaSharp.Core.Util;
 
@@ -967,7 +968,7 @@ public static partial class SaveStates
         }
 
         // whether this build can take every part of the state is decided here, with the game still running
-        (IReadOnlyDictionary<string, SnapshotLayout> layouts, bool positional) = CheckSections(emu, header, sections);
+        (IReadOnlyDictionary<string, SnapshotLayout> layouts, bool positional) = CheckSections(emu, header, sections, recordModules: true);
 
         bool wasPaused = EmulationPause.IsPaused;
         var held = new List<GuestThread>();
@@ -991,11 +992,13 @@ public static partial class SaveStates
                 StartRestored(LoadCore(emu, sections, layouts, positional, backendFactory));
                 // still stopped: the next guest frame is the first one from the state
                 FramesPresentedAtLastLoad = Hle.Modules.Display.FramesPresented;
+                RecordModuleCheck(emu, "loaded: ");
                 Restored?.Invoke(emu);
             }
             catch (Exception e)
             {
                 string reason = e is SnapshotException ? e.Message : $"loading the state failed ({e.Message})";
+                RecordModuleCheck(emu, $"failed after the module check ({reason}): ");
                 if (undo != null && RollBack(emu, undo, backendFactory))
                 {
                     throw new SnapshotException($"{reason}; the game went back to where it was before the load");
@@ -1199,6 +1202,19 @@ public static partial class SaveStates
         }
     }
 
+    /// <summary>Prefix of <see cref="Emulator.StateModuleCheck"/> between the module check and the end of the load.</summary>
+    private const string LoadingModulesPrefix = "loading: ";
+
+    /// <summary>The load's module check (<see cref="Emulator.StateModuleCheck"/>) with how the load ended, also in the log.</summary>
+    private static void RecordModuleCheck(Emulator emu, string outcome)
+    {
+        if (emu.StateModuleCheck is { } check && check.StartsWith(LoadingModulesPrefix, StringComparison.Ordinal))
+        {
+            emu.StateModuleCheck = outcome + check[LoadingModulesPrefix.Length..];
+            Log.Info($"Load state: module check: {emu.StateModuleCheck}");
+        }
+    }
+
     /// <summary>Restores the <see cref="UndoState"/> after a failed load; false when that failed too.</summary>
     private static bool RollBack(Emulator emu, UndoState undo, Func<Gpu.IGpuBackend?>? backendFactory)
     {
@@ -1277,9 +1293,12 @@ public static partial class SaveStates
     /// Checks, before anything stops, that every part of the state can be loaded into this build: the saved layouts map
     /// to this build's (<see cref="SnapshotLayouts.Incompatibility"/>), and every module with save state support that
     /// the game used in this session has a section (a module the saving build did not have keeps its state when the
-    /// game has not used it yet). Throws <see cref="SaveStateIncompatibleException"/> naming the module.
+    /// game has not used it yet). Throws <see cref="SaveStateIncompatibleException"/> naming the module. With
+    /// <paramref name="recordModules"/> (a load the player asked for, not the copy of the running session kept to go
+    /// back to), the module comparison goes to <see cref="Emulator.StateModuleCheck"/> (F8).
     /// </summary>
-    internal static (IReadOnlyDictionary<string, SnapshotLayout> Layouts, bool Positional) CheckSections(Emulator emu, SaveStateHeader header, List<(string Name, byte[] Data)> sections)
+    internal static (IReadOnlyDictionary<string, SnapshotLayout> Layouts, bool Positional) CheckSections(Emulator emu, SaveStateHeader header, List<(string Name, byte[] Data)> sections,
+        bool recordModules = false)
     {
         string version = SaveStateFile.ShortVersion(header.EmulatorVersion);
         bool positional = SaveStateFile.IsLegacy(header);
@@ -1329,9 +1348,27 @@ public static partial class SaveStates
 
         // once the processes are the saved ones, the loaded modules must be the saved ones too (KernelSnapshot.Load
         // matches them): refused here, with every difference, while the game still runs
-        if (sections.FirstOrDefault(s => s.Name == ObjectsSection).Data is { } objects && KernelSnapshot.ModuleDifference(emu, objects) is { } modules)
+        if (sections.FirstOrDefault(s => s.Name == ObjectsSection).Data is { } objects)
         {
-            throw new SnapshotException(modules);
+            string? modules = KernelSnapshot.ModuleDifference(emu, objects, out List<LoadedModule> absentPreloads, out string moduleLists);
+            if (modules != null)
+            {
+                if (recordModules)
+                {
+                    emu.StateModuleCheck = $"refused: {modules}; {moduleLists}";
+                    Log.Info($"Load state: module check: {emu.StateModuleCheck}");
+                }
+
+                throw new SnapshotException(modules);
+            }
+
+            if (recordModules)
+            {
+                string preloads = absentPreloads.Count == 0
+                    ? "the state's modules are this session's"
+                    : $"unloaded {absentPreloads.Count} preload(s) of this build the state does not have: {string.Join(", ", absentPreloads.Select(KernelSnapshot.Describe))}";
+                emu.StateModuleCheck = $"{LoadingModulesPrefix}{preloads}; {moduleLists}";
+            }
         }
 
         return (layouts, positional);
@@ -1474,6 +1511,13 @@ public static partial class SaveStates
         AudioDiagnostics.ProcessEnded();
 
         List<Emulator> processes = SavedProcesses(emu, list);
+        // the module manager's preloads of this build a state of an older build does not have leave before its memory
+        // comes back (a load that fails after this cannot go back to the running session, which had them: restart the game)
+        if (list.FirstOrDefault(s => s.Name == ObjectsSection).Data is { } stateObjects)
+        {
+            KernelSnapshot.UnloadAbsentPreloads(emu, processes, stateObjects);
+        }
+
         StateBootImage? bootImage = MatchKernelProcess(emu, list);
         Dictionary<string, byte[]> sections = RestoreMemory(emu, list);
         AddStateKernelModules(emu, bootImage);

@@ -97,6 +97,7 @@ public sealed class SaveStateLoaderPreloadTests : IDisposable
         Assert.Contains("unloaded 1 preload(s) of this build the state does not have: SceLibft2 (vs0:sys/external/libSceFt2.suprx at 0x", check, StringComparison.Ordinal);
         Assert.Contains("state modules:", check, StringComparison.Ordinal);
         Assert.Contains("session modules:", check, StringComparison.Ordinal);
+        Assert.Contains(Core.Capture.CaptureContext.StateModuleCheckPrefix + check, Core.Capture.CaptureContext.Describe(_emu, "stop of the recording"), StringComparison.Ordinal);
     }
 
     /// <summary>The way back: a state of this build, saved with the preload, loads with it, matched like any module.</summary>

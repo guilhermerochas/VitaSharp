@@ -168,6 +168,10 @@ public static class CaptureContext
         return vsh?.AvcHdmiCaptureLine() ?? "hdmi: no SceAVConfig";
     }
 
+    /// <summary>Prefix of context.txt's line of the last save state load's module check (<see cref="Emulator.StateModuleCheck"/>):
+    /// refused or loaded, the preloads of this build the state did not have and the load unloaded, both module lists.</summary>
+    public const string StateModuleCheckPrefix = "state load modules: ";
+
     /// <summary>Prefix of context.txt's save state setup line.</summary>
     public const string StateSetupPrefix = "state setup: ";
 
@@ -292,6 +296,12 @@ public static class CaptureContext
         }
         // what the capture's save states were saved with (another computer loads them: rerun, --load-state)
         sb.AppendLine(StateSetupLine(emu));
+        // how the last save state load compared the state's modules with this session's (a refused state is explained
+        // from the capture alone, without the log)
+        if (emu.StateModuleCheck is { } stateModules)
+        {
+            sb.AppendLine(StateModuleCheckPrefix + stateModules);
+        }
         // the internal resolution (report.txt's "Where"): a picture problem may exist only at one scale
         sb.AppendLine(ResolutionLine(emu.Gpu.Backend?.InternalScale ?? 1f));
         // how the previous session died, if it did (Util/NativeCrashRecord.cs): report.txt's "Previous session"

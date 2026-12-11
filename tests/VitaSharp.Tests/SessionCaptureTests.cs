@@ -399,6 +399,28 @@ public sealed class SessionCaptureTests : IDisposable
     }
 
     /// <summary>
+    /// The report's "Where" has the last save state load's module check (context.txt's "state load modules:" line):
+    /// refused with the reason, or loaded after unloading preloads the state did not have, with the state's and the
+    /// session's modules; the stop's line (a load during the recording) wins over the start's.
+    /// </summary>
+    [Fact]
+    public void Analyzer_reports_the_module_check_of_the_last_save_state_load()
+    {
+        string dir = SimpleCapture("statemodules", 60);
+        const string Before = "refused: 1 module(s) were loaded here and are not in the state: SceX (app0:x.suprx at 0x81000000); restart the game and load the state again; state modules: app0:eboot.bin at 0x81000000; session modules: SceX (app0:x.suprx at 0x81000000)";
+        const string After = "loaded: unloaded 1 preload(s) of this build the state does not have: SceLibft2 (vs0:sys/external/libSceFt2.suprx at 0x81D00000); state modules: app0:eboot.bin at 0x81000000; session modules: SceLibft2 (vs0:sys/external/libSceFt2.suprx at 0x81D00000) preload";
+        File.WriteAllText(Path.Combine(dir, "context.txt"),
+            "[start of the recording]\nwhere: game PCSE00053 'X' in front\n" + CaptureContext.StateModuleCheckPrefix + Before + "\n");
+        Assert.Contains("  last save state load: " + Before + "\n", CaptureAnalyzer.Analyze(dir, quiet: true).Replace("\r\n", "\n"));
+
+        File.AppendAllText(Path.Combine(dir, "context.txt"),
+            "\n[stop of the recording]\nwhere: game PCSE00053 'X' in front\n" + CaptureContext.StateModuleCheckPrefix + After + "\n");
+        string report = CaptureAnalyzer.Analyze(dir, quiet: true).Replace("\r\n", "\n");
+        Assert.Contains("  last save state load: " + After + "\n", report);
+        Assert.DoesNotContain(Before, report);
+    }
+
+    /// <summary>
     /// The report says the internal resolution the recording ran at (context.txt's "gpu:" line at the start and the
     /// stop), and both when it changed: a picture problem reported at 2x (Assassin's Creed III Liberation's flickering
     /// wall) is replayed at the scale the player saw, and a capture said nothing about it before.

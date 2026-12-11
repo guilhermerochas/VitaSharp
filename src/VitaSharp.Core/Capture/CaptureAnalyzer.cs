@@ -2218,6 +2218,14 @@ public static class CaptureAnalyzer
             o.Add("  save state setup: " + setup[CaptureContext.StateSetupPrefix.Length..]);
         }
 
+        // the last save state load's module check (refused, or loaded after unloading preloads the state did not have),
+        // at the stop if a load happened during the recording, else at the start
+        if ((stop.LastOrDefault(l => l.StartsWith(CaptureContext.StateModuleCheckPrefix, StringComparison.Ordinal))
+                ?? start.LastOrDefault(l => l.StartsWith(CaptureContext.StateModuleCheckPrefix, StringComparison.Ordinal))) is { } stateModules)
+        {
+            o.Add("  last save state load: " + stateModules[CaptureContext.StateModuleCheckPrefix.Length..]);
+        }
+
         if (sheet.Count > 0)
         {
             int rows = (sheet.Count + SheetCols - 1) / SheetCols;
