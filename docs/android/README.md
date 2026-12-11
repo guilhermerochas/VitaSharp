@@ -289,6 +289,14 @@ The game process places its hot threads itself (`Platforms/Android/Game/GamePerf
   boot step nice 10 (Android's `THREAD_PRIORITY_BACKGROUND`), spare shader workers, the shader prewarm and the texture
   transcoders nice 5. Under the Linux scheduler a nice-0 guest thread sharing a core with a nice-5 one gets ~75% of
   it, with a nice-10 one ~90%. `VITASHARP_BG_NICE=0` in `config/env.txt` keeps them at nice 0 (A/B).
+- **Frame-boundary young collections** (A/B, off by default, `Core Util/GcPacer.cs`): a workstation collection runs
+  entirely on the thread whose allocation crossed the gen0 budget, while every managed thread waits; on the phone that
+  is often a nice-10 precompile thread or a guest thread on a slow core, and FIFA 13's match paused 44-55 ms per GC
+  (160 ms with background shader compiles busy) against 8.8 ms when a nice-0 thread crossed it.
+  `VITASHARP_GC_PACE=<KB>` in `config/env.txt` (e.g. `3072`, below the 4-6 MB gen0 budget) runs the gen0 collection
+  on a nice-0 thread of its own right after a present once that much was allocated since the last one. The
+  `PERF gc window` line then splits the pauses: `at the frame boundary ... ms per GC; on the thread that crossed the
+  gen0 budget ... ms per GC`.
 - **ASTC encodes never block the GPU worker: the provisional mode** (default since 28/11/2026,
   `VITASHARP_ASTC_ASYNC=provisional`): before an ASTC upload the renderer probes the levels (memory, disk read-ahead,
   disk index; nothing is encoded). Levels that are in no cache go to the texture transcoder threads (below) and the

@@ -67,6 +67,18 @@ public static class GcWindow
             "PERF gc window (frames {0}-{1}, {2:F1} s): {3:F1} KB/frame, GC gen0 +{4} gen1 +{5} gen2 +{6}, pause {7:F0} ms ({8:F1}% of the time, {9:F1} ms per GC), longest pause in one frame {10:F1} ms",
             before.Frame, now.Frame, seconds, (now.Bytes - before.Bytes) / 1024.0 / frames, collections, now.Gen1 - before.Gen1, now.Gen2 - before.Gen2,
             pauseMs, 100.0 * pauseMs / (seconds * 1000.0), collections > 0 ? pauseMs / collections : 0, longestFramePauseMs);
-        return line;
+        int paced = now.PacedGcs - before.PacedGcs;
+        if (paced <= 0)
+        {
+            return line;
+        }
+
+        // which thread runs a collection decides its length on the phone (GcPacer): the frame-boundary ones on the
+        // pacer's thread against those run by the thread that crossed the gen0 budget
+        double pacedMs = now.PacedPauseMs - before.PacedPauseMs;
+        int others = Math.Max(0, collections - paced);
+        double othersMs = Math.Max(0, pauseMs - pacedMs);
+        return line + string.Format(inv, "; at the frame boundary (VITASHARP_GC_PACE) {0} GCs, {1:F1} ms per GC; on the thread that crossed the gen0 budget {2} GCs, {3:F1} ms per GC",
+            paced, pacedMs / paced, others, others > 0 ? othersMs / others : 0);
     }
 }
