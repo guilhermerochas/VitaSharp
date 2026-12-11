@@ -1,4 +1,4 @@
-<!-- pair: plugins.pt-BR.md sha256=96faf9dd71d96468b48f1225c4fa2674c0b66b5962001a67f5abe7c172238624 -->
+<!-- pair: plugins.pt-BR.md sha256=3d8e3288757fd6e9dffb0140903551e5e40ae3418bae3c591f537c651f199e90 -->
 # Plugins (kernel `.skprx` and user `.suprx`)
 
 *Português: [plugins.pt-BR.md](plugins.pt-BR.md).*
@@ -239,9 +239,9 @@ translated before it ever ran, then hooked).
 | Firmware-internal caller (the HLE's own call of the hooked function) | ok (`HleEntryCallTests`, `HleEntryCallLibraryTests`, `IoVfsMountTests.AHookOnTheVopLookupEntrySeesTheModulesOwnPathWalks`) | same | same | same |
 
 The ARM64 sandbox (Unicorn) runs single translated blocks, not the dispatcher, so it is not a path of the matrix; the
-matrix runs on ARM64 natively where the host is ARM64. Loading a state with `VITASHARP_LOAD_KEEP_CODE=1` (translations
-kept and revalidated by their bytes) is read once per process and is not a cell (the default load drops every
-translation).
+matrix runs on ARM64 natively where the host is ARM64. Loading a state keeps the translations and revalidates them by their
+bytes (the default; `VITASHARP_LOAD_KEEP_CODE=0` drops every translation); the key is read once per process and is not
+a cell.
 
 ### The firmware's own calls of a hooked function
 
