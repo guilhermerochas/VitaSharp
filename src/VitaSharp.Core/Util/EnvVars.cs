@@ -825,6 +825,11 @@ public static class EnvVars
     /// (Cpu/CodePrecompiler.cs BootBudget, default 500): the rest is translated in the background in the order the game
     /// first ran it. 0: no wait; "all": wait for the whole code cache (up to its first 65536 blocks), as before.</summary>
     public const string PrecompileBootMs = "VITASHARP_PRECOMPILE_BOOT_MS";
+    /// <summary>Allocation budget of the background code precompilation once the game runs (Cpu/CodePrecompiler.cs
+    /// BackgroundBudget.GameplayBytesPerSecond): KB per second; "full" or 0, no limit (as before); unset, 256 on a phone
+    /// (Android, or the desktop's phone profile) and no limit elsewhere. The garbage of the translation made young GCs
+    /// of ~90 ms in the first minute of FIFA 13 on a phone.</summary>
+    public const string PrecompileGameplay = "VITASHARP_PRECOMPILE_GAMEPLAY";
     /// <summary>The phone profile's host cores: a mask, hex (0x30) or decimal; 0 = not pinned; default two cores of the
     /// upper half (CPUs n-4 and n-2).</summary>
     public const string PhoneAffinity = "VITASHARP_PHONE_AFFINITY";

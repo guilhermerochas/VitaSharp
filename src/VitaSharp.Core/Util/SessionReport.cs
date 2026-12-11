@@ -508,8 +508,7 @@ public static class SessionReport
             yield return window;
         }
 
-        VitaSharp.Core.Cpu.CodePrecompiler.BackgroundBudget precompile = VitaSharp.Core.Cpu.CodePrecompiler.BackgroundBudget.Shared;
-        yield return $"PERF precompile: {precompile.Translated} blocks translated in the background so far; {precompile.Busy} of {precompile.Slots} background slots busy now, {precompile.Waiting} threads waiting for one";
+        yield return VitaSharp.Core.Cpu.CodePrecompiler.BackgroundBudget.Shared.Line();
 
         foreach (string l in SteadyThreadLines(proc, frames))
         {

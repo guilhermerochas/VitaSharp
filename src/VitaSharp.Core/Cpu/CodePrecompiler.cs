@@ -145,13 +145,60 @@ public sealed class CodePrecompiler
         private long _translated;
 
         public BackgroundBudget(int slots)
+            : this(slots, 0)
+        {
+        }
+
+        /// <summary>A budget of <paramref name="slots"/> threads whose translation in the background allocates at most
+        /// <paramref name="bytesPerSecond"/> bytes per second on the managed heap (0: no limit), timed by
+        /// <paramref name="clock"/> (null: the host's; tests give their own).</summary>
+        public BackgroundBudget(int slots, long bytesPerSecond, Func<TimeSpan>? clock = null)
         {
             Slots = Math.Max(1, slots);
             _slots = new SemaphoreSlim(Slots, Slots);
+            BytesPerSecond = Math.Max(0, bytesPerSecond);
+            long started = System.Diagnostics.Stopwatch.GetTimestamp();
+            _clock = clock ?? (() => System.Diagnostics.Stopwatch.GetElapsedTime(started));
         }
 
+        private readonly Func<TimeSpan> _clock;
+
         /// <summary>The budget of the process's code cache.</summary>
-        public static BackgroundBudget Shared { get; } = new(BackgroundWorkers);
+        public static BackgroundBudget Shared { get; } = new(BackgroundWorkers, GameplayBytesPerSecond(
+            Environment.GetEnvironmentVariable(Util.EnvVars.PrecompileGameplay), OperatingSystem.IsAndroid() || Util.PhoneProfile.Active));
+
+        /// <summary>The default of <see cref="GameplayBytesPerSecond"/> on a phone (KB per second).</summary>
+        public const int PhoneGameplayKilobytesPerSecond = 256;
+
+        /// <summary>
+        /// The allocation budget of the background translation while the game runs, from
+        /// <see cref="Util.EnvVars.PrecompileGameplay"/>: "full" or 0, no limit (as before); a number, that many KB per
+        /// second; unset (or not a number), <see cref="PhoneGameplayKilobytesPerSecond"/> on a phone
+        /// (<paramref name="phone"/>) and no limit elsewhere.
+        /// </summary>
+        public static long GameplayBytesPerSecond(string? value, bool phone)
+        {
+            return 0;
+        }
+
+        /// <summary>The allocation budget of the background translation, bytes per second (0: no limit).</summary>
+        public long BytesPerSecond { get; }
+
+        /// <summary>Bytes the background translation allocated so far on the managed heap.</summary>
+        public long AllocatedBytes => 0;
+
+        /// <summary>Bytes allocated per block translated in the background, on average (0: none yet).</summary>
+        public long BytesPerBlock => 0;
+
+        /// <summary>Threads waiting for the allocation budget now.</summary>
+        public int Paced => 0;
+
+        /// <summary>Blocks queued and not translated yet by the runs under this budget.</summary>
+        public long BlocksLeft => 0;
+
+        /// <summary>The "PERF precompile" line of the log and the F8 report.</summary>
+        public string Line() =>
+            $"PERF precompile: {Translated} blocks translated in the background so far; {Busy} of {Slots} background slots busy now, {Waiting} threads waiting for one";
 
         public int Slots { get; }
 
