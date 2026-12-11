@@ -568,10 +568,18 @@ public sealed class CodePrecompiler
     /// the same block from being queued later to be followed (once the game compiles code next to it).</summary>
     private const ulong NarrowKey = 1ul << 33;
 
+    /// <summary>Marks demand work apart (<see cref="GameplayPolicy.Demand"/>, <see cref="Add"/>).</summary>
+    private const ulong DemandKey = 1ul << 34;
+
     private bool Add((uint Pc, bool Thumb) target, Priority priority, int depth = 0, bool demand = false)
     {
         ulong key = Key(target.Pc, target.Thumb);
-        if (depth == NoFollow ? _seen.Contains(key) || !_seen.TryAdd(key | NarrowKey) : !_seen.TryAdd(key))
+        // demand work has keys of its own: a block waiting in a queue the background no longer takes (the code cache's
+        // backlog) still goes on top when the game is about to reach it
+        bool fresh = demand
+            ? _seen.TryAdd(key | DemandKey)
+            : depth == NoFollow ? !_seen.Contains(key) && _seen.TryAdd(key | NarrowKey) : _seen.TryAdd(key);
+        if (!fresh)
         {
             return false;
         }
