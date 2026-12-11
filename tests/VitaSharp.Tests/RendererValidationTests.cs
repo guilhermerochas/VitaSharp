@@ -137,6 +137,56 @@ public sealed class RendererValidationTests(GuestMemoryFixture fx)
     }
 
     /// <summary>
+    /// A disposed renderer leaves nothing on the device: the layer reports every object still alive at vkDestroyDevice
+    /// (VUID-vkDestroyDevice-device-05137, "leaked objects"). A downscaled MSAA scene keeps a scene-start copy of its
+    /// surface (VulkanRenderer.SceneStart.cs) that only the surface's own destruction released: the copies of surfaces
+    /// alive at the end were left on the device (an image and a view each).
+    /// </summary>
+    [ValidationFact]
+    [Trait("Category", "Slow")]
+    public void ADisposedRendererLeavesNoObjectOnTheDevice()
+    {
+        using IDisposable driver = SoftwareVulkan.UseThroughLoader();
+        string? savedMode = Environment.GetEnvironmentVariable(EnvVars.VkValidation);
+        Environment.SetEnvironmentVariable(EnvVars.VkValidation, "1");
+        var sink = new Collect();
+        ILogSink? savedSink = Log.Sink;
+        Log.Sink = sink;
+        try
+        {
+            var renderer = new VulkanRenderer(new VulkanRendererOptions { VSync = false, AsyncShaders = false, AsyncPipelines = false, Validation = true, Msaa = "native" });
+            using var harness = new HleHarness(fx, "vkleak");
+            try
+            {
+                harness.Emu.Gpu.Backend = renderer;
+                var workload = new RendererTextureTests.Workload(harness, 2, scaleMode: 1u);
+                workload.Run(4);
+                workload.Terminate();
+            }
+            finally
+            {
+                harness.Emu.Gpu.WaitIdle();
+                harness.Emu.Gpu.Backend = null;
+                renderer.Dispose();
+            }
+        }
+        finally
+        {
+            Log.Sink = savedSink;
+            Environment.SetEnvironmentVariable(EnvVars.VkValidation, savedMode);
+        }
+
+        string[] leaks;
+        lock (sink.Lines)
+        {
+            Assert.DoesNotContain(sink.Lines, l => l.Contains("WITHOUT validation"));
+            leaks = sink.Lines.Where(l => l.Contains("leaked objects", StringComparison.Ordinal) || l.Contains("VUID-vkDestroyDevice", StringComparison.Ordinal)).ToArray();
+        }
+
+        Assert.True(leaks.Length == 0, $"{leaks.Length} reports of objects left at vkDestroyDevice:\n" + string.Join("\n", leaks.Take(10)));
+    }
+
+    /// <summary>
     /// Frames read back without a swapchain (a frame sink, frame dumps, replay-gpu): the copy of the presented surface
     /// into the readback buffer is ordered after the frame's draws and before the next frame's draws into the same
     /// surface. Without the barrier after the copy (only scaled targets had it) the synchronization layer reported
