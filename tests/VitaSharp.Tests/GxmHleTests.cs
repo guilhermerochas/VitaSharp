@@ -523,6 +523,80 @@ public sealed class GxmHleTests(GuestMemoryFixture fixture)
         }
     }
 
+    /// <summary>sceGxmPrecomputed{Vertex,Fragment}StateSetAllUniformBuffers runs as guest code (FIFA 13 calls it ~680
+    /// times per frame on its render thread): the routine returns without any SVC into the HLE dispatcher, and leaves the
+    /// state's buffer array and R0 exactly as the C# version does, for 0, 1, 14, 15 and 0xFFFF buffer slots (at most the
+    /// 14 non-default ones are written), a NULL state or array (INVALID_POINTER, nothing written), an unaligned array
+    /// and an array that overlaps the destination (both copy forward, word by word).</summary>
+    [Fact]
+    public unsafe void SetAllUniformBuffersRunsAsGuestCode()
+    {
+        string? key = Environment.GetEnvironmentVariable("VITASHARP_GXM_GUEST_SETALLUB");
+        if (!VitaSharp.Core.Hle.HleGuestCode.Enabled || key is "0" or "off")
+        {
+            return;
+        }
+
+        var gxm = new Gxm();
+        uint trap = fixture.Memory.Alloc(0x10, "sauTrap");
+        GuestMemory.W32(trap, 0xEF000000); // svc #0: where the routine returns to
+        uint state = fixture.Memory.Alloc(0x40, "sauState");
+        uint area = fixture.Memory.Alloc(0x200, "sauArea"); // the buffer array at +0x40, the source arrays around it
+        uint stack = fixture.Memory.Alloc(0x100, "sauStack");
+        uint destination = area + 0x40;
+
+        void Reset(ushort buffers)
+        {
+            for (uint i = 0; i < 0x200; i += 4)
+            {
+                GuestMemory.W32(area + i, 0x81000000u + i);
+            }
+
+            GuestMemory.Fill(state, 0xCC, 0x40);
+            GuestMemory.Write(state + 10, buffers);
+            GuestMemory.W32(state + 12, destination);
+        }
+
+        foreach (string name in new[] { "sceGxmPrecomputedVertexStateSetAllUniformBuffers", "sceGxmPrecomputedFragmentStateSetAllUniformBuffers" })
+        {
+            uint nid = VitaSharp.Core.Hle.NidDatabase.LookupName(name).First(n => n.Library == "SceGxm").Nid;
+            Assert.True(VitaSharp.Core.Hle.HleGuestCode.Has(nid), name + " has no guest-code routine: every call goes through the HLE dispatcher");
+            uint code = VitaSharp.Core.Hle.HleGuestCode.AddressOf(nid, fixture.Memory, _ => 0x123);
+            Assert.NotEqual(0u, code);
+
+            var cases = new (uint State, uint Array, ushort Buffers)[]
+            {
+                (state, area + 0x100, 0), (state, area + 0x100, 1), (state, area + 0x100, 14), (state, area + 0x100, 15),
+                (state, area + 0x100, 0xFFFF), (0, area + 0x100, 14), (state, 0, 14), (state, area + 0x102, 14),
+                (state, area + 0x44, 14), (state, area + 0x3C, 14), (state, destination, 14),
+            };
+            foreach ((uint argState, uint argArray, ushort buffers) in cases)
+            {
+                Reset(buffers);
+                uint want = U(Call(gxm, "PrecomputedSetAllUniformBuffers", argState, argArray));
+                byte[] wantArea = GuestMemory.ReadSpan(area, 0x200).ToArray();
+                byte[] wantState = GuestMemory.ReadSpan(state, 0x40).ToArray();
+
+                Reset(buffers);
+                using var core = new VitaSharp.Core.Cpu.CpuCore(new VitaSharp.Core.Cpu.BlockCache());
+                CpuState* s = core.State;
+                s->R[0] = argState;
+                s->R[1] = argArray;
+                s->R[13] = stack + 0x80;
+                s->R[14] = trap;
+                s->R[15] = code;
+                s->Thumb = 0;
+                Assert.Equal(VitaSharp.Core.Cpu.ExitReason.Svc, core.Run());
+                string label = $"{name} state 0x{argState:X} array 0x{argArray:X} buffers {buffers}";
+                Assert.True(s->SvcImm == 0, label + ": left guest code for the HLE dispatcher");
+                Assert.Equal(stack + 0x80, s->R[13]);
+                Assert.True(want == s->R[0], $"{label}: R0 0x{s->R[0]:X8}, C# 0x{want:X8}");
+                Assert.Equal(wantArea, GuestMemory.ReadSpan(area, 0x200).ToArray());
+                Assert.Equal(wantState, GuestMemory.ReadSpan(state, 0x40).ToArray());
+            }
+        }
+    }
+
     /// <summary>sceGxmDraw with a precomputed vertex/fragment state set reads the uniform buffers (including the
     /// default one, slot 14) and textures from the state, not from the context; with the state set back to NULL it
     /// reads the context again. WRC 4 fills each object's default uniform buffer inside its precomputed state and draws
