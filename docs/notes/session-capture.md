@@ -194,11 +194,22 @@ still leaves something to close the capture from (`CaptureCrashSafety` in
 - **F8.** `session.txt` has the line `crash-safe:` (control file, number of flushes and their time per second of
   recording, the dump's flushes).
 
-Still to do (closing the capture after the crash): the launcher, when the game process ends without `Process exit`
-and an orphaned control file names it, copies the session log from `log-offset` into `log.txt`, writes `crash.txt`
-from `native-crash.bin` and the FATAL lines, writes a minimal `session.txt`, runs the analyzer (`report.txt`), the
-privacy pass and the zip, and removes the control file; the next start does the same for captures whose launcher died
-too; the libretro core does it on the next `retro_load_game`.
+- **Closing it after the crash** (`CaptureCrashSalvage` in `src/VitaSharp.Core/Capture/CaptureCrashSalvage.cs`).
+  Whoever finds the control file of a dead process claims it (renames it to `<folder>.capture-salvaging`: two closers
+  close a capture once), then writes into the folder `log.txt` (the session log from `log-offset`), `crash.txt` (exit
+  code, the crash reporter's FATAL line, module+offset, the `native-crash.bin` record of that process read with
+  `NativeCrashRecord.RecordOf`, the last 16 log lines) and a short `session.txt` (`salvaged after a crash`, frames and
+  input counted from the files on disk), then runs the analyzer (`report.txt` with a `Crash` section first; with no
+  `timeline.tsv` the contact sheet counts the complete records of `frames.vsfr`), the privacy pass and the zip, and
+  removes the claim. Who closes it:
+  - the desktop launcher, when the game process ends (`MainWindow.OnGameExited`, in the background, after the end
+    lines of the session log; its log says `CaptureSalvaged` with the zip);
+  - the next start of the emulator (`Runner.CollectDeadCaptures` before the session log replaces the dead `last.log`,
+    `FinishDeadCaptures` in the background once the log is open): a run without the launcher, or a launcher that died;
+  - the libretro core at the next game it loads (`CoreCapture`, in the background; the frontend is the process that
+    died, so nothing closes it before).
+  A capture of a process still alive is never touched (`CaptureCrashSafety.IsOrphan`). The WAVs of `audio/` keep the
+  sizes of their opening (most players read them as they are).
 
 ## Sizes and cost
 
