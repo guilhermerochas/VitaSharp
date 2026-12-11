@@ -38,6 +38,10 @@ public sealed class LoadedModule
     public bool IsKernel;
     /// <summary>module_start already ran (a kernel module starts when it is loaded, before the process).</summary>
     public bool Started;
+    /// <summary>The module manager loaded it into the process on its own: one of its preloads from vs0:sys/external, or
+    /// a firmware module such a preload needs; never a module the program loaded. A save state of a build that did not
+    /// preload it yet has no record of it (<see cref="SaveState.KernelSnapshot.ModuleDifference(Emulator, byte[])"/>).</summary>
+    public bool LoaderPreload;
     /// <summary>XxHash64 of the decrypted module image (the ELF as the loader read it, before relocation): identifies
     /// the module's code for <see cref="Cpu.CodeCache"/> wherever it is loaded.</summary>
     public ulong ImageHash;
