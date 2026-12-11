@@ -1040,6 +1040,35 @@ void gfx_draw_rect_with(SceGxmFragmentProgram *fragment, float x, float y, float
     draw_sequential(SCE_GXM_PRIMITIVE_TRIANGLES, 6);
 }
 
+void gfx_draw_rect_repeat_with(SceGxmFragmentProgram *fragment, float x, float y, float width, float height, int copies)
+{
+    int count = copies * 6;
+    if (copies <= 0 || count > INDEX_COUNT)
+    {
+        return;
+    }
+    ColorVertex *gpuVertices = (ColorVertex *)gfx_frame_alloc((size_t)count * sizeof(ColorVertex), 16);
+    if (gpuVertices == NULL || fragment == NULL)
+    {
+        return;
+    }
+    const float corners[6][2] = {
+        {x, y}, {x + width, y}, {x, y + height}, {x + width, y}, {x + width, y + height}, {x, y + height},
+    };
+    for (int index = 0; index < count; index++)
+    {
+        gpuVertices[index].x = to_ndc_x(corners[index % 6][0]);
+        gpuVertices[index].y = to_ndc_y(corners[index % 6][1]);
+        gpuVertices[index].z = 0.5f;
+        gpuVertices[index].color = 0xFFFFFFFFu;
+    }
+    sceGxmSetVertexProgram(g_context, g_colorVertexProgram);
+    sceGxmSetFragmentProgram(g_context, fragment);
+    set_identity_wvp(g_colorWvpParam);
+    sceGxmSetVertexStream(g_context, 0, gpuVertices);
+    draw_sequential(SCE_GXM_PRIMITIVE_TRIANGLES, count);
+}
+
 void gfx_draw_textured(const TextureVertex *vertices, int count, SceGxmPrimitiveType primitive,
                        const SceGxmTexture *texture, bool tinted, uint32_t tintColor)
 {

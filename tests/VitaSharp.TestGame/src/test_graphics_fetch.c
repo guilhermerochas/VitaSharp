@@ -282,6 +282,62 @@ static void run_fetch_case(int index, const FetchCase *testCase)
     gfx_offscreen_destroy(&target);
 }
 
+/* Overlapping primitives of ONE programmable-blending draw: on the Vita every fragment reads what the earlier
+ * primitives of the same draw wrote. The writer stores FF000000; one draw of the same rectangle "copies" times (two
+ * triangles a copy) with the XOR reader (o0 ^= FFFF) runs over it: an even number of XORs in primitive order leaves
+ * FF000000, a read of the colour from before the draw leaves FF00FFFF. Bytes 00 and FF only, so the surface-gamma (sRGB)
+ * cases are exact through the linear conversion. The large draws have more primitives (300) than the renderer splits
+ * into pieces (256): only fragment-shader interlock or rasterization-order access keeps their order. */
+static FetchProgram g_overlapWriter;
+static FetchProgram g_overlapReader;
+
+static bool prepare_overlap_programs(void)
+{
+    if (g_overlapWriter.fragment != NULL && g_overlapReader.fragment != NULL)
+    {
+        return true;
+    }
+    uint64_t writer = usse_limm_output(0, 0xFF000000u, true);
+    uint64_t reader = usse_xor_output(0, 0xFFFFu, true);
+    if (!build_program(&g_overlapWriter, 0, GXP_PARAM_TYPE_U8, 4, &writer, 1) ||
+        !build_program(&g_overlapReader, GXP_FLAG_FRAG_COLOR_USED, GXP_PARAM_TYPE_U8, 4, &reader, 1))
+    {
+        return false;
+    }
+    g_overlapWriter.fragment = gfx_custom_fragment_program((const SceGxmProgram *)g_overlapWriter.bytes, "overlap_writer",
+                                                           SCE_GXM_OUTPUT_REGISTER_FORMAT_DECLARED);
+    g_overlapReader.fragment = gfx_custom_fragment_program((const SceGxmProgram *)g_overlapReader.bytes, "overlap_reader",
+                                                           SCE_GXM_OUTPUT_REGISTER_FORMAT_DECLARED);
+    return g_overlapWriter.fragment != NULL && g_overlapReader.fragment != NULL;
+}
+
+static void run_overlap_case(const char *check, bool gamma, int copies)
+{
+    Offscreen target;
+    bool created = gfx_offscreen_create_format(&target, FETCH_SIZE, FETCH_SIZE, SCE_GXM_COLOR_FORMAT_A8B8G8R8, 4);
+    if (!created || !prepare_overlap_programs())
+    {
+        result_check(AREA, check, false, "target %d programs %d", created,
+                     g_overlapWriter.fragment != NULL && g_overlapReader.fragment != NULL);
+        if (created)
+        {
+            gfx_offscreen_destroy(&target);
+        }
+        return;
+    }
+    if (gamma)
+    {
+        sceGxmColorSurfaceSetGammaMode(&target.colorSurface, SCE_GXM_COLOR_SURFACE_GAMMA_R);
+    }
+    gfx_offscreen_begin(&target);
+    gfx_draw_rect_with(g_overlapWriter.fragment, 0, 0, FETCH_SIZE, FETCH_SIZE);
+    gfx_draw_rect_repeat_with(g_overlapReader.fragment, 0, 0, FETCH_SIZE, FETCH_SIZE, copies);
+    gfx_offscreen_end(&target);
+    uint32_t wanted = 0xFF000000u;
+    check_words(&target, check, 1, &wanted);
+    gfx_offscreen_destroy(&target);
+}
+
 void test_graphics_fetch_run(void)
 {
     static const FetchCase CASES[] = {
@@ -312,4 +368,9 @@ void test_graphics_fetch_run(void)
     {
         run_fetch_case((int)index, &CASES[index]);
     }
+    /* the neighbours: one copy (two triangles, drawn as two pieces with a barrier between them) */
+    run_overlap_case("fetch_overlap_small", false, 1);
+    run_overlap_case("fetch_overlap_small_srgb", true, 1);
+    run_overlap_case("fetch_overlap_large", false, 150);
+    run_overlap_case("fetch_overlap_large_srgb", true, 150);
 }
