@@ -29,7 +29,7 @@ public sealed unsafe partial class VulkanRenderer
     private const ImageUsageFlags RtUsage = ImageUsageFlags.ColorAttachmentBit | ImageUsageFlags.SampledBit | ImageUsageFlags.TransferSrcBit
         | ImageUsageFlags.TransferDstBit | ImageUsageFlags.InputAttachmentBit;
 
-    private long _statInterlockDraws;
+    private long _statInterlockDraws, _statMsInterlockDraws;
     private DescriptorSet _interlockSet;
     private ImageView _interlockSetView;
     private long _interlockSetFrame = -1;
@@ -64,8 +64,24 @@ public sealed unsafe partial class VulkanRenderer
     /// <param name="mask">the draw's colour write mask (after the one-component surface remap)</param>
     /// <param name="gen">the draw's fragment shader (raw outputs: only the halves of an F16F16F16F16 surface)</param>
     private bool InterlockDraw(byte mask, GeneratedShader gen) =>
-        _core.PixelInterlock && _renderTarget is { Storage: true } rt && !_supersampled && !_multisampled && !_tw1Active && _depth != null
+        _core.PixelInterlock && _renderTarget is { } rt && !_supersampled && !_tw1Active && _depth != null
+        // (raw-word programs of multisampled scenes keep the copy: their scene renders through the unsigned view, whose
+        // resolve keeps the bits; the samples written through interlock are resolved as floats, NaN payloads lost)
+        && (_multisampled ? gen.RawColorBits == 0 && MsaaInterlockTarget(rt) : rt.Storage)
         && mask == 0xF && GxmColorSurface.StoredComponent(rt.ColorFormat) == GxmColorSurface.Red && InterlockSurfaceCase(rt, gen);
+
+    /// <summary>A natively multisampled scene (not render-to-single-sampled) whose multisampled image is a storage image:
+    /// its programmable-blending draws run per sample in a sample-interlock critical section.</summary>
+    private bool MsaaInterlockTarget(RenderTarget rt) => _core.SampleInterlock && !_msRtss && GetMsaaImage(rt, _msSamples).Storage;
+
+    /// <summary>A multisampled image in <paramref name="format"/> with <paramref name="samples"/> gets STORAGE usage:
+    /// sample interlock and multisampled storage images are on, and the format and sample count support storage.</summary>
+    private bool MsaaInterlockFormat(Format format, SampleCountFlags samples) =>
+        _core.SampleInterlock && format is Format.R8G8B8A8Unorm or Format.R16G16B16A16Sfloat && StorageFormatSupported(format)
+        && (_core.ImageSampleCounts(format, MsaaImageUsage | ImageUsageFlags.StorageBit) & samples) != 0;
+
+    /// <summary>The image interlock draws read and write: the surface, or the scene's multisampled image.</summary>
+    private Image InterlockImage() => _multisampled ? GetMsaaImage(_renderTarget!, _msSamples).Image : _renderTarget!.Image;
 
     /// <summary>The scene's surface and the draw's outputs are a case the interlock shaders cover: RGBA8 (with or without
     /// gamma) with a converted colour, or unswizzled F16F16F16F16 with a converted colour or its halves unconverted.</summary>
@@ -87,7 +103,9 @@ public sealed unsafe partial class VulkanRenderer
     /// its own view (the UNORM one for a surface with gamma), or its 16-bit unsigned view for a raw-halves program.</summary>
     private DescriptorSet BuildInterlockSet(GeneratedShader gen)
     {
-        ImageView view = gen.RawColorBits == 16 ? RawAttachmentView(_renderTarget!, Format.R16G16B16A16Uint) : _renderTarget!.View;
+        Format raw = Format.R16G16B16A16Uint;
+        ImageView view = _multisampled ? MsaaView(GetMsaaImage(_renderTarget!, _msSamples), gen.RawColorBits == 16 ? raw : _renderTarget!.Format)
+            : gen.RawColorBits == 16 ? RawAttachmentView(_renderTarget!, raw) : _renderTarget!.View;
         if (_interlockSet.Handle != 0 && _interlockSetView.Handle == view.Handle && _interlockSetFrame == _frameSerial)
         {
             return _interlockSet;
@@ -113,12 +131,14 @@ public sealed unsafe partial class VulkanRenderer
     /// interlock draw; returns the command buffer to record it into.</summary>
     private CommandBuffer BeginInterlockPass()
     {
-        EndRendering(resolve: true);
-        // a pending depth clear (no rendering yet in this scene) happens in an empty rendering first
-        if (_depthNeedsClear)
+        // (a multisampled scene keeps its samples: the rendering after the draw resolves them, EndInterlockPass)
+        EndRendering(resolve: !_multisampled);
+        // a pending depth clear (no rendering yet in this scene), and in a multisampled scene the load of the
+        // scene-start content into the samples, happen in an empty rendering first
+        if (_depthNeedsClear || (_multisampled && _msNeedsLoad))
         {
             BeginRendering();
-            EndRendering(resolve: true);
+            EndRendering(resolve: !_multisampled);
         }
 
         // the scene-break bookkeeping (VulkanRenderer.SceneBreaks.cs) sees this pass as a rendering of its own
@@ -128,7 +148,7 @@ public sealed unsafe partial class VulkanRenderer
         DepthTarget depth = _depth!;
         Extent2D area = SceneArea;
         // earlier renderings, copies and shader reads of the surface come before this draw's storage reads and writes
-        Barrier(rt.Image, ImageLayout.General, ImageLayout.General, ImageAspectFlags.ColorBit,
+        Barrier(InterlockImage(), ImageLayout.General, ImageLayout.General, ImageAspectFlags.ColorBit,
             PipelineStageFlags.ColorAttachmentOutputBit | PipelineStageFlags.TransferBit | PipelineStageFlags.FragmentShaderBit,
             PipelineStageFlags.FragmentShaderBit,
             AccessFlags.ColorAttachmentWriteBit | AccessFlags.TransferWriteBit | AccessFlags.ShaderReadBit | AccessFlags.ShaderWriteBit,
@@ -136,7 +156,7 @@ public sealed unsafe partial class VulkanRenderer
         Barrier(depth.Image, ImageLayout.DepthStencilAttachmentOptimal, ImageLayout.DepthStencilAttachmentOptimal, ImageAspectFlags.DepthBit | ImageAspectFlags.StencilBit,
             PipelineStageFlags.LateFragmentTestsBit, PipelineStageFlags.EarlyFragmentTestsBit | PipelineStageFlags.LateFragmentTestsBit,
             AccessFlags.DepthStencilAttachmentWriteBit, AccessFlags.DepthStencilAttachmentReadBit | AccessFlags.DepthStencilAttachmentWriteBit);
-        RenderPass pass = SinglePass(new SinglePassKey(Format.Undefined, false, AttachmentLoadOp.Load, AttachmentStoreOp.Store));
+        RenderPass pass = SinglePass(new SinglePassKey(Format.Undefined, false, AttachmentLoadOp.Load, AttachmentStoreOp.Store, Samples: SceneSamples));
         ImageView depthView = depth.View;
         var fci = new FramebufferCreateInfo
         {
@@ -160,7 +180,7 @@ public sealed unsafe partial class VulkanRenderer
         };
         CommandBuffer cmd = Cmd;
         DevStampOp(cmd, "interlock-pass");
-        PassTimeBegin(cmd, rt.Address, rt.Width, rt.Height, 1, PassKind.FetchPass);
+        PassTimeBegin(cmd, rt.Address, rt.Width, rt.Height, _multisampled ? (int)_msSamples : 1, PassKind.FetchPass);
         _vk.CmdBeginRenderPass(cmd, in rbi, SubpassContents.Inline);
         _boundPipeline = default;
         rt.Dirty = true;
@@ -170,6 +190,11 @@ public sealed unsafe partial class VulkanRenderer
         if (_statInterlockDraws++ == 0)
         {
             Log.Info($"[gpu] programmable blending through pixel interlock: draws read and write render target 0x{rt.Address:X8} as a storage image in primitive order (whole draws, no pieces or copies)");
+        }
+
+        if (_multisampled && _statMsInterlockDraws++ == 0)
+        {
+            Log.Info($"[gpu] programmable blending in multisampled scenes through sample interlock: draws read and write the {_msSamples} samples of render target 0x{rt.Address:X8} as a storage image, per sample in primitive order");
         }
 
         return cmd;
@@ -183,7 +208,7 @@ public sealed unsafe partial class VulkanRenderer
         _vk.CmdEndRenderPass(cmd);
         PassTimeEnd(cmd, false);
         _boundPipeline = default;
-        Barrier(_renderTarget!.Image, ImageLayout.General, ImageLayout.General, ImageAspectFlags.ColorBit,
+        Barrier(InterlockImage(), ImageLayout.General, ImageLayout.General, ImageAspectFlags.ColorBit,
             PipelineStageFlags.FragmentShaderBit,
             PipelineStageFlags.ColorAttachmentOutputBit | PipelineStageFlags.FragmentShaderBit | PipelineStageFlags.TransferBit,
             AccessFlags.ShaderWriteBit,
@@ -192,5 +217,11 @@ public sealed unsafe partial class VulkanRenderer
         Barrier(_depth!.Image, ImageLayout.DepthStencilAttachmentOptimal, ImageLayout.DepthStencilAttachmentOptimal, ImageAspectFlags.DepthBit | ImageAspectFlags.StencilBit,
             PipelineStageFlags.LateFragmentTestsBit, PipelineStageFlags.EarlyFragmentTestsBit | PipelineStageFlags.LateFragmentTestsBit,
             AccessFlags.DepthStencilAttachmentWriteBit, AccessFlags.DepthStencilAttachmentReadBit | AccessFlags.DepthStencilAttachmentWriteBit);
+        if (_multisampled)
+        {
+            // the scene goes on in a multisampled rendering that loads the samples: its end (a later draw's, or the
+            // scene's) resolves them into the surface
+            BeginRendering();
+        }
     }
 }

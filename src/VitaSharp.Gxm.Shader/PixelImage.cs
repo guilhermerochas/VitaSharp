@@ -41,10 +41,12 @@ public sealed record PixelImage(string Name, int Binding, string Type, char Kind
 
     /// <summary>The surface as a storage image, read and written in the pixel interlock's critical section.</summary>
     /// <param name="format">its GLSL format (<see cref="ShaderGenerator.InterlockStorageFormat"/>)</param>
-    public static PixelImage Storage(string format)
+    /// <param name="samples">the surface is multisampled: each sample is read and written on its own</param>
+    public static PixelImage Storage(string format, bool samples)
     {
         bool words = format.EndsWith("ui", StringComparison.Ordinal);
-        return new PixelImage("last_frag_img", ShaderGenerator.InterlockColorBinding, words ? "uimage2D" : "image2D", words ? 'u' : 'f', PixelImageAccess.Storage, false, Format: format);
+        string type = (words ? "uimage2D" : "image2D") + (samples ? "MS" : "");
+        return new PixelImage("last_frag_img", ShaderGenerator.InterlockColorBinding, type, words ? 'u' : 'f', PixelImageAccess.Storage, samples, Format: format);
     }
 
     /// <summary>The GLSL declaration.</summary>

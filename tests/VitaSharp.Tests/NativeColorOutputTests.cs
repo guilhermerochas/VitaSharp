@@ -223,8 +223,10 @@ public class NativeColorOutputTests
     }
 
     /// <summary>The neighbours of the one above that keep the float copy: a declared half4 on F16F16 (8 bytes on 4), a
-    /// program that does not read the pixel, and the variants that read it through pixel interlock or an input
-    /// attachment (the renderer reads a raw program's pixel through a copy, never through them).</summary>
+    /// program that does not read the pixel, and the multisampled input-attachment variant (the renderer reads a raw
+    /// program's pixel there through a copy). The pixel-interlock variant reads the halves unconverted too, through the
+    /// surface's 16-bit unsigned storage view (feat/msaareal: before, the renderer never took interlock for such a
+    /// program and the variant converted).</summary>
     [Fact]
     public void HalfSurfaceProgramsOutsideThatCaseKeepTheirPath()
     {
@@ -235,8 +237,14 @@ public class NativeColorOutputTests
         Assert.False(noFetch.FetchesRawWords);
         Assert.Equal(0, noFetch.RawColorBits);
         GeneratedShader interlock = ShaderGenerator.Generate(IdentityProgram(readsPixel: true), new ShaderHints([], [], 0x01000000, false, 5) with { FetchInterlock = true });
-        Assert.False(interlock.FetchesRawWords);
-        Assert.Equal(0, interlock.RawColorBits);
+        Assert.True(interlock.FetchesRawWords);
+        Assert.Equal(16, interlock.RawColorBits);
+        Assert.Contains("rgba16ui) uniform coherent uimage2D last_frag_img;", interlock.Glsl);
+        Assert.Contains("imageStore(last_frag_img, ivec2(gl_FragCoord.xy), out_raw);", interlock.Glsl);
+        Assert.DoesNotContain("layout(location = 0) out", interlock.Glsl);
+        GeneratedShader interlockOnHalf2 = ShaderGenerator.Generate(IdentityProgram(readsPixel: true), new ShaderHints([], [], 0x00800000, false, 0) with { FetchInterlock = true });
+        Assert.False(interlockOnHalf2.FetchesRawWords);
+        Assert.Equal(0, interlockOnHalf2.RawColorBits);
         GeneratedShader input = ShaderGenerator.Generate(IdentityProgram(readsPixel: true), new ShaderHints([], [], 0x01000000, false, 5) with { FetchInputAttachment = true });
         Assert.False(input.FetchesRawWords);
         Assert.Equal(0, input.RawColorBits);

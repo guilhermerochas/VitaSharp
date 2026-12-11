@@ -50,13 +50,18 @@ namespace VitaSharp.Core.Gxm.Shader;
 /// <param name="InterlockSrgb"><see cref="FetchInterlock"/> on a surface with gamma (sRGB): the storage image is the
 /// surface's UNORM view, so the shader decodes the loaded colour to linear and encodes the stored one (the conversions
 /// an sRGB attachment and input attachment make); its own key bit</param>
+/// <param name="InterlockSamples"><see cref="FetchInterlock"/> in a multisampled scene: the storage image is the
+/// multisampled image (image2DMS), the shader runs per sample (gl_SampleID) and the critical section is per sample
+/// (sample_interlock_ordered); its own key bit</param>
 public sealed record ShaderHints(uint[] TextureFormats, (uint RegIndex, int ComponentCount, byte Format)[] Attributes, uint ColorFormat,
     bool FetchInputAttachment = false, uint OutputRegisterFormat = 0, bool TileWord1 = false, bool FetchInputSingleSample = false,
     uint VaryingMask = 0, bool ScaledPointSize = false, bool FloatBitsOutput = false, ulong TexcoordRemap = 0, bool FetchInterlock = false,
-    bool PositionRange = false, uint FragmentClip = 0, bool InterlockSrgb = false)
+    bool PositionRange = false, uint FragmentClip = 0, bool InterlockSrgb = false, bool InterlockSamples = false)
 {
     /// <summary>Mixed into the key, then <see cref="FragmentClip"/>, when it is set (other keys are unchanged).</summary>
     public const uint FragmentClipKey = 0x46434C50;
+    /// <summary>Mixed into the key of <see cref="InterlockSamples"/> variants (other keys are unchanged).</summary>
+    public const uint InterlockSamplesKey = 0x494C4D53;
     /// <summary>Mixed into the key of <see cref="InterlockSrgb"/> variants (other keys are unchanged).</summary>
     public const uint InterlockSrgbKey = 0x494C5347;
     /// <summary>Mixed into the key of <see cref="FetchInterlock"/> variants (other keys are unchanged).</summary>
@@ -146,6 +151,11 @@ public sealed record ShaderHints(uint[] TextureFormats, (uint RegIndex, int Comp
             h = Fnv.Mix(h, InterlockSrgbKey);
         }
 
+        if (InterlockSamples)
+        {
+            h = Fnv.Mix(h, InterlockSamplesKey);
+        }
+
         h = MixFragmentClip(MixTexcoordRemap(h, TexcoordRemap), FragmentClip);
         return VaryingMask != 0 ? Fnv.Mix(Fnv.Mix(h, VaryingMaskKey), VaryingMask) : h;
     }
@@ -196,7 +206,7 @@ public sealed record ShaderHints(uint[] TextureFormats, (uint RegIndex, int Comp
         h = Fnv.Mix(h, CanonicalColorFormat(ColorFormat));
         h = Fnv.Mix(h, OutputRegisterFormat);
         uint flags = (FetchInputAttachment ? 1u : 0) | (FetchInputSingleSample ? 2u : 0) | (TileWord1 ? 4u : 0) | (ScaledPointSize ? 8u : 0)
-            | (FloatBitsOutput ? 16u : 0) | (FetchInterlock ? 32u : 0) | (InterlockSrgb ? 64u : 0);
+            | (FloatBitsOutput ? 16u : 0) | (FetchInterlock ? 32u : 0) | (InterlockSrgb ? 64u : 0) | (InterlockSamples ? 128u : 0);
         h = Fnv.Mix(h, flags);
         h = Fnv.Mix(h, VaryingMask);
         return MixFragmentClip(MixTexcoordRemap(h, TexcoordRemap), FragmentClip);
@@ -370,7 +380,7 @@ public static class ShaderGenerator
 
     /// <summary>The storage image of an interlock shader.</summary>
     private static PixelImage InterlockImage(ShaderHints hints, GeneratedShader result) =>
-        PixelImage.Storage(InterlockStorageFormat(hints.ColorFormat, result.FetchesRawWords));
+        PixelImage.Storage(InterlockStorageFormat(hints.ColorFormat, result.FetchesRawWords), hints.InterlockSamples);
 
     /// <summary>Why the interlock shader of a surface with gamma needs the GLSL compiler.</summary>
     private const string InterlockGamma = "pixel interlock on a surface with gamma";
@@ -403,7 +413,7 @@ public static class ShaderGenerator
     /// Version of the translator output. Persistent shader caches are keyed by it: bump it whenever a change to the
     /// USSE translation or to this generator alters the GLSL (or its metadata) produced for an existing program.
     /// </summary>
-    public const int GeneratorVersion = 43;
+    public const int GeneratorVersion = 44;
 
     /// <summary>Clip distances the generated vertex shaders may write (index 0 the far plane, 1-7 the GXM user clip
     /// planes 0-6): the Vulkan minimum of maxClipDistances.</summary>
@@ -1583,7 +1593,8 @@ float packC10(vec3 c) {
         if (result.InterlockColor)
         {
             sb.AppendLine("#extension GL_ARB_fragment_shader_interlock : require");
-            sb.AppendLine("layout(pixel_interlock_ordered) in;");
+            // (per sample in a multisampled scene: each sample invocation reads and writes its own sample in order)
+            sb.AppendLine(hints.InterlockSamples ? "layout(sample_interlock_ordered) in;" : "layout(pixel_interlock_ordered) in;");
             // The colour is an image store, a side effect: without early fragment tests Vulkan runs the depth/stencil
             // tests after the shader, and a fragment that fails them has still stored its colour (the depth test only
             // held back the depth write). On the Vita the hidden-surface removal tests every fragment before its program
@@ -2341,7 +2352,8 @@ float packC10(vec3 c) {
     private static Val ReadPixel(IShaderEmitter emitter, StringBuilder decl, PixelImage image)
     {
         decl.AppendLine(image.Declaration);
-        bool perSample = PerSampleFramebufferFetch && image.Multisampled;
+        // (a storage image is also written: always the sample of the invocation)
+        bool perSample = image.Multisampled && (PerSampleFramebufferFetch || image.Access == PixelImageAccess.Storage);
         return emitter.ReadPixel(image, perSample ? emitter.BuiltIn(ShaderBuiltIn.SampleId) : emitter.Constant("0", 'i', 0));
     }
 

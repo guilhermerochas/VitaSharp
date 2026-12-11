@@ -475,6 +475,15 @@ public sealed unsafe class VkCore : IDisposable
     /// storage image inside a pixel-interlock critical section (VulkanRenderer.Interlock.cs).</summary>
     public bool PixelInterlock;
 
+    /// <summary><see cref="PixelInterlock"/> with fragmentShaderSampleInterlock enabled: programmable-blending draws of
+    /// multisampled scenes run per sample in a sample-interlock critical section (VulkanRenderer.Interlock.cs), with
+    /// <see cref="StorageImageMultisample"/>.</summary>
+    public bool SampleInterlock;
+
+    /// <summary>shaderStorageImageMultisample is enabled (with <see cref="SampleInterlock"/>): the multisampled image is
+    /// the storage image of those draws.</summary>
+    public bool StorageImageMultisample;
+
     /// <summary>VK_EXT_fragment_shader_interlock pixel/sample interlock (for the startup log, F8 and
     /// <see cref="PixelInterlock"/>; see GpuCapabilities.ColourReadPathLine).</summary>
     private (bool Pixel, bool Sample) QueryInterlock(HashSet<string> devExts)
@@ -716,10 +725,14 @@ public sealed unsafe class VkCore : IDisposable
         // a pixel-interlock critical section (VulkanRenderer.Interlock.cs; VITASHARP_FETCH_INTERLOCK=0 turns it off)
         PixelInterlock = !RasterizationOrderColor && Has(GpuFeature.FragmentShaderPixelInterlock) && Has(GpuFeature.FragmentStoresAndAtomics)
             && Environment.GetEnvironmentVariable(EnvVars.FetchInterlock)?.Trim() != "0";
+        // MSAA scenes too when the device has sample interlock and multisampled storage images
+        SampleInterlock = PixelInterlock && Has(GpuFeature.FragmentShaderSampleInterlock) && Has(GpuFeature.ShaderStorageImageMultisample);
+        StorageImageMultisample = SampleInterlock;
         var fInterlock = new PhysicalDeviceFragmentShaderInterlockFeaturesEXT
         {
             SType = StructureType.PhysicalDeviceFragmentShaderInterlockFeaturesExt,
             FragmentShaderPixelInterlock = true,
+            FragmentShaderSampleInterlock = SampleInterlock,
             PNext = featureTail,
         };
         if (PixelInterlock)
@@ -728,6 +741,7 @@ public sealed unsafe class VkCore : IDisposable
         }
 
         Caps.PixelInterlockEnabled = PixelInterlock;
+        Caps.SampleInterlockEnabled = SampleInterlock;
         // dynamic rendering only where the renderer uses it; a Vulkan 1.1 device (or the adreno-vk11 profile) gets no
         // 1.2/1.3 feature structs at all, and mirror-clamp-to-edge through its extension
         bool chain13 = Has(GpuFeature.DynamicRendering) && !Caps.Has(GpuQuirk.RenderPasses);
@@ -772,6 +786,8 @@ public sealed unsafe class VkCore : IDisposable
             IndependentBlend = Has(GpuFeature.IndependentBlend),
             DepthBiasClamp = Has(GpuFeature.DepthBiasClamp),
             FragmentStoresAndAtomics = supported2.Features.FragmentStoresAndAtomics,
+            // the multisampled image as the storage image of sample-interlock draws (VulkanRenderer.Interlock.cs)
+            ShaderStorageImageMultisample = StorageImageMultisample,
             // programs that store to memory (ShaderGenerator.VertexStores)
             VertexPipelineStoresAndAtomics = supported2.Features.VertexPipelineStoresAndAtomics,
             OcclusionQueryPrecise = Has(GpuFeature.OcclusionQueryPrecise),

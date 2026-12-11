@@ -48,9 +48,9 @@ public sealed record ShaderRecipe(ulong ProgramHash, ulong HintKey, bool Vertex,
         BinaryPrimitives.WriteUInt32LittleEndian(s[o..], shaderHints.ColorFormat);
         o += 4;
         // fetch flag byte: bit 0 FetchInputAttachment, bit 1 TileWord1, bit 2 FetchInputSingleSample, bit 3 ScaledPointSize,
-        // bit 4 FloatBitsOutput, bit 5 FetchInterlock, bit 6 InterlockSrgb (records without the latter six are unchanged)
+        // bit 4 FloatBitsOutput, bit 5 FetchInterlock, bit 6 InterlockSrgb, bit 7 InterlockSamples (records without the latter seven are unchanged)
         s[o++] = (byte)((shaderHints.FetchInputAttachment ? 1 : 0) | (shaderHints.TileWord1 ? 2 : 0) | (shaderHints.FetchInputSingleSample ? 4 : 0) | (shaderHints.ScaledPointSize ? 8 : 0)
-                        | (shaderHints.FloatBitsOutput ? 16 : 0) | (shaderHints.FetchInterlock ? 32 : 0) | (shaderHints.InterlockSrgb ? 64 : 0));
+                        | (shaderHints.FloatBitsOutput ? 16 : 0) | (shaderHints.FetchInterlock ? 32 : 0) | (shaderHints.InterlockSrgb ? 64 : 0) | (shaderHints.InterlockSamples ? 128 : 0));
         if (outFmt)
         {
             BinaryPrimitives.WriteUInt32LittleEndian(s[o..], shaderHints.OutputRegisterFormat);
@@ -120,10 +120,7 @@ public sealed record ShaderRecipe(ulong ProgramHash, ulong HintKey, bool Vertex,
         }
         uint color = BinaryPrimitives.ReadUInt32LittleEndian(s[o..]);
         o += 4;
-        if (s[o] > 63)
-        {
-            return null;
-        }
+        // (all eight bits of the fetch flag byte are defined: no value is malformed)
 
         uint outputFormat = extra != 0 ? BinaryPrimitives.ReadUInt32LittleEndian(s[(o + 1)..]) : 0;
         if (extra == 4 && outputFormat == 0)
@@ -150,7 +147,7 @@ public sealed record ShaderRecipe(ulong ProgramHash, ulong HintKey, bool Vertex,
         }
 
         var hints = new ShaderHints(tex, attrs, color, (s[o] & 1) != 0, outputFormat, (s[o] & 2) != 0, (s[o] & 4) != 0, varyingMask, (s[o] & 8) != 0, (s[o] & 16) != 0,
-            texcoordRemap, (s[o] & 32) != 0, FragmentClip: fragmentClip, InterlockSrgb: (s[o] & 64) != 0);
+            texcoordRemap, (s[o] & 32) != 0, FragmentClip: fragmentClip, InterlockSrgb: (s[o] & 64) != 0, InterlockSamples: (s[o] & 128) != 0);
         // the key is the identity used by every cache: a record whose hints disagree with it is useless
         return hints.Key() == hintKey ? new ShaderRecipe(program, hintKey, s[1] != 0, hints) : null;
     }

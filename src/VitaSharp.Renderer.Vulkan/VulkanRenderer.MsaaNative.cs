@@ -68,6 +68,8 @@ public sealed unsafe partial class VulkanRenderer
         public ImageMemoryPool.Allocation Mem;
         public SampleCountFlags Samples;
         public uint Width, Height;
+        /// <summary>Created with STORAGE usage: sample-interlock draws read and write it (VulkanRenderer.Interlock.cs).</summary>
+        public bool Storage;
         public readonly Dictionary<Format, ImageView> Views = new();
         /// <summary>Framebuffers per (colour view, depth view, resolve view); they live as long as the image (the
         /// surface views die with it, depth targets are never destroyed before shutdown).</summary>
@@ -318,9 +320,12 @@ public sealed unsafe partial class VulkanRenderer
 
             DestroyMsaaLater(rt);
         }
-        msaaImage = new MsaaImage { Samples = samples, Width = rt.ImgW, Height = rt.ImgH };
+        // storage: programmable-blending draws read and write it in a sample-interlock critical section (VulkanRenderer.Interlock.cs)
+        bool storage = MsaaInterlockFormat(rt.Format, samples);
+        msaaImage = new MsaaImage { Samples = samples, Width = rt.ImgW, Height = rt.ImgH, Storage = storage };
         ImageView view;
-        (msaaImage.Image, view, msaaImage.Mem) = CreateImage(MemCat.Msaa, rt.ImgW, rt.ImgH, rt.Format, MsaaImageUsage, ImageAspectFlags.ColorBit, mutable: true, samples: samples);
+        (msaaImage.Image, view, msaaImage.Mem) = CreateImage(MemCat.Msaa, rt.ImgW, rt.ImgH, rt.Format, MsaaImageUsage | (storage ? ImageUsageFlags.StorageBit : 0), ImageAspectFlags.ColorBit,
+            mutable: true, samples: samples);
         msaaImage.Views[rt.Format] = view;
         _msImages[rt] = msaaImage;
         if (samples == SampleCountFlags.Count2Bit)
@@ -340,7 +345,9 @@ public sealed unsafe partial class VulkanRenderer
             return v;
         }
 
-        return msaaImage.Views[format] = CreateView(msaaImage.Image, format, ImageAspectFlags.ColorBit, 1, 1, false, default);
+        // (a view in a format without storage support leaves the STORAGE usage of the image out)
+        ImageUsageFlags usage = msaaImage.Storage && !StorageFormatSupported(format) ? MsaaImageUsage : 0;
+        return msaaImage.Views[format] = CreateView(msaaImage.Image, format, ImageAspectFlags.ColorBit, 1, 1, false, default, usage);
     }
 
     private void DestroyMsaaLater(RenderTarget rt, bool now = false)

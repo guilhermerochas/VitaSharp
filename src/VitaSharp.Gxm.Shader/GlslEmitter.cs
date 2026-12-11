@@ -153,7 +153,7 @@ internal sealed class GlslEmitter : IShaderEmitter
         {
             PixelImageAccess.Fetch => $"texelFetch({image.Name}, {Position}, {sample})",
             PixelImageAccess.Subpass => image.Multisampled ? $"subpassLoad({image.Name}, {sample})" : $"subpassLoad({image.Name})",
-            _ => $"imageLoad({image.Name}, {Position})",
+            _ => image.Multisampled ? $"imageLoad({image.Name}, {Position}, {sample})" : $"imageLoad({image.Name}, {Position})",
         };
         return new Val(text, image.Kind, 4);
     }
@@ -163,7 +163,7 @@ internal sealed class GlslEmitter : IShaderEmitter
     public void BeginPixelInterlock() => _text.AppendLine("beginInvocationInterlockARB();");
 
     public void EndPixelInterlock(PixelImage image, Val colour) =>
-        _text.AppendLine($"imageStore({image.Name}, ivec2(gl_FragCoord.xy), {colour});").AppendLine("endInvocationInterlockARB();");
+        _text.AppendLine($"imageStore({image.Name}, ivec2(gl_FragCoord.xy){(image.Multisampled ? ", gl_SampleID" : "")}, {colour});").AppendLine("endInvocationInterlockARB();");
 
     public Val BufferWord(string glsl, int binding, int word) => new(glsl, 'u', 1);
 
