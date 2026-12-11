@@ -927,6 +927,26 @@ public sealed class ControllerSettingsPanel : UserControl
         RefreshOptions();
     }
 
+    /// <summary>Tests: the Vita picture.</summary>
+    internal VitaLayoutView Layout => _layout;
+
+    /// <summary>Tests: the control chosen in the list / on the picture.</summary>
+    internal VitaControl? SelectedControl => _layout.SelectedControl;
+
+    /// <summary>Tests: the control waiting for its new input, null when none.</summary>
+    internal VitaControl? ListeningControl => _listen;
+
+    /// <summary>Tests: the controls listed, in the list's order.</summary>
+    internal IReadOnlyList<VitaControl> ListedControls => VitaControls.All;
+
+    /// <summary>Tests: a button of the selected controller pressed while the list is not recording.</summary>
+    internal void PadNavigate(PadButton button)
+    {
+    }
+
+    /// <summary>Tests: the keyboard bindings of a control as edited on this screen.</summary>
+    internal IReadOnlyList<InputBinding> KeyboardBindings(VitaControl c) => KeyboardCompiled().Profile.Get(c).ToList();
+
     /// <summary>Runs one update immediately (tests render right after changing the state).</summary>
     public void Pump() => Tick();
 

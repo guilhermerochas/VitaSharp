@@ -8,6 +8,12 @@ using VitaSharp.Core.Input;
 
 namespace VitaSharp.Desktop.Launcher;
 
+/// <summary>Which face of the console the picture shows.</summary>
+public enum VitaLayoutSide
+{
+    Front, Back
+}
+
 /// <summary>
 /// Live drawing of the PS Vita's controls (vector shapes, no artwork): pressed buttons light up, each stick's dot
 /// follows the analog position inside its deadzone ring, and touches show as dots on the front screen and the rear
@@ -312,6 +318,48 @@ public sealed class VitaLayoutView : Control
     }
 
     // ------------------------------------------------------------------ hit testing
+
+    /// <summary>The face shown (this picture shows both at once).</summary>
+    public VitaLayoutSide Side { get; set; }
+
+    /// <summary>PS TV model: the stick clicks (L3 / R3) are clickable.</summary>
+    public bool PsTvModel { get; set; }
+
+    /// <summary>The control under a point of the given face, in design units.</summary>
+    public static (VitaControl Control, Point Normalised)? HitTest(Point p, VitaLayoutSide side, bool psTv) => HitTest(p);
+
+    /// <summary>A point inside the control's clickable region on that face (design units), null when the face has none.</summary>
+    public static Point? RegionCenter(VitaControl c, VitaLayoutSide side, bool psTv) => c switch
+    {
+        VitaControl.L => LButton.Center,
+        VitaControl.R => RButton.Center,
+        VitaControl.Triangle or VitaControl.Circle or VitaControl.Cross or VitaControl.Square => FacePos(c),
+        VitaControl.Up => new Point(DpadCenter.X, DpadCenter.Y - 40),
+        VitaControl.Down => new Point(DpadCenter.X, DpadCenter.Y + 40),
+        VitaControl.Left => new Point(DpadCenter.X - 40, DpadCenter.Y),
+        VitaControl.Right => new Point(DpadCenter.X + 40, DpadCenter.Y),
+        >= VitaControl.LStickUp and <= VitaControl.LStickRight => LStick,
+        >= VitaControl.RStickUp and <= VitaControl.RStickRight => RStick,
+        VitaControl.PS => PsButton,
+        VitaControl.Select => SelectButton.Center,
+        VitaControl.Start => StartButton.Center,
+        VitaControl.TouchFront => Screen.Center,
+        VitaControl.TouchBack => RearPad.Center,
+        _ => null,
+    };
+
+    /// <summary>The middle of a finger grip on the back (design units): the real console's grips sit on both sides of
+    /// the touch pad.</summary>
+    public static Point RearGripCenter(bool left) => new(left ? RearPad.X - 60 : RearPad.Right + 60, RearPad.Center.Y);
+
+    /// <summary>A click at a point of the picture (design units), as the pointer would.</summary>
+    public void ClickAt(Point design, bool right = false)
+    {
+        if (HitTest(design, Side, PsTvModel) is { } h)
+        {
+            ControlClicked?.Invoke(h.Control, right, h.Normalised);
+        }
+    }
 
     /// <summary>The control under a point in design units, with the normalised position for the touch areas.</summary>
     public static (VitaControl Control, Point Normalised)? HitTest(Point p)

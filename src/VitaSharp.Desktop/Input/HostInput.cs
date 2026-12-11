@@ -71,6 +71,9 @@ public sealed class HostInput : IMotionSource, IMultiControllerInput, IControlle
     /// <summary>True when SDL reads the controllers; otherwise the window feeds them through <see cref="SetFallbackPad"/>.</summary>
     public bool ControllersAvailable => _pads != null;
 
+    /// <summary>The F8 capture's "input:" line (context.txt).</summary>
+    public string CaptureLine() => "";
+
     public void KeyChanged(string key, bool down)
     {
         bool panelKey = false;
