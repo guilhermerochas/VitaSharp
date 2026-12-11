@@ -197,6 +197,27 @@ public sealed class GeometrySnapshotAllocationTests(GuestMemoryFixture fixture) 
         Assert.True(allocated == 0, $"16 held scenes of 7 and 9 MB allocated {allocated / 1024} KB of copy arrays after the warm-up");
     }
 
+    /// <summary>F8 (PERF held scenes): a scene copied into an array the pool kept counts its bytes as reused and makes no
+    /// array; a scene larger than every kept array makes one, counted with its size.</summary>
+    [Fact]
+    public void TheHeldScenesLineCountsCopyArraysMadeAndReused()
+    {
+        List<DrawCommand> draws = [LargeDraw(3u << 20)];
+        TakeAndRelease(draws, out _); // warm: the pool keeps an array of at least 4 MB
+        long made = GeometrySnapshot.NewArrays, madeBytes = GeometrySnapshot.NewArrayBytes, reused = GeometrySnapshot.ReusedBytes;
+        TakeAndRelease(draws, out _);
+        Assert.Equal(made, GeometrySnapshot.NewArrays);
+        Assert.Equal(madeBytes, GeometrySnapshot.NewArrayBytes);
+        Assert.True(GeometrySnapshot.ReusedBytes - reused >= 3 << 20, $"reused {GeometrySnapshot.ReusedBytes - reused} bytes");
+
+        List<DrawCommand> larger = [LargeDraw(40u << 20)]; // larger than any array a test kept
+        TakeAndRelease(larger, out _);
+        Assert.Equal(made + 1, GeometrySnapshot.NewArrays);
+        Assert.Equal(madeBytes + (64 << 20), GeometrySnapshot.NewArrayBytes); // 40 MB rounded up to a power of two
+        Assert.Contains($"copy arrays made {GeometrySnapshot.NewArrays} (", GeometrySnapshot.PoolText());
+        Assert.Contains("best fit, kept", GeometrySnapshot.PoolText());
+    }
+
     /// <summary>The pooled range arrays are longer than the ranges: a read past the last range, between two ranges or
     /// before the first is not served from the copy, and a read inside one is the guest memory of the kick.</summary>
     [Fact]
