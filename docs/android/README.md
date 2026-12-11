@@ -395,6 +395,11 @@ The game process places its hot threads itself (`Platforms/Android/Game/GamePerf
   timestamps per call) and adds `PERF hle time` lines to each periodic summary: per busy guest thread, its time in HLE
   calls per frame since the previous summary and the functions it went to (notification, display queue, lwcond,
   semaphore, event flag waits, delays).
+- **HLE dispatch diagnostics** (any platform): every HLE call keeps its counts, but the host clock and the runtime's
+  counters behind the time split, the HLE gaps' JIT/GC share and the allocation ledger are read on about one call in
+  64 (those figures are scaled estimates; the `PERF hle time window` line says `diag sample 1/64`).
+  `VITASHARP_HLE_SPLIT=full` reads them on every call, as before (~1.4 µs per call on the phone); a number sets
+  another period.
 - **Off switch**: `VITASHARP_ANDROID_AFFINITY=off` in `config/env.txt` disables both the placement and ADPF (timer slack,
   no spinning and the display rate stay), to compare.
 - **Log** (also in logcat during gameplay), once the main thread is known, e.g.

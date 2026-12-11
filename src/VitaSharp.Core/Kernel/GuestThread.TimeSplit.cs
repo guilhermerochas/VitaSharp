@@ -9,7 +9,10 @@ namespace VitaSharp.Core.Kernel;
 /// mixer round on the phone spent most of its ~11.5 ms of guest time in shorter ones). Per kind it adds up how many
 /// there were, their host time, the guest time the clock moved meanwhile and the time the lag clock left out
 /// meanwhile (process-wide, as the GAPTRACE lag field), plus how many times the thread gave its core away. Cost per HLE
-/// call: two host timestamps (the clock's, a test seam), two clock readings and a few adds, no allocation. The F8 report and the thread
+/// call: a few adds; the times are read (two host timestamps, the clock's, a test seam, and two clock readings) at the
+/// split points of the diagnostic samples, about one call in <see cref="HleDiagnosticPeriod"/> plus every wait, and at
+/// every point with VITASHARP_HLE_SPLIT=full; the counts are exact either way, the times scaled from the sample. No
+/// allocation. The F8 report and the thread
 /// descriptions show the totals; every GAPTRACE line shows what changed since the thread's previous line.
 /// </summary>
 public sealed partial class GuestThread
@@ -23,9 +26,15 @@ public sealed partial class GuestThread
         public long GuestTicks;
         public long LagTicks;
 
+        /// <summary>Of <see cref="Count"/>, the stretches whose times were measured: all of them with
+        /// VITASHARP_HLE_SPLIT=full, about one HLE call in <see cref="HleDiagnosticPeriod"/> by default (the times are
+        /// then those of the sample; <see cref="Format"/> scales them to the count).</summary>
+        public long Sampled;
+
         internal void Add(long hostTicks, long guestTicks, long lagTicks)
         {
             Count++;
+            Sampled++;
             HostTicks += hostTicks;
             GuestTicks += guestTicks;
             LagTicks += lagTicks;
@@ -39,13 +48,19 @@ public sealed partial class GuestThread
                 HostTicks = HostTicks - earlier.HostTicks,
                 GuestTicks = GuestTicks - earlier.GuestTicks,
                 LagTicks = LagTicks - earlier.LagTicks,
+                Sampled = Sampled - earlier.Sampled,
             };
         }
 
-        /// <summary>"n host/guest/lag ms".</summary>
+        /// <summary>"n host/guest/lag ms" (sampled times scaled to the count).</summary>
         public readonly string Format()
         {
             double ms = 1000.0 / Stopwatch.Frequency;
+            if (Sampled > 0 && Sampled < Count)
+            {
+                ms *= (double)Count / Sampled;
+            }
+
             return $"{Count} {HostTicks * ms:F1}/{GuestTicks * ms:F1}/{LagTicks * ms:F1}";
         }
     }
@@ -107,6 +122,9 @@ public sealed partial class GuestThread
         }
     }
 
+    /// <summary>A split point has passed (the first one starts the split without a stretch).</summary>
+    private bool _splitStarted;
+
     /// <summary>Ends the open stretch at "now" into <paramref name="part"/> and starts the next one.</summary>
     private void SplitAt(ref TimeSplitPart part)
     {
@@ -117,24 +135,72 @@ public sealed partial class GuestThread
         {
             part.Add(host - _splitMarkHost, guest - _splitMarkGuest, lag - _splitMarkLag);
         }
+        else if (_splitStarted)
+        {
+            part.Count++; // the stretch started at a point that did not read the clock: counted, not timed
+        }
 
+        _splitStarted = true;
         _splitMarkHost = host;
         _splitMarkGuest = guest;
         _splitMarkLag = lag;
     }
 
+    /// <summary>Ends the open stretch without reading the clock (a call that is not a diagnostic sample): it is
+    /// counted, and the next stretch is not timed either.</summary>
+    private void SplitSkip(ref TimeSplitPart part)
+    {
+        if (_splitStarted)
+        {
+            part.Count++;
+        }
+
+        _splitStarted = true;
+        _splitMarkHost = 0;
+    }
+
     /// <summary>At an HLE call's entry: the guest code stretch since the last return ends.</summary>
     internal void SplitAtHleEntry()
     {
-        SplitAt(ref _timeSplit.Code);
+        SplitAtHleEntry(true);
+    }
+
+    /// <summary>At an HLE call's entry: the guest code stretch since the last return ends; timed only when
+    /// <paramref name="timed"/> (the call is a diagnostic sample or a wait).</summary>
+    internal void SplitAtHleEntry(bool timed)
+    {
+        if (timed)
+        {
+            SplitAt(ref _timeSplit.Code);
+        }
+        else
+        {
+            SplitSkip(ref _timeSplit.Code);
+        }
     }
 
     /// <summary>At an HLE call's return: the call ends, as a wait or a call by its declared cost.</summary>
     internal void SplitAtHleReturn(HleFunction function)
     {
+        SplitAtHleReturn(function, true);
+    }
+
+    /// <summary>At an HLE call's return: the call ends, as a wait or a call by its declared cost; timed only when
+    /// <paramref name="timed"/>. The counts (and with them the busy-loop count of the hang report) are the same either
+    /// way.</summary>
+    internal void SplitAtHleReturn(HleFunction function, bool timed)
+    {
         if (function.CostClass is HleCost.SchedulerWait or HleCost.ObjectWait or HleCost.ServiceCall)
         {
-            SplitAt(ref _timeSplit.Waits);
+            if (timed)
+            {
+                SplitAt(ref _timeSplit.Waits);
+            }
+            else
+            {
+                SplitSkip(ref _timeSplit.Waits);
+            }
+
             if (function.CostClass == HleCost.ServiceCall)
             {
                 _timeSplit.ServiceCalls++;
@@ -144,7 +210,15 @@ public sealed partial class GuestThread
         }
         else
         {
-            SplitAt(ref _timeSplit.Calls);
+            if (timed)
+            {
+                SplitAt(ref _timeSplit.Calls);
+            }
+            else
+            {
+                SplitSkip(ref _timeSplit.Calls);
+            }
+
             int releases = WaitReleases;
             if (releases != _releasesAtLastBlock)
             {

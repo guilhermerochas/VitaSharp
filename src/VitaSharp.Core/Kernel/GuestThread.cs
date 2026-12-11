@@ -953,7 +953,58 @@ public sealed unsafe partial class GuestThread : KernelObject, IDisposable, Cpu.
 
     /// <summary>One HLE call in about this many reads the host clock and the runtime's counters for the diagnostics
     /// (1: every call, <see cref="Util.EnvVars.HleSplit"/>=full).</summary>
-    internal static int HleDiagnosticPeriod { get; set; } = 1;
+    internal static int HleDiagnosticPeriod { get; set; } = ReadHleDiagnosticPeriod();
+
+    /// <summary>The next HLE call of the thread is a diagnostic sample (<see cref="HleDiagnosticPeriod"/>).</summary>
+    private bool _hleSampleNext = true;
+
+    /// <summary>HLE calls left until the next sample.</summary>
+    private int _hleSampleCountdown;
+
+    /// <summary>The thread's xorshift state for the distance between samples (diagnostics only: the guest never sees
+    /// it).</summary>
+    private uint _hleSampleRandom = 0x9E3779B9;
+
+    private static int ReadHleDiagnosticPeriod()
+    {
+        string? value = Environment.GetEnvironmentVariable(Util.EnvVars.HleSplit);
+        if (string.Equals(value, "full", StringComparison.OrdinalIgnoreCase))
+        {
+            return 1;
+        }
+
+        if (int.TryParse(value, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out int period) && period >= 1)
+        {
+            return period;
+        }
+
+        return DefaultHleDiagnosticPeriod;
+    }
+
+    /// <summary>At an HLE call's return: whether the next call is a diagnostic sample. With a period above 1 the
+    /// distance to it is drawn between half and one and a half periods, so a frame loop that makes the same calls in
+    /// the same order does not sample the same function every time.</summary>
+    private bool DrawNextHleSample(int period)
+    {
+        if (period <= 1)
+        {
+            return true;
+        }
+
+        _hleSampleCountdown--;
+        if (_hleSampleCountdown > 0)
+        {
+            return false;
+        }
+
+        uint random = _hleSampleRandom;
+        random ^= random << 13;
+        random ^= random >> 17;
+        random ^= random << 5;
+        _hleSampleRandom = random;
+        _hleSampleCountdown = (period / 2) + (int)(random % (uint)period);
+        return true;
+    }
 
     /// <summary>What records this thread's HLE calls while it runs a traced plugin hook call (the kernel calls the hook
     /// makes: file opens, NpDrm queries...), null otherwise; only this thread sets and reads it.</summary>
@@ -1005,20 +1056,37 @@ public sealed unsafe partial class GuestThread : KernelObject, IDisposable, Cpu.
         }
     }
 
+    /// <summary>
+    /// One HLE call. What the guest and the scheduler see (the cycles charged, the HLE sequence, the waker's hold, the
+    /// busy-loop ledger, the counts) is done on every call. The diagnostics' reads of the host clock and of the
+    /// runtime's counters (time split, the HLE gaps' JIT/GC share, the allocation ledger) are done on a diagnostic
+    /// sample only: about one call in <see cref="HleDiagnosticPeriod"/> (its time split starts at the return before
+    /// it), plus the time split of every wait; every call with VITASHARP_HLE_SPLIT=full or while GAPTRACE runs. Those
+    /// reads cost ~1.4 µs per call on the phone (3.3 ms a frame on FIFA 13's render thread). As Dolphin, Vita3K and
+    /// yuzu, which time a system call only with a profiler on.
+    /// </summary>
     private void DispatchHle(CpuState* s)
     {
-        long alloc0 = GC.GetAllocatedBytesForCurrentThread();
-        if (_allocAtHleReturn >= 0)
+        int period = s_gapTraceFirst != 0 ? 1 : HleDiagnosticPeriod;
+        bool full = period <= 1;
+        bool sample = full || _hleSampleNext;
+        HleFunction hleFunction = _emu.Hle.GetFunction(s->SvcImm);
+        bool waits = hleFunction.CostClass is HleCost.SchedulerWait or HleCost.ObjectWait or HleCost.ServiceCall;
+        long alloc0 = 0;
+        if (sample)
         {
-            Util.AllocLedger.Add(s_guestCodeAlloc, alloc0 - _allocAtHleReturn);
+            alloc0 = GC.GetAllocatedBytesForCurrentThread();
+            if (_allocAtHleReturn >= 0)
+            {
+                Util.AllocLedger.Add(s_guestCodeAlloc, (alloc0 - _allocAtHleReturn) * period);
+            }
         }
 
-        NoteHleEntry(Environment.TickCount64);
-        SplitAtHleEntry();
+        NoteHleEntry(Environment.TickCount64, sample, full);
+        SplitAtHleEntry(sample || waits);
         WaitForWaker();
         Volatile.Write(ref _hleEntryCycles, OwnCycles);
         _hleSeq++; // odd while inside an HLE call (save states: a thread that returns meanwhile is seen)
-        HleFunction hleFunction = _emu.Hle.GetFunction(s->SvcImm);
         if (s_gapTraceFirst != 0)
         {
             GapTraceEntry(hleFunction.Name);
@@ -1111,7 +1179,11 @@ public sealed unsafe partial class GuestThread : KernelObject, IDisposable, Cpu.
 
             _deferredSchedulerCycles = outerDeferred; // what this call left uncharged is dropped: it was a kernel entry
             hleFunction.ChargedCycles += Core.ChargedCycles - charged0;
-            hleFunction.AllocatedBytes += GC.GetAllocatedBytesForCurrentThread() - alloc0;
+            if (sample)
+            {
+                hleFunction.AllocatedBytes += (GC.GetAllocatedBytesForCurrentThread() - alloc0) * period;
+            }
+
             if (dbg)
             {
                 DebugHleReturn(hleFunction, s->R[0], a0, a1, a2, a3, lr);
@@ -1140,14 +1212,16 @@ public sealed unsafe partial class GuestThread : KernelObject, IDisposable, Cpu.
             {
                 ContextReplaced = false;
                 _hleSeq++;
-                SplitAtHleReturn(hleFunction);
+                bool nextSampleReplaced = DrawNextHleSample(period);
+                _hleSampleNext = nextSampleReplaced;
+                SplitAtHleReturn(hleFunction, sample || waits || nextSampleReplaced);
                 if (s_gapTraceFirst != 0)
                 {
                     GapTraceReturn(hleFunction);
                 }
 
-                NoteHleReturn(Environment.TickCount64);
-                _allocAtHleReturn = GC.GetAllocatedBytesForCurrentThread();
+                NoteHleReturn(Environment.TickCount64, sample, full);
+                _allocAtHleReturn = nextSampleReplaced ? GC.GetAllocatedBytesForCurrentThread() : -1;
                 return;
             }
         }
@@ -1177,15 +1251,18 @@ public sealed unsafe partial class GuestThread : KernelObject, IDisposable, Cpu.
         // The stub's next instruction is "bx lr": return directly.
         Arm.BxWritePc(s, s->R[14]);
         _hleSeq++;
-        SplitAtHleReturn(hleFunction);
+        // when the next call is a sample, the guest code stretch before it is timed from this return
+        bool nextSample = DrawNextHleSample(period);
+        _hleSampleNext = nextSample;
+        SplitAtHleReturn(hleFunction, sample || waits || nextSample);
         if (s_gapTraceFirst != 0)
         {
             GapTraceReturn(hleFunction);
         }
 
-        NoteHleReturn(Environment.TickCount64);
+        NoteHleReturn(Environment.TickCount64, sample, full);
         HleReturned?.Invoke(this, hleFunction);
-        _allocAtHleReturn = GC.GetAllocatedBytesForCurrentThread();
+        _allocAtHleReturn = nextSample ? GC.GetAllocatedBytesForCurrentThread() : -1;
     }
 
     /// <summary>

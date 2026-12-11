@@ -10,7 +10,9 @@ namespace VitaSharp.Core.Kernel;
 /// is the host's: the guest time those cycles take at the emulated clock against the host time that passed. The
 /// watchdog's STALL and the thread descriptions show the gap open now and the longest one. Cost per HLE call: a
 /// millisecond tick count at the return and at the next entry and a few field writes; the record is only kept when a
-/// gap beats it. A gap that spans a pause of the emulation is left out. Each gap also keeps the two host costs that
+/// gap beats it. The runtime's counters (JIT time, GC pauses) are read on the diagnostic samples only (about one call
+/// in <see cref="HleDiagnosticPeriod"/>; every call with VITASHARP_HLE_SPLIT=full) and when a gap beats the record, so
+/// by default a record's JIT and GC share counts from the sample before it. A gap that spans a pause of the emulation is left out. Each gap also keeps the two host costs that
 /// fall on the thread without being guest work (Util/HostCosts.cs): the .NET JIT time on the thread (a path run for the
 /// first time compiles the emulator's methods for it on the desktop's JIT builds: Dead Space's mixer worker, 12-14 ms
 /// for 17 methods of the VFP vector-mode interpreter in its first job) and the runtime's stop-the-world pauses; the JIT
@@ -78,21 +80,45 @@ public sealed unsafe partial class GuestThread
     /// longest when it is.</summary>
     internal void NoteHleEntry(long now)
     {
+        NoteHleEntry(now, true, true);
+    }
+
+    /// <summary>At an HLE call's entry. The runtime's counters (JIT time, GC pauses) are read on a diagnostic sample
+    /// (<paramref name="sample"/>) or when the gap beats the longest. With every call sampled (<paramref name="full"/>)
+    /// the JIT time adds up over the gaps only, as before; sampled, the JIT time since the previous sample is added
+    /// (the calls in between included) and the gap's JIT and GC share come from that sample on.</summary>
+    internal void NoteHleEntry(long now, bool sample, bool full)
+    {
         long returned = _hleReturnedAt;
         if (returned < 0)
         {
             return;
         }
 
-        long jitTicks = Util.HostCosts.ThreadJitTicks() - _hleReturnedJit;
-        if (jitTicks > 0)
+        long jitTicks = 0;
+        if (sample)
         {
-            Core.HostJitTicks += jitTicks;
+            long jitNow = Util.HostCosts.ThreadJitTicks();
+            jitTicks = jitNow - _hleReturnedJit;
+            if (jitTicks > 0)
+            {
+                Core.HostJitTicks += jitTicks;
+            }
+
+            if (!full)
+            {
+                _hleReturnedJit = jitNow; // the next sample adds from here: no JIT time is counted twice
+            }
         }
 
         if (now - returned <= _longestHleGap.Milliseconds || EmulationPause.Pauses != _hleReturnedPause)
         {
             return;
+        }
+
+        if (!sample)
+        {
+            jitTicks = Util.HostCosts.ThreadJitTicks() - _hleReturnedJit;
         }
 
         HleGap gap = GapUntil(now, returned);
@@ -106,11 +132,28 @@ public sealed unsafe partial class GuestThread
     /// <summary>At an HLE call's return: a new gap starts.</summary>
     internal void NoteHleReturn(long now)
     {
+        NoteHleReturn(now, true, true);
+    }
+
+    /// <summary>At an HLE call's return: a new gap starts. The runtime's counters are read on a diagnostic sample
+    /// (<paramref name="sample"/>, the GC pause total) and, for the JIT time, with every call sampled
+    /// (<paramref name="full"/>) or on the thread's first return (sampled, the JIT time is taken at the samples'
+    /// entries: <see cref="NoteHleEntry(long, bool, bool)"/>).</summary>
+    internal void NoteHleReturn(long now, bool sample, bool full)
+    {
         _hleReturnedCycles = OwnCycles;
         _hleReturnedPacing = Volatile.Read(ref Core.PacingTicks);
         _hleReturnedPause = EmulationPause.Pauses;
-        _hleReturnedJit = Util.HostCosts.ThreadJitTicks();
-        _hleReturnedGcPause = GC.GetTotalPauseDuration().Ticks;
+        if (full || _hleReturnedAt < 0)
+        {
+            _hleReturnedJit = Util.HostCosts.ThreadJitTicks();
+        }
+
+        if (sample || _hleReturnedAt < 0)
+        {
+            _hleReturnedGcPause = GC.GetTotalPauseDuration().Ticks;
+        }
+
         _hleReturnedInterp = Core.InterpCycles;
         _hleReturnedVectorInterp = Core.VectorInterpCycles;
         Volatile.Write(ref _hleReturnedAt, now);

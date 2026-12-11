@@ -109,10 +109,14 @@ public static class HleTimeReport
         return rows.OrderByDescending(r => r.Item3).ToArray();
     }
 
-    /// <summary>The window line's part that says how the HLE dispatch's own diagnostics are read.</summary>
+    /// <summary>The window line's part that says how the HLE dispatch's own diagnostics are read: "diag sample 1/N"
+    /// (the time split, the HLE gaps' JIT/GC share and the allocation ledger come from about one call in N, scaled) or
+    /// "diag full" (every call, VITASHARP_HLE_SPLIT=full). The per-function times of these lines are measured on every
+    /// call either way.</summary>
     public static string DiagnosticsPart()
     {
-        return "";
+        int period = GuestThread.HleDiagnosticPeriod;
+        return period <= 1 ? ", diag full" : $", diag sample 1/{period}";
     }
 
     /// <summary>One "PERF hle time" line: the thread's HLE wall time per frame and its busiest functions (ms/frame,
