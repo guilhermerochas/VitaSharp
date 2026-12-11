@@ -132,6 +132,71 @@ public sealed class GeometrySnapshotAllocationTests(GuestMemoryFixture fixture) 
         Assert.Equal(made, GeometrySnapshot.Made); // the PERF held scenes line's count
     }
 
+    /// <summary>One draw reading <paramref name="vertexBytes"/> bytes of one vertex stream (32-bit indices 0 and the
+    /// last vertex), so a held scene's copy is about that large.</summary>
+    private DrawCommand LargeDraw(uint vertexBytes)
+    {
+        uint lastIndex = vertexBytes / Stride;
+        uint indices = _h.Alloc(16);
+        GuestMemory.Write(indices, 0u);
+        GuestMemory.Write(indices + 4, lastIndex);
+        uint vertices = _h.Alloc(vertexBytes + 64);
+        var draw = new DrawCommand { VertexProgram = s_program, IndexAddress = indices, IndexCount = 2, Index32 = true };
+        draw.Streams[0] = vertices;
+        return draw;
+    }
+
+    /// <summary>
+    /// FIFA 13 in a match (Android, 11/12): the held scenes' geometry copies were ~7-9 MB each, and the guest takes the
+    /// next scene's snapshot while the GPU worker still holds the last ones. A copy array larger than the 8 MB the pool
+    /// used to keep was dropped when its draws ran and made again at the next large scene: sceGxmEndScene allocated
+    /// 3.7-4.4 MB a frame (large object heap) for ~10 s of every session, the gen 2 collections behind its 44-160 ms
+    /// pauses. Scenes on both sides of that size, two of them alive at a time, allocate nothing once the pool is warm.
+    /// </summary>
+    [Fact]
+    public void HeldScenesAroundTheKeptCopySizeAllocateNothingOnceWarm()
+    {
+        List<DrawCommand> nineMegabytes = [LargeDraw(9u << 20)];
+        List<DrawCommand> sevenMegabytes = [LargeDraw(7u << 20)];
+        var alive = new Queue<(GeometrySnapshot Snapshot, List<DrawCommand> Draws)>();
+        long allocated = 0;
+        for (int scene = 0; scene < 24; scene++)
+        {
+            List<DrawCommand> draws = scene % 2 == 0 ? nineMegabytes : sevenMegabytes;
+            long before = ThreadAllocations.Start();
+            GeometrySnapshot snapshot = GeometrySnapshot.Take(draws)!;
+            long bytes = GC.GetAllocatedBytesForCurrentThread() - before;
+            if (scene >= 8)
+            {
+                allocated += bytes; // after the warm-up scenes
+            }
+
+            alive.Enqueue((snapshot, draws));
+            if (alive.Count > 2)
+            {
+                // the worker runs the oldest held scene's draws while the guest kicks the next ones
+                (GeometrySnapshot done, List<DrawCommand> doneDraws) = alive.Dequeue();
+                foreach (DrawCommand draw in doneDraws)
+                {
+                    draw.Geometry = null;
+                    done.Release();
+                }
+            }
+        }
+
+        while (alive.Count > 0)
+        {
+            (GeometrySnapshot done, List<DrawCommand> doneDraws) = alive.Dequeue();
+            foreach (DrawCommand draw in doneDraws)
+            {
+                draw.Geometry = null;
+                done.Release();
+            }
+        }
+
+        Assert.True(allocated == 0, $"16 held scenes of 7 and 9 MB allocated {allocated / 1024} KB of copy arrays after the warm-up");
+    }
+
     /// <summary>The pooled range arrays are longer than the ranges: a read past the last range, between two ranges or
     /// before the first is not served from the copy, and a read inside one is the guest memory of the kick.</summary>
     [Fact]
