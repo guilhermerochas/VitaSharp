@@ -25,6 +25,15 @@ public static class CpuPlacementReport
     public static string ThreadLine(int tid, string name, string role, string cpus, int moves, bool main, double fastCoreLoad) =>
         string.Create(CultureInfo.InvariantCulture, $"{ThreadPrefix}{tid}|{Clean(name)}|{Clean(role)}|{Clean(cpus)}|{moves}|{(main ? 1 : 0)}|{fastCoreLoad:0.00}");
 
+    /// <summary>Prefix of a placement step's line in context.txt (the history before the stop).</summary>
+    public const string StepPrefix = "cpu-placement-step: ";
+
+    /// <summary>context.txt: one thread at one placement step: its CPU time over the window (1.0 = one core, on the cores
+    /// it was allowed), the cores it was allowed before ("0-5") and the ones the step gave it, and whether the misfit rule
+    /// made it busy.</summary>
+    public static string StepLine(int step, int tid, string name, string role, double load, string before, string after, bool misfit) =>
+        string.Create(CultureInfo.InvariantCulture, $"{StepPrefix}{step}|{tid}|{Clean(name)}|{Clean(role)}|{load:0.00}|{Clean(before)}|{Clean(after)}|{(misfit ? 1 : 0)}");
+
     private static string Clean(string text) => text.Replace('|', '/').Replace('\n', ' ');
 
     /// <summary>report.txt's "CPU placement": the plan at the stop and each thread's cores and moves during the
