@@ -62,6 +62,23 @@ public sealed class ExceptionDeliveryTests(GuestMemoryFixture fixture) : IDispos
         });
     }
 
+    /// <summary>The fault message (the log and the F8 capture carry it) names the word the game's code has, also where the
+    /// CPU state does not: after a VFP encoding its handler refuses, and for Thumb NEON, which the decoder rewrites.</summary>
+    [Theory]
+    [InlineData(false, 0xEEB60A40u)] // VFP, opc2 = 0110: reserved
+    [InlineData(false, 0xF2300000u)] // vhadd.s64: reserved size
+    [InlineData(true, 0xEF300000u)]  // the same in Thumb
+    public void TheFaultNamesTheUndefinedInstructionAsTheCodeHasIt(bool thumb, uint encoding)
+    {
+        uint first = thumb ? (encoding << 16) | (encoding >> 16) : encoding;
+        uint user = Code(first, thumb ? 0x4770_4770u : 0xE12FFF1E);
+        _harness.OnGuest(thread =>
+        {
+            GuestFaultException e = Assert.Throws<GuestFaultException>(() => thread.CallGuest(user | (thumb ? 1u : 0)));
+            Assert.StartsWith($"Undefined instruction 0x{encoding:X8} at 0x{user:X8} ({(thumb ? "Thumb" : "ARM")})", e.Message);
+        });
+    }
+
     [Fact]
     public void ARegisteredHandlerTakesTheUndefinedInstructionAndReturnsToUserCode()
     {
