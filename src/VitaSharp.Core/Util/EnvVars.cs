@@ -628,6 +628,12 @@ public static class EnvVars
     /// stay), fit (loads in fast-core units, the main thread changes only after a sustained difference), share (as
     /// fit, busy guest threads beyond the fast cores on every core), raw (the rule before 28/11/2026: raw CPU time).</summary>
     public const string AndroidPlacement = "VITASHARP_ANDROID_PLACEMENT";
+    /// <summary>Android, A/B: =1 turns on the "misfit" rule of the placement (Mobile.Core Performance/ThreadPlacement.cs
+    /// <c>ThreadPlacementPlanner.PromoteMisfits</c>): a guest thread kept on the slow cores that fills at least 0.6 of one
+    /// of them counts as busy, so the policy's busy-thread placement (system: every core) frees it, as the kernel's EAS
+    /// migrates a task that no longer fits a small CPU (kernel/sched/fair.c misfit). Unset (the default) = off: the
+    /// placement as before, until the A/B on the phone decides.</summary>
+    public const string AndroidPlacementMisfit = "VITASHARP_ANDROID_PLACEMENT_MISFIT";
     /// <summary>Linux and Android: =0 leaves the background threads (speculative JIT precompile, spare shader workers,
     /// texture transcoders) at nice 0 instead of 5-10, to compare (Core Util/HostThreads.cs LowerCurrent).</summary>
     public const string BackgroundNice = "VITASHARP_BG_NICE";

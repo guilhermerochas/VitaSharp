@@ -252,9 +252,16 @@ The game process places its hot threads itself (`Platforms/Android/Game/GamePerf
     fast cores run on every core, so the scheduler may give them the fast cores' idle time), `system` (the hot threads
     are not pinned: the scheduler places them; ADPF and the helpers' placement stay), `raw` (the rule before 28/11, raw
     CPU time, to compare);
+  - **misfit rule** (A/B, `VITASHARP_ANDROID_PLACEMENT_MISFIT=1`, off by default until the phone A/B decides): a guest
+    thread kept on the slow cores whose CPU time there fills at least 60% of a slow core counts as busy (so with
+    `system` it runs on every core), and stays busy while its work would still fill that much of a slow core; without
+    it such a thread is weighed at the slow core's speed and needs ~88% of an A55 to count as busy (FIFA 13 match:
+    `main` stuck on the A55s at 65-73%, 43-46 fps). Same idea as the kernel's EAS misfit migration, which our affinity
+    otherwise blocks;
   - the log has `ADPF/placement: hot threads ...` at every change of the hot set and, every 30 s, `ADPF/placement
     summary` (policy, main thread changes, each busy thread's cores, fast-core load and moves); a "Gravar tudo"
-    capture's report.txt has **CPU placement** (each thread's cores at the stop and its moves during the recording);
+    capture's report.txt has **CPU placement** (each thread's cores at the stop and its moves during the recording, then the history of the last 60 steps: each
+    thread's CPU time, cores before -> cores given, `*` when the misfit rule made it busy);
   - a **single fast core** (1+3+4): the main guest thread has it, the GPU worker goes to the mid cluster (to the slow
     cores when there is none);
   - every other core: the other guest threads (audio, file, job threads; moved at the next step if one becomes the

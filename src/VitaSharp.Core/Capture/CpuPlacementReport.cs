@@ -25,6 +25,15 @@ public static class CpuPlacementReport
     public static string ThreadLine(int tid, string name, string role, string cpus, int moves, bool main, double fastCoreLoad) =>
         string.Create(CultureInfo.InvariantCulture, $"{ThreadPrefix}{tid}|{Clean(name)}|{Clean(role)}|{Clean(cpus)}|{moves}|{(main ? 1 : 0)}|{fastCoreLoad:0.00}");
 
+    /// <summary>Prefix of a placement step's line in context.txt (the history before the stop).</summary>
+    public const string StepPrefix = "cpu-placement-step: ";
+
+    /// <summary>context.txt: one thread at one placement step: its CPU time over the window (1.0 = one core, on the cores
+    /// it was allowed), the cores it was allowed before ("0-5") and the ones the step gave it, and whether the misfit rule
+    /// made it busy.</summary>
+    public static string StepLine(int step, int tid, string name, string role, double load, string before, string after, bool misfit) =>
+        string.Create(CultureInfo.InvariantCulture, $"{StepPrefix}{step}|{tid}|{Clean(name)}|{Clean(role)}|{load:0.00}|{Clean(before)}|{Clean(after)}|{(misfit ? 1 : 0)}");
+
     private static string Clean(string text) => text.Replace('|', '/').Replace('\n', ' ');
 
     /// <summary>report.txt's "CPU placement": the plan at the stop and each thread's cores and moves during the
@@ -72,7 +81,47 @@ public static class CpuPlacementReport
             lines.Add(line);
         }
 
+        AddHistory(lines, ctxStop);
         return lines;
+    }
+
+    /// <summary>The placement steps before the stop (context.txt <see cref="StepPrefix"/> lines), one line per step:
+    /// each thread's CPU time, cores before -> cores given, "*" when the misfit rule made it busy.</summary>
+    private static void AddHistory(List<string> lines, List<string> ctxStop)
+    {
+        var steps = new List<(string Step, List<string> Threads)>();
+        int misfits = 0;
+        foreach (string[] fields in AllFields(ctxStop, StepPrefix))
+        {
+            if (fields.Length < 8)
+            {
+                continue;
+            }
+
+            if (steps.Count == 0 || steps[^1].Step != fields[0])
+            {
+                steps.Add((fields[0], new List<string>()));
+            }
+
+            bool misfit = fields[7] == "1";
+            if (misfit)
+            {
+                misfits++;
+            }
+
+            steps[^1].Threads.Add($"'{fields[2]}' {fields[4]} {fields[5]} -> {fields[6]}{(misfit ? "*" : "")}");
+        }
+
+        if (steps.Count == 0)
+        {
+            return;
+        }
+
+        lines.Add($"  history: {steps.Count} step(s) before the stop, about one a second; per thread its CPU time over the step (1.0 = one core, on the cores it was allowed), cores before -> cores given; * = the misfit rule made it busy ({misfits} time(s)):");
+        foreach ((string step, List<string> threads) in steps)
+        {
+            lines.Add($"    step {step}: {string.Join(", ", threads)}");
+        }
     }
 
     private static int ParseInt(string text) => int.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out int value) ? value : 0;

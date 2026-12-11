@@ -49,6 +49,11 @@ public enum PlacementPolicy
 }
 
 /// <summary>A placement decision: the cores of each thread and the hot threads (the ADPF session's).</summary>
+/// <summary>One thread at one placement step, for the F8 report's placement history: its CPU time over the window
+/// (1.0 = one core, on the cores it was allowed), the cores it was allowed before and the ones the step gave it, and
+/// whether the misfit rule (<see cref="ThreadPlacementPlanner.PromoteMisfits"/>) made it busy.</summary>
+public readonly record struct PlacementStepRecord(int Step, int Tid, string Name, ThreadKind Kind, double Load, Placement Before, Placement After, bool Misfit);
+
 public sealed record PlacementPlan(IReadOnlyDictionary<int, Placement> Placements, int[] HotTids, int MainTid, int GpuTid, bool ShadersOnBig)
 {
     public static readonly PlacementPlan None = new(new Dictionary<int, Placement>(), [], 0, 0, false);
@@ -102,6 +107,13 @@ public sealed class ThreadPlacementPlanner
     /// <summary>Steps the main thread keeps its place after a change before another one may take it.</summary>
     public const int MinDwellSteps = 10;
 
+    /// <summary>With <see cref="PromoteMisfits"/>: a guest thread whose work fills at least this much of a slow core
+    /// counts as busy (the kernel's misfit rule, see <see cref="PromoteMisfits"/>).</summary>
+    public const double MisfitLoad = 0.6;
+
+    /// <summary>Steps kept in <see cref="History"/> (about a minute: covers a capture's pre-roll).</summary>
+    public const int HistorySteps = 60;
+
     private readonly CpuTopology _topology;
     private readonly Dictionary<int, Placement> _previous = new();
     private readonly Dictionary<int, int> _moves = new();
@@ -110,14 +122,18 @@ public sealed class ThreadPlacementPlanner
     private int _challengerSteps;
     private int _stepsSinceMainChange;
     private bool _shadersOnBig;
+    private readonly Queue<PlacementStepRecord[]> _history = new();
+    private readonly HashSet<int> _misfits = new();
+    private int _step;
 
     public ThreadPlacementPlanner(CpuTopology topology, bool spareFastCoresForGuests = false, bool gpuSubmitterOnFastCores = false,
-        PlacementPolicy policy = PlacementPolicy.Fit)
+        PlacementPolicy policy = PlacementPolicy.Fit, bool promoteMisfits = false)
     {
         _topology = topology;
         SpareFastCoresForGuests = spareFastCoresForGuests;
         GpuSubmitterOnFastCores = gpuSubmitterOnFastCores;
         Policy = policy;
+        PromoteMisfits = promoteMisfits;
     }
 
     /// <summary>The guest threads that are not hot may use idle fast-core time (see the class summary).</summary>
@@ -128,6 +144,25 @@ public sealed class ThreadPlacementPlanner
 
     /// <summary>What happens to the hot threads (see <see cref="PlacementPolicy"/>).</summary>
     public PlacementPolicy Policy { get; }
+
+    /// <summary>
+    /// The misfit rule (<c>VITASHARP_ANDROID_PLACEMENT_MISFIT=1</c>, off by default until the A/B on the phone): a guest
+    /// thread the last plan kept off the fast cores whose CPU time there is at least <see cref="MisfitLoad"/> of a slow
+    /// core counts as busy, and stays busy while its work would still fill that much of a slow core. Without it, such a
+    /// thread is weighed at the slow core's speed (0.34-0.37 of a fast one), so it would need about 88% of a slow core to
+    /// reach <see cref="HotLoad"/>, which a thread that also waits for the others never shows (FIFA 13, 07/12: 'main' at
+    /// 73% of the A55s, 45.6 fps, the policy's "busy beyond the fast cores: every core" never applied to it). The kernel's
+    /// EAS does the same for a task that no longer fits a small CPU (kernel/sched/fair.c: update_misfit_status,
+    /// task_fits_cpu/util_fits_cpu with fits_capacity's 80% margin, then misfit load balancing to a bigger CPU), but it
+    /// cannot while our affinity keeps the thread off the fast cores, so the planner promotes it itself. The threshold is
+    /// below the kernel's 80% because the load here is the CPU time over a one-second window of a thread that also waits
+    /// for the frame (PELT counts the runnable time too). <see cref="PlacementPolicy.Raw"/> keeps its own rule.
+    /// </summary>
+    public bool PromoteMisfits { get; }
+
+    /// <summary>The last <see cref="HistorySteps"/> steps, oldest first: each placed guest thread and the GPU worker
+    /// (F8: report.txt "CPU placement" history).</summary>
+    public IReadOnlyList<PlacementStepRecord[]> History => _history.ToArray();
 
     /// <summary>How many times the main guest thread changed to another living thread (F8: report.txt "CPU
     /// placement").</summary>
@@ -153,6 +188,10 @@ public sealed class ThreadPlacementPlanner
         "raw" => PlacementPolicy.Raw,
         _ => PlacementPolicy.System,
     };
+
+    /// <summary>The misfit rule of <c>VITASHARP_ANDROID_PLACEMENT_MISFIT</c>: on for 1 (true, on, yes); anything else
+    /// (unset included) is off.</summary>
+    public static bool ParseMisfit(string? value) => value?.Trim().ToLowerInvariant() is "1" or "true" or "on" or "yes";
 
     /// <summary>The mask of a placement (0 = unchanged).</summary>
     public ulong MaskOf(Placement p) => p switch
@@ -216,6 +255,26 @@ public sealed class ThreadPlacementPlanner
     private double PossibleDemand(ThreadSample thread) =>
         Policy == PlacementPolicy.Raw ? thread.Load : thread.Load * SpeedRange(PlacementOf(thread.Tid)).Fastest;
 
+    /// <summary>The misfit rule (<see cref="PromoteMisfits"/>): the thread's work, in units of the fastest core off the
+    /// fast cluster, fills at least <see cref="MisfitLoad"/> of one, and it ran only off the fast cores (or was promoted
+    /// by this rule and its work still fills that much, so it does not flap back at the next step).</summary>
+    private bool IsMisfit(ThreadSample thread)
+    {
+        if (!PromoteMisfits || Policy == PlacementPolicy.Raw)
+        {
+            return false;
+        }
+
+        bool offTheFastCores = PlacementOf(thread.Tid) is Placement.NotBig or Placement.Mid;
+        if (!offTheFastCores && !_misfits.Contains(thread.Tid))
+        {
+            return false;
+        }
+
+        double slowSpeed = SpeedRange(Placement.NotBig).Fastest;
+        return PossibleDemand(thread) / slowSpeed >= MisfitLoad;
+    }
+
     /// <param name="threads">The registered threads and their loads over the last window.</param>
     /// <param name="gpuSubmitterTid">The guest thread that began the last GXM scene (0: none yet).</param>
     public PlacementPlan Plan(IReadOnlyList<ThreadSample> threads, int gpuSubmitterTid = 0)
@@ -245,9 +304,16 @@ public sealed class ThreadPlacementPlanner
             placements[gpu.Tid] = !pinHot ? Placement.All : hot.Count <= slots ? Placement.Big : Placement.Mid;
         }
         var others = new List<int>();
+        var misfits = new HashSet<int>();
         foreach (ThreadSample g in guests.Where(g => g.Tid != _main).OrderByDescending(PossibleDemand).ThenBy(g => g.Order))
         {
-            bool busy = PossibleDemand(g) >= HotLoad;
+            bool misfit = IsMisfit(g);
+            bool busy = PossibleDemand(g) >= HotLoad || misfit;
+            if (misfit)
+            {
+                misfits.Add(g.Tid);
+            }
+
             if (GpuSubmitterOnFastCores && g.Tid == gpuSubmitterTid)
             {
                 hot.Add(g.Tid);
@@ -303,6 +369,9 @@ public sealed class ThreadPlacementPlanner
             }
         }
 
+        Record(threads, placements, misfits);
+        _misfits.Clear();
+        _misfits.UnionWith(misfits);
         Remember(placements);
         return new PlacementPlan(placements, hot.ToArray(), _main, gpu.Tid, _shadersOnBig);
     }
@@ -365,6 +434,29 @@ public sealed class ThreadPlacementPlanner
         _challenger = 0;
         _challengerSteps = 0;
         _stepsSinceMainChange = 0;
+    }
+
+    /// <summary>Adds this step to <see cref="History"/> (before <see cref="Remember"/>: the placement the loads were
+    /// measured under is still the previous one).</summary>
+    private void Record(IReadOnlyList<ThreadSample> threads, Dictionary<int, Placement> placements, HashSet<int> misfits)
+    {
+        int step = _step++;
+        var records = new List<PlacementStepRecord>();
+        foreach (ThreadSample t in threads)
+        {
+            if (t.Kind is not (ThreadKind.Guest or ThreadKind.Gpu) || !placements.TryGetValue(t.Tid, out Placement after))
+            {
+                continue;
+            }
+
+            records.Add(new PlacementStepRecord(step, t.Tid, t.Name, t.Kind, t.Load, PlacementOf(t.Tid), after, misfits.Contains(t.Tid)));
+        }
+
+        _history.Enqueue(records.ToArray());
+        while (_history.Count > HistorySteps)
+        {
+            _history.Dequeue();
+        }
     }
 
     /// <summary>Keeps each thread's placement (the next step's loads were measured under it) and counts the moves; a

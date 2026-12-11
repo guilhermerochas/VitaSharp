@@ -231,4 +231,151 @@ public sealed class ThreadPlacementTests
         Assert.Contains(lines, l => l.Contains("'GPU worker' (tid 20, gpu): cores 6-7") && l.Contains("moved 0 time(s)"));
         Assert.Empty(CpuPlacementReport.Section(start, ["where: game in front"])); // no placement (desktop)
     }
+
+    // Redmi Note 14 (MT6789) as its F8 reports it (11/12 capture): 0-5 @2.0GHz cap 348, 6-7 @2.2GHz cap 1024
+    private static CpuTopology RedmiNote14() => CpuTopology.Build(Enumerable.Range(0, 8).Select(i => i < 6 ? (i, 2_000_000L, 348) : (i, 2_200_000L, 1024)));
+
+    private static ThreadSample[] MatchThreads(double mainLoad, double renderLoad, double gpuLoad) =>
+    [
+        new(Main, ThreadKind.Guest, "main", mainLoad, Main),
+        new(Render, ThreadKind.Guest, "Render", renderLoad, Render),
+        new(12, ThreadKind.Guest, "audio", 0.05, 12),
+        new(Gpu, ThreadKind.Gpu, "GPU worker", gpuLoad, Gpu),
+    ];
+
+    [Fact]
+    public void SystemFreesABusyGuestStuckOnTheSlowCores()
+    {
+        // FIFA 13 (07/12): Render fell on the slow cores on a light screen; in the match it uses 0.27 of a fast core's
+        // work, 72% of an A55. Weighed at the A55's speed it never reached HotLoad (it would need 88% of an A55), so the
+        // system policy's "busy beyond the fast cores: every core" never applied: 45.6 fps, CPU bound
+        var planner = new ThreadPlacementPlanner(HelioG99(), policy: PlacementPolicy.System, promoteMisfits: true);
+        PlacementPlan light = planner.Plan(MatchThreads(0.8, 0.05, 0.6));
+        Assert.Equal(Placement.NotBig, light.Placements[Render]);
+        for (int step = 0; step < 5; step++)
+        {
+            PlacementPlan match = planner.Plan(MatchThreads(0.8, Measured(0.27, planner.PlacementOf(Render)), 0.6));
+            Assert.Equal(Placement.All, match.Placements[Render]);
+            Assert.Equal(Placement.NotBig, match.Placements[12]);
+            Assert.Equal([Main, Gpu], match.HotTids);
+        }
+
+        Assert.Equal(1, planner.MovesOf(Render));
+    }
+
+    [Fact]
+    public void TheCapturedFifaMatchFreesTheThreadOnTheSlowCores()
+    {
+        // the 11/12 capture (release 0bd51ec67, window 10:14:36-10:15:01, 43 fps): RenderThread the main guest thread on
+        // 0-7 at 71%, 'main' on 0-5 at 65% of an A55 (moved 5 times), GPU worker 52%
+        var planner = new ThreadPlacementPlanner(RedmiNote14(), policy: PlacementPolicy.System, promoteMisfits: true);
+        ThreadSample[] light =
+        [
+            new(Render, ThreadKind.Guest, "RenderThread", 0.30, 1),
+            new(Main, ThreadKind.Guest, "main", 0.05, 2),
+            new(Gpu, ThreadKind.Gpu, "GPU worker", 0.2, Gpu),
+        ];
+        Assert.Equal(Placement.NotBig, planner.Plan(light).Placements[Main]);
+        ThreadSample[] match =
+        [
+            new(Render, ThreadKind.Guest, "RenderThread", 0.71, 1),
+            new(Main, ThreadKind.Guest, "main", 0.65, 2),
+            new(Gpu, ThreadKind.Gpu, "GPU worker", 0.52, Gpu),
+        ];
+        PlacementPlan plan = planner.Plan(match);
+        Assert.Equal(Render, plan.MainTid);
+        Assert.Equal(Placement.All, plan.Placements[Main]);
+        PlacementStepRecord record = planner.History[^1].Single(r => r.Tid == Main);
+        Assert.True(record.Misfit);
+        Assert.Equal(Placement.NotBig, record.Before);
+        Assert.Equal(Placement.All, record.After);
+        Assert.Equal(0.65, record.Load, 6);
+    }
+
+    [Fact]
+    public void WithoutTheMisfitRuleTheThreadStaysOnTheSlowCoresAsBefore()
+    {
+        // the rule is off by default (VITASHARP_ANDROID_PLACEMENT_MISFIT unset): the placement is the one before it
+        Assert.False(new ThreadPlacementPlanner(RedmiNote14(), policy: PlacementPolicy.System).PromoteMisfits);
+        var planner = new ThreadPlacementPlanner(HelioG99(), policy: PlacementPolicy.System);
+        planner.Plan(MatchThreads(0.8, 0.05, 0.6));
+        for (int step = 0; step < 5; step++)
+        {
+            PlacementPlan match = planner.Plan(MatchThreads(0.8, Measured(0.27, planner.PlacementOf(Render)), 0.6));
+            Assert.Equal(Placement.NotBig, match.Placements[Render]);
+        }
+
+        Assert.DoesNotContain(planner.History.SelectMany(step => step), r => r.Misfit);
+    }
+
+    [Theory]
+    [InlineData(0.05)]
+    [InlineData(0.15)]
+    [InlineData(0.2)]
+    public void TheMisfitRuleLeavesAThreadThatDoesNotFillASlowCore(double work)
+    {
+        // 0.2 of a fast core is 54% of an A55: below MisfitLoad, the thread stays on the slow cores
+        var planner = new ThreadPlacementPlanner(HelioG99(), policy: PlacementPolicy.System, promoteMisfits: true);
+        (_, Dictionary<int, int> moves) = Simulate(planner, 40, _ => (0.8, work));
+        Assert.Equal(Placement.NotBig, planner.PlacementOf(Render));
+        Assert.Equal(0, moves.GetValueOrDefault(Render));
+    }
+
+    [Fact]
+    public void TheMisfitRuleDoesNotFlap()
+    {
+        // promoted to every core, the thread shows a fast core's CPU time (0.27): it stays while that work would still
+        // fill MisfitLoad of a slow core, and goes back once when the work really drops
+        var planner = new ThreadPlacementPlanner(HelioG99(), policy: PlacementPolicy.System, promoteMisfits: true);
+        (List<int> mains, Dictionary<int, int> moves) = Simulate(planner, 100, step => step < 60 ? (0.8, 0.27) : (0.8, 0.05));
+        Assert.Equal(0, Changes(mains));
+        Assert.Equal(2, moves.GetValueOrDefault(Render)); // slow cores -> every core at step 1, back once at step 60
+        Assert.Equal(0, moves.GetValueOrDefault(Main));
+        Assert.Equal(Placement.NotBig, planner.PlacementOf(Render));
+        Assert.Equal(ThreadPlacementPlanner.HistorySteps, planner.History.Count);
+    }
+
+    [Theory]
+    [InlineData(PlacementPolicy.Fit, 0.3)]
+    [InlineData(PlacementPolicy.Fit, 0.5)]
+    [InlineData(PlacementPolicy.Fit, 0.8)]
+    [InlineData(PlacementPolicy.System, 0.3)]
+    [InlineData(PlacementPolicy.System, 0.8)]
+    public void TwoEqualThreadsDoNotSwapTheFastCoreWithTheMisfitRule(PlacementPolicy policy, double work)
+    {
+        var planner = new ThreadPlacementPlanner(HelioG99(), policy: policy, promoteMisfits: true);
+        (List<int> mains, Dictionary<int, int> moves) = Simulate(planner, 100, _ => (work, work));
+        Assert.Equal(0, Changes(mains));
+        Assert.Equal(Main, mains[^1]);
+        Assert.Equal(0, moves.GetValueOrDefault(Main));
+        Assert.Equal(0, moves.GetValueOrDefault(Gpu));
+    }
+
+    [Theory]
+    [InlineData(null, false)]
+    [InlineData("", false)]
+    [InlineData("0", false)]
+    [InlineData("1", true)]
+    [InlineData(" on ", true)]
+    [InlineData("whatever", false)]
+    public void MisfitSwitchIsParsed(string? value, bool expected) => Assert.Equal(expected, ThreadPlacementPlanner.ParseMisfit(value));
+
+    [Fact]
+    public void TheCaptureReportShowsThePlacementHistory()
+    {
+        // F8: the steps before the stop, per thread its CPU time, cores before -> cores given and the misfit rule
+        List<string> stop =
+        [
+            CpuPlacementReport.PlanLine("0-5 @2.0GHz cap 348, 6-7 @2.2GHz cap 1024", "system", 2),
+            CpuPlacementReport.ThreadLine(Main, "main", "guest", "0-7", 6, false, 0.22),
+            CpuPlacementReport.StepLine(40, Render, "RenderThread", "guest", 0.71, "0-7", "0-7", false),
+            CpuPlacementReport.StepLine(40, Main, "main", "guest", 0.65, "0-5", "0-7", true),
+            CpuPlacementReport.StepLine(41, Render, "RenderThread", "guest", 0.70, "0-7", "0-7", false),
+            CpuPlacementReport.StepLine(41, Main, "ma|in", "guest", 0.25, "0-7", "0-7", true),
+        ];
+        List<string> lines = CpuPlacementReport.Section([], stop);
+        Assert.Contains(lines, l => l.Contains("history: 2 step(s) before the stop") && l.Contains("misfit rule made it busy (2 time(s))"));
+        Assert.Contains(lines, l => l.Contains("step 40: 'RenderThread' 0.71 0-7 -> 0-7, 'main' 0.65 0-5 -> 0-7*"));
+        Assert.Contains(lines, l => l.Contains("step 41: 'RenderThread' 0.70 0-7 -> 0-7, 'ma/in' 0.25 0-7 -> 0-7*"));
+    }
 }
