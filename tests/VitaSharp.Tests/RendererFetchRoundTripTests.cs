@@ -173,6 +173,19 @@ public sealed class RendererFetchRoundTripTests(GuestMemoryFixture fx)
         Assert.False(OnlyHalfSignallingNansQuieted(0x7F800001, 0x7FC00001));   // a float NaN quieted: not halves
     }
 
+    /// <summary>The host-driver signature the multisampled run tolerates on SwiftShader only: the word was a signalling
+    /// 32-bit float NaN and came back with its quiet bit set, nothing else.</summary>
+    [Fact]
+    public void OnlyQuietedSignallingFloatsMatchTheSwiftShaderSignature()
+    {
+        Assert.True(OnlyFloatSignallingNanQuieted(0x7F800001, 0x7FC00001));
+        Assert.True(OnlyFloatSignallingNanQuieted(0xFF8040C0, 0xFFC040C0));
+        Assert.False(OnlyFloatSignallingNanQuieted(0x7FC00001, 0x7FC00001));   // already quiet: no change to tolerate
+        Assert.False(OnlyFloatSignallingNanQuieted(0x7F800000, 0x7FC00000));   // +Inf is not a NaN
+        Assert.False(OnlyFloatSignallingNanQuieted(0x7F800001, 0x7FC00000));   // the payload changed too
+        Assert.False(OnlyFloatSignallingNanQuieted(0x7C01FFFE, 0x7E01FFFE));   // halves quieted: not a float NaN
+    }
+
     // SCE_GXM_COLOR_BASE_FORMAT_U5U6U5 / U1U5U5U5 / U4U4U4U4 with their swizzles (bits 20-21)
     private static readonly Pair[] s_packedPairs =
     [
@@ -280,6 +293,12 @@ public sealed class RendererFetchRoundTripTests(GuestMemoryFixture fx)
                 // load and store are not involved (F32 surfaces and every other half keep their bits). A host-driver
                 // defect, tolerated with exactly that signature and on llvmpipe only (CI ubuntu-latest, main d7912e05c)
                 bool quietsHalfSnans = renderer.DeviceName.Contains("llvmpipe", StringComparison.OrdinalIgnoreCase);
+                // SwiftShader's 4X path sets the quiet bit of signalling 32-bit float NaNs on F32 / F32F32 surfaces
+                // (7F800001 -> 7FC00001) with the raw integer copies, views and SAMPLE_ZERO resolve the renderer uses
+                // (fix/r96b); the NVIDIA driver keeps them (the same test, VK_DRIVER_FILES=nv-vk64.json, all bits kept)
+                // and the half surfaces keep every bit on both. A host-driver defect, tolerated with exactly that
+                // signature, on SwiftShader's multisampled scenes only
+                bool quietsFloatSnans = multisample != 0 && renderer.DeviceName.Contains("SwiftShader", StringComparison.OrdinalIgnoreCase);
                 var workload = new RendererTextureTests.Workload(harness, multisample, scaleMode: multisample != 0 ? 1u : 0u);
                 try
                 {
@@ -288,13 +307,13 @@ public sealed class RendererFetchRoundTripTests(GuestMemoryFixture fx)
                     foreach (Pair pair in pairs ?? s_pairs)
                     {
                         byte[] pairGxp = pair.OutputType == ParamType.F16 && pair.OutputComponents == 4 ? gxp : IdentityGxp(pair.OutputType, pair.OutputComponents);
-                        string? mismatch = RoundTrip(harness, gxm, workload, pair, workload.CreateFragmentProgram(pairGxp, pair.OutputFormat), multisample != 0 ? 1u : 0u, fragmentEnabled, quietsHalfSnans);
+                        string? mismatch = RoundTrip(harness, gxm, workload, pair, workload.CreateFragmentProgram(pairGxp, pair.OutputFormat), multisample != 0 ? 1u : 0u, fragmentEnabled, quietsHalfSnans, quietsFloatSnans);
                         if (mismatch == null)
                         {
                             continue;
                         }
 
-                        if (mismatch.StartsWith(HostQuietedHalves, StringComparison.Ordinal))
+                        if (mismatch.StartsWith(HostQuietedHalves, StringComparison.Ordinal) || mismatch.StartsWith(HostQuietedFloats, StringComparison.Ordinal))
                         {
                             Console.WriteLine($"host driver defect, not asserted: {pair.Name}: {mismatch}");
                             continue;
@@ -334,6 +353,17 @@ public sealed class RendererFetchRoundTripTests(GuestMemoryFixture fx)
     /// <summary>Prefix of a mismatch made only of signalling half NaNs the host driver quieted (see Run).</summary>
     private const string HostQuietedHalves = "host quieted signalling half NaNs: ";
 
+    /// <summary>Prefix of a mismatch made only of signalling 32-bit float NaNs the host driver quieted (see Run).</summary>
+    private const string HostQuietedFloats = "host quieted signalling float NaNs: ";
+
+    /// <summary>Whether <paramref name="actual"/> is the signalling float NaN <paramref name="expected"/> (exponent all
+    /// ones, mantissa non-zero, quiet bit 0x00400000 clear) with its quiet bit set, and nothing else changed.</summary>
+    private static bool OnlyFloatSignallingNanQuieted(uint expected, uint actual)
+    {
+        bool signalling = (expected & 0x7F800000) == 0x7F800000 && (expected & 0x007FFFFF) != 0 && (expected & 0x00400000) == 0;
+        return signalling && actual == (expected | 0x00400000);
+    }
+
     /// <summary>Whether every half of <paramref name="actual"/> equals the one of <paramref name="expected"/> or is that
     /// signalling NaN (exponent all ones, mantissa non-zero, quiet bit 0x0200 clear) with its quiet bit set.</summary>
     private static bool OnlyHalfSignallingNansQuieted(uint expected, uint actual)
@@ -360,7 +390,8 @@ public sealed class RendererFetchRoundTripTests(GuestMemoryFixture fx)
         return quieted;
     }
 
-    private static string? RoundTrip(HleHarness harness, Gxm gxm, RendererTextureTests.Workload workload, Pair pair, uint program, uint scaleMode, bool fragmentEnabled, bool quietsHalfSnans)
+    private static string? RoundTrip(HleHarness harness, Gxm gxm, RendererTextureTests.Workload workload, Pair pair, uint program, uint scaleMode, bool fragmentEnabled, bool quietsHalfSnans,
+        bool quietsFloatSnans = false)
     {
         int bytes = W * H * pair.PixelBytes;
         uint data = harness.Alloc((uint)bytes);
@@ -398,6 +429,7 @@ public sealed class RendererFetchRoundTripTests(GuestMemoryFixture fx)
         var differences = new List<string>();
         int count = 0;
         bool hostSignature = quietsHalfSnans && !fragmentEnabled && pair.ColorFormat is F16F16Gr or F16x4Abgr;
+        bool hostFloatSignature = quietsFloatSnans && pair.ColorFormat is F32R or F32F32Gr;
         for (int i = 0; i < bytes / 4; i++)
         {
             uint expected = BinaryPrimitives.ReadUInt32LittleEndian(before.AsSpan(i * 4));
@@ -405,6 +437,7 @@ public sealed class RendererFetchRoundTripTests(GuestMemoryFixture fx)
             if (expected != actual)
             {
                 hostSignature = hostSignature && OnlyHalfSignallingNansQuieted(expected, actual);
+                hostFloatSignature = hostFloatSignature && OnlyFloatSignallingNanQuieted(expected, actual);
                 count++;
                 if (differences.Count < 4)
                 {
@@ -414,6 +447,6 @@ public sealed class RendererFetchRoundTripTests(GuestMemoryFixture fx)
         }
 
         string changed = $"{count} words changed ({string.Join(", ", differences)})";
-        return hostSignature ? HostQuietedHalves + changed : changed;
+        return hostSignature ? HostQuietedHalves + changed : hostFloatSignature ? HostQuietedFloats + changed : changed;
     }
 }
