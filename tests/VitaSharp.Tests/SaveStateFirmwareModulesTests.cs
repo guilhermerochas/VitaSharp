@@ -143,11 +143,14 @@ public sealed class SaveStateFirmwareModulesTests : IDisposable
     }
 
     /// <summary>A module the state has and this session does not (unloaded after the save) refuses it before anything
-    /// stops, naming it.</summary>
+    /// stops, naming it by its place in the state's list and a short hash of its path, with the state's address: it
+    /// may be a plugin, and a plugin's name or path is never shown.</summary>
     [Fact]
     public void AModuleOfTheStateThisSessionDoesNotHaveRefusesItBeforeAnythingStops()
     {
         LoadedModule plugin = LoadPlugin("SsFwGone");
+        uint stateAddress = plugin.Segments[0].Address;
+        string pathHash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(plugin.Path)))[..8].ToLowerInvariant();
         SaveStates.Save(_emu, StatePath, timeoutMs: 60_000);
         ModulemgrKernel modulemgr = Kernel.Hle.Modules.OfType<ModulemgrKernel>().Single();
         using (ProcessScope.Enter(Kernel))
@@ -157,7 +160,9 @@ public sealed class SaveStateFirmwareModulesTests : IDisposable
 
         SnapshotException refused = Assert.ThrowsAny<SnapshotException>(() => SaveStates.Load(_emu, StatePath));
 
-        Assert.True(refused.Message.Contains("are not loaded the same way here: ur0:tai/SsFwGone.skprx at 0x", StringComparison.Ordinal), refused.Message);
+        Assert.True(refused.Message.Contains("are not loaded the same way here: module ", StringComparison.Ordinal), refused.Message);
+        Assert.True(refused.Message.Contains($" of the state ({pathHash}): state at 0x{stateAddress:X8}, not loaded here", StringComparison.Ordinal), refused.Message);
+        Assert.DoesNotContain("SsFwGone", refused.Message, StringComparison.Ordinal);
         Assert.EndsWith("load the state again", refused.Message);
         Assert.True(_emu.Running);
     }

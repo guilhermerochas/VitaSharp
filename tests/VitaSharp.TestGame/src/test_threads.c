@@ -1356,12 +1356,82 @@ static void check_delete_gives_back_stack(void)
                  (unsigned int)refused);
 }
 
+#define EXIT_DELETE_ROUNDS 20
+#define EXIT_DELETE_STACK (32 * 1024)
+#define EXIT_DELETE_STATUS 0x55
+#define ERROR_UNKNOWN_THREAD_ID 0x80028021
+
+static int exit_delete_thread(SceSize argumentSize, void *argument)
+{
+    (void)argumentSize;
+    (void)argument;
+    sceKernelExitDeleteThread(EXIT_DELETE_STATUS);
+    return 0;
+}
+
+static void *thread_stack(SceUID thread)
+{
+    SceKernelThreadInfo info;
+    memset(&info, 0, sizeof(info));
+    info.size = sizeof(info);
+    if (sceKernelGetThreadInfo(thread, &info) < 0)
+    {
+        return NULL;
+    }
+    return info.stack;
+}
+
+/* A thread that ends with sceKernelExitDeleteThread has its stack back by the time the thread waiting for its end
+ * runs again: the next thread made with the same stack size gets the same stack, 20 times in a row. On a phone the
+ * waiter ran before the stack was given back (the ending host thread was still writing its log line) and what it
+ * allocated next moved, one boot in five; a save state then found its modules elsewhere. The wait may also come
+ * after the thread is gone (UNKNOWN_THREAD_ID): both are a finished thread. */
+static void check_exit_delete_gives_back_stack_before_wake(void)
+{
+    int same = 0;
+    int waitsOk = 0;
+    void *firstStack = NULL;
+    void *lastStack = NULL;
+    int lastWait = 0;
+    for (int round = 0; round < EXIT_DELETE_ROUNDS; round++)
+    {
+        SceUID thread = sceKernelCreateThread("vstest_exit_delete", exit_delete_thread, DEFAULT_PRIORITY,
+                                              EXIT_DELETE_STACK, 0, 0, NULL);
+        if (thread < 0)
+        {
+            lastWait = thread;
+            break;
+        }
+        lastStack = thread_stack(thread);
+        if (round == 0)
+        {
+            firstStack = lastStack;
+        }
+        if (lastStack != NULL && lastStack == firstStack)
+        {
+            same++;
+        }
+        sceKernelStartThread(thread, 0, NULL);
+        int exitStatus = -1;
+        SceUInt timeout = 5000000;
+        lastWait = sceKernelWaitThreadEnd(thread, &exitStatus, &timeout);
+        if ((lastWait == 0 && exitStatus == EXIT_DELETE_STATUS) || (unsigned int)lastWait == ERROR_UNKNOWN_THREAD_ID)
+        {
+            waitsOk++;
+        }
+    }
+    result_check(AREA, "exit_delete_stack_back_before_wake", same == EXIT_DELETE_ROUNDS && waitsOk == EXIT_DELETE_ROUNDS,
+                 "%d of %d on the first stack %p (last %p), %d waits ok (last 0x%08X)", same, EXIT_DELETE_ROUNDS,
+                 firstStack, lastStack, waitsOk, (unsigned int)lastWait);
+}
+
 void test_threads_run(void)
 {
     results_clear_area(AREA);
     app_show_progress("Threads and sync", "threads, mutexes, semaphores ...");
     check_thread_basics();
     check_delete_gives_back_stack();
+    check_exit_delete_gives_back_stack_before_wake();
     check_mutexes();
     check_semaphores();
     app_show_progress("Threads and sync", "event flags, message pipes, condition variables, timers ...");

@@ -609,6 +609,8 @@ public sealed unsafe partial class GuestThread : KernelObject, IDisposable, Cpu.
                 Status = ThreadStatus.Dormant;
                 Monitor.PulseAll(WaitLock);
             }
+
+            EndWokeWaiters?.Invoke(this);
             s_live.TryRemove(this, out _);
             WorkClock.Unregister(WorkMark);
             Core.LeaveLagLedger();
