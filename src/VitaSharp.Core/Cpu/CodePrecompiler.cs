@@ -36,6 +36,20 @@ public sealed class CodePrecompiler
 
     private const int Levels = 4;
 
+    /// <summary>What the background translation does once the game runs (<see cref="Util.EnvVars.PrecompileGameplay"/>).</summary>
+    public enum GameplayPolicy
+    {
+        /// <summary>Everything queued, as fast as the background slots go (as before).</summary>
+        Full,
+
+        /// <summary>Everything queued, within an allocation budget of bytes per second.</summary>
+        Budget,
+
+        /// <summary>Only what the game reached and the blocks right after what it runs; the rest the JIT compiles on
+        /// demand.</summary>
+        Demand,
+    }
+
     /// <summary>How many calls away from executed code the frontier goes: the functions a running function calls,
     /// not their callees. Measured in Assassin's Creed III: Liberation (first session, 128 MiB budget): 3 calls deep
     /// the frontier translated 258k blocks of which 26% ran and the budget ran out (23.8k blocks compiled while the
@@ -145,7 +159,7 @@ public sealed class CodePrecompiler
         private long _translated;
 
         public BackgroundBudget(int slots)
-            : this(slots, 0)
+            : this(slots, 0L)
         {
         }
 
@@ -166,6 +180,45 @@ public sealed class CodePrecompiler
         /// <summary>The budget of the process's code cache.</summary>
         public static BackgroundBudget Shared { get; } = new(BackgroundWorkers, GameplayBytesPerSecond(
             Environment.GetEnvironmentVariable(Util.EnvVars.PrecompileGameplay), OperatingSystem.IsAndroid() || Util.PhoneProfile.Active));
+
+        /// <summary>A budget for the policy <paramref name="policy"/> (<see cref="GameplayPolicy"/>).</summary>
+        public BackgroundBudget(int slots, GameplayPolicy policy, long bytesPerSecond = 0, Func<TimeSpan>? clock = null)
+            : this(slots, policy == GameplayPolicy.Budget ? bytesPerSecond : 0, clock)
+        {
+        }
+
+        /// <summary>What the background translation does while the game runs.</summary>
+        public GameplayPolicy Policy => BytesPerSecond > 0 ? GameplayPolicy.Budget : GameplayPolicy.Full;
+
+        /// <summary>The policy <see cref="Util.EnvVars.PrecompileGameplay"/> asks for.</summary>
+        public static GameplayPolicy ParseGameplayPolicy(string? value, bool phone) =>
+            GameplayBytesPerSecond(value, phone) > 0 ? GameplayPolicy.Budget : GameplayPolicy.Full;
+
+        /// <summary>The budget of a process for <see cref="Util.EnvVars.PrecompileGameplay"/>.</summary>
+        public static BackgroundBudget ForGameplay(string? value, bool phone, Func<TimeSpan>? clock = null) =>
+            new(BackgroundWorkers, GameplayBytesPerSecond(value, phone), clock);
+
+        /// <summary>Whether the budget has room now (tests).</summary>
+        internal bool HasRoom
+        {
+            get
+            {
+                lock (_pace)
+                {
+                    Refill();
+                    return BytesPerSecond == 0 || _allowance > 0;
+                }
+            }
+        }
+
+        /// <summary>Bytes of the threads' warm-up (their first block), not counted against the budget.</summary>
+        public long WarmUpBytes => 0;
+
+        /// <summary>A background step allocated <paramref name="bytes"/>; <paramref name="warmUp"/>: the thread's first block.</summary>
+        internal void Spend(long bytes, bool warmUp)
+        {
+            Spend(bytes);
+        }
 
         /// <summary>The default of <see cref="GameplayBytesPerSecond"/> on a phone (KB per second).</summary>
         public const int PhoneGameplayKilobytesPerSecond = 256;
@@ -416,6 +469,9 @@ public sealed class CodePrecompiler
         _work.Release(64);
         _budget.Forget(this);
     }
+
+    /// <summary>Whether nothing the game reached waits for translation (the demand work, <see cref="GameplayPolicy.Demand"/>).</summary>
+    public bool DemandIdle => Finished;
 
     /// <summary>Blocks queued by this run and not translated yet (<see cref="BackgroundBudget.BlocksLeft"/>).</summary>
     public long QueuedBlocks

@@ -1489,7 +1489,10 @@ public static partial class SaveStates
     }
 
     /// <summary><see cref="EnvVars.LoadKeepCode"/>: keep the translations of unchanged guest code across a load.</summary>
-    private static readonly bool s_keepCodeOnLoad = Environment.GetEnvironmentVariable(EnvVars.LoadKeepCode) == "1";
+    private static readonly bool s_keepCodeOnLoad = KeepCodeOnLoad(Environment.GetEnvironmentVariable(EnvVars.LoadKeepCode));
+
+    /// <summary>Whether a load keeps the translations of unchanged code, from the value of <see cref="EnvVars.LoadKeepCode"/>.</summary>
+    internal static bool KeepCodeOnLoad(string? value) => value == "1";
 
     /// <summary>After the state's memory and the HLE routines are in place: with <see cref="s_keepCodeOnLoad"/>, drops only
     /// the blocks whose guest code changed (the whole cache was dropped before the load otherwise).</summary>
