@@ -798,6 +798,11 @@ public static class EnvVars
     /// EventListener, Native AOT only with EventSourceSupport). Default off: the listener costs allocations of the
     /// runtime's own event dispatch.</summary>
     public const string GcTrace = "VITASHARP_GC_TRACE";
+    /// <summary>A/B, off by default: =&lt;KB&gt; (e.g. 3072, below the gen0 budget) runs the young collection on a thread of
+    /// its own right after a present once that much was allocated since the last one, instead of on whichever thread
+    /// crosses the budget (a nice-10 precompile thread or a guest thread on a slow core; Util/GcPacer.cs). The PERF gc
+    /// window line splits these collections' pauses from the others.</summary>
+    public const string GcPace = "VITASHARP_GC_PACE";
     /// <summary>=&lt;uid&gt;[-&lt;last uid&gt;] (hex): GAPTRACE log lines of those guest threads' slow stretches of guest code
     /// and slow HLE calls, with the host costs in each (JIT, page faults, runtime pauses, lag clock, thread CPU time;
     /// Kernel/GuestThread.GapTrace.cs, docs/notes/debug-mode.md).</summary>
