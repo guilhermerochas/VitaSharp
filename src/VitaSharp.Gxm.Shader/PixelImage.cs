@@ -9,7 +9,8 @@ namespace VitaSharp.Core.Gxm.Shader;
 /// <param name="Access">how it is read</param>
 /// <param name="Multisampled">a read names its sample</param>
 /// <param name="Attachment">the input attachment index of a subpass input</param>
-public sealed record PixelImage(string Name, int Binding, string Type, char Kind, PixelImageAccess Access, bool Multisampled, int Attachment = 0)
+/// <param name="Format">the GLSL format of a storage image</param>
+public sealed record PixelImage(string Name, int Binding, string Type, char Kind, PixelImageAccess Access, bool Multisampled, int Attachment = 0, string Format = "")
 {
     /// <summary>A copy of the colour surface, one sample.</summary>
     public static PixelImage Copy { get; } = new("last_frag_tex", 0, "sampler2D", 'f', PixelImageAccess.Fetch, false);
@@ -38,14 +39,19 @@ public sealed record PixelImage(string Name, int Binding, string Type, char Kind
 
     public static PixelImage TileWordCopySamples { get; } = new("tile_word1_ms", 5, "usampler2DMS", 'u', PixelImageAccess.Fetch, true);
 
-    /// <summary>The surface as an RGBA8 storage image, read and written in the pixel interlock's critical section.</summary>
-    public static PixelImage Storage { get; } = new("last_frag_img", ShaderGenerator.InterlockColorBinding, "image2D", 'f', PixelImageAccess.Storage, false);
+    /// <summary>The surface as a storage image, read and written in the pixel interlock's critical section.</summary>
+    /// <param name="format">its GLSL format (<see cref="ShaderGenerator.InterlockStorageFormat"/>)</param>
+    public static PixelImage Storage(string format)
+    {
+        bool words = format.EndsWith("ui", StringComparison.Ordinal);
+        return new PixelImage("last_frag_img", ShaderGenerator.InterlockColorBinding, words ? "uimage2D" : "image2D", words ? 'u' : 'f', PixelImageAccess.Storage, false, Format: format);
+    }
 
     /// <summary>The GLSL declaration.</summary>
     public string Declaration => Access switch
     {
         PixelImageAccess.Subpass => $"layout(input_attachment_index = {Attachment}, set = 3, binding = {Binding}) uniform {Type} {Name};",
-        PixelImageAccess.Storage => $"layout(set = 3, binding = {Binding}, rgba8) uniform coherent {Type} {Name};",
+        PixelImageAccess.Storage => $"layout(set = 3, binding = {Binding}, {Format}) uniform coherent {Type} {Name};",
         _ => $"layout(set = 3, binding = {Binding}) uniform {Type} {Name};",
     };
 }

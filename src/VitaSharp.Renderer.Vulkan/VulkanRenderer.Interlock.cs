@@ -16,10 +16,12 @@ namespace VitaSharp.Renderer.Vulkan;
 /// <c>beginInvocationInterlockARB</c>/<c>endInvocationInterlockARB</c> critical section ordered by primitive
 /// (pixel_interlock_ordered; ShaderHints.FetchInterlock), and the draw renders whole, in a render pass with only the
 /// depth/stencil attachment (no colour attachment writes the same image).
-/// Covered: one-sample scenes at any internal resolution on RGBA8 surfaces (a storage format every desktop GPU has)
-/// without surface gamma, with the full colour mask and the colour in the host image's own channels. Other draws keep
-/// the fetch pass. Not yet: sRGB surfaces (an UNORM storage view with the conversion in the shader), other formats,
-/// supersampled scenes and MSAA (sample interlock with a multisampled storage image).
+/// Covered: one-sample scenes at any internal resolution with the full colour mask and the colour in the host image's
+/// own channels, on RGBA8 surfaces (also with surface gamma: the storage image is the UNORM view and the shader converts,
+/// as Vita3K does with its separate UNORM view, ShaderHints.InterlockSrgb) and on unswizzled F16F16F16F16 surfaces
+/// (rgba16f, or the rgba16ui view for a program that reads and writes the halves unconverted). These storage formats
+/// need no shaderStorageImageExtendedFormats. Other draws keep the fetch pass. Not yet: other formats, supersampled
+/// scenes and MSAA (sample interlock with a multisampled storage image).
 /// </summary>
 public sealed unsafe partial class VulkanRenderer
 {
@@ -48,8 +50,9 @@ public sealed unsafe partial class VulkanRenderer
     }
 
     /// <summary>A render target in <paramref name="format"/> gets STORAGE usage: pixel interlock is on and the format
-    /// is the one the interlock shaders declare (rgba8).</summary>
-    private bool InterlockSurfaceFormat(Format format) => _core.PixelInterlock && format == Format.R8G8B8A8Unorm && StorageFormatSupported(format);
+    /// is one the interlock shaders declare (ShaderGenerator.InterlockStorageFormat: rgba8, rgba16f).</summary>
+    private bool InterlockSurfaceFormat(Format format) =>
+        _core.PixelInterlock && format is Format.R8G8B8A8Unorm or Format.R16G16B16A16Sfloat && StorageFormatSupported(format);
 
     /// <summary>The usage of a view of <paramref name="rt"/> in <paramref name="viewFormat"/>: restricted to the
     /// non-storage usages when the image has STORAGE and the format cannot be a storage image (its sRGB twin), else 0
@@ -59,9 +62,20 @@ public sealed unsafe partial class VulkanRenderer
     /// <summary>A programmable-blending draw chosen for the one-sample fetch pass renders through pixel interlock
     /// instead (see the class summary for what is covered).</summary>
     /// <param name="mask">the draw's colour write mask (after the one-component surface remap)</param>
-    private bool InterlockDraw(byte mask) =>
-        _core.PixelInterlock && _renderTarget is { Storage: true } rt && !_supersampled && !_multisampled && !_rtGamma && !_tw1Active && _depth != null
-        && _rtAttachFormat == Format.R8G8B8A8Unorm && mask == 0xF && GxmColorSurface.StoredComponent(rt.ColorFormat) == GxmColorSurface.Red;
+    /// <param name="gen">the draw's fragment shader (raw outputs: only the halves of an F16F16F16F16 surface)</param>
+    private bool InterlockDraw(byte mask, GeneratedShader gen) =>
+        _core.PixelInterlock && _renderTarget is { Storage: true } rt && !_supersampled && !_multisampled && !_tw1Active && _depth != null
+        && mask == 0xF && GxmColorSurface.StoredComponent(rt.ColorFormat) == GxmColorSurface.Red && InterlockSurfaceCase(rt, gen);
+
+    /// <summary>The scene's surface and the draw's outputs are a case the interlock shaders cover: RGBA8 (with or without
+    /// gamma) with a converted colour, or unswizzled F16F16F16F16 with a converted colour or its halves unconverted.</summary>
+    private bool InterlockSurfaceCase(RenderTarget rt, GeneratedShader gen) => rt.Format switch
+    {
+        Format.R8G8B8A8Unorm => gen.RawColorBits == 0 && (_rtAttachFormat == Format.R8G8B8A8Unorm || (_rtGamma && _rtAttachFormat == Format.R8G8B8A8Srgb)),
+        Format.R16G16B16A16Sfloat => _rtAttachFormat == Format.R16G16B16A16Sfloat && ((rt.ColorFormat >> 20) & 3) == 0
+            && (gen.RawColorBits == 0 || (gen.RawColorBits == 16 && gen.FetchesRawWords && rt.CanView(Format.R16G16B16A16Uint) && StorageFormatSupported(Format.R16G16B16A16Uint))),
+        _ => false,
+    };
 
     /// <summary>Program load and draw prefetch: a programmable-blending draw of a one-sample scene rendering into
     /// <paramref name="attach"/> with the colour mask <paramref name="mask"/> will take the interlock path (as
@@ -69,10 +83,11 @@ public sealed unsafe partial class VulkanRenderer
     private bool InterlockPredicted(Format attach, byte mask) => _core.PixelInterlock && attach == Format.R8G8B8A8Unorm && mask == 0xF
         && StorageFormatSupported(attach);
 
-    /// <summary>Set 3 with the surface as the storage image (binding <see cref="ShaderGenerator.InterlockColorBinding"/>).</summary>
-    private DescriptorSet BuildInterlockSet()
+    /// <summary>Set 3 with the surface as the storage image (binding <see cref="ShaderGenerator.InterlockColorBinding"/>):
+    /// its own view (the UNORM one for a surface with gamma), or its 16-bit unsigned view for a raw-halves program.</summary>
+    private DescriptorSet BuildInterlockSet(GeneratedShader gen)
     {
-        ImageView view = _renderTarget!.View;
+        ImageView view = gen.RawColorBits == 16 ? RawAttachmentView(_renderTarget!, Format.R16G16B16A16Uint) : _renderTarget!.View;
         if (_interlockSet.Handle != 0 && _interlockSetView.Handle == view.Handle && _interlockSetFrame == _frameSerial)
         {
             return _interlockSet;

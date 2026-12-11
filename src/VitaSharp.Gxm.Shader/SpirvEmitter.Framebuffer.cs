@@ -7,6 +7,7 @@ internal sealed partial class SpirvEmitter
     private readonly List<PixelImage> _pixelImages = [];
     private bool _readsSampleId;
     private bool _pixelInterlock;
+    private int _interlockImage;
     private bool _sampleIdFlat;
 
     /// <summary>The depth and stencil tests run before the program.</summary>
@@ -51,10 +52,15 @@ internal sealed partial class SpirvEmitter
         _statements.Add(new Statement(StatementKind.BeginPixelInterlock));
     }
 
-    public void EndPixelInterlock(Val colour)
+    public void EndPixelInterlock(PixelImage image, Val colour)
     {
-        _glsl.EndPixelInterlock(colour);
-        IndexOf(PixelImage.Storage);
+        _glsl.EndPixelInterlock(image, colour);
+        if (colour.Node == null)
+        {
+            NotCovered(colour);
+        }
+
+        _interlockImage = IndexOf(image);
         _statements.Add(new Statement(StatementKind.EndPixelInterlock, Value: colour.Node));
     }
 
@@ -89,14 +95,23 @@ internal sealed partial class SpirvEmitter
 
     private uint PixelImageType(PixelImage image)
     {
-        const uint TwoDimensional = 1, SubpassData = 6, ReadWithSampler = 1, ReadWithoutSampler = 2, UnknownFormat = 0, Rgba8 = 4;
+        const uint TwoDimensional = 1, SubpassData = 6, ReadWithSampler = 1, ReadWithoutSampler = 2, UnknownFormat = 0;
         return image.Access switch
         {
             PixelImageAccess.Fetch => _module.ImageType(image.Kind, TwoDimensional, image.Multisampled, ReadWithSampler, UnknownFormat),
             PixelImageAccess.Subpass => _module.ImageType(image.Kind, SubpassData, image.Multisampled, ReadWithoutSampler, UnknownFormat),
-            _ => _module.ImageType(image.Kind, TwoDimensional, image.Multisampled, ReadWithoutSampler, Rgba8),
+            _ => _module.ImageType(image.Kind, TwoDimensional, image.Multisampled, ReadWithoutSampler, StorageFormat(image.Format)),
         };
     }
+
+    /// <summary>The number SPIR-V gives a GLSL storage image format.</summary>
+    private static uint StorageFormat(string format) => format switch
+    {
+        "rgba16f" => 2,
+        "rgba8" => 4,
+        "rgba16ui" => 31,
+        _ => throw new ArgumentOutOfRangeException(nameof(format), format, "not a format of the pixel interlock"),
+    };
 
     /// <summary>Loads the image, declared the first time.</summary>
     private uint LoadPixelImage(int index)
@@ -198,7 +213,7 @@ internal sealed partial class SpirvEmitter
     /// <summary>The colour stored to the pixel ends the critical section; a fragment that ended before has stored nothing.</summary>
     private void StorePixel(ShaderExpression colour)
     {
-        uint image = LoadPixelImage(IndexOf(PixelImage.Storage)), coordinate = PixelCoordinate();
+        uint image = LoadPixelImage(_interlockImage), coordinate = PixelCoordinate();
         _module.EmitStatement(SpirvOp.ImageWrite, image, coordinate, Evaluate(colour));
         _module.EmitStatement(SpirvOp.EndInvocationInterlock);
     }
