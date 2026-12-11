@@ -170,6 +170,47 @@ after any gap; the others are `Brotli(QOI(picture - previous picture))`. Measure
 on its own thread (~1 ms per frame); when it falls behind (`EncoderQueueFrames`, 120 on the desktop, 48 on Android)
 the frame keeps its timing and loses its picture (flag 2).
 
+### Crash-safe capture (the game process dies while recording)
+
+Most of a capture is written at the stop. So that a process that dies while recording (native crash, kill)
+still leaves something to close the capture from (`CaptureCrashSafety` in
+`src/VitaSharp.Core/Capture/CaptureCrashSafety.cs`):
+
+- **Control file.** At the start the process writes `<captures>/<folder name>.capture-open` (written to a temporary
+  file, flushed to the disk with `Flush(flushToDisk: true)` — `FlushFileBuffers` on Windows, `fsync` on Linux and
+  macOS — then moved in place): process id and start time, the capture folder, the session log and its length at the
+  start (`log-offset`), title, reason and flush interval. The end of the stop removes it, after the zip. It sits next
+  to the folder, never inside it (it holds this computer's paths); the launcher's captures page lists only `*.zip`.
+  A control file whose process is gone (`CaptureCrashSafety.FindOrphans`: no process with that id, or one started at
+  another time) is a capture nobody closed.
+- **Periodic flushes** (`CaptureCrashSafety.FlushIntervalMs`, 1 s), to the operating system (`Flush()`, not to the
+  disk: a dead process loses nothing the system holds; only a power loss could): `frames.vsfr` on the encoder thread
+  (after a picture once the interval passed, or after an interval without pictures), `input.tsv` appended with the
+  events since the last flush (the stop writes it again whole, so a normal capture's file is unchanged), and
+  `gpu.vsgd` on the dump's writer thread (`GpuDumpOptions.FlushIntervalMs`; the bytes of the file do not change).
+- **Readers of cut files.** `FramesFile.ReadIndex` / `ReadAll` and `GpuDumpReader` read any prefix of their file up
+  to the last complete record or chunk (a cut inside the file header reads as no frames / no records; a cut Brotli
+  chunk is left out), so a file cut anywhere by a crash reads without an error.
+- **F8.** `session.txt` has the line `crash-safe:` (control file, number of flushes and their time per second of
+  recording, the dump's flushes).
+
+- **Closing it after the crash** (`CaptureCrashSalvage` in `src/VitaSharp.Core/Capture/CaptureCrashSalvage.cs`).
+  Whoever finds the control file of a dead process claims it (renames it to `<folder>.capture-salvaging`: two closers
+  close a capture once), then writes into the folder `log.txt` (the session log from `log-offset`), `crash.txt` (exit
+  code, the crash reporter's FATAL line, module+offset, the `native-crash.bin` record of that process read with
+  `NativeCrashRecord.RecordOf`, the last 16 log lines) and a short `session.txt` (`salvaged after a crash`, frames and
+  input counted from the files on disk), then runs the analyzer (`report.txt` with a `Crash` section first; with no
+  `timeline.tsv` the contact sheet counts the complete records of `frames.vsfr`), the privacy pass and the zip, and
+  removes the claim. Who closes it:
+  - the desktop launcher, when the game process ends (`MainWindow.OnGameExited`, in the background, after the end
+    lines of the session log; its log says `CaptureSalvaged` with the zip);
+  - the next start of the emulator (`Runner.CollectDeadCaptures` before the session log replaces the dead `last.log`,
+    `FinishDeadCaptures` in the background once the log is open): a run without the launcher, or a launcher that died;
+  - the libretro core at the next game it loads (`CoreCapture`, in the background; the frontend is the process that
+    died, so nothing closes it before).
+  A capture of a process still alive is never touched (`CaptureCrashSafety.IsOrphan`). The WAVs of `audio/` keep the
+  sizes of their opening (most players read them as they are).
+
 ## Sizes and cost
 
 Measured on the desktop (GTX 1650 laptop, 4 logical CPUs given to the emulator, 05/11/2026):
@@ -182,7 +223,7 @@ Measured on the desktop (GTX 1650 laptop, 4 logical CPUs given to the emulator, 
 | Audio | 11.5 MB/min per stereo 48 kHz port or voice WAV |
 | Input, timeline, text | < 1 MB/min |
 | Files read (`files/`) | the index (path, offset, length, hash per read); the distinct bytes only up to `--capture-files-mb` (default 0); a SHA-256 per `sceIoRead` (off: one static field read) |
-| CPU while recording | the GPU dump's (~0.2-7 ms/frame on the GPU worker + compression on other threads), the frame encoder (~1 ms/frame on its own thread), the per-frame downscale copy on the GPU (the debug-mode replay ring's), a compare per input poll |
+| CPU while recording | the GPU dump's (~0.2-7 ms/frame on the GPU worker + compression on other threads), the frame encoder (~1 ms/frame on its own thread), the per-frame downscale copy on the GPU (the debug-mode replay ring's), a compare per input poll, the crash-safe flushes (~0.1 ms per second of recording on the encoder thread; session.txt `crash-safe:` has each capture's) |
 | Start | one save state: the game stops 0.1-0.35 s |
 | Pre-roll armed | the same frame encoding, the input rings, and a save state into memory every 5 s (incremental, desktop: a few ms of stop) or 10 s (whole: 0.1-0.35 s stop each); 30-50 MB each, two to four held, plus the incremental image (~ the non-zero guest memory) |
 | Off | nothing: no tap, no input wrapper, no thread; the HLE dispatch reads one static flag (`DebugMode.CollectHleErrors`) and the RNG one static field |

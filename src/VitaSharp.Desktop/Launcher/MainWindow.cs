@@ -837,7 +837,39 @@ public sealed partial class MainWindow : Window
             }
         }
 
+        // a "Gravar tudo" the process left open (it died while recording): closed from its files on disk, off the UI
+        // thread (the analysis and the zip take seconds), after the end lines above reached the session log
+        string capturesRoot = SessionCaptureControl.Root;
+        _ = Task.Run(() =>
+        {
+            if (SalvageCaptureOf(capturesRoot, processId, code) is { } saved)
+            {
+                Dispatcher.UIThread.Post(() => AppendLog(saved));
+            }
+        });
         OnGameExited(code);
+    }
+
+    /// <summary>
+    /// Closes the capture the ended game process <paramref name="processId"/> left open under <paramref name="capturesRoot"/>
+    /// (docs/notes/session-capture.md, "crash-safe capture"): log.txt, crash.txt, report.txt and the zip from what is on
+    /// disk. The line for the launcher's log, or null when the process left none (no recording, or it was saved in order).
+    /// </summary>
+    internal static string? SalvageCaptureOf(string capturesRoot, int processId, int exitCode)
+    {
+        try
+        {
+            if (VitaSharp.Core.Capture.CaptureCrashSalvage.SalvageProcess(capturesRoot, processId, exitCode, "the launcher") is not { } claimed)
+            {
+                return null;
+            }
+
+            return S.CaptureSalvaged(claimed.Zip ?? claimed.Folder);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return S.CaptureSaveFailed(e.Message);
+        }
     }
 
     /// <summary>The game process ended with <paramref name="code"/> (the headless tests give the failure codes their

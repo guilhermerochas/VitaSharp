@@ -417,6 +417,9 @@
   <data name="MMarkBug" xml:space="preserve">
     <value>Mark the problem</value>
   </data>
+  <data name="CaptureSalvaged" xml:space="preserve">
+    <value>The game closed while recording: the recording was saved up to the crash: {0}</value>
+  </data>
   <data name="CaptureSaved" xml:space="preserve">
     <value>Recording saved: {0}</value>
   </data>

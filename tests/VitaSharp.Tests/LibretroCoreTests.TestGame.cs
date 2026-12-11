@@ -143,6 +143,10 @@ public sealed unsafe partial class LibretroCoreTests
                 Assert.NotNull(recorder.LastZip);
                 Assert.True(File.Exists(recorder.LastZip));
                 _lastCapture = recorder.LastZip;
+                // the crash-safe recording of a whole run: its control file is gone once saved, and session.txt says it
+                // had one and how often its files reached the disk
+                Assert.Empty(Directory.GetFiles(Path.GetDirectoryName(recorder.Dir!)!, "*" + CaptureCrashSafety.ControlSuffix));
+                Assert.Contains("crash-safe: control file ", File.ReadAllText(Path.Combine(recorder.Dir!, "session.txt")));
             }
             else
             {

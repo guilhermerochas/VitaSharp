@@ -1,4 +1,4 @@
-<!-- pair: captures.md sha256=4ebb264b235078032439244357fb1dfa24efb8e0117b37d1e5a3508058d0a593 -->
+<!-- pair: captures.md sha256=f1eab452c4262c60047f653b6c33afe28b3494bd882518b36af0c6828d35a6b2 -->
 # Analisar uma gravação do Gravar tudo sem o jogo
 
 [English](captures.md) | **Português**
@@ -56,6 +56,17 @@ amostras do driver (uma por vblank do histórico de toque do host, mais a da pr�
 os contatos novos e um hash de todos os relatórios (id e posição no painel): contagens e um hash, sem posições. O
 Android também a grava no `last.log` a cada 30 s (`[perf] touch:`), com o tamanho da view e onde a imagem fica
 (`Touch: view ...`).
+
+## Quando o jogo fecha durante a gravação
+
+A gravação sobrevive a um jogo que cai ou é encerrado: enquanto grava, os quadros, o dump da GPU e a entrada vão
+para o disco a cada segundo, e um arquivo ao lado da pasta (`<pasta>.capture-open`, nunca no zip) diz que há uma
+gravação aberta. Quando o processo do jogo termina sem fechá-la, o launcher a fecha (ou o próximo jogo que abrir,
+se não havia launcher; o core libretro no próximo jogo que carregar): `log.txt` (o log da sessão desde o início da
+gravação), `crash.txt` (código de saída, a linha do relator de crash com o módulo e o deslocamento, o registro do
+crash, as últimas linhas do log), `session.txt` e `report.txt` que dizem `salvaged after a crash`, com a seção
+`Crash` primeiro, e o zip, como numa gravação salva normalmente. Cada arquivo é lido até o último registro completo,
+então o último segundo antes da queda pode faltar. O log do launcher diz para onde ela foi.
 
 ## Analisar
 

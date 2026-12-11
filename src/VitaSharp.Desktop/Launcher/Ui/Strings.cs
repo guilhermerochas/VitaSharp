@@ -252,6 +252,8 @@ public static class Strings
     public static string Recordings(int n) => F(T(), n);
     public static string GameChip(string game) => F(T(), game);
     public static string NoCaptures => T();
+    public static string CaptureSalvaged(string path) => F(T(), path);
+    public static string CaptureSaveFailed(string reason) => F(T(), reason);
     public static string RecordingBadge => T();
     public static string ShowInFolder => T();
     public static string ConfirmDeleteOne(string name) => F(T(), name);

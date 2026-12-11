@@ -1,4 +1,4 @@
-<!-- pair: captures.pt-BR.md sha256=4876d40d17e9d57d1bd635e82202d816edaac29cdf43630ba1445f169ab49a33 -->
+<!-- pair: captures.pt-BR.md sha256=0945634eb8130a5b0ff4896ea736c1aa46ce19dbd96d3325e8ec1b35e71895ec -->
 # Analysing a Record everything capture without the game
 
 **English** | [Português](captures.pt-BR.md)
@@ -55,6 +55,17 @@ and the most fingers at once, then per panel the reads, buffers handed over, sam
 from the host's touch history, plus the read itself), samples with contacts, new contacts and a hash of every report
 (id and panel position): counts and a hash, no positions. Android also writes it to `last.log` every 30 s (`[perf]
 touch:`) with the view size and where the image sits (`Touch: view ...`).
+
+## When the game closes while recording
+
+A recording survives a game that crashes or is killed: while it records, the frames, the GPU dump and the input
+reach the disk every second, and a file next to the folder (`<folder>.capture-open`, never in the zip) says a
+recording is open. When the game process ends without closing it, the launcher closes it (or the next game that
+starts, if there was no launcher; the libretro core at the next game it loads): `log.txt` (the session log from the
+start of the recording), `crash.txt` (exit code, the crash reporter's line with the module and offset, the crash
+record, the last log lines), `session.txt` and `report.txt` that say `salvaged after a crash`, with a `Crash`
+section first, and the zip, as for a recording saved in order. Every file is read up to its last complete record,
+so the last second before the crash may be missing. The launcher's log says where it went.
 
 ## Analysing it
 
