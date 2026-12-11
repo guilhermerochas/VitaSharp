@@ -166,6 +166,7 @@ public static class SessionReport
             }
         }
         Add(CpuBackendLines);
+        Add(() => [VitaSharp.Core.Cpu.Native.NativeRuntime.CalloutWindowLine(VitaSharp.Core.Hle.Modules.Display.FramesPresented)]);
         Add(() => CycleLines(emu, window: true));
         Add(() => PhaseLines(emu, window: true));
         Add(() => [HleCallsLine(emu)]);

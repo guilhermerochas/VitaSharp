@@ -131,9 +131,62 @@ static void check_fpscr_mask(void)
                  "0x%08X 0x%08X", runtimeMode, vectorMode);
 }
 
+/* VMSR that keeps the FPSCR mode (DN, FZ, RMode, LEN, STRIDE) and only changes the cumulative flags is a plain store in
+ * native code; a write that changes the mode still goes through the handler. Run hot (VMSR_LOOPS times) so every CPU
+ * backend runs it: after a same-mode write the flags read back as written and the next VFP op runs in that mode (FZ:
+ * a denormal sum is 0; round toward zero: VCVTR of 2.5 is 2), and a write back to the saved mode restores it. */
+#define VMSR_LOOPS 60000
+
+static void check_vmsr_same_mode(void)
+{
+    int wrong = 0;
+    unsigned int firstFlags = 0;
+    unsigned int firstSum = 0;
+    int firstConverted = 0;
+    for (int i = 0; i < VMSR_LOOPS; i++)
+    {
+        unsigned int saved;
+        unsigned int flags;
+        unsigned int sum;
+        int converted;
+        unsigned int denormal = 1u;
+        float twoAndAHalf = 2.5f;
+        __asm__ volatile("vmrs %[saved], fpscr\n\t"
+                         "vmsr fpscr, %[vita]\n\t"
+                         "vmsr fpscr, %[vitaFlags]\n\t"
+                         "vmov s0, %[denormal]\n\t"
+                         "vadd.f32 s1, s0, s0\n\t"
+                         "vmov %[sum], s1\n\t"
+                         "vmrs %[flags], fpscr\n\t"
+                         "vmsr fpscr, %[zero]\n\t"
+                         "vmsr fpscr, %[zeroFlags]\n\t"
+                         "vmov s2, %[half]\n\t"
+                         "vcvtr.s32.f32 s3, s2\n\t"
+                         "vmov %[converted], s3\n\t"
+                         "vmsr fpscr, %[saved]\n\t"
+                         : [saved] "=&r"(saved), [flags] "=&r"(flags), [sum] "=&r"(sum), [converted] "=&r"(converted)
+                         : [vita] "r"(0x03000000u), [vitaFlags] "r"(0x0300009Fu), [denormal] "r"(denormal),
+                           [zero] "r"(0x03C00000u), [zeroFlags] "r"(0x03C00010u), [half] "t"(twoAndAHalf)
+                         : "s0", "s1", "s2", "s3", "cc", "memory");
+        if (flags != 0x0300009Fu || sum != 0u || converted != 2)
+        {
+            if (wrong == 0)
+            {
+                firstFlags = flags;
+                firstSum = sum;
+                firstConverted = converted;
+            }
+            wrong++;
+        }
+    }
+    result_check(AREA, "vfp_vmsr_same_mode_store", wrong == 0, "FPSCR 0x%08X sum 0x%08X vcvtr %d (%d of %d wrong)", firstFlags,
+                 firstSum, firstConverted, wrong, VMSR_LOOPS);
+}
+
 void test_vfp_nan_run(void)
 {
     check_fpscr_mask();
+    check_vmsr_same_mode();
     /* the reference test's case: vnmls s31, s29, s27, d a negative quiet NaN, IEEE mode */
     check_nan("vfp_vnmls_nan_sign", vfp_vnmls, NEG_QUIET_A, ONE, ONE, 0, QUIET_A);
     check_nan("vfp_vnmla_nan_sign", vfp_vnmla, NEG_QUIET_A, ONE, ONE, 0, QUIET_A);

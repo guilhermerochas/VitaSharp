@@ -67,6 +67,10 @@ public sealed unsafe partial class ArmFrontend
         ? list == "all" ? [] : Enumerable.Range(0, (int)Op.Count).Select(i => list.Split(',').Contains(((Op)i).ToString())).ToArray()
         : null;
 
+    /// <summary>VMSR to the FPSCR that keeps the mode bits (LEN, STRIDE, rounding, FZ, DN) is a plain store in the
+    /// generated code; a mode change still calls the handler (<see cref="EnvVars.JitVmsrInline"/>=0: always the handler).</summary>
+    public static bool InlineVmsr = Environment.GetEnvironmentVariable(EnvVars.JitVmsrInline) != "0";
+
     /// <summary>Per-op inline/callout counters (diagnostics: which instructions are worth adding to the IR next).</summary>
     public static readonly long[] InlineCount = new long[(int)Op.Count], CalloutCount = new long[(int)Op.Count];
 
@@ -2157,10 +2161,35 @@ public sealed unsafe partial class ArmFrontend
         return false;
     }
 
+    /// <summary>The FPSCR bits generated code depends on: LEN, STRIDE (short-vector mode), RMode, FZ and DN (the block
+    /// entry check, <see cref="Arm64Emitter.A64Opt.FpEntryCheck"/>, and the per-op mode checks read them).</summary>
+    private const uint VmsrModeBits = 0x03FF0000;
+
     private bool? VfpVmsr(in DecodedInst d)
     {
-        // FPSCR: the handler (it raises ExitReason.FpMode when short-vector mode starts or ends; the block ends after it)
-        return Bits(d.Raw, 19, 16) == 1 ? null : false;
+        uint rt = Bits(d.Raw, 15, 12);
+        if (Bits(d.Raw, 19, 16) != 1)
+        {
+            return false;
+        }
+
+        if (!InlineVmsr || (d.Flags & InstFlags.Conditional) != 0 || rt == 15)
+        {
+            // FPSCR: the handler (it raises ExitReason.FpMode when short-vector mode starts or ends; the block ends after it)
+            return null;
+        }
+
+        // a write that keeps the mode bits is only a store (cumulative flags, NZCV; the bits the Cortex-A9 does not
+        // implement read as zero); a mode change calls the handler exactly like the callout form (rounding notice,
+        // ExitReason.FpMode), which stores the same value. The block still ends after the VMSR (Block.cs), so the next
+        // block's entry check sees the new mode, and the host FPCR/MXCSR is never derived from the FPSCR.
+        int value = B.AndK(Reg(rt), Vfp.FpscrImplementedMask);
+        int changed = B.AndK(B.Xor(B.LoadState(s_fpscrOffset), value), VmsrModeBits);
+        B.BeginIf(changed, runIfNonZero: true);
+        B.Callout(Op.Vfp_Vmsr, d.Raw, d.Address, touchesCore: false); // the registers were stored before the branch
+        B.EndRegion(terminated: false);
+        B.StoreState(s_fpscrOffset, value);
+        return false;
     }
 
     private bool? VfpVdupCore(in DecodedInst d)
