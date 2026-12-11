@@ -1948,6 +1948,19 @@ static void check_user_clip_planes(Offscreen *target)
     }
 }
 
+/* sceGxmPrecomputedVertexStateSetAllUniformBuffers (FIFA 13 sets every precomputed state's buffers with it): NULL
+ * state and NULL array are SCE_GXM_ERROR_INVALID_POINTER, a valid call returns 0. */
+static void check_precomputed_set_all_uniform_buffers(void)
+{
+    int results[3] = { 1, 1, 1 };
+    bool made = gfx_precomputed_set_all_uniform_buffers(results);
+    result_check(AREA, "precomputed_set_all_uniform_buffers",
+                 made && results[0] == (int)SCE_GXM_ERROR_INVALID_POINTER &&
+                     results[1] == (int)SCE_GXM_ERROR_INVALID_POINTER && results[2] == 0,
+                 "state %d, NULL state %08X, NULL array %08X, valid %08X", made ? 1 : 0, (unsigned int)results[0],
+                 (unsigned int)results[1], (unsigned int)results[2]);
+}
+
 void test_graphics_run(void)
 {
     results_clear_area(AREA);
@@ -1980,6 +1993,7 @@ void test_graphics_run(void)
     test_graphics_held_run();
     test_graphics_bindings_run();
     check_user_clip_planes(&target);
+    check_precomputed_set_all_uniform_buffers();
     gfx_offscreen_destroy(&target);
     gfx_free_gpu(g_textureUid, g_textureMemory);
     g_textureUid = -1;

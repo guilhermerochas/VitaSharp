@@ -597,6 +597,34 @@ public sealed class GxmHleTests(GuestMemoryFixture fixture)
         }
     }
 
+    /// <summary>F8: a function bound to guest code has no HLE call count, so the "PERF hle calls" line names it with the
+    /// number of imports bound to it (an A/B of VITASHARP_GXM_GUEST_SETALLUB shows where the calls went).</summary>
+    [Fact]
+    public void PerfHleCallsLineNamesGuestCodeFunctions()
+    {
+        Assert.Equal("", VitaSharp.Core.Util.SessionReport.GuestCodePart(""));
+        Assert.Equal("; in guest code, no HLE call (imports bound): f x2", VitaSharp.Core.Util.SessionReport.GuestCodePart("f x2"));
+        if (!VitaSharp.Core.Hle.HleGuestCode.Enabled
+            || Environment.GetEnvironmentVariable("VITASHARP_GXM_GUEST_SETALLUB") is "0" or "off")
+        {
+            return;
+        }
+
+        const string Name = "sceGxmPrecomputedFragmentStateSetAllUniformBuffers";
+        uint nid = VitaSharp.Core.Hle.NidDatabase.LookupName(Name).First(n => n.Library == "SceGxm").Nid;
+        long Bound()
+        {
+            string summary = VitaSharp.Core.Hle.HleGuestCode.BoundSummary();
+            System.Text.RegularExpressions.Match match = System.Text.RegularExpressions.Regex.Match(summary, Name + @" x(\d+)");
+            return match.Success ? long.Parse(match.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture) : 0;
+        }
+
+        long before = Bound();
+        Assert.NotEqual(0u, VitaSharp.Core.Hle.HleGuestCode.AddressOf(nid, fixture.Memory, _ => 0x123));
+        Assert.NotEqual(0u, VitaSharp.Core.Hle.HleGuestCode.AddressOf(nid, fixture.Memory, _ => 0x123));
+        Assert.Equal(before + 2, Bound());
+    }
+
     /// <summary>sceGxmDraw with a precomputed vertex/fragment state set reads the uniform buffers (including the
     /// default one, slot 14) and textures from the state, not from the context; with the state set back to NULL it
     /// reads the context again. WRC 4 fills each object's default uniform buffer inside its precomputed state and draws

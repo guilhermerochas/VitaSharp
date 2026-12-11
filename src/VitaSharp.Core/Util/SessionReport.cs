@@ -242,7 +242,8 @@ public static class SessionReport
         IEnumerable<string> top = emu.Hle.Functions.Where(f => f.CallCount > 0).OrderByDescending(f => f.CallCount).Take(12)
             .Select(f => $"{f.Name} {f.CallCount} ({f.CallCount / (double)frames:F0}/frame)");
         return $"PERF hle calls: {string.Join(", ", top)}; GXM uniforms copied {VitaSharp.Core.Hle.Modules.Gxm.UniformBytesCopied / 1024.0 / frames:F0} KB/frame; "
-            + BindingSettersText(frames);
+            + BindingSettersText(frames)
+            + GuestCodePart(VitaSharp.Core.Hle.HleGuestCode.BoundSummary());
     }
 
     /// <summary>The GXM binding setters per frame: the ones guest code stored (bindings found changed at draws,
@@ -254,6 +255,11 @@ public static class SessionReport
         long hle = Interlocked.Read(ref VitaSharp.Core.Hle.Modules.Gxm.BindingSetterHleCalls);
         return $"GXM binding setters: in guest code {guest / (double)frames:F0}/frame (bindings changed at draws), HLE calls {hle / (double)frames:F0}/frame";
     }
+
+    /// <summary>The functions that run as guest code (Hle/HleGuestCode) never reach the HLE dispatcher, so they are
+    /// missing from the call counts: the line names them with the number of imports bound to each.</summary>
+    internal static string GuestCodePart(string boundSummary) =>
+        boundSummary.Length == 0 ? "" : $"; in guest code, no HLE call (imports bound): {boundSummary}";
 
     /// <summary>Native JIT verification and the native backend's report.</summary>
     private static IEnumerable<string> CpuBackendLines()

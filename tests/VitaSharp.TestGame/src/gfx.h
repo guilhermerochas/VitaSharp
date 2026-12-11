@@ -160,4 +160,9 @@ bool gfx_draw_clip_planes(uint32_t planes, const float *clipVertices, int count,
  * position by its uniform matrix (float4(position, 1) * wvp, identity here), as Table Top Tanks' bloom programs do. */
 bool gfx_draw_textured_clip_matrix(const float *vertices, int count, const SceGxmTexture *texture);
 
+/* sceGxmPrecomputedVertexStateSetAllUniformBuffers on a precomputed vertex state of the colour vertex program:
+ * the results for a NULL state, a NULL array and a valid call with the 14 buffer pointers (false when the state
+ * could not be made). */
+bool gfx_precomputed_set_all_uniform_buffers(int results[3]);
+
 #endif

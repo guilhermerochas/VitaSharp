@@ -41,6 +41,31 @@ public static class HleGuestCode
         BxLr,
     ];
 
+    /// <summary>sceGxmPrecomputed{Vertex,Fragment}StateSetAllUniformBuffers(state, bufferDataArray)
+    /// (Gxm.PrecomputedSetAllUniformBuffers): NULL state or array is INVALID_POINTER; otherwise min(slot count, 14) words
+    /// of the array go to the state's buffer array, forward, one word at a time (an overlapping array copies the same
+    /// way as the C# loop). FIFA 13's render thread calls these ~680 times per frame.</summary>
+    static readonly uint[] SetAllUniformBuffers =
+    [
+        0xE3500000,                                           // cmp r0, #0
+        0x13510000,                                           // cmpne r1, #0
+        .. ReturnGxmError(EQ, ErrInvalidPointer),             // state == NULL || array == NULL
+        0xE1D020BA,                                           // ldrh r2, [r0, #10]   buffer count
+        0xE352000E,                                           // cmp r2, #14
+        0x83A0200E,                                           // movhi r2, #14        the non-default buffers only
+        0xE590300C,                                           // ldr r3, [r0, #12]    buffer array
+        0xE2522001,                                           // loop: subs r2, r2, #1
+        0x2491C004,                                           // ldrhs r12, [r1], #4
+        0x2483C004,                                           // strhs r12, [r3], #4
+        0x2AFFFFFB,                                           // bhs loop
+        0xE3A00000,                                           // mov r0, #0
+        BxLr,
+    ];
+
+    /// <summary>VITASHARP_GXM_GUEST_SETALLUB=0: SetAllUniformBuffers through the HLE dispatcher again (A/B).</summary>
+    static readonly bool SetAllUniformBuffersRoutines =
+        Environment.GetEnvironmentVariable(EnvVars.GxmGuestSetAllUniformBuffers) is not ("0" or "off");
+
     /// <summary>sceGxmPrecomputed{Vertex,Fragment}StateGetDefaultUniformBuffer(state): buffer 14 when the state has 15 slots.</summary>
     static readonly uint[] GetDefaultUniformBuffer =
     [
@@ -790,6 +815,12 @@ public static class HleGuestCode
         ("sceGxmProgramGetDefaultUniformBufferSize", Gxm, GetDefaultUniformBufferSize),
     ];
 
+    static readonly (string Name, string Library, uint[] Code)[] SetAllUniformBuffersRoutineTable =
+    [
+        ("sceGxmPrecomputedVertexStateSetAllUniformBuffers", Gxm, SetAllUniformBuffers),
+        ("sceGxmPrecomputedFragmentStateSetAllUniformBuffers", Gxm, SetAllUniformBuffers),
+    ];
+
     static readonly (string Name, string Library, uint[] Code)[] Routines =
     [
         ("sceGxmPrecomputedVertexStateSetUniformBuffer", Gxm, SetUniformBuffer),
@@ -808,6 +839,7 @@ public static class HleGuestCode
         .. (ContextState ? ContextStateRoutines : []),
         .. ContextBindingRoutines,
         .. (TextureRoutines ? ProgramParameterRoutines : []),
+        .. (SetAllUniformBuffersRoutines ? SetAllUniformBuffersRoutineTable : []),
     ];
 
     static readonly Dictionary<uint, int> RoutineByNid = BuildNidTable();
@@ -843,8 +875,32 @@ public static class HleGuestCode
         {
             var key = (space, space.Id, owner ?? svcIndexOf);
             if (!Placed.TryGetValue(key, out var addrs)) Placed[key] = addrs = Place(memory, svcIndexOf, reuse: false);
+            BoundImports[index]++;
             return addrs[index];
         }
+    }
+
+    /// <summary>Per routine: how many times an import was bound to it (<see cref="AddressOf"/>) since the host process
+    /// started. Calls into guest code never reach the HLE dispatcher, so they have no per-call count.</summary>
+    static readonly long[] BoundImports = new long[Routines.Length];
+
+    /// <summary>The functions bound to guest code, for the "PERF hle calls" line (F8): "name xN" (N = imports bound),
+    /// in routine order; empty when none was bound.</summary>
+    public static string BoundSummary()
+    {
+        var parts = new List<string>();
+        lock (Placed)
+        {
+            for (int i = 0; i < Routines.Length; i++)
+            {
+                if (BoundImports[i] > 0)
+                {
+                    parts.Add($"{Routines[i].Name} x{BoundImports[i]}");
+                }
+            }
+        }
+
+        return string.Join(", ", parts);
     }
 
     /// <summary>The process of registry <paramref name="owner"/> ended: its routines' addresses are forgotten (the key

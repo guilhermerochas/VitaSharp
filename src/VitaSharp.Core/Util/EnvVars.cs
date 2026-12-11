@@ -381,6 +381,10 @@ public static class EnvVars
     /// program-header routines; =nolw: without the lightweight mutex/cond routines; =nogxmctx: without the libgxm context
     /// state setters (contexts keep that state in C#); =precomputed: only libgxm's precomputed-state ones.</summary>
     public const string HleGuestCode = "VITASHARP_HLE_GUEST_CODE";
+    /// <summary>=0: sceGxmPrecomputed{Vertex,Fragment}StateSetAllUniformBuffers go through the HLE dispatcher (their C#
+    /// version in Gxm.cs) instead of their guest-code routine (Hle/HleGuestCode: the same stores, no SVC). Default on:
+    /// FIFA 13's render thread calls them ~680 times per frame.</summary>
+    public const string GxmGuestSetAllUniformBuffers = "VITASHARP_GXM_GUEST_SETALLUB";
     /// <summary>Mono only (Android): =on enters native code with the runtime's GC transition, as CoreCLR always does;
     /// the default skips it (SuppressGCTransition: the thread stays in managed mode while guest code runs, which Mono's
     /// hybrid suspend handles; callouts from that mode are allowed).</summary>

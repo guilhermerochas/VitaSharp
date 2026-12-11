@@ -1511,3 +1511,33 @@ bool gfx_draw_clip_planes(uint32_t planes, const float *clipVertices, int count,
     draw_sequential(SCE_GXM_PRIMITIVE_TRIANGLES, count);
     return true;
 }
+
+bool gfx_precomputed_set_all_uniform_buffers(int results[3])
+{
+    static SceGxmPrecomputedVertexState state __attribute__((aligned(16)));
+    static uint32_t buffers[16][4] __attribute__((aligned(16)));
+    const void *pointers[SCE_GXM_MAX_UNIFORM_BUFFERS];
+    for (int i = 0; i < SCE_GXM_MAX_UNIFORM_BUFFERS; i++)
+    {
+        pointers[i] = buffers[i];
+    }
+
+    size_t extraSize = sceGxmGetPrecomputedVertexStateSize(g_colorVertexProgram);
+    SceUID extraUid = -1;
+    void *extra = gfx_alloc_gpu(extraSize < 16 ? 16 : extraSize, false, &extraUid);
+    if (extra == NULL)
+    {
+        return false;
+    }
+
+    bool made = sceGxmPrecomputedVertexStateInit(&state, g_colorVertexProgram, extra) == 0;
+    if (made)
+    {
+        results[0] = sceGxmPrecomputedVertexStateSetAllUniformBuffers(NULL, pointers);
+        results[1] = sceGxmPrecomputedVertexStateSetAllUniformBuffers(&state, NULL);
+        results[2] = sceGxmPrecomputedVertexStateSetAllUniformBuffers(&state, pointers);
+    }
+
+    gfx_free_gpu(extraUid, extra);
+    return made;
+}
