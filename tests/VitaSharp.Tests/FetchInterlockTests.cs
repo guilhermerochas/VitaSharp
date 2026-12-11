@@ -178,7 +178,7 @@ public sealed class FetchInterlockTests
         Assert.Equal(32 | 64, new ShaderRecipe(7, srgb.Key(), false, srgb).Encode()[^1]);
         Assert.Equal(32 | 128, new ShaderRecipe(7, samples.Key(), false, samples).Encode()[^1]);
         ShaderHints both = samples with { InterlockSrgb = true };
-        ShaderRecipe? back = ShaderRecipe.Decode(new ShaderRecipe(7, both.Key(), false, both).Encode());
+        var back = ShaderRecipe.Decode(new ShaderRecipe(7, both.Key(), false, both).Encode());
         Assert.True(back!.Hints.InterlockSrgb && back.Hints.InterlockSamples);
     }
 

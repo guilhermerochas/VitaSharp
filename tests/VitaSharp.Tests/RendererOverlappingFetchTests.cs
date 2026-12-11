@@ -227,8 +227,8 @@ public sealed class RendererOverlappingFetchTests(GuestMemoryFixture fx)
     /// <summary>VBW XOR, 32-bit: o0 ^= <paramref name="value"/> (the TestGame's usse_xor_output: source 1 and the
     /// destination in the output bank, source 2 an immediate), end of program.</summary>
     internal static ulong VbwXorOutput0(ushort value) =>
-        (1ul << 62) | (3ul << 59) | (1ul << 50) | (1ul << 48) | ((ulong)((value >> 14) & 3) << 36) | (1ul << 32) | (1ul << 30) | (2ul << 28)
-        | ((ulong)((value >> 7) & 0x7F) << 14) | (ulong)(value & 0x7F);
+        (1ul << 62) | (3ul << 59) | (1ul << 50) | (1ul << 48) | ((((ulong)value >> 14) & 3ul) << 36) | (1ul << 32) | (1ul << 30) | (2ul << 28)
+        | ((((ulong)value >> 7) & 0x7Ful) << 14) | ((ulong)value & 0x7Ful);
 
     /// <summary>A native-colour fragment program with the fragment-colour flag (its output registers start as the
     /// fetched pixel), declared <paramref name="outputType"/> x4, whose only instruction is <see cref="VbwXorOutput0"/>.</summary>
