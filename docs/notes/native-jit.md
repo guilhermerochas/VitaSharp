@@ -908,6 +908,11 @@ Windows fault filter gives the managed fault handler the CLR default (0x1F80). N
 MXCSR never depends on FPSCR: other modes take the handler path, which runs in the host mode.
 Tests: `NativeJitTests.Mxcsr.cs` (interpreter equivalence per FPSCR mode, VMSR between blocks, callouts between VFP ops,
 denormal arithmetic in handlers and in managed code after the run).
+VMSR to the FPSCR (both backends, `ArmFrontend.VfpVmsr`): a write that keeps FPSCR[25:16] (LEN, STRIDE, RMode, FZ, DN)
+is a plain store of the value masked to the implemented bits; a mode change (and a conditional VMSR, Rt = PC) calls the
+handler as before (rounding notice, `ExitReason.FpMode`). The block still ends after the VMSR, so the next block's entry
+check sees the new mode, and the host FPCR/MXCSR never depends on the FPSCR. `VITASHARP_JIT_VMSR_INLINE=0`: always the
+handler. The periodic report's `PERF callouts` line gives the callouts per frame by op. Tests: `NativeJitTests.Vmsr.cs`.
 
 ## Instruction coverage (inline in native code)
 - ARM: data processing (imm, imm-shift, reg-shift; all 16 opcodes; S; PC destinations), MOVW/MOVT, MUL/MLA/MLS/

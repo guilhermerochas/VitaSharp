@@ -233,6 +233,55 @@ public sealed unsafe partial class NativeRuntime
     /// <summary>Executed callouts per guest op (diagnostics: what to translate inline next).</summary>
     public static readonly long[] CalloutHits = new long[(int)Op.Count];
 
+    private static readonly long[] s_windowHits = new long[(int)Op.Count];
+    private static long s_windowFrames = -1;
+
+    /// <summary>The "PERF callouts" line of the periodic report (log and F8 capture): the interpreter callouts native
+    /// code ran per frame since the previous call, by op (a VMSR that changed nothing still costing a callout shows up
+    /// here as Vfp_Vmsr).</summary>
+    public static string CalloutWindowLine(long frames)
+    {
+        Span<long> delta = stackalloc long[(int)Op.Count];
+        for (int i = 0; i < delta.Length; i++)
+        {
+            long now = Volatile.Read(ref CalloutHits[i]);
+            delta[i] = now - s_windowHits[i];
+            s_windowHits[i] = now;
+        }
+
+        long span = s_windowFrames < 0 ? frames : frames - s_windowFrames;
+        s_windowFrames = frames;
+        return FormatCalloutsPerFrame(delta, span);
+    }
+
+    /// <summary>The text of <see cref="CalloutWindowLine"/>: the 8 busiest ops per frame and the total.</summary>
+    public static string FormatCalloutsPerFrame(ReadOnlySpan<long> perOp, long frames)
+    {
+        double perFrame = Math.Max(1, frames);
+        long total = 0;
+        var top = new List<(long Count, int Op)>();
+        for (int i = 0; i < perOp.Length; i++)
+        {
+            if (perOp[i] > 0)
+            {
+                total += perOp[i];
+                top.Add((perOp[i], i));
+            }
+        }
+
+        top.Sort((a, b) => b.Count.CompareTo(a.Count));
+        var text = new System.Text.StringBuilder();
+        text.Append(System.Globalization.CultureInfo.InvariantCulture, $"PERF callouts: {total / perFrame:F1}/frame over {frames} frames since the last report");
+        for (int k = 0; k < top.Count && k < 8; k++)
+        {
+            text.Append(k == 0 ? ": " : ", ");
+            text.Append(System.Globalization.CultureInfo.InvariantCulture, $"{(Op)top[k].Op} {top[k].Count / perFrame:F1}");
+        }
+
+        text.Append($"; VMSR inline {(ArmFrontend.InlineVmsr ? "on" : "off")}");
+        return text.ToString();
+    }
+
     /// <summary>
     /// Runs one interpreter handler for generated code. Returns nonzero when the block must stop because the handler
     /// threw (rethrown on the managed side by <see cref="ThrowPendingFault"/>). An exit the handler raises (SVC, UDF,

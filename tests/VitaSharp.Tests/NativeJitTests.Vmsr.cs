@@ -204,6 +204,23 @@ public sealed unsafe partial class NativeJitTests
         Assert.True(failures.Count == 0, string.Join("\n", failures));
     }
 
+    /// <summary>F8 / periodic log: the "PERF callouts" line gives the callouts per frame by op (Vfp_Vmsr first when it
+    /// is the only one, as in the FIFA 13 session) and whether the inline VMSR is on; the window restarts at every call.</summary>
+    [Fact]
+    public void CalloutsPerFrameLineShowsVmsr()
+    {
+        long[] perOp = new long[(int)Op.Count];
+        perOp[(int)Op.Vfp_Vmsr] = 2600;
+        perOp[(int)Op.Vfp_Vmrs] = 20;
+        string line = NativeRuntime.FormatCalloutsPerFrame(perOp, 2);
+        Assert.StartsWith("PERF callouts: 1310.0/frame over 2 frames since the last report: Vfp_Vmsr 1300.0, Vfp_Vmrs 10.0;", line);
+        Assert.Contains($"VMSR inline {(ArmFrontend.InlineVmsr ? "on" : "off")}", line);
+
+        NativeRuntime.CalloutWindowLine(100);
+        string quiet = NativeRuntime.CalloutWindowLine(110);
+        Assert.StartsWith("PERF callouts: ", quiet); // frames: process-wide window (another report may run between)
+    }
+
     private string VmsrThenNextBlock(uint start, uint written, bool arm64, uint vmsr = VmsrR0)
     {
         using var arena = new ArenaScope();
