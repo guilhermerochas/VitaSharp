@@ -258,4 +258,21 @@ public sealed class RendererOverlappingFetchTests(GuestMemoryFixture fx)
         Assert.Contains("^", shader.Glsl);
         Assert.Empty(shader.Warnings);
     }
+
+    /// <summary>The F8 targets.txt note of the colour-read paths: the path's name alone, or each path with its count;
+    /// nothing for a surface no draw read.</summary>
+    [Fact]
+    public void TheTargetsNoteNamesEachColourReadPath()
+    {
+        Assert.Equal("", VulkanRenderer.ColourReadNote(null));
+        Assert.Equal("", VulkanRenderer.ColourReadNote([0, 0, 0, 0]));
+        Assert.Equal(" (colour read in the draw: interlock)", VulkanRenderer.ColourReadNote([3, 0, 0, 0]));
+        Assert.Equal(" (colour read in the draw: undefined (copy before the draw))", VulkanRenderer.ColourReadNote([0, 0, 1, 0]));
+        Assert.Equal(" (colour read in the draw: order 2, undefined (input attachment without order) 1)", VulkanRenderer.ColourReadNote([0, 2, 0, 1]));
+        // the classification of one draw
+        Assert.Equal(VulkanRenderer.ColourReadPath.Interlock, VulkanRenderer.ClassifyColourRead(interlock: true, ordered: false, inputAttachment: false));
+        Assert.Equal(VulkanRenderer.ColourReadPath.Order, VulkanRenderer.ClassifyColourRead(interlock: false, ordered: true, inputAttachment: true));
+        Assert.Equal(VulkanRenderer.ColourReadPath.UndefinedUnordered, VulkanRenderer.ClassifyColourRead(interlock: false, ordered: false, inputAttachment: true));
+        Assert.Equal(VulkanRenderer.ColourReadPath.UndefinedCopy, VulkanRenderer.ClassifyColourRead(interlock: false, ordered: false, inputAttachment: false));
+    }
 }

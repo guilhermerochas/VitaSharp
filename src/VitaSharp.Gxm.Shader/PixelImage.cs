@@ -26,6 +26,9 @@ public sealed record PixelImage(string Name, int Binding, string Type, char Kind
     /// <summary>The colour attachment itself, in a render pass.</summary>
     public static PixelImage Input { get; } = new("last_frag_in", 2, "subpassInput", 'f', PixelImageAccess.Subpass, false);
 
+    /// <summary>The attachment through the unsigned-integer view of its surface.</summary>
+    public static PixelImage InputWords { get; } = new("last_frag_in", 2, "usubpassInput", 'u', PixelImageAccess.Subpass, false);
+
     public static PixelImage InputSamples { get; } = new("last_frag_in", 2, "subpassInputMS", 'f', PixelImageAccess.Subpass, true);
 
     /// <summary>The attachment that keeps the second output register word (<see cref="TileWord1Use"/>).</summary>

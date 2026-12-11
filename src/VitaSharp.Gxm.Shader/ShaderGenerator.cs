@@ -2156,6 +2156,23 @@ float packC10(vec3 c) {
                 // end of main, written) inside the critical section, in primitive order (ShaderHints.FetchInterlock)
                 src = ReadPixel(emitter, decl, PixelImage.Storage);
             }
+            else if (hints.FetchInputAttachment && hints.FetchInputSingleSample && (rawFetchWords != 0 || halfFetchWords != 0))
+            {
+                // one-sample scene, a program that reads the surface's words unconverted (see the copies below), the
+                // draw rendered in a render pass on the surface's unsigned-integer view: that view is the input
+                // attachment, so the words come back exact AND in primitive order (pieces with barriers between them)
+                result.FetchesRawWords = true;
+                Val attachment = ReadPixel(emitter, decl, PixelImage.InputWords);
+                if (rawFetchWords != 0)
+                {
+                    src = emitter.Apply(ShaderOp.UintBitsToFloat, 'f', 4, attachment);
+                }
+                else
+                {
+                    decl.AppendLine(HalfWordsHelper);
+                    src = HalfWords(emitter, attachment).As($"lastFragHalfWords({attachment})");
+                }
+            }
             else if (hints.FetchInputAttachment && hints.FetchInputSingleSample)
             {
                 // one-sample scene, the draw rendered in a render pass: the colour attachment is the input attachment
@@ -2194,10 +2211,7 @@ float packC10(vec3 c) {
                 // the same 16-bit unsigned format (packHalf2x16 of a float copy canonicalised the NaN halves too)
                 result.FetchesRawWords = true;
                 Val halves = ReadPixel(emitter, decl, PixelImage.CopyWords), samples = ReadPixel(emitter, decl, PixelImage.CopySampleWords);
-                decl.AppendLine("vec4 lastFragHalfWords(uvec4 halves)");
-                decl.AppendLine("{");
-                decl.AppendLine("    return uintBitsToFloat(uvec4(halves.x | (halves.y << 16), halves.z | (halves.w << 16), 0u, 0u));");
-                decl.AppendLine("}");
+                decl.AppendLine(HalfWordsHelper);
                 src = emitter.Choose(Multisampled(emitter), HalfWords(emitter, samples).As($"lastFragHalfWords({samples})"), HalfWords(emitter, halves).As($"lastFragHalfWords({halves})"));
             }
             else
@@ -2266,6 +2280,14 @@ float packC10(vec3 c) {
     /// <summary>The scene has real MSAA: its copies are multisampled.</summary>
     private static Val Multisampled(IShaderEmitter emitter) =>
         emitter.Apply(ShaderOp.Greater, 'b', 1, emitter.RenderInfo(RenderInfoField.FbSamples), emitter.Constant("1.5", 'f', BitConverter.SingleToUInt32Bits(1.5f)));
+
+    /// <summary>The GLSL of <see cref="HalfWords"/>.</summary>
+    private const string HalfWordsHelper = """
+        vec4 lastFragHalfWords(uvec4 halves)
+        {
+            return uintBitsToFloat(uvec4(halves.x | (halves.y << 16), halves.z | (halves.w << 16), 0u, 0u));
+        }
+        """;
 
     /// <summary>The two words the four halves of a surface fill, as floats.</summary>
     private static Val HalfWords(IShaderEmitter emitter, Val halves)
@@ -2710,12 +2732,13 @@ float packC10(vec3 c) {
     /// the registers and the tile store copies them back, so a program that leaves them alone keeps every half, NaN
     /// payloads, signs and infinities included. Read through a float copy and written as converted halves, +Inf came
     /// back 7FFF (SwiftShader), NaN signs and payloads 7FFF (SwiftShader and the NVIDIA driver), and UCHAR4 words on
-    /// F16F16 FF000000 (RendererFetchRoundTripTests). Not for the interlock and input-attachment variants (the
-    /// renderer reads a raw program's pixel through a copy) nor for swizzled surfaces.
+    /// F16F16 FF000000 (RendererFetchRoundTripTests). Not for the interlock and multisampled input-attachment variants
+    /// (the renderer reads a raw program's pixel there through a copy) nor for swizzled surfaces; the one-sample
+    /// input-attachment variant reads the words through the surface's unsigned view (the fetch pass's pieces).
     /// </summary>
     private static int HalfSurfaceFetchWords(GxpProgram program, ShaderHints hints)
     {
-        if (!program.IsNativeColor || !program.IsFragColorUsed || hints.FetchInterlock || hints.FetchInputAttachment
+        if (!program.IsNativeColor || !program.IsFragColorUsed || hints.FetchInterlock || (hints.FetchInputAttachment && !hints.FetchInputSingleSample)
             || ((hints.ColorFormat >> 20) & 3) != 0)
         {
             return 0;
