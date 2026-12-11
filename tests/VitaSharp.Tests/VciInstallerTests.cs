@@ -23,6 +23,9 @@ public sealed partial class VciInstallerTests : IDisposable
     private static readonly byte[] s_titleKey = Enumerable.Range(0, 16).Select(static i => (byte)(0xA0 + i)).ToArray();
     private static readonly byte[] s_eboot = Enumerable.Range(0, 3000).Select(static i => (byte)(i * 13)).ToArray();
 
+    /// <summary>The synthetic card's CMD56 keys (other tests build card images with them).</summary>
+    internal static byte[] CardKeys => s_cardKeys;
+
     private readonly DirectoryInfo _dir = Directory.CreateTempSubdirectory("vitasharp-vci-");
 
     private string Ux0 => Path.Combine(_dir.FullName, "ux0");
@@ -30,7 +33,7 @@ public sealed partial class VciInstallerTests : IDisposable
     public void Dispose() => _dir.Delete(true);
 
     /// <summary>The card's own licence: content ID, the card-bound flag, and key2 encrypted for the synthetic keys.</summary>
-    private static byte[] CardLicense(byte[] cardKeys, byte[] titleKey)
+    internal static byte[] CardLicense(byte[] cardKeys, byte[] titleKey)
     {
         byte[] license = new byte[0x200];
         BinaryPrimitives.WriteUInt16BigEndian(license.AsSpan(0), 1);
@@ -72,7 +75,7 @@ public sealed partial class VciInstallerTests : IDisposable
 
     /// <summary>A .vci: header (magic, version, device size, keys) and the card: SceMBR in sector 0, then the
     /// partitions (gro0 exFAT, grw0), offsets and sizes in 0x200-byte blocks from the card's start.</summary>
-    private static byte[] Vci(Dictionary<string, byte[]> gro0Files, string magic = "VCI\0", ushort major = 1, bool withGro0 = true)
+    internal static byte[] Vci(Dictionary<string, byte[]> gro0Files, string magic = "VCI\0", ushort major = 1, bool withGro0 = true)
     {
         byte[] gro0 = ExFatTestImage.Build(gro0Files);
         byte[] grw0 = new byte[8 * 0x200];

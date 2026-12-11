@@ -21,7 +21,7 @@ public sealed partial class VciInstallerTests
     private const uint PsvCompressed = 4;
 
     /// <summary>The .psv of the same card as <see cref="Vci"/>: the PSV header, then the card from its SceMBR.</summary>
-    private static byte[] Psv(byte[] vci, uint flags = 0, ulong imageOffsetSectors = 1, uint version = 1)
+    internal static byte[] Psv(byte[] vci, uint flags = 0, ulong imageOffsetSectors = 1, uint version = 1)
     {
         int cardLength = vci.Length - 0x200;
         int offset = (int)Math.Max(imageOffsetSectors, 1) * 0x200;
