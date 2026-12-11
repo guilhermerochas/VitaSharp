@@ -122,7 +122,7 @@ public sealed class CaptureCrashChildTests(GuestMemoryFixture fixture) : IDispos
             HleHarness.Until(() => File.Exists(ready) && File.ReadAllText(ready).Length > 0 || child.HasExited, "the child to record");
             Assert.True(File.Exists(ready), "the child ended before it recorded:\n" + (child.WaitForExit(30_000) ? output.Result + errors.Result : ""));
             int pid = int.Parse(File.ReadAllText(ready), System.Globalization.CultureInfo.InvariantCulture);
-            using (Process testHost = Process.GetProcessById(pid))
+            using (var testHost = Process.GetProcessById(pid))
             {
                 testHost.Kill();
                 Assert.True(testHost.WaitForExit(60_000), "the killed test host did not end");

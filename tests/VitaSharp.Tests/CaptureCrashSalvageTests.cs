@@ -33,7 +33,7 @@ public sealed class CaptureCrashSalvageTests : IDisposable
 
     private string Root => Path.Combine(_dir, "captures");
 
-    private static readonly CapturePrivacy NoPersonalData = new(null, null, null, null);
+    private static readonly CapturePrivacy s_noPersonalData = new(null, null, null, null);
 
     /// <summary>A capture folder and its control file as a process that died while recording left them.</summary>
     private string OpenCapture(string name, int pid)
@@ -69,7 +69,7 @@ public sealed class CaptureCrashSalvageTests : IDisposable
         string folder = OpenCapture("TEST00000_crash_tudo", DeadPid);
         int code = OperatingSystem.IsWindows() ? unchecked((int)0xC0000005) : 139;
 
-        CaptureCrashSalvage.Claimed? claimed = CaptureCrashSalvage.SalvageProcess(Root, DeadPid, code, "the launcher", NoPersonalData);
+        CaptureCrashSalvage.Claimed? claimed = CaptureCrashSalvage.SalvageProcess(Root, DeadPid, code, "the launcher", s_noPersonalData);
 
         Assert.NotNull(claimed);
         Assert.Empty(claimed.Notes);
@@ -99,9 +99,9 @@ public sealed class CaptureCrashSalvageTests : IDisposable
     {
         OpenCapture("TEST00000_twice_tudo", DeadPid);
 
-        Assert.NotNull(CaptureCrashSalvage.SalvageProcess(Root, DeadPid, 1, "the launcher", NoPersonalData, zip: false));
-        Assert.Null(CaptureCrashSalvage.SalvageProcess(Root, DeadPid, 1, "the launcher", NoPersonalData, zip: false));
-        Assert.Empty(CaptureCrashSalvage.SalvageOrphans(Root, "the next start", NoPersonalData, zip: false));
+        Assert.NotNull(CaptureCrashSalvage.SalvageProcess(Root, DeadPid, 1, "the launcher", s_noPersonalData, zip: false));
+        Assert.Null(CaptureCrashSalvage.SalvageProcess(Root, DeadPid, 1, "the launcher", s_noPersonalData, zip: false));
+        Assert.Empty(CaptureCrashSalvage.SalvageOrphans(Root, "the next start", s_noPersonalData, zip: false));
     }
 
     /// <summary>
@@ -114,11 +114,11 @@ public sealed class CaptureCrashSalvageTests : IDisposable
         string other = OpenCapture("TEST00000_other_tudo", DeadPid);
         string live = OpenCapture("TEST00000_live_tudo", Environment.ProcessId);
 
-        Assert.Null(CaptureCrashSalvage.SalvageProcess(Root, DeadPid - 2, 1, "the launcher", NoPersonalData, zip: false));
+        Assert.Null(CaptureCrashSalvage.SalvageProcess(Root, DeadPid - 2, 1, "the launcher", s_noPersonalData, zip: false));
         Assert.False(File.Exists(Path.Combine(other, "crash.txt")));
         Assert.True(File.Exists(CaptureCrashSafety.ControlPath(other)));
 
-        List<CaptureCrashSalvage.Claimed> closed = CaptureCrashSalvage.SalvageOrphans(Root, "the next start", NoPersonalData, zip: false);
+        List<CaptureCrashSalvage.Claimed> closed = CaptureCrashSalvage.SalvageOrphans(Root, "the next start", s_noPersonalData, zip: false);
 
         CaptureCrashSalvage.Claimed only = Assert.Single(closed);
         Assert.Equal(other, only.Folder);

@@ -221,7 +221,7 @@ public static class CaptureCrashSalvage
     internal static List<string> CrashLines(Claimed claimed, byte[]? record, string? logCopy)
     {
         string[] log = logCopy != null ? ReadLines(logCopy) : [];
-        List<string> fatal = log.Where(l => l.Contains("FATAL", StringComparison.Ordinal)).ToList();
+        var fatal = log.Where(l => l.Contains("FATAL", StringComparison.Ordinal)).ToList();
         List<string> recordLines = record != null ? NativeCrashRecord.PreviousSessionReport(record, out _) : [];
         var lines = new List<string>
         {
