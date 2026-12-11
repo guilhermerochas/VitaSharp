@@ -90,10 +90,17 @@ public sealed class GeometrySnapshot
     /// <summary>Snapshots whose draws all ran, with their arrays, for the next <see cref="Take"/>. The pair of the
     /// guest thread's Take and the GPU worker's Release used ArrayPool.Shared (rented on the guest thread, returned on
     /// the worker): God of War's allocation trace showed its Rent making new arrays in sceGxmEndScene, and the
-    /// snapshot object was new each time. A few are kept; one whose copy is larger than <see cref="MaxKeptBytes"/> drops it.</summary>
-    private static readonly Stack<GeometrySnapshot> s_free = new();
+    /// snapshot object was new each time. A few are kept, each with its copy array whatever its size (at most
+    /// <see cref="MaxBytes"/> rounded up), and <see cref="Rent"/> takes the one whose copy array fits the scene best:
+    /// the pool grows to the largest scenes in flight once and is reused from then on, as the stream buffers of
+    /// Dolphin's video backends and Ryujinx's arena allocators are. A free pool keeping only copies up to 8 MB, taken
+    /// last in first out, made FIFA 13's 7-9 MB held scenes allocate a new 8 or 16 MB array (large object heap) at
+    /// most kicks: sceGxmEndScene 3.7-4.4 MB a frame for ~10 s of every match, gen 2 collections of 44-160 ms
+    /// (Android, 11/12). VITASHARP_GXM_POOL=0 (A/B): that old pool.</summary>
+    private static readonly List<GeometrySnapshot> s_free = new();
     private const int MaxFree = 8;
-    private const int MaxKeptBytes = 8 << 20;
+    private const int OldMaxKeptBytes = 8 << 20;
+    private static readonly bool s_keepLargest = Environment.GetEnvironmentVariable(EnvVars.GxmPool) != "0";
 
     /// <summary>The guest thread's lists of <see cref="Take"/> (one held scene at a time per thread): a new pair per
     /// kicked scene, sized for its draws, was Dead Space's largest allocation in gameplay (sceGxmEndScene ~6.5 KB per
@@ -107,7 +114,7 @@ public sealed class GeometrySnapshot
     {
     }
 
-    private static long s_taken, s_copiedBytes, s_made;
+    private static long s_taken, s_copiedBytes, s_made, s_newArrayBytes, s_newArrays, s_reusedBytes;
 
     /// <summary>PERF held scenes: snapshots taken, bytes copied into them, snapshot objects made (the rest were reused).</summary>
     public static long Taken => Interlocked.Read(ref s_taken);
@@ -116,13 +123,31 @@ public sealed class GeometrySnapshot
 
     public static long Made => Interlocked.Read(ref s_made);
 
+    /// <summary>PERF held scenes: copy arrays made (new memory, large object heap above 85 KB) and their bytes.</summary>
+    public static long NewArrays => Interlocked.Read(ref s_newArrays);
+
+    public static long NewArrayBytes => Interlocked.Read(ref s_newArrayBytes);
+
+    /// <summary>PERF held scenes: bytes copied into a copy array the pool already had (no allocation).</summary>
+    public static long ReusedBytes => Interlocked.Read(ref s_reusedBytes);
+
+    /// <summary>The PERF held scenes line's pool part (F8 report): copy arrays made and their size, against the bytes
+    /// copied into arrays the pool kept. Arrays made that keep growing with the scenes copied mean the pool drops them.</summary>
+    public static string PoolText() =>
+        $"copy arrays made {NewArrays} ({NewArrayBytes / 1048576.0:F1} MB), copied into kept arrays {ReusedBytes / 1048576.0:F1} MB ({(s_keepLargest ? "best fit, kept" : "VITASHARP_GXM_POOL=0: last in first out, over 8 MB dropped")})";
+
     /// <summary>A free snapshot whose arrays hold <paramref name="ranges"/> ranges and <paramref name="bytes"/> bytes.</summary>
     private static GeometrySnapshot Rent(int ranges, int bytes)
     {
-        GeometrySnapshot? snapshot;
+        GeometrySnapshot? snapshot = null;
         lock (s_free)
         {
-            s_free.TryPop(out snapshot);
+            if (s_free.Count > 0)
+            {
+                int index = s_keepLargest ? BestFit(bytes) : s_free.Count - 1;
+                snapshot = s_free[index];
+                s_free.RemoveAt(index);
+            }
         }
 
         if (snapshot == null)
@@ -142,9 +167,37 @@ public sealed class GeometrySnapshot
         if (snapshot._data.Length < bytes)
         {
             snapshot._data = new byte[(int)Math.Min(System.Numerics.BitOperations.RoundUpToPowerOf2((uint)bytes), (uint)Array.MaxLength)];
+            Interlocked.Increment(ref s_newArrays);
+            Interlocked.Add(ref s_newArrayBytes, snapshot._data.Length);
+        }
+        else
+        {
+            Interlocked.Add(ref s_reusedBytes, bytes);
         }
 
         return snapshot;
+    }
+
+    /// <summary>Under the free list's lock: the free snapshot with the smallest copy array that holds
+    /// <paramref name="bytes"/>, else the one with the smallest array (it grows, the larger ones stay for larger scenes).</summary>
+    private static int BestFit(int bytes)
+    {
+        int fit = -1, smallest = 0;
+        for (int i = 0; i < s_free.Count; i++)
+        {
+            int length = s_free[i]._data.Length;
+            if (length >= bytes && (fit < 0 || length < s_free[fit]._data.Length))
+            {
+                fit = i;
+            }
+
+            if (length < s_free[smallest]._data.Length)
+            {
+                smallest = i;
+            }
+        }
+
+        return fit >= 0 ? fit : smallest;
     }
 
     /// <summary>The ranges copied (tests and traces).</summary>
@@ -195,7 +248,7 @@ public sealed class GeometrySnapshot
 
         Interlocked.Decrement(ref s_alive);
         _count = 0;
-        if (_data.Length > MaxKeptBytes)
+        if (!s_keepLargest && _data.Length > OldMaxKeptBytes)
         {
             _data = [];
         }
@@ -204,7 +257,7 @@ public sealed class GeometrySnapshot
         {
             if (s_free.Count < MaxFree)
             {
-                s_free.Push(this);
+                s_free.Add(this);
             }
         }
     }

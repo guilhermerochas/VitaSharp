@@ -148,6 +148,9 @@ public static class UniformArena
     public static readonly bool ZeroOnRecycle = Environment.GetEnvironmentVariable(Util.EnvVars.UbZero) == "recycle";
     /// <summary>Statistics (PERF uniforms, under the arena lock): bytes zeroed when chunks were recycled, and the time.</summary>
     public static long ClearedBytes, ClearTicks;
+    /// <summary>Statistics (PERF uniforms, under the arena lock): managed chunks made (new memory, large object heap)
+    /// and their bytes, dedicated ones included; the arena's chunks are otherwise recycled.</summary>
+    public static long NewManagedChunks, NewManagedChunkBytes;
     // spare managed chunks kept after a burst of queued work (64 MB). Counted apart from the heap's chunks: with the
     // 48 heap chunks on the same stack the old bound of 16 kept none, so a game past the heap (Jak 1's title screen,
     // ~27 MB of uniforms a frame) allocated a new 1 MB array per chunk, ~20 MB a frame and a gen 2 GC almost every frame
@@ -380,6 +383,8 @@ public static class UniformArena
             {
                 // unusually large block: a chunk of its own, dropped once released
                 uniformChunk = new UniformChunk(bytes) { _outstanding = 1, _dedicated = true, _retired = true };
+                NewManagedChunks++;
+                NewManagedChunkBytes += bytes;
                 offset = 0;
                 return uniformChunk;
             }
@@ -425,6 +430,8 @@ public static class UniformArena
             s_heapChunks.Add(hc);
             return hc;
         }
+        NewManagedChunks++;
+        NewManagedChunkBytes += ChunkSize;
         return new UniformChunk(ChunkSize) { _attachGeneration = s_attachGeneration };
     }
 

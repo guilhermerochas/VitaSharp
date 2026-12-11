@@ -561,6 +561,10 @@ public static class EnvVars
     /// are read from bindings of their own (split slots) and the draws of an ended scene that bind the same buffer
     /// share one copy (Hle/Modules/Gxm.CopySplit).</summary>
     public const string UbShare = "VITASHARP_UB_SHARE";
+    /// <summary>=0 (A/B): the held scenes' geometry copies (Gpu/GeometrySnapshot) use the old pool: last in first out,
+    /// copy arrays above 8 MB dropped when their draws ran. Default: each free snapshot keeps its copy array and a kick
+    /// takes the one that fits best (no new array once the pool holds the largest scenes in flight).</summary>
+    public const string GxmPool = "VITASHARP_GXM_POOL";
     /// <summary>=all (A/B): a uniform buffer's copy stops at any bound buffer address after it, also at indices the
     /// program does not read (default: only the program's own buffers bound the copy).</summary>
     public const string UbClamp = "VITASHARP_UB_CLAMP";
