@@ -83,6 +83,11 @@ public static class HleTimeReport
             s_lastTicks = ticksNow;
         }
 
+        if (lines.Count > 0)
+        {
+            lines[0] += DiagnosticsPart(); // the window line, always the first
+        }
+
         return lines;
     }
 
@@ -102,6 +107,12 @@ public static class HleTimeReport
         }
 
         return rows.OrderByDescending(r => r.Item3).ToArray();
+    }
+
+    /// <summary>The window line's part that says how the HLE dispatch's own diagnostics are read.</summary>
+    public static string DiagnosticsPart()
+    {
+        return "";
     }
 
     /// <summary>One "PERF hle time" line: the thread's HLE wall time per frame and its busiest functions (ms/frame,

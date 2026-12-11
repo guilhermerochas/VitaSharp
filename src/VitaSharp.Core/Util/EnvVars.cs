@@ -50,6 +50,11 @@ public static class EnvVars
     /// adds "PERF hle time" lines: where the busiest guest threads spend the time since the previous summary, per HLE
     /// function (Util/HleTimeReport.cs). Two timestamps per call; works on every platform (Android included).</summary>
     public const string PerfHleTime = "VITASHARP_PERF_HLE_TIME";
+    /// <summary>=full: every HLE call reads the host clock and the runtime's counters for the diagnostics (time split,
+    /// HLE gaps' JIT/GC share, allocation ledger), as before (A/B). Default: one call in about 64 (a number sets another
+    /// period); the PERF and F8 figures of those diagnostics are then scaled estimates (Kernel/GuestThread.cs
+    /// DispatchHle). Counts, cycles charged and everything the guest sees are the same in both.</summary>
+    public const string HleSplit = "VITASHARP_HLE_SPLIT";
     /// <summary>A/B switch: =old scans draw indices for their min/max one at a time; default new (128-bit vectors).</summary>
     public const string MinMaxScan = "VITASHARP_MINMAX";
     /// <summary>A/B switch: =1 records the hot vkCmd* calls through device-level function pointers loaded once with

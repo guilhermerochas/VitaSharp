@@ -948,6 +948,13 @@ public sealed unsafe partial class GuestThread : KernelObject, IDisposable, Cpu.
     /// calls).</summary>
     private long _allocAtHleReturn = -1;
 
+    /// <summary>The default <see cref="HleDiagnosticPeriod"/>.</summary>
+    internal const int DefaultHleDiagnosticPeriod = 64;
+
+    /// <summary>One HLE call in about this many reads the host clock and the runtime's counters for the diagnostics
+    /// (1: every call, <see cref="Util.EnvVars.HleSplit"/>=full).</summary>
+    internal static int HleDiagnosticPeriod { get; set; } = 1;
+
     /// <summary>What records this thread's HLE calls while it runs a traced plugin hook call (the kernel calls the hook
     /// makes: file opens, NpDrm queries...), null otherwise; only this thread sets and reads it.</summary>
     internal IHleCallRecorder? HleCallRecorder { get; set; }
