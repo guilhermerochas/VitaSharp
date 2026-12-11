@@ -94,7 +94,7 @@ public sealed partial class GameCardSlotTests
     public void TheCardBoundLicenceOpensWithTheInsertedCard(string kind)
     {
         byte[] titleKey = Enumerable.Range(0, 16).Select(static i => (byte)(0x30 + i)).ToArray();
-        using BlockImage slot = BlockImage.Open(CardImage(kind));
+        using var slot = BlockImage.Open(CardImage(kind));
         GameCardImage card = slot.Card!;
         Assert.Equal(SHA256.HashData(VciInstallerTests.CardKeys), card.CartSecret);
 

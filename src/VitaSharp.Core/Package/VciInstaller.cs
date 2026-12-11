@@ -118,7 +118,7 @@ public static class VciInstaller
     /// where gro0 is.</summary>
     public static VciInfo Inspect(Stream vci)
     {
-        GameCardImage header = GameCardImage.Read(vci);
+        var header = GameCardImage.Read(vci);
         string[] version = header.Version.Split('.');
         int major = int.Parse(version[0], CultureInfo.InvariantCulture);
         int minor = version.Length > 1 ? int.Parse(version[1], CultureInfo.InvariantCulture) : 0;
