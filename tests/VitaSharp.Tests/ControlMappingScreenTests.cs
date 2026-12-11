@@ -87,7 +87,7 @@ public sealed class ControlMappingScreenTests : IDisposable
                     continue;
                 }
 
-                var hit = VitaLayoutView.HitTest(point, side, psTv: false);
+                (VitaControl Control, Point Normalised)? hit = VitaLayoutView.HitTest(point, side, psTv: false);
                 if (hit?.Control == control)
                 {
                     faces++;
@@ -298,7 +298,7 @@ public sealed class ControlMappingScreenTests : IDisposable
         foreach (bool left in new[] { true, false })
         {
             Point grip = VitaLayoutView.RearGripCenter(left);
-            var hit = VitaLayoutView.HitTest(grip, VitaLayoutSide.Back, psTv: false);
+            (VitaControl Control, Point Normalised)? hit = VitaLayoutView.HitTest(grip, VitaLayoutSide.Back, psTv: false);
             Assert.True(hit?.Control == VitaControl.TouchBack, $"{(left ? "left" : "right")} grip selects {hit?.Control.ToString() ?? "nothing"}");
             Assert.InRange(hit!.Value.Normalised.X, 0, 1);
             Assert.InRange(hit.Value.Normalised.Y, 0, 1);
@@ -313,8 +313,8 @@ public sealed class ControlMappingScreenTests : IDisposable
         LauncherApp.SetupHeadless();
         Point leftOfBackView = VitaLayoutView.RearGripCenter(left: true);
         Point rightOfBackView = VitaLayoutView.RearGripCenter(left: false);
-        var fromLeft = VitaLayoutView.HitTest(leftOfBackView, VitaLayoutSide.Back, psTv: false);
-        var fromRight = VitaLayoutView.HitTest(rightOfBackView, VitaLayoutSide.Back, psTv: false);
+        (VitaControl Control, Point Normalised)? fromLeft = VitaLayoutView.HitTest(leftOfBackView, VitaLayoutSide.Back, psTv: false);
+        (VitaControl Control, Point Normalised)? fromRight = VitaLayoutView.HitTest(rightOfBackView, VitaLayoutSide.Back, psTv: false);
         Assert.True(fromLeft?.Control == VitaControl.TouchBack && fromRight?.Control == VitaControl.TouchBack, "the grips are not on the rear touch pad");
         Assert.True(fromLeft!.Value.Normalised.X > 0.5 && fromRight!.Value.Normalised.X < 0.5,
             $"left of the back view {fromLeft.Value.Normalised.X:0.00}, right {fromRight.Value.Normalised.X:0.00}");
