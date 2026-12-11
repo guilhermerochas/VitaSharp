@@ -218,6 +218,20 @@ Tests: `CodeInMemoryTheGuestFillsIsRecordedByItsBytesAndPrecompiledNextSession`,
 (CodeCacheTests), `RecordedShortVectorExpansionsRunCompiledAtTheirFirstExecutionInTheNextSession` (every LEN/STRIDE mode
 against the vector interpreter, plus another mode at its first run), `ShortVectorEntriesKeepTheirModeInTheCacheFile`.
 
+## perf/precompgc (2026-12-11): allocation budget of the background precompilation
+
+Once the game runs, the background threads of the code precompilation (`CodePrecompiler.BackgroundBudget`) take work
+only while a token bucket of managed-heap bytes per second has room (at most one second of it, refilled with time):
+`VITASHARP_PRECOMPILE_GAMEPLAY` = KB per second, `full` or `0` = no limit (as before); unset = 256 KB/s on Android and
+with the desktop's `--phone-profile`, no limit on a desktop. The boot step (waited for) is not limited. Why: on a phone
+FIFA 13 translated its code cache for 25-60 s of gameplay at ~1.4 KB per block (156 of 189 KB per frame), and every
+young GC paused the game ~90 ms; a lower thread priority (`VITASHARP_PRECOMPILE_IDLE=1`) only made it last longer.
+What the game reaches before its translation the JIT compiles when it gets hot (Ryujinx's PTC: translate the cache
+at load, afterwards only on demand). A save-state load drops every translation (`SaveStates.LoadCore`, unless
+`VITASHARP_LOAD_KEEP_CODE=1`), so the code the game reaches next is translated again. Log/F8: `PERF precompile: ...
+(N B allocated per block), M blocks left; ...; allocation budget X KB/s while the game runs, T threads waiting for it`.
+Tests: `PrecompileGameplayBudgetTests`.
+
 ## perf/jitmem1 (2026-11-28): one host pointer for accesses through one base register (`abase`)
 
 Every guest access with an immediate offset was an `add w, wBase, #off` (the 32-bit guest address, with wrap) and an
