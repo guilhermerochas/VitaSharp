@@ -13,7 +13,7 @@ namespace VitaSharp.Tests;
 /// bind key over the cart secret and the licence's first 0x70 bytes gives the AES-128 key (first 16 bytes) and IV (next
 /// 16); AES-CBC over key2 (+0xA0) gives the title key. No real card image is used.
 /// </summary>
-public sealed class VciInstallerTests : IDisposable
+public sealed partial class VciInstallerTests : IDisposable
 {
     private const string TitleId = "VSCT00001";
     private const string ContentId = "EP9999-VSCT00001_00-0000000000000001";
