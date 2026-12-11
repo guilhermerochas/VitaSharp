@@ -53,6 +53,9 @@ internal sealed class CoreCapture : IDisposable
         options.RecordingChanged = recording => Volatile.Write(ref _recordingChange, recording ? 1 : 0);
         ConfigureOptions?.Invoke(options);
         Capture = new SessionCapture(emulator, options);
+        // a recording the frontend's last run left open (it died with the core inside it): closed in the background
+        string capturesRoot = options.Root;
+        _ = Task.Run(() => SalvageDeadCaptures(capturesRoot));
         _environmentPreRoll = double.TryParse(Environment.GetEnvironmentVariable(EnvVars.CapturePreRoll), NumberStyles.Float, CultureInfo.InvariantCulture, out double seconds)
             ? Math.Max(0, seconds)
             : null;
@@ -75,8 +78,15 @@ internal sealed class CoreCapture : IDisposable
     /// </summary>
     internal static int SalvageDeadCaptures(string root)
     {
-        // not yet: a dead frontend's recording stays open
-        return 0;
+        try
+        {
+            return CaptureCrashSalvage.SalvageOrphans(root, "the next game load").Count;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            // the captures folder cannot be read: nothing to close, the game loads as before
+            return 0;
+        }
     }
 
     /// <summary>Changes the options of the next games' captures (tests: a short limit on a clock of their own).</summary>
