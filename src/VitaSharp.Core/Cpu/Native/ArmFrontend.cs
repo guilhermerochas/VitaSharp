@@ -67,6 +67,10 @@ public sealed unsafe partial class ArmFrontend
         ? list == "all" ? [] : Enumerable.Range(0, (int)Op.Count).Select(i => list.Split(',').Contains(((Op)i).ToString())).ToArray()
         : null;
 
+    /// <summary>VMSR to the FPSCR that keeps the mode bits (LEN, STRIDE, rounding, FZ, DN) is a plain store in the
+    /// generated code; a mode change still calls the handler (<see cref="EnvVars.JitVmsrInline"/>=0: always the handler).</summary>
+    public static bool InlineVmsr = Environment.GetEnvironmentVariable(EnvVars.JitVmsrInline) != "0";
+
     /// <summary>Per-op inline/callout counters (diagnostics: which instructions are worth adding to the IR next).</summary>
     public static readonly long[] InlineCount = new long[(int)Op.Count], CalloutCount = new long[(int)Op.Count];
 

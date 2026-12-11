@@ -328,6 +328,9 @@ public static class EnvVars
     /// <summary>=0: VCVT between floating-point and fixed-point stays an interpreter callout in native code (A/B
     /// switch of the inline form, ArmFrontend.VfpOther).</summary>
     public const string NativeVcvtFixed = "VITASHARP_NATIVE_VCVT_FIXED";
+    /// <summary>=0: every VMSR to the FPSCR stays an interpreter callout in native code (A/B switch of the inline form,
+    /// ArmFrontend.VfpVmsr: a write that keeps the FPSCR mode bits only stores the register).</summary>
+    public const string JitVmsrInline = "VITASHARP_JIT_VMSR_INLINE";
     /// <summary>=file: the native backends write one line per generated block (host address, size, guest pc, code
     /// bytes) for attributing CPU-profiler samples in the code arena (Cpu/Native/NativeCodeMap).</summary>
     public const string NativeMap = "VITASHARP_NATIVE_MAP";
