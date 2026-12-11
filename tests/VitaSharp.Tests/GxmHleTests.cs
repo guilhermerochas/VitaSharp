@@ -612,7 +612,7 @@ public sealed class GxmHleTests(GuestMemoryFixture fixture)
 
         const string Name = "sceGxmPrecomputedFragmentStateSetAllUniformBuffers";
         uint nid = VitaSharp.Core.Hle.NidDatabase.LookupName(Name).First(n => n.Library == "SceGxm").Nid;
-        long Bound()
+        static long Bound()
         {
             string summary = VitaSharp.Core.Hle.HleGuestCode.BoundSummary();
             System.Text.RegularExpressions.Match match = System.Text.RegularExpressions.Regex.Match(summary, Name + @" x(\d+)");
