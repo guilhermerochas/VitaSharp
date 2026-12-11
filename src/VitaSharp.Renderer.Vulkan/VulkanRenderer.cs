@@ -3370,6 +3370,7 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
         DestroySinglePasses();
         DestroyKeptTexSets();
         DestroyMsaa();
+        DestroySceneStartCopies();
         DestroyTileWord1();
         DestroyGpuTime();
 #if VITASHARP_DEVELOPER
