@@ -281,6 +281,9 @@ The game process places its hot threads itself (`Platforms/Android/Game/GamePerf
     the game;
   - **background threads** (`NativeThread.Role.Background`: the texture transcoders, see below): always the other
     cores, idle fast cores or not;
+  - **the GC pacer's thread** (`NativeThread.Role.Gc`, below): always the fastest cluster, under every policy and while
+    it sleeps, and one of the ADPF session's threads beyond the hot-thread slots (the collection runs on it, at its
+    core's speed);
   - anything else (UI thread, runtime, driver threads) is left to the system.
 - **Background priority** (Linux and Android, `HostThreads.LowerCurrent`): .NET's `Thread.Priority` does nothing on
   Linux (CoreCLR's PAL and NativeAOT leave every thread at nice 0), so the "lowest" speculative JIT precompile threads
@@ -294,7 +297,9 @@ The game process places its hot threads itself (`Platforms/Android/Game/GamePerf
   is often a nice-10 precompile thread or a guest thread on a slow core, and FIFA 13's match paused 44-55 ms per GC
   (160 ms with background shader compiles busy) against 8.8 ms when a nice-0 thread crossed it.
   `VITASHARP_GC_PACE=<KB>` in `config/env.txt` (e.g. `3072`, below the 4-6 MB gen0 budget) runs the gen0 collection
-  on a nice-0 thread of its own right after a present once that much was allocated since the last one. The
+  on a nice-0 thread of its own, pinned to the fastest cluster (the A76s) and in the ADPF session, right after a
+  present once that much was allocated since the last one (the match's young GCs on the A55s took 33 ms at the median
+  for ~10 ms of work). The
   `PERF gc window` line then splits the pauses: `at the frame boundary ... ms per GC; on the thread that crossed the
   gen0 budget ... ms per GC`.
 - **ASTC encodes never block the GPU worker: the provisional mode** (default since 28/11/2026,

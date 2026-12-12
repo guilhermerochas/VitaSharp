@@ -56,7 +56,8 @@ public enum PlacementPolicy
 /// whether the misfit rule (<see cref="ThreadPlacementPlanner.PromoteMisfits"/>) made it busy.</summary>
 public readonly record struct PlacementStepRecord(int Step, int Tid, string Name, ThreadKind Kind, double Load, Placement Before, Placement After, bool Misfit);
 
-public sealed record PlacementPlan(IReadOnlyDictionary<int, Placement> Placements, int[] HotTids, int MainTid, int GpuTid, bool ShadersOnBig)
+// GcTid: the GC pacer's thread (0: none), on the fastest cluster and among HotTids
+public sealed record PlacementPlan(IReadOnlyDictionary<int, Placement> Placements, int[] HotTids, int MainTid, int GpuTid, bool ShadersOnBig, int GcTid = 0)
 {
     public static readonly PlacementPlan None = new(new Dictionary<int, Placement>(), [], 0, 0, false);
 }
@@ -77,6 +78,11 @@ public sealed record PlacementPlan(IReadOnlyDictionary<int, Placement> Placement
 /// compile the frame waits for then runs at full speed, and one in the background does not slow the game;</item>
 /// <item>background threads (<see cref="NativeThread.Role.Background"/>: the texture transcoders) always run on the
 /// other cores, idle fast cores or not: their work is never what the frame waits for;</item>
+/// <item>the GC pacer's thread (<see cref="NativeThread.Role.Gc"/>) always runs on the fastest cluster, under every
+/// policy and while it sleeps (its CPU time over a window is about 0), and is one of the ADPF session's threads beyond
+/// the hot-thread slots: a workstation young GC runs on the thread that starts it, so the pacer's collections take the
+/// fast cores' time instead of a slow core's (FIFA 13 on the phone: 33 ms p50 per gen0 on the A55s for ~10 ms of work;
+/// fila-android 0big-gc);</item>
 /// <item>any other thread (the UI thread, the driver's and the runtime's) is left alone.</item>
 /// <item>with <see cref="SpareFastCoresForGuests"/> (<c>VITASHARP_ANDROID_HELPERS=spare</c>, A/B) the other guest
 /// threads follow the shader workers' rule: every core while the hot threads leave at least half a fast core idle, so
@@ -371,11 +377,20 @@ public sealed class ThreadPlacementPlanner
             }
         }
 
+        // the GC pacer last: its placement and ADPF membership take no hot slot and change no other thread's (the
+        // fast cores' idle time above was measured without it)
+        ThreadSample gc = threads.FirstOrDefault(t => t.Kind == ThreadKind.Gc);
+        if (gc.Tid != 0)
+        {
+            placements[gc.Tid] = Placement.Big;
+            hot.Add(gc.Tid);
+        }
+
         Record(threads, placements, misfits);
         _misfits.Clear();
         _misfits.UnionWith(misfits);
         Remember(placements);
-        return new PlacementPlan(placements, hot.ToArray(), _main, gpu.Tid, _shadersOnBig);
+        return new PlacementPlan(placements, hot.ToArray(), _main, gpu.Tid, _shadersOnBig, gc.Tid);
     }
 
     /// <summary>The main thread: the busiest guest thread (the first one until there are loads), kept until another one
@@ -498,6 +513,7 @@ public sealed class ThreadPlacementPlanner
         NativeThread.Role.Gpu => ThreadKind.Gpu,
         NativeThread.Role.JitWorker => ThreadKind.JitWorker,
         NativeThread.Role.Background => ThreadKind.Background,
+        NativeThread.Role.Gc => ThreadKind.Gc,
         _ => name.StartsWith("Shader worker", StringComparison.Ordinal) || name.StartsWith("Shader prewarm", StringComparison.Ordinal)
              || name.StartsWith("Shader rebuild", StringComparison.Ordinal) ? ThreadKind.ShaderWorker
            : name.StartsWith("JIT worker", StringComparison.Ordinal) ? ThreadKind.JitWorker

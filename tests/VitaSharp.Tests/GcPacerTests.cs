@@ -43,6 +43,10 @@ public sealed class GcPacerTests : IDisposable
         Assert.True(GC.CollectionCount(0) > gen0Before);
         Assert.NotEqual(Environment.CurrentManagedThreadId, GcPacer.LastPacedThreadId);
         Assert.NotEqual(0, GcPacer.LastPacedThreadId);
+
+        // the pacer's thread says what it is: a phone's placement puts the GC role on the fast cores (0big-gc-f1)
+        Assert.Contains(NativeThread.Roles, entry => entry.Value == NativeThread.Role.Gc
+            && NativeThread.Names.TryGetValue(entry.Key, out string? name) && name == GcPacer.ThreadName);
     }
 
     [Fact]

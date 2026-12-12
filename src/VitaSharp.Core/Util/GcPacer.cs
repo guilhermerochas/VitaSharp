@@ -20,6 +20,9 @@ namespace VitaSharp.Core.Util;
 /// </summary>
 public static class GcPacer
 {
+    /// <summary>The pacer thread's name (host thread names, PERF lines).</summary>
+    public const string ThreadName = "GC pacer";
+
     private static readonly object s_gate = new();
     private static long s_thresholdBytes = -1;
     private static int s_lastGen0 = -1;
@@ -113,7 +116,7 @@ public static class GcPacer
             if (s_wake == null)
             {
                 var created = new AutoResetEvent(false);
-                s_thread = new Thread(Loop) { IsBackground = true, Name = "GC pacer" };
+                s_thread = new Thread(Loop) { IsBackground = true, Name = ThreadName };
                 Volatile.Write(ref s_wake, created);
                 s_thread.Start();
             }
@@ -125,8 +128,10 @@ public static class GcPacer
     private static void Loop()
     {
         // the same host priority as the guest and GPU threads (Windows/macOS; nice 0 on Linux and Android), never the
-        // background threads' nice 5-10
+        // background threads' nice 5-10; the GC role puts it on a phone's fast cores and in the ADPF session even while it
+        // sleeps (Mobile.Core ThreadPlacementPlanner): the collection runs on this thread, at this thread's core speed
         HostThreads.Apply(HostThreads.Role.Gpu);
+        NativeThread.Register(ThreadName, NativeThread.Role.Gc);
         AutoResetEvent wake = Volatile.Read(ref s_wake)!;
         while (true)
         {
