@@ -41,6 +41,6 @@ public static class GpuWorkerDefaults
             return Math.Clamp(megabytes, 8, 64);
         }
 
-        return android ? 16 : 64;
+        return android ? 32 : 64;
     }
 }
