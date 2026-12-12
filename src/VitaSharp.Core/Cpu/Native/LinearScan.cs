@@ -256,7 +256,8 @@ public static class LinearScan
 
                 for (int y = x + 1; y < n; y++)
                 {
-                    if (loc[y] != -1 && loc[x] == loc[y] && def[x] <= last[y] && def[y] <= last[x])
+                    if (loc[y] != -1 && loc[x] == loc[y] && def[x] <= last[y] && def[y] <= last[x]
+                        && !PrecoloredMeet(ir, precolored, def, last, x, y) && !PrecoloredMeet(ir, precolored, def, last, y, x))
                     {
                         throw new InvalidOperationException($"allocation: t{x} [{def[x]},{last[x]}] and t{y} [{def[y]},{last[y]}] share {loc[x]}\n{ir}");
                     }
@@ -264,6 +265,23 @@ public static class LinearScan
             }
         }
         return loc;
+    }
+
+    /// <summary>
+    /// The one sharing the allocation check accepts (ARM64 static registers, Arm64Emitter.PlanStaticRegs):
+    /// precolored temp <paramref name="result"/> is the result of the instruction where precolored temp
+    /// <paramref name="operand"/> dies, <paramref name="operand"/> is one of its operands, and the instruction reads its
+    /// operands before it writes the result (<see cref="Arm64Emitter.ReadsBeforeWrite"/>): add x5, x5, x6 for R0 = R0 + R1.
+    /// </summary>
+    private static bool PrecoloredMeet(IrBlock ir, int[]? precolored, int[] def, int[] last, int operand, int result)
+    {
+        if (precolored == null || precolored[operand] < 0 || precolored[result] < 0 || def[result] != last[operand] || def[result] < 0)
+        {
+            return false;
+        }
+
+        IrInst at = ir.Insts[def[result]];
+        return at.D == result && (at.A == operand || at.B == operand || at.C == operand) && Arm64Emitter.ReadsBeforeWrite(at.Op);
     }
 
     /// <summary>FpOp / slow-path VecOp may call the interpreter handler, like a callout.</summary>

@@ -1209,7 +1209,7 @@ public sealed unsafe partial class Arm64Emitter
     /// the carry-in compare have been read; the CSETs of the flag outputs come after and write other temps. The loads
     /// (<see cref="GuestAccess"/>): one LDR whose address register is read before the result is written, and a load
     /// stopped by a host fault writes nothing (the old value is still there for the data abort exit).</remarks>
-    private static bool ReadsBeforeWrite(IrOp op) => op is IrOp.Add or IrOp.Sub or IrOp.And or IrOp.Or or IrOp.Xor
+    internal static bool ReadsBeforeWrite(IrOp op) => op is IrOp.Add or IrOp.Sub or IrOp.And or IrOp.Or or IrOp.Xor
         or IrOp.AndNot or IrOp.OrNot or IrOp.Mul or IrOp.Not or IrOp.Neg or IrOp.Clz or IrOp.Bswap or IrOp.Rev16
         or IrOp.AddC or IrOp.SubC or IrOp.Load8 or IrOp.Load8S or IrOp.Load16 or IrOp.Load16S or IrOp.Load32;
 

@@ -29,7 +29,8 @@ public sealed unsafe partial class NativeJitTests
 
         EnsureGuestPages();
         using var arena = new ArenaScope();
-        bool was = Arm64Emitter.StaticRegs;
+        bool was = Arm64Emitter.StaticRegs, wasVerify = Arm64Emitter.VerifyAllocation;
+        Arm64Emitter.VerifyAllocation = true; // whatever ran before: the allocation check of static registers always runs
         var perIteration = new Dictionary<(bool, string), double>();
         var budgetOnly = new Dictionary<(bool, string), double>();
         var problems = new List<string>();
@@ -78,6 +79,7 @@ public sealed unsafe partial class NativeJitTests
         finally
         {
             Arm64Emitter.StaticRegs = was;
+            Arm64Emitter.VerifyAllocation = wasVerify;
         }
 
         Assert.True(problems.Count == 0, string.Join("\n", problems));
@@ -104,7 +106,8 @@ public sealed unsafe partial class NativeJitTests
     {
         EnsureGuestPages();
         using var arena = new ArenaScope();
-        bool was = Arm64Emitter.StaticRegs;
+        bool was = Arm64Emitter.StaticRegs, wasVerify = Arm64Emitter.VerifyAllocation;
+        Arm64Emitter.VerifyAllocation = true; // whatever ran before: the allocation check of static registers always runs
         CpuCore? oldCore = CpuCore.CurrentCore;
         using var core = new CpuCore(new BlockCache());
         var handler = new RegisterMixingHandler();
@@ -214,6 +217,7 @@ public sealed unsafe partial class NativeJitTests
         finally
         {
             Arm64Emitter.StaticRegs = was;
+            Arm64Emitter.VerifyAllocation = wasVerify;
             CpuCore.CurrentCore = oldCore;
             CpuState.Free(s);
         }
@@ -233,7 +237,8 @@ public sealed unsafe partial class NativeJitTests
             return; // the host runtime's mode is fixed for the process (VITASHARP_JIT_SRA): NativeArm64*DataAbort* cover it
         }
 
-        bool was = Arm64Emitter.StaticRegs, wasFaults = HostFaultAborts.Arm64FaultExits;
+        bool was = Arm64Emitter.StaticRegs, wasFaults = HostFaultAborts.Arm64FaultExits, wasVerify = Arm64Emitter.VerifyAllocation;
+        Arm64Emitter.VerifyAllocation = true;
         Arm64Emitter.StaticRegs = true;
         try
         {
@@ -258,6 +263,7 @@ public sealed unsafe partial class NativeJitTests
         finally
         {
             Arm64Emitter.StaticRegs = was;
+            Arm64Emitter.VerifyAllocation = wasVerify;
             HostFaultAborts.Arm64FaultExits = wasFaults;
         }
     }
@@ -319,6 +325,106 @@ public sealed unsafe partial class NativeJitTests
         string off = NativeRuntime.FormatArm64Mode(new Arm64Emitter.Runtime { PinnedCounters = true });
         Assert.Contains("block counts on", off);
         Assert.Contains("static registers off", off);
+    }
+
+    /// <summary>
+    /// Results computed in a guest register's host register (PlanStaticRegs) when the destination is an operand that
+    /// dies there (ADDS/SUBS/ADCS/SBCS, LDR/LDRB/LDRH, writeback, LDM): the block run with static registers equals the
+    /// interpreter, with the allocation check on.
+    /// </summary>
+    [Arm64SandboxTheory]
+    [InlineData(false, "E0900001,E2511001,E12FFF1E")]          // adds r0, r0, r1; subs r1, r1, #1; bx lr
+    [InlineData(false, "E0D33004,E0B44005,E12FFF1E")]          // sbcs r3, r3, r4; adcs r4, r4, r5; bx lr
+    [InlineData(false, "E5900000,E12FFF1E")]                   // ldr r0, [r0]; bx lr
+    [InlineData(false, "E1D000B2,E12FFF1E")]                   // ldrh r0, [r0, #2]; bx lr
+    [InlineData(false, "E5B02004,E2522001,E12FFF1E")]          // ldr r2, [r0, #4]!; subs r2, r2, #1; bx lr
+    [InlineData(false, "E8900006,E0911002,E12FFF1E")]          // ldmia r0, {r1, r2}; adds r1, r1, r2; bx lr
+    [InlineData(true, "6840,3801,4770")]                       // ldr r0, [r0, #4]; subs r0, #1; bx lr
+    public void Arm64StaticRegsInPlaceResultsMatchTheInterpreter(bool thumb, string words)
+    {
+        if (Arm64Runner.Native)
+        {
+            return; // the host runtime's mode is fixed for the process (VITASHARP_JIT_SRA): Arm64Smoke covers it there
+        }
+
+        bool was = Arm64Emitter.StaticRegs, wasVerify = Arm64Emitter.VerifyAllocation;
+        Arm64Emitter.StaticRegs = true;
+        try
+        {
+            using (var probe = new Arm64Sandbox())
+            {
+                Assert.True(probe.Stubs.StaticRegs);
+            }
+
+            Arm64Smoke(thumb, words);
+        }
+        finally
+        {
+            Arm64Emitter.StaticRegs = was;
+            Arm64Emitter.VerifyAllocation = wasVerify;
+        }
+    }
+
+    /// <summary>
+    /// The allocation check with static registers accepts only the sharing PlanStaticRegs makes: a result in the register
+    /// of an operand that dies at the same instruction, for an op that reads its operands first (add x5, x5, #1). An
+    /// operand still live after it, an op that is not one of those, and an ordinary temp given the register of a live
+    /// precolored temp are overlaps.
+    /// </summary>
+    [Fact]
+    public void StaticRegsAllocationCheckRejectsRealOverlaps()
+    {
+        int[] callerSaved = [0];
+        int[] calleeSaved = [];
+
+        // R0 = R0 + 1: the operand dies at the add
+        (IrBlock ir, int[] pre) = PrecoloredBlock(IrOp.Add, operandLiveAfter: false);
+        Assert.NotNull(LinearScan.Allocate(ir, callerSaved, calleeSaved, 8, 6, verify: true, precolored: pre));
+
+        // the old R0 is stored to R1 after the add: both values live in one register
+        (ir, pre) = PrecoloredBlock(IrOp.Add, operandLiveAfter: true);
+        Assert.Throws<InvalidOperationException>(() => LinearScan.Allocate(ir, callerSaved, calleeSaved, 8, 6, verify: true, precolored: pre));
+
+        // a shift is not an op the check lets meet (its lowering may write the result before reading the amount)
+        (ir, pre) = PrecoloredBlock(IrOp.Shl, operandLiveAfter: false);
+        Assert.Throws<InvalidOperationException>(() => LinearScan.Allocate(ir, callerSaved, calleeSaved, 8, 6, verify: true, precolored: pre));
+
+        // an ordinary temp in the register of a precolored temp that is still live
+        ir = new IrBlock();
+        int fixedValue = ir.NewTemp();
+        int one = ir.NewConst(1);
+        int other = ir.NewTemp();
+        ir.Insts.Add(new IrInst(IrOp.GetReg) { D = fixedValue, Imm = 0 });
+        ir.Insts.Add(new IrInst(IrOp.Add) { D = other, A = fixedValue, B = one });
+        ir.Insts.Add(new IrInst(IrOp.SetReg) { A = other, Imm = 1 });
+        ir.Insts.Add(new IrInst(IrOp.SetReg) { A = fixedValue, Imm = 2 });
+        pre = new int[ir.TempCount];
+        Array.Fill(pre, -1);
+        pre[fixedValue] = 0; // the pool's own register
+        Assert.Throws<InvalidOperationException>(() => LinearScan.Allocate(ir, callerSaved, calleeSaved, 8, 6, verify: true, precolored: pre));
+    }
+
+    /// <summary>GetReg R0; result = op(R0, 1) in R0's register; SetReg R0 (and SetReg R1 of the old R0 after it when
+    /// <paramref name="operandLiveAfter"/>): both temps precolored to host register 5.</summary>
+    private static (IrBlock Ir, int[] Precolored) PrecoloredBlock(IrOp op, bool operandLiveAfter)
+    {
+        var ir = new IrBlock();
+        int oldValue = ir.NewTemp();
+        int one = ir.NewConst(1);
+        int result = ir.NewTemp();
+        ir.Insts.Add(new IrInst(IrOp.GetReg) { D = oldValue, Imm = 0 });
+        ir.Insts.Add(new IrInst(op) { D = result, A = oldValue, B = one });
+        ir.Insts.Add(new IrInst(IrOp.SetReg) { A = result, Imm = 0 });
+        if (operandLiveAfter)
+        {
+            ir.Insts.Add(new IrInst(IrOp.SetReg) { A = oldValue, Imm = 1 });
+        }
+
+        int[] precolored = new int[ir.TempCount];
+        Array.Fill(precolored, -1);
+        precolored[oldValue] = 5;
+        precolored[result] = 5;
+        return (ir, precolored);
     }
 
     /// <summary>SVC #1 from native code: mixes core registers the way an HLE function reads arguments and returns.</summary>
