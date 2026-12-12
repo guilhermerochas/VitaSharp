@@ -12,11 +12,16 @@ namespace VitaSharp.Core.Util;
 /// (GCSuspendEEBegin to GCSuspendEEEnd), the GC itself (GCStart to GCEnd), the marking split by root kind
 /// (GCMarkWithType: stacks, finalization queue, handles, the older generations' cards; each is the time since the
 /// previous GC event, as the runtime raises one when that kind is done), the bytes promoted (GCHeapStats) and the
-/// thread that set the GC off (GCTriggered; a young GC runs on the thread that allocated, with its priority and core).
+/// thread that set the GC off (GCTriggered; a young GC runs on the thread that allocated, with its priority and core),
+/// that thread's core and the core's maximum clock (Linux and Android: read when the GC's first event reaches the
+/// listener, so a thread pinned to a cluster shows its cluster), and the GC time after the marking (plan, relocate,
+/// compact). The same young GC took 10 or 85 ms on the phone with the same bytes promoted: the cores tell the GC's work
+/// from the same work run on a slow core (fila-android 0big-gc).
 /// The phone's FIFA stutters are young GCs of 30-200 ms (gen0 4 MB) whose cost the log could not split: the PERF
 /// allocated line shows only the last young GC of every report. Native AOT raises these events only when the app is
 /// built with EventSourceSupport (VitaSharp.Android.csproj); without it the line says no event came.
-/// The listener's path keeps its state in a fixed array of structs: it allocates nothing of its own.
+/// The listener's path keeps its state in a fixed array of structs: it allocates nothing of its own, apart from the
+/// one small /proc read per GC for the core on Linux and Android.
 /// </summary>
 public static class GcPhaseTrace
 {
@@ -28,7 +33,7 @@ public static class GcPhaseTrace
     private const long GcKeyword = 0x1;
 
     private static readonly object s_gate = new();
-    private static readonly Aggregator s_aggregator = new(1024);
+    private static readonly Aggregator s_aggregator = new(1024, HostThreadPlacement.Core);
     private static Listener? s_listener;
     private static long s_windowStart;
 
@@ -87,7 +92,7 @@ public static class GcPhaseTrace
 
         long now = Stopwatch.GetTimestamp();
         double seconds = (now - Interlocked.Exchange(ref s_windowStart, now)) / (double)Stopwatch.Frequency;
-        string line = s_aggregator.TakeWindow((records, lost) => Format(seconds, records, lost, ThreadLabel));
+        string line = s_aggregator.TakeWindow((records, lost) => Format(seconds, records, lost, ThreadLabel, HostThreadPlacement.MaxClockKhz));
         if (s_aggregator.Events == 0)
         {
             return line + "; no GC event received from the runtime (a Native AOT build without EventSourceSupport raises none)";
@@ -105,8 +110,9 @@ public static class GcPhaseTrace
     }
 
     /// <summary>The line from <paramref name="records"/> (pure, unit-tested): per generation the pause, suspension and
-    /// GC times (p50/p90/max), the mean marking time by root kind, the mean and largest promotion; the threads that set
-    /// the GCs off, busiest first.</summary>
+    /// GC times (p50/p90/max), the mean marking time by root kind and after it, the mean and largest promotion; the
+    /// threads that set the GCs off, busiest first, with their cores; when any core is known, the GCs per core with the
+    /// core's maximum clock (<paramref name="coreMaxKhz"/>, kHz; 0 = unknown).</summary>
     internal static string Format(double seconds, ReadOnlySpan<Record> records, int lost, Func<int, string> threadName, Func<int, long>? coreMaxKhz = null)
     {
         CultureInfo inv = CultureInfo.InvariantCulture;
@@ -135,10 +141,30 @@ public static class GcPhaseTrace
         }
 
         var byThread = new Dictionary<int, (int Count, long PauseTicks)>();
+        var threadCores = new Dictionary<int, SortedSet<int>>();
+        var byCore = new SortedDictionary<int, (int Count, long PauseTicks)>();
+        bool anyCore = false;
         foreach (Record r in records)
         {
             (int count, long pause) = byThread.GetValueOrDefault(r.TriggerThreadId);
             byThread[r.TriggerThreadId] = (count + 1, pause + r.PauseTicks);
+            // unknown cores (-1) sort after the known ones
+            int coreKey = r.TriggerCore >= 0 ? r.TriggerCore : int.MaxValue;
+            (int coreCount, long corePause) = byCore.GetValueOrDefault(coreKey);
+            byCore[coreKey] = (coreCount + 1, corePause + r.PauseTicks);
+            if (r.TriggerCore < 0)
+            {
+                continue;
+            }
+
+            anyCore = true;
+            if (!threadCores.TryGetValue(r.TriggerThreadId, out SortedSet<int>? cores))
+            {
+                cores = new SortedSet<int>();
+                threadCores[r.TriggerThreadId] = cores;
+            }
+
+            cores.Add(r.TriggerCore);
         }
 
         line.Append("; triggered by ");
@@ -150,7 +176,44 @@ public static class GcPhaseTrace
                 line.Append(", ");
             }
 
-            line.Append(inv, $"'{threadName(t.Key)}' {t.Value.Count} GCs ({Ms(t.Value.PauseTicks) / t.Value.Count:F1} ms mean pause)");
+            line.Append(inv, $"'{threadName(t.Key)}' {t.Value.Count} GCs ({Ms(t.Value.PauseTicks) / t.Value.Count:F1} ms mean pause");
+            if (threadCores.TryGetValue(t.Key, out SortedSet<int>? cores))
+            {
+                line.Append(", cores ").Append(string.Join(',', cores));
+            }
+
+            line.Append(')');
+        }
+
+        if (!anyCore)
+        {
+            return line.ToString();
+        }
+
+        line.Append("; by core ");
+        shown = 0;
+        foreach (KeyValuePair<int, (int Count, long PauseTicks)> c in byCore)
+        {
+            if (shown++ > 0)
+            {
+                line.Append(", ");
+            }
+
+            if (c.Key == int.MaxValue)
+            {
+                line.Append("unknown");
+            }
+            else
+            {
+                long khz = coreMaxKhz?.Invoke(c.Key) ?? 0;
+                line.Append(inv, $"{c.Key}");
+                if (khz > 0)
+                {
+                    line.Append(inv, $" (max {khz / 1000} MHz)");
+                }
+            }
+
+            line.Append(inv, $" {c.Value.Count} GCs ({Ms(c.Value.PauseTicks) / c.Value.Count:F1} ms mean pause)");
         }
 
         return line.ToString();
@@ -166,6 +229,7 @@ public static class GcPhaseTrace
         double finalize = 0;
         double handles = 0;
         double older = 0;
+        double afterMarking = 0;
         long promoted = 0;
         long promotedMax = 0;
         foreach (Record r in records)
@@ -182,6 +246,8 @@ public static class GcPhaseTrace
             finalize += Ms(r.MarkFinalizeTicks);
             handles += Ms(r.MarkHandlesTicks);
             older += Ms(r.MarkOlderTicks);
+            // the marking events end the mark phase; what follows is plan, relocate and compact (or sweep)
+            afterMarking += Math.Max(0, Ms(r.GcTicks - r.MarkStackTicks - r.MarkFinalizeTicks - r.MarkHandlesTicks - r.MarkOlderTicks));
             promoted += r.PromotedBytes;
             promotedMax = Math.Max(promotedMax, r.PromotedBytes);
         }
@@ -201,6 +267,7 @@ public static class GcPhaseTrace
         line.Append(inv, $", GC {Percentile(gc, 0.5):F1}/{Percentile(gc, 0.9):F1}/{gc[^1]:F1} ms");
         line.Append(inv, $", mark mean stack {stack / n:F1} finalize {finalize / n:F1} handles {handles / n:F1} older (cards) {older / n:F1} ms");
         line.Append(inv, $", promoted mean {promoted / n / 1024} KB (max {promotedMax / 1024})");
+        line.Append(inv, $", after marking (plan, relocate, compact) {afterMarking / n:F1} ms");
     }
 
     /// <summary>Nearest-rank percentile of sorted values.</summary>
@@ -300,6 +367,8 @@ public static class GcPhaseTrace
                     // the suspension starts on the thread that will run the GC: the one that set it off, unless a
                     // GCTriggered named it just before
                     _pending.TriggerThreadId = _triggerThread != 0 ? _triggerThread : (int)osThreadId;
+                    // where that thread runs now, right after its GC: the GC ran there (a pinned thread stays on its cluster)
+                    _pending.TriggerCore = coreOf != null ? coreOf(_pending.TriggerThreadId) : -1;
                     _triggerThread = 0;
                     break;
                 case GcSuspendEeEnd:
