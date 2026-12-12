@@ -77,10 +77,11 @@ public sealed unsafe partial class NativeRuntime
                 == (Arm64Emitter.A64Opt.AssocDispatch | Arm64Emitter.A64Opt.PackedDispatch);
             bool noCounts = pinned && (Arm64Emitter.Opts & Arm64Emitter.A64Opt.NoBlockCounts) != 0
                 && Environment.GetEnvironmentVariable(Util.EnvVars.NativeCounters) != "1";
+            bool staticRegs = pinned && Arm64Emitter.StaticRegs;
             int trampSize = 0;
             byte* entry64 = Code.Place(_ =>
             {
-                byte[] t = Arm64Emitter.EmitTrampoline(out epi, pinned, blockCounts: !noCounts);
+                byte[] t = Arm64Emitter.EmitTrampoline(out epi, pinned, blockCounts: !noCounts, staticRegs: staticRegs);
                 trampSize = t.Length;
                 return t;
             });
@@ -111,6 +112,7 @@ public sealed unsafe partial class NativeRuntime
                 PinnedCounters = pinned,
                 NoBlockCounts = noCounts,
                 PatchLinks = pinned && (Arm64Emitter.Opts & Arm64Emitter.A64Opt.PatchLinks) != 0,
+                StaticRegs = staticRegs,
             };
             PatchLinks = Arm64Stubs.PatchLinks;
             return;
@@ -190,6 +192,9 @@ public sealed unsafe partial class NativeRuntime
     /// </summary>
     /// <summary>ARM64: linked static exits are patched into direct branches (<see cref="Arm64Emitter.Runtime.PatchLinks"/>).</summary>
     public readonly bool PatchLinks;
+
+    /// <summary>The ARM64 runtime's code modes for the PERF cycles line (not reported yet).</summary>
+    public static string FormatArm64Mode(Arm64Emitter.Runtime stubs) => "";
 
     /// <summary>
     /// Rewrites the patch site of a two-word link slot (target, site): a direct B to <paramref name="target"/> (a BL at

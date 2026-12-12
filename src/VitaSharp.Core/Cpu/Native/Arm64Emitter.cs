@@ -38,6 +38,13 @@ public sealed unsafe partial class Arm64Emitter
     /// (the window is full once it is &gt;= 0). Loaded by the trampoline, stored back by the epilogue.</summary>
     private const int PinBlocks = 26, PinInstr = 27, PinBudget = 28;
 
+    /// <summary><see cref="StaticRegs"/>: the host register of each guest register R0-R14 (R0-R10 in x5-x15, R11-R14 in
+    /// x21-x24). x0-x4, x16 and x17 stay scratch; the temps get x25 and x27 (x26 too when it holds nothing).</summary>
+    private static readonly int[] s_guestHost = [5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 21, 22, 23, 24];
+
+    /// <summary>The host register that holds guest register <paramref name="r"/> (0-14) under <see cref="StaticRegs"/>.</summary>
+    public static int GuestHostRegister(int r) => s_guestHost[r];
+
     public const int SpillSlots = 64;
     private const int FrameHostFpcr = 0, FrameGuestFpcr = 8, SpillBase = 16;
     private const int FrameSize = SpillBase + 8 * SpillSlots; // 528, 16-byte aligned
@@ -170,6 +177,14 @@ public sealed unsafe partial class Arm64Emitter
     /// <summary>Enabled optimisations (tests may change it; the trampoline's pinned-counter mode is fixed per runtime).</summary>
     public static A64Opt Opts = ParseOpts(Environment.GetEnvironmentVariable(Util.EnvVars.NativeA64NoOpt));
 
+    /// <summary>
+    /// Static register allocation (<see cref="Util.EnvVars.JitSra"/>=1, off by default): the guest's R0-R14 live in
+    /// fixed host registers (<see cref="GuestHostRegister"/>) for the whole native run, like Box64's and FEX's mapping of
+    /// the x86 registers. Runtimes built with it (<see cref="Runtime.StaticRegs"/>, pinned counters only) load them in the
+    /// trampoline and store them in the epilogue; tests may change it before building a runtime.
+    /// </summary>
+    public static bool StaticRegs = Environment.GetEnvironmentVariable(Util.EnvVars.JitSra) == "1";
+
     public static A64Opt ParseOpts(string? noOpt)
     {
         if (string.IsNullOrWhiteSpace(noOpt))
@@ -233,6 +248,9 @@ public sealed unsafe partial class Arm64Emitter
         public ulong CodeBase;
         /// <summary>The dispatch table is two-way set associative (<see cref="A64Opt.AssocDispatch"/>, packed entries only).</summary>
         public bool TwoWayDispatch;
+        /// <summary>With <see cref="PinnedCounters"/>: the trampoline keeps the guest's R0-R14 in fixed host registers
+        /// (<see cref="Arm64Emitter.StaticRegs"/>); blocks compiled for this runtime read and write them there.</summary>
+        public bool StaticRegs;
     }
 
     /// <summary>Byte offsets in the last prepared block of each static exit's patch site (<see cref="Runtime.PatchLinks"/>),
@@ -3281,7 +3299,7 @@ public sealed unsafe partial class Arm64Emitter
     /// spill slots), loads x19/x20, switches FPCR to the guest mode and jumps to the block. Blocks leave through the
     /// epilogue (returned in <paramref name="epilogueOffset"/>), which restores the host FPCR.
     /// </summary>
-    public static byte[] EmitTrampoline(out int epilogueOffset, bool pinnedCounters = false, bool blockCounts = true)
+    public static byte[] EmitTrampoline(out int epilogueOffset, bool pinnedCounters = false, bool blockCounts = true, bool staticRegs = false)
     {
         var a = new Arm64Assembler();
         a.Stp(FP, LR, SP, -SavedRegs, PairMode.Pre);

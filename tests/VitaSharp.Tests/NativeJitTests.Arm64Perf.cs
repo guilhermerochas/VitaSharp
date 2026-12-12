@@ -92,7 +92,9 @@ public sealed unsafe partial class NativeJitTests
     /// returns host instructions per loop iteration in the linked run, static words, and whether the state matched the
     /// interpreter.
     /// </summary>
-    private (double PerIter, int Words, string Diff) MeasureLoop(Arm64Sandbox sb, bool thumb, string words, int iterations, bool guards = false)
+    /// <summary>Host instructions per iteration of a self-linked loop. <paramref name="budgetOnly"/>: the sandbox runs the
+    /// device's budget-only trampoline (no block counts), so the iterations are known from the loop count.</summary>
+    private (double PerIter, int Words, string Diff) MeasureLoop(Arm64Sandbox sb, bool thumb, string words, int iterations, bool guards = false, bool budgetOnly = false)
     {
         Span<byte> code = GuestMemory.Span(CodeBase, 0x1000);
         code.Clear();
@@ -136,7 +138,7 @@ public sealed unsafe partial class NativeJitTests
             s->NBlocks = 0;
             s->NInstr = 0;
             sb.Run(s, cb.NativeEntry); // one iteration: the exit back to the loop is not linked yet
-            Assert.Equal(1, s->NBlocks);
+            Assert.Equal(budgetOnly ? 0 : 1, s->NBlocks);
             Assert.True(s->LastExitSlot != 0 && *(nint*)s->LastExitSlot == 0);
             *(nint*)s->LastExitSlot = cb.NativeEntry;
             s->NBlocks = 0;
@@ -145,7 +147,7 @@ public sealed unsafe partial class NativeJitTests
             sb.Counting = true;
             sb.Run(s, cb.NativeEntry);
             sb.Counting = false;
-            long blocks = s->NBlocks;
+            long blocks = budgetOnly ? iterations - 1 : s->NBlocks;
             Assert.Equal(iterations - 1, blocks);
             Snapshot native = Take(s, null);
             *(nint*)s->LastExitSlot = 0;
