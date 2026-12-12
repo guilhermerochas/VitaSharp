@@ -527,6 +527,10 @@ public static class EnvVars
     public const string VertexCache = "VITASHARP_VERTEX_CACHE";
     /// <summary>1: vertex/index ranges below 16 KB are cached too, sub-allocated from large buffers (VulkanRenderer.VertexCache.cs).</summary>
     public const string VertexCacheSmall = "VITASHARP_VERTEX_CACHE_SMALL";
+    /// <summary>1: the geometry of a held scene's snapshot (Core/Gpu/GeometrySnapshot.cs) is uploaded once per copied range
+    /// and frame, and its draws bind it at their offset; 0: every draw uploads its own copy (the old path). Unset: on on
+    /// Android and in the phone profile, off on the desktop (Gpu/GpuWorkerDefaults.cs).</summary>
+    public const string SnapshotSlots = "VITASHARP_SNAPSHOT_SLOTS";
     /// <summary>Smallest range VITASHARP_VERTEX_CACHE_SMALL caches, in bytes (default 512).</summary>
     public const string VertexCacheSmallMin = "VITASHARP_VERTEX_CACHE_SMALL_MIN";
     public const string TraceRt = "VITASHARP_TRACE_RT";
