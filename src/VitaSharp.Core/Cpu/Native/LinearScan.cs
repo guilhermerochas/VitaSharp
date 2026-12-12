@@ -29,9 +29,11 @@ public static class LinearScan
     /// Returns the location of every temp (&gt;= 0 host register, &lt;= -2 spill slot -(loc+2), -1 none), or null when
     /// the block needs more than <paramref name="spillSlots"/> slots. With <paramref name="reuse"/> the returned array
     /// is a per-thread buffer (valid until the thread's next allocation; it may be longer than the temp count).
+    /// <paramref name="precolored"/>: temps with a register there (&gt;= 0) get it, outside the pools (the caller makes
+    /// sure their live ranges never overlap a different value in it).
     /// </summary>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveOptimization)]
-    public static int[]? Allocate(IrBlock ir, int[] callerSaved, int[] calleeSaved, int spillSlots, int maxTempRegisters, bool verify, bool reuse = false)
+    public static int[]? Allocate(IrBlock ir, int[] callerSaved, int[] calleeSaved, int spillSlots, int maxTempRegisters, bool verify, bool reuse = false, int[]? precolored = null)
     {
         Scratch scratch = reuse ? t_scratch ??= new Scratch() : new Scratch();
         int n = ir.TempCount;
@@ -165,6 +167,12 @@ public static class LinearScan
             {
                 if (t < 0 || isConst[t])
                 {
+                    continue;
+                }
+
+                if (precolored != null && precolored[t] >= 0)
+                {
+                    loc[t] = precolored[t]; // a fixed register no other temp gets (ARM64 static registers)
                     continue;
                 }
 

@@ -442,6 +442,38 @@ comparison. Tests: `CodeRevalidateTests` (unchanged blocks are the same objects 
 changed ARM and Thumb-32 code and a dependent block are dropped; a compiled x64 loop keeps its entry and runs again,
 and after a load with another loop body the new code runs, not the old translation).
 
+## perf/bigjit-sra (2026-12-11): guest registers in host registers (`VITASHARP_JIT_SRA=1`)
+
+Off by default; without the key (or with `=0`) every block is the code described below. Only with pinned counters
+(the device's mode).
+
+**Why.** The code-quality table (`Arm64CodeQualityTable`) showed that a linked loop spends most of its host instructions
+loading guest registers from the state at block entry and storing them at exit (`GetReg`/`SetReg` lowered to
+`ldr`/`str` through x19): the "arm sum" loop took ~32 host instructions per iteration for 3 guest instructions.
+
+**The change.** R0-R7 live in x5-x12 and R12-R14 (IP, SP, LR) in x13-x15 for the whole time the thread is in
+generated code; R8-R11 stay in the state and are loaded and stored per block as without the key. With all fifteen
+fixed (first version) one temp register was left with block counts and the spills made the loops longer than without
+the key (arm sum 38.6 against 33.2 host instructions per iteration), so the eleven registers hot code uses most are
+fixed and the temps keep x21-x25 and x27. The trampoline loads them after the memory base, the epilogue stores them
+first, and the handler call (`CallHandler`, the only `blr` in blocks: interpreter, HLE, FP and vector slow paths)
+stores all eleven before the call and loads them after,
+so every reader of `CpuState.R` (callouts, the dispatcher, save states, thread switches, the debugger, interrupts, the
+native verifier) sees them in the state. Linked blocks neither store nor load them. Host faults: the fault handler
+only changes the pc to the block's fault stub, which ends in the epilogue (store), so the abort sees the registers of
+the faulting instruction. Exclusives (`LDREX`/`STREX` handler calls) store and reload R0-R3. Under the key the
+allocator has no caller-saved temps (x9-x15 are guest registers) and keeps x21-x25 (and x27 without block counts); a
+`GetReg` value lives in the guest's register when nothing writes that register before its last use (no temp), and a
+result whose first use is `SetReg(Rn)` is computed straight into Rn's register (not in blocks with fault exits or
+guards). Scratch registers move to x0-x4/x16/x17.
+
+**References.** Box64 and FEX map guest registers to fixed host registers in the same way (static register
+allocation): state traffic only at the boundaries to the emulator. They map all of them because AArch64 has room for
+x86's 16 GPRs next to their own pinned registers; here four pinned registers (state, memory base, budget, dirty table
+or counters) and seven scratch registers leave too few temps for all fifteen ARM registers. Dynarmic's A32 backend allocates per block and
+loads/stores at block edges (as VitaSharp's default path does); its register cache is local to a block.
+
+
 ## perf/android-jit (2026-11-09): hot-code size on the phone
 
 Branch `perf/android-jit` (from main 9f21653). Not merged, not pushed. x64 output unchanged (ARM64 compiler only).
@@ -1014,6 +1046,8 @@ callouts in lock loops plus NEON callouts); IL 24.6. That regression is what the
 - `VITASHARP_NATIVE_TIERUP=0`: no IL tier-up.
 - `VITASHARP_NATIVE_A64_NOOPT=all|pin,backedge,fuse,pair,vcache,fpcr,fpcheck,dirty,lit`: ARM64 backend optimisations off
   (bisection on a device, see "perf/arm64-jit").
+- `VITASHARP_JIT_SRA=1`: ARM64 static registers, guest R0-R7 and R12-R14 kept in host registers between linked blocks (see
+  "perf/bigjit-sra"); off by default.
 - `VITASHARP_NATIVE_VALIDATE=1`: validate IR of every block.
 - `VITASHARP_NATIVE_COUNTERS=1`: x64 blocks count executed VFP/NEON ops and conditional branches (PERF cycles lines).
 - `VITASHARP_NATIVE_CORPUS=file`: append every compiled block (for `CompileCostBenchmark`, read via `VITASHARP_BENCH_CORPUS`).
