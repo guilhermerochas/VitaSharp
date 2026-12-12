@@ -464,8 +464,16 @@ only changes the pc to the block's fault stub, which ends in the epilogue (store
 the faulting instruction. Exclusives (`LDREX`/`STREX` handler calls) store and reload R0-R3. Under the key the
 allocator has no caller-saved temps (x9-x15 are guest registers) and keeps x21-x25 (and x27 without block counts); a
 `GetReg` value lives in the guest's register when nothing writes that register before its last use (no temp), and a
-result whose first use is `SetReg(Rn)` is computed straight into Rn's register (not in blocks with fault exits or
-guards). Scratch registers move to x0-x4/x16/x17.
+result whose first use is `SetReg(Rn)` is computed straight into Rn's register: ALU ops, ADDS/SUBS/ADCS/SBCS (one
+instruction that reads its operands first) and loads (a load stopped by a host fault writes nothing). In blocks with
+fault exits or guards no guest memory access may lie between such a result and its `SetReg`, since the exit stores the
+registers its instruction started with. Scratch registers move to x0-x4/x16/x17.
+
+Device's mode (budget only), host instructions per iteration without -> with the key: arm sum 31.1 -> 26.4, arm cmp
+26.1 -> 23.4, arm max 34.2 -> 31.5, thumb memcpy 44.1 -> 39.4, thumb push pop 48.1 -> 38.4, arm struct 39.1 -> 34.4,
+vfp mat4 98.1 -> 93.4. A loop with two callouts gets longer (54.1 -> 76.4, ~11 host instructions per handler call:
+the eleven fixed registers are stored before and loaded after every `blr`); per-call masks of the registers a handler
+reads and writes are the next step.
 
 **References.** Box64 and FEX map guest registers to fixed host registers in the same way (static register
 allocation): state traffic only at the boundaries to the emulator. They map all of them because AArch64 has room for
