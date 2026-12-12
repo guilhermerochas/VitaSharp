@@ -32,4 +32,15 @@ public static class GpuWorkerDefaults
 
     /// <summary><see cref="EnvVars.SnapshotSlots"/>: a held scene's geometry uploaded once per copied range and frame.</summary>
     public static bool SnapshotSlots(string? value, bool phone) => Switch(value, phone);
+
+    /// <summary><see cref="EnvVars.UploadRingMb"/>: the upload ring of each command-buffer slot in MB, 8-64.</summary>
+    public static int UploadRingMb(string? value, bool android)
+    {
+        if (int.TryParse(value?.Trim(), out int megabytes))
+        {
+            return Math.Clamp(megabytes, 8, 64);
+        }
+
+        return android ? 16 : 64;
+    }
 }
