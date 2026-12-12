@@ -532,6 +532,8 @@ public static class SessionReport
             yield return ubs;
         }
 
+        // the backend's shader/pipeline prefetch of submitted draws: on the game's threads or on the GPU worker
+        yield return VitaSharp.Core.Gpu.GpuQueue.PrefetchText(frames);
         // registered shader programs: a parse copies the program and builds its descriptors (managed garbage); one found
         // already parsed at another address costs only its record
         yield return $"PERF gxm programs: {VitaSharp.Core.Gxm.GxmProgramInfo.ParsedCount} parsed, {VitaSharp.Core.Gxm.GxmProgramInfo.ReusedCount} registered again at another address (parse shared)";

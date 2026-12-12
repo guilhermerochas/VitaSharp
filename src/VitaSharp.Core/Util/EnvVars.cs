@@ -356,6 +356,12 @@ public static class EnvVars
     /// <summary>=off: the GPU queue releases its semaphore and pulses its progress monitor for every command, as before
     /// (Gpu/GpuQueue.LightSignals; default: only a sleeping worker or a waiting thread is signalled).</summary>
     public const string GpuQueueLight = "VITASHARP_GPU_QUEUE_LIGHT";
+    /// <summary>Who runs the GPU backend's prefetch of each submitted command (the shaders and pipeline a draw needs,
+    /// compiled ahead on the shader workers; Gpu/GpuQueue.Prefetch.cs): worker (or 1) = the GPU worker, for the commands
+    /// behind it while it waits and at the latest before it runs each one; guest (or 0) = the submitting game thread,
+    /// before the command is queued (old path). Default: guest.
+    /// The log's PERF prefetch line says the time on each side.</summary>
+    public const string GpuPrefetch = "VITASHARP_GPU_PREFETCH";
     /// <summary>=0: one process's GPU scene at a time (the others' submissions wait); default: processes sharing the GPU
     /// (the shell and an application) keep a scene open each and the backend interleaves their renderings
     /// (Gpu/GpuQueue.InterleaveScenes).</summary>

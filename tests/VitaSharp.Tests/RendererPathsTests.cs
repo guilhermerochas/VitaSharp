@@ -786,9 +786,14 @@ public sealed class RendererPathsTests(GuestMemoryFixture fx)
     /// was built on the GPU thread (the replay of a dump: 8, with F16x4, S8x4 and compressed textures that the program-load
     /// prediction, four unsigned bytes, cannot foresee, two of them with the colour mask 0). Covered: textures of three
     /// classes other than the predicted one, each with the colour written and with the fragment program disabled (mask 0).
+    /// Also with the prefetch on the GPU worker (VITASHARP_GPU_PREFETCH=worker, GpuQueue.Prefetch.cs): the worker
+    /// prefetches each draw when it takes it, its shaders are not compiled yet when it gets there, and the draw still
+    /// finds every pipeline built by the shader workers.
     /// </summary>
-    [SoftwareVulkanFact]
-    public void DrawPrefetchBuildsTheFetchPassOfEachDrawBeforeItRuns()
+    [SoftwareVulkanTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void DrawPrefetchBuildsTheFetchPassOfEachDrawBeforeItRuns(bool prefetchOnWorker)
     {
         using IDisposable driver = SoftwareVulkan.Use();
         string cache = Path.Combine(Path.GetTempPath(), "vitasharp-fetchprefetch-" + Guid.NewGuid().ToString("N"));
@@ -806,6 +811,7 @@ public sealed class RendererPathsTests(GuestMemoryFixture fx)
             using var h = new HleHarness(fx, "fetchprefetch");
             try
             {
+                h.Emu.Gpu.PrefetchOnWorker = prefetchOnWorker;
                 h.Emu.Gpu.Backend = new PrefetchedFirstBackend(r);
                 r.BeginTitle("PCSA00083");
                 var w = new RendererTextureTests.Workload(h);

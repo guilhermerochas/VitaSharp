@@ -271,7 +271,8 @@ public sealed unsafe partial class VulkanRenderer
     /// <summary>Set when the device reported VK_ERROR_DEVICE_LOST: no more background work on it.</summary>
     private volatile bool _deviceLost;
 
-    /// <summary>Called on the submitting (guest) thread for every command, before it is queued.</summary>
+    /// <summary>Called for every command before it runs, in submission order: on the submitting (guest) thread before it
+    /// is queued, or on the GPU worker ahead of execution (VITASHARP_GPU_PREFETCH=worker, GpuQueue.Prefetch.cs).</summary>
     public void Prefetch(GpuCommand command)
     {
         if (!_asyncShaders || _stopShaderJobs || _deviceLost)

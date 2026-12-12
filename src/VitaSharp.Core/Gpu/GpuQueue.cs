@@ -656,14 +656,7 @@ public sealed partial class GpuQueue : IDisposable
     public long Submit(GpuCommand cmd)
     {
         cmd.Space ??= AddressSpace.Current; // the submitting thread's process, unless the command names another
-        try
-        {
-            Backend?.Prefetch(cmd);
-        }
-        catch (Exception e)
-        {
-            Log.WarnOnce("gpu-prefetch", $"GPU backend prefetch failed: {e}");
-        }
+        PrefetchSubmitted(cmd); // here or on the worker (GpuQueue.Prefetch.cs)
         long seq = SharedByProcesses ? SubmitArbitrated(cmd) : Enqueue(cmd);
         TrackSceneThread(cmd);
         if (cmd is BeginSceneCommand or EndSceneCommand)
@@ -829,6 +822,7 @@ public sealed partial class GpuQueue : IDisposable
         BeginWorkerWait(SceneGateSubject, System.Diagnostics.Stopwatch.GetTimestamp());
         while (!_stopping && Interlocked.Read(ref _maxWaited) < d.Sequence && (timeoutMs == Timeout.Infinite || waited.LivedMs <= timeoutMs))
         {
+            RunPendingPrefetches();
             // the work recorded so far goes to the GPU and finished frames retire while the draw waits: a sync point
             // before the open scene (the display queue entry of the previous frame, which the guest may wait on before it
             // ends this scene) must still fire
@@ -1130,6 +1124,8 @@ public sealed partial class GpuQueue : IDisposable
                 break;
             }
 
+            // the command just taken, and those behind it, are prefetched before it runs (GpuQueue.Prefetch.cs)
+            RunPendingPrefetches();
             if (s_flipsAtNextCommand)
             {
                 RunFlips(); // one submitted while the worker slept or took this command
@@ -1464,6 +1460,8 @@ public sealed partial class GpuQueue : IDisposable
     {
         while (true)
         {
+            // the commands queued behind this wait are prefetched while it lasts (GpuQueue.Prefetch.cs)
+            RunPendingPrefetches();
             RunFlips();
             try
             {

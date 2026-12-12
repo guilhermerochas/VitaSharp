@@ -1,0 +1,129 @@
+using System.Collections.Concurrent;
+using System.Diagnostics;
+using VitaSharp.Core.Util;
+
+namespace VitaSharp.Core.Gpu;
+
+/// <summary>
+/// Who runs the backend's prefetch (<see cref="IGpuBackend.Prefetch"/>: the Vulkan renderer predicts the shaders and the
+/// pipeline of a submitted draw and hands their compilation to its shader workers). It used to run on the submitting
+/// (game) thread for every command, before the command was queued: on FIFA 13's render thread (Android, 11/12) that is
+/// ~560 draws a frame of hint keys, dictionary lookups and a pipeline signature, part of the ~4.8 ms "body of the draws".
+/// With VITASHARP_GPU_PREFETCH=worker (off by default) the game's thread only adds the command
+/// to a second queue, and the GPU worker prefetches what is behind it: in its waits (a display release hold, a scene gate,
+/// a sync object), where it sits idle ~6.5 ms a frame on the phone, and at the latest when it takes each command, before
+/// running it. The prefetch only starts compilation early and never changes what is drawn; the commands are prefetched in
+/// submission order (the renderer predicts a scene's render target from its BeginScene), each one once and before it runs.
+/// Dolphin, yuzu and Ryujinx decode the guest's commands on their GPU thread the same way.
+/// </summary>
+public sealed partial class GpuQueue
+{
+    /// <summary>VITASHARP_GPU_PREFETCH=worker (or 1): the GPU worker prefetches; otherwise the submitting thread (old
+    /// path). What every queue starts with.</summary>
+    internal static readonly bool PrefetchOnWorkerKey = Environment.GetEnvironmentVariable(EnvVars.GpuPrefetch) is "worker" or "1";
+
+    private volatile bool _prefetchOnWorker = PrefetchOnWorkerKey;
+
+    /// <summary>The GPU worker runs the prefetch of the submitted commands (tests switch it).</summary>
+    internal bool PrefetchOnWorker
+    {
+        get => _prefetchOnWorker;
+        set => _prefetchOnWorker = value;
+    }
+
+    /// <summary>Commands submitted and not prefetched yet, in submission order (worker mode).</summary>
+    private readonly ConcurrentQueue<GpuCommand> _prefetchPending = new();
+
+    /// <summary>One in this many prefetches on a game thread is timed (the count is exact; the time is scaled).</summary>
+    private const int GuestPrefetchSample = 8;
+
+    private static long s_guestPrefetches, s_guestPrefetchTicks, s_workerPrefetches, s_workerPrefetchTicks;
+    private static volatile bool s_prefetchWorkerMode;
+
+    /// <summary>Submit: the prefetch of <paramref name="cmd"/>, on this thread or handed to the worker.</summary>
+    private void PrefetchSubmitted(GpuCommand cmd)
+    {
+        if (_prefetchOnWorker)
+        {
+            s_prefetchWorkerMode = true;
+            if (_backend != null)
+            {
+                // before the command is queued: the worker drains this queue when it takes the command
+                _prefetchPending.Enqueue(cmd);
+            }
+
+            return;
+        }
+
+        s_prefetchWorkerMode = false;
+        if (Backend is not { } backend)
+        {
+            return;
+        }
+
+        long n = Interlocked.Increment(ref s_guestPrefetches);
+        long t0 = n % GuestPrefetchSample == 0 ? Stopwatch.GetTimestamp() : 0;
+        try
+        {
+            backend.Prefetch(cmd);
+        }
+        catch (Exception e)
+        {
+            Log.WarnOnce("gpu-prefetch", $"GPU backend prefetch failed: {e}");
+        }
+
+        if (t0 != 0)
+        {
+            Interlocked.Add(ref s_guestPrefetchTicks, (Stopwatch.GetTimestamp() - t0) * GuestPrefetchSample);
+        }
+    }
+
+    /// <summary>Worker: prefetches every command handed over so far, oldest first. Called between commands (before the
+    /// command it took runs) and in its waits.</summary>
+    private void RunPendingPrefetches()
+    {
+        if (_prefetchPending.IsEmpty || Thread.CurrentThread != _worker)
+        {
+            return;
+        }
+
+        long t0 = Stopwatch.GetTimestamp();
+        long count = 0;
+        lock (_backendLock)
+        {
+            IGpuBackend? backend = Backend;
+            while (_prefetchPending.TryDequeue(out GpuCommand? cmd))
+            {
+                if (backend == null)
+                {
+                    continue; // detached: nothing to prepare for
+                }
+
+                count++;
+                try
+                {
+                    backend.Prefetch(cmd);
+                }
+                catch (Exception e)
+                {
+                    Log.WarnOnce("gpu-prefetch", $"GPU backend prefetch failed: {e}");
+                }
+            }
+        }
+
+        Interlocked.Add(ref s_workerPrefetches, count);
+        Interlocked.Add(ref s_workerPrefetchTicks, Stopwatch.GetTimestamp() - t0);
+    }
+
+    /// <summary>The PERF prefetch line (log and F8 report): calls and time per frame on the game's threads and on the GPU
+    /// worker.</summary>
+    internal static string PrefetchText(long frames)
+    {
+        double perFrame = 1.0 / Math.Max(frames, 1);
+        double toMs = 1000.0 / Stopwatch.Frequency * perFrame;
+        string mode = s_prefetchWorkerMode ? "VITASHARP_GPU_PREFETCH=worker" : "VITASHARP_GPU_PREFETCH=guest";
+        return $"PERF prefetch (shaders and pipelines of submitted commands): on the game's threads {Interlocked.Read(ref s_guestPrefetchTicks) * toMs:F3} ms/frame " +
+            $"({Interlocked.Read(ref s_guestPrefetches) * perFrame:F0} calls/frame, timed 1 in {GuestPrefetchSample}), on the GPU worker {Interlocked.Read(ref s_workerPrefetchTicks) * toMs:F3} ms/frame " +
+            $"({Interlocked.Read(ref s_workerPrefetches) * perFrame:F0} calls/frame) ({mode})";
+    }
+}

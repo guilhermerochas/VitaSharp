@@ -6,7 +6,7 @@ namespace VitaSharp.Tests;
 
 /// <summary>
 /// Who runs the backend's prefetch (<see cref="IGpuBackend.Prefetch"/>: the Vulkan renderer's shader and pipeline
-/// prediction for a submitted draw). With VITASHARP_GPU_PREFETCH=worker (default on Android and in the phone profile) the
+/// prediction for a submitted draw). With VITASHARP_GPU_PREFETCH=worker (off by default) the
 /// game's thread only queues the command; the GPU worker prefetches the commands behind it while it waits (a display
 /// release hold, a scene gate, between commands) and at the latest when it takes each command, before running it. FIFA
 /// 13 (Android, 11/12): the prefetch ran on the render thread for every one of ~560 draws a frame, inside the
@@ -198,6 +198,16 @@ public sealed class GpuQueuePrefetchTests
             AssertPrefetchedOnceBeforeRunning(backend, Commands);
             queue.Backend = null;
         }
+    }
+
+    /// <summary>Without VITASHARP_GPU_PREFETCH=worker a new queue is on the old path, also on the phone.</summary>
+    [Fact]
+    public void ANewQueueFollowsTheKeyAndTheKeyIsOffByDefault()
+    {
+        bool onWorker = Environment.GetEnvironmentVariable("VITASHARP_GPU_PREFETCH") is "worker" or "1";
+        using var queue = new GpuQueue();
+        Assert.Equal(onWorker, queue.PrefetchOnWorker);
+        Assert.Equal(onWorker, GpuQueue.PrefetchOnWorkerKey);
     }
 
     /// <summary>A prefetch that throws on the worker is logged once; the command still runs, and so do the next ones.</summary>
