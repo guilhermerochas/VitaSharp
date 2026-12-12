@@ -36,7 +36,7 @@ internal sealed class SnapshotUploadSlots
             _mark++;
         }
 
-        if (index < 0 && (uint)index < (uint)_marks.Length && _marks[index] == _mark)
+        if ((uint)index < (uint)_marks.Length && _marks[index] == _mark)
         {
             buffer = _buffers[index];
             offset = _offsets[index];
