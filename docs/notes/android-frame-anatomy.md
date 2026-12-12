@@ -389,3 +389,20 @@ EARLY is therefore a per-game effect, not a safe Android default. In Killzone no
 GPU worker 56% of a core, game thread 32%): the frame is the serial sum of game, worker and GPU time, and the game
 waits ~8 ms/frame in `sceGxmDisplayQueueAddEntry` and ~6 ms on notifications. Uncharted was not measured: its save
 states were from an older snapshot schema.
+
+## GPU worker defaults on the phone, 12 December 2026 (perf/gw1)
+
+FIFA 13 (Mali-G57, release be441582a): the GPU worker spent 22-24 ms of CPU a frame (665 draws, 457 descriptor sets and
+1437 descriptor writes, 14-16 MB uploaded, 1.3-2.1 MB a frame past the 16 MB upload ring). Two defaults change on
+Android and in the desktop's phone profile (`Core/Gpu/GpuWorkerDefaults.cs`); the desktop keeps the old paths, and each
+variable set to `0` (or the ring to `16`) brings back the old path for an A/B session:
+
+| Variable | Phone default | What it does |
+|---|---|---|
+| `VITASHARP_SNAPSHOT_SLOTS` | 1 (desktop 0) | a held scene's copied geometry is uploaded once per range and frame slot; its draws bind it at their offset (they uploaded it draw by draw) |
+| `VITASHARP_TEXSET_PERSIST` | still 0 (opt-in) | not a default yet: with it, a texture or video plane rewritten every frame allocates ~80 bytes a frame on the GPU worker (5 RendererDrawAllocationTests fail with it set) |
+| `VITASHARP_UPLOAD_RING_MB` | 32 on Android (desktop 64) | the 16 MB ring overflowed into new 16 MB chunks 0.16-0.47 times a frame (8 slots: 256 MB of host-visible memory instead of 128) |
+
+The PERF lines show the effect: the renderer line has the held-scene geometry uploaded and bound again per frame and the
+overflow chunks per frame; `PERF worker` (VITASHARP_WORKER_PROF=1) has the worker's CPU outside Execute; `PERF clusters`
+(Linux/Android) gives, per busy thread, the share of its CPU on each core cluster and the clock it ran at.

@@ -508,6 +508,11 @@ public static class SessionReport
             yield return window;
         }
 
+        if (HostClusters.Line() is { } clusters)
+        {
+            yield return clusters;
+        }
+
         yield return VitaSharp.Core.Cpu.CodePrecompiler.BackgroundBudget.Shared.Line();
 
         foreach (string l in SteadyThreadLines(proc, frames))

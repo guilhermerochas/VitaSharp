@@ -113,8 +113,14 @@ public sealed unsafe partial class VulkanRenderer
             _profByType[type] = _profByType.GetValueOrDefault(type) + dt;
         }
         // the first frames compile shaders and pipelines: the steady state is measured after them
+        if (command is PresentCommand)
+        {
+            _profThreadCpuAtPresent = ThreadCpu();
+        }
+
         if (command is PresentCommand && _workFrames == s_profWarmup)
         {
+            _profThreadCpuStart = _profThreadCpuAtPresent;
             _profCpu = 0;
             _profAlloc = _profDrawAlloc = 0;
             _profExecTicks = _profDrawTicks = 0;
@@ -129,6 +135,13 @@ public sealed unsafe partial class VulkanRenderer
     /// <summary>The worker thread's own CPU spent in Execute since the warmup (<see cref="ThreadCpu"/> units): unlike the
     /// Execute ticks it leaves out the time the thread was preempted (a busy desktop) and the blocking waits.</summary>
     private long _profCpu;
+    /// <summary>The worker thread's whole CPU (<see cref="ThreadCpu"/>) at the warmup's present and at the last present:
+    /// their difference less <see cref="_profCpu"/> is the CPU it spent outside Execute (its wait loop, flips, prefetch,
+    /// kicks, the texture cache's background work run on it), ~6 ms a frame on the phone with no owner in the line.</summary>
+    private long _profThreadCpuStart, _profThreadCpuAtPresent;
+
+    /// <summary>The worker's CPU outside Execute since the warmup, in <see cref="ThreadCpu"/> units (never negative).</summary>
+    internal static long CpuOutsideExecute(long threadCpuStart, long threadCpuNow, long cpuInExecute) => Math.Max(0, threadCpuNow - threadCpuStart - cpuInExecute);
     /// <summary>Managed bytes the worker allocated in Execute since the warmup, all commands and draws only.</summary>
     private long _profAlloc, _profDrawAlloc;
 
@@ -183,7 +196,9 @@ public sealed unsafe partial class VulkanRenderer
         }
 
         double f = Math.Max(1, _workFrames - s_profWarmup);
-        string cpu = OperatingSystem.IsWindows() ? $"{_profCpu / 1e6 / f:F3} M cycles" : $"{_profCpu / 1e6 / f:F3} ms";
+        long outside = CpuOutsideExecute(_profThreadCpuStart, _profThreadCpuAtPresent, _profCpu);
+        string unit = OperatingSystem.IsWindows() ? "M cycles" : "ms";
+        string cpu = $"{_profCpu / 1e6 / f:F3} {unit} in Execute, {outside / 1e6 / f:F3} {unit} outside it";
         var sb = new System.Text.StringBuilder($"\nPERF worker: {Ms(_profExecTicks) / f:F3} ms/frame in Execute without fence waits (after {s_profWarmup} frames), thread CPU {cpu}/frame, allocated {_profAlloc / 1024.0 / f:F1} KB/frame (draws {_profDrawAlloc / 1024.0 / f:F1}), draws {Ms(_profDrawTicks) / f:F3} (");
         for (int i = 0; i < (int)ProfPhase.Record + 1; i++)
         {
