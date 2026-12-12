@@ -831,6 +831,13 @@ public static class EnvVars
     /// many KB per second of allocations; unset, "demand" on a phone (Android, or the desktop's phone profile) and "full"
     /// elsewhere. The garbage of the translation made young GCs of ~90 ms in the first minute of FIFA 13 on a phone.</summary>
     public const string PrecompileGameplay = "VITASHARP_PRECOMPILE_GAMEPLAY";
+    /// <summary>Interpreted runs after which a block a record of the code cache covers, still with no compiled code, goes
+    /// to the background translation's demand work, once per load (Cpu/CodeCache.cs ParseCoveredDemandRuns): a block
+    /// that ran before a save-state load (or before the code cache) otherwise waits for the JIT's threshold (64 runs
+    /// and 2000 instructions on ARM64: ~330 runs of a 6-instruction block). A number of runs (2 or more); 0, off (as
+    /// before); unset, 2 on a phone (Android, or the desktop's phone profile) and off elsewhere. Code outside every
+    /// record keeps the JIT's threshold.</summary>
+    public const string CoveredDemandRuns = "VITASHARP_COVERED_DEMAND_RUNS";
     /// <summary>The phone profile's host cores: a mask, hex (0x30) or decimal; 0 = not pinned; default two cores of the
     /// upper half (CPUs n-4 and n-2).</summary>
     public const string PhoneAffinity = "VITASHARP_PHONE_AFFINITY";

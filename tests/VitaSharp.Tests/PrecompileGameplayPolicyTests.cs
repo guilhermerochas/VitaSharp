@@ -341,4 +341,20 @@ public sealed unsafe class PrecompileGameplayPolicyTests(GuestMemoryFixture fixt
             Assert.Equal(400, func.ExecCount);
         }
     }
+
+    [Theory]
+    [InlineData(null, true, 2)]
+    [InlineData("", true, 2)]
+    [InlineData("x", true, 2)]
+    [InlineData(null, false, 0)]
+    [InlineData("x", false, 0)]
+    [InlineData("0", true, 0)]
+    [InlineData("1", false, 2)] // the first run already goes to the demand
+    [InlineData("2", false, 2)]
+    [InlineData(" 8 ", true, 8)]
+    [InlineData("-3", false, 0)]
+    public void CoveredDemandRunsComeFromTheKey(string? value, bool phone, int expected)
+    {
+        Assert.Equal(expected, CodeCache.ParseCoveredDemandRuns(value, phone));
+    }
 }

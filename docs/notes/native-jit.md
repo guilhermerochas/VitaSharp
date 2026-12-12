@@ -245,6 +245,19 @@ waited for by the one thread holding the single slot. Log/F8: `PERF precompile: 
 so far (B B allocated per block in steady state, W KB thread warm-up), M blocks left; ...; policy demand: ...` (or
 `policy budget: ...`, `policy full: ...`). Tests: `PrecompileGameplayPolicyTests`.
 
+**perf/fifajit1 (2026-12-11): covered blocks that ran before a load go to the demand too.** Only a block's first
+interpreted run sent it to the demand work (`CpuCore` `ExecCount == 1` -> `CodeCache.OnFirstRun`). After a save-state
+load that keeps the translations, the kept blocks with no code ran before the load: no first run is left, and the
+ARM64 threshold (64 runs and 2000 instructions: ~330 runs of a 6-instruction block) left FIFA 13's main thread with
+~540 exits a frame to blocks without code (~7 us each: 2.85 ms a frame with the demand policy, 6.1 ms without)
+minutes after the load. Now a block a record of the code cache covers, still with no code, goes to the demand once per
+load (`Block.DemandAsked`, cleared by `BlockCache.Revalidate`) at its `VITASHARP_COVERED_DEMAND_RUNS`-th interpreted
+run (unset: 2 on a phone, off elsewhere; 0 = off); code outside every record keeps the JIT's threshold. Dynarmic,
+Box64, FEX and ARMeilleure translate at the first run; Ryujinx's PPTC translates the recorded profile at boot. Log/F8:
+the PERF cycles line of each thread ends with `interpreted-why per frame: below-threshold X K cycles,
+outside-code-cache Y K, queued Z K, sent-to-demand N blocks`; the F8 thread description adds `sent-to-demand=N`.
+Tests: `PrecompileGameplayPolicyTests` (`CoveredBlockThatRanBeforeTheLoadGetsCodeWithinThreeRuns` and the neighbours).
+
 ## perf/jitmem1 (2026-11-28): one host pointer for accesses through one base register (`abase`)
 
 Every guest access with an immediate offset was an `add w, wBase, #off` (the 32-bit guest address, with wrap) and an

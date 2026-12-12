@@ -310,6 +310,22 @@ public static class SessionReport
         }
     }
 
+    /// <summary>Why the thread's code ran in the interpreter, per frame (<paramref name="frames"/>) of the span of
+    /// <paramref name="d"/>: below the JIT's threshold in code a record of the code cache covers, outside every record,
+    /// queued for the JIT, and the blocks sent to the demand work after their first run (<see cref="Cpu.BlockCache.CoveredDemand"/>);
+    /// empty when nothing was interpreted for those reasons.</summary>
+    internal static string InterpretedWhy(VitaSharp.Core.Cpu.CpuCore.PerfSample d, double frames)
+    {
+        if (d.InterpColdCycles + d.InterpOutsideCycles + d.InterpQueuedCycles + d.CoveredDemandBlocks <= 0)
+        {
+            return "";
+        }
+
+        double perFrame = Math.Max(1, frames);
+        return $"; interpreted-why per frame: below-threshold {d.InterpColdCycles / 1e3 / perFrame:F1} K cycles, outside-code-cache {d.InterpOutsideCycles / 1e3 / perFrame:F1} K, "
+            + $"queued {d.InterpQueuedCycles / 1e3 / perFrame:F1} K, sent-to-demand {d.CoveredDemandBlocks / perFrame:F1} blocks";
+    }
+
     /// <summary>One PERF cycles line: the counters of <paramref name="d"/> per frame of its span. <paramref name="framesNow"/>:
     /// the frames presented so far for a windowed line (the return reasons and busiest targets are then windowed too), -1
     /// for totals.</summary>
@@ -343,6 +359,8 @@ public static class SessionReport
         {
             line.Append($"; VFP short-vector mode: interpreted {d.VectorInterpBlocks / fr:F1} blocks/frame ({d.VectorInterpCycles / 1e3 / fr:F1} K cycles/frame), compiled {d.VectorCodeBlocks / fr:F1} blocks/frame ({d.VectorCodeCycles / 1e3 / fr:F1} K cycles/frame)");
         }
+
+        line.Append(InterpretedWhy(d, fr));
 
         return line.ToString();
     }
