@@ -160,6 +160,11 @@ static void run_all(void)
     {
         test_perf_run(5, false);
     }
+    if (area_in_run("bench"))
+    {
+        /* 10 frames in the regular run; build/testgame-bench.sh runs only this area, for as many frames as it asks */
+        test_bench_run();
+    }
     log_line("VSTEST run all took %llu ms", (unsigned long long)((time_now_us() - start) / 1000));
     results_write_file(true);
 }

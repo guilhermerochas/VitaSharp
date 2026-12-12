@@ -9,3 +9,5 @@ build/package/AppRun text eol=lf
 *.ico binary
 *.icns binary
 *.png binary
+# awk programs run by the .sh scripts (build/testgame-bench.awk) keep LF endings too
+*.awk text eol=lf

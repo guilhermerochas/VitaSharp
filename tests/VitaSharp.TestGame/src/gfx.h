@@ -69,6 +69,8 @@ typedef struct Offscreen
 bool gfx_init(void);
 void gfx_shutdown(void);
 SceGxmContext *gfx_context(void);
+/* The shader patcher the vita2d programs were registered with (for programs a case makes itself). */
+SceGxmShaderPatcher *gfx_shader_patcher(void);
 
 /* GPU-visible memory, mapped for reads and writes (cdram: video memory, else uncached main memory). */
 void *gfx_alloc_gpu(size_t size, bool cdram, SceUID *uid);
