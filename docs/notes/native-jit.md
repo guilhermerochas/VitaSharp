@@ -472,8 +472,19 @@ registers its instruction started with. Scratch registers move to x0-x4/x16/x17.
 Device's mode (budget only), host instructions per iteration without -> with the key: arm sum 31.1 -> 26.4, arm cmp
 26.1 -> 23.4, arm max 34.2 -> 31.5, thumb memcpy 44.1 -> 39.4, thumb push pop 48.1 -> 38.4, arm struct 39.1 -> 34.4,
 vfp mat4 98.1 -> 93.4. A loop with two callouts gets longer (54.1 -> 76.4, ~11 host instructions per handler call:
-the eleven fixed registers are stored before and loaded after every `blr`); per-call masks of the registers a handler
-reads and writes are the next step.
+the eleven fixed registers are stored before and loaded after every `blr`).
+
+Callouts (2026-12-12). x5-x15 are caller-saved, so any C# call destroys them: a mask of the registers a handler reads
+cannot remove the store and the reload, only where they go. What the key does instead: a run of consecutive SIMD-only
+callouts (`ArmFrontend.IsSimdDataOnly`: VFP/NEON data operations whose handlers use only D registers and FPSCR, the
+same list that keeps the core-register cache across their callouts without the key) stores the registers before the
+first call and reloads them after the last (`Arm64Emitter.CalloutBatch`); the next op of any other kind reloads first,
+and an abort inside the run goes through a reload before the abort path. Every other callout (HLE, VMSR, interpreter
+fallback, exclusives) still stores and reloads all eleven: an HLE call can block, switch threads or be held for a save
+state, which read the whole register file. Deferred regions (`A64Opt.DeferRegions`) store the fixed registers before
+their branch (a move) instead of on both paths, which made 162 of 1200 fuzzed blocks longer with the key (now 34
+shorter, 7 longer). `Arm64BlockCost` compiles with the key like the device. Device's mode with the key: arm 2 callouts
+77.4 -> 64.4 (54.1 without the key: one store and one reload per run remain), arm max 31.5 -> 30.5; the rest unchanged.
 
 **References.** Box64 and FEX map guest registers to fixed host registers in the same way (static register
 allocation): state traffic only at the boundaries to the emulator. They map all of them because AArch64 has room for
