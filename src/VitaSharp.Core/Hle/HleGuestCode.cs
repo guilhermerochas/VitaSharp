@@ -490,8 +490,8 @@ public static class HleGuestCode
         0xE3500000,                // 0 cmp r0, #0
         0x012FFF1E,                // 1 bxeq lr
         0xE5D0C000 | Ctx(VitaSharp.Core.Gxm.GxmContext.GuestStateFlagOffset), // 2 ldrb r12, [r0, #flag]
-        0xE35C0001,                // 3 cmp r12, #1
-        Branch(NE, 4, length - 2), // 4 bne fallback
+        0xE31C0000 | VitaSharp.Core.Gxm.GxmContext.GuestStateFlag,         // 3 tst r12, #state in guest memory
+        Branch(EQ, 4, length - 2), // 4 beq fallback
     ];
 
     static uint[] ContextRoutine(params uint[] body)
@@ -589,6 +589,90 @@ public static class HleGuestCode
         0xE38CC000 | VitaSharp.Core.Gxm.GxmContext.ViewportSetFlag,   // orr r12, r12, #viewport set
         0xE5C0C000 | SetFlags,                                        // strb r12, [r0, #flags]
         BxLr);
+
+    // ------------------------------------------------------------------ libgxm context binding setters
+    //
+    // FIFA 13 calls these ~630 times per frame (a stream, uniform buffer or texture per draw): on the Vita, libgxm user
+    // code storing into the context. A context with the guest bindings (GuestStateFlagOffset byte & GuestBindingsFlag,
+    // Gxm/GxmContext.StreamsOffset) keeps them in its guest memory, so the valid calls are stores there; a NULL context or
+    // pointer, an index out of range or a context without the guest bindings goes to the C# version, which returns the
+    // error (SCE_GXM_ERROR_INVALID_POINTER / _INVALID_VALUE, in its order) or stores the binding.
+
+    /// <summary>ADD r12, r0, #<paramref name="value"/> (an ARM modified immediate: 8 bits rotated by an even amount).</summary>
+    static uint AddR12R0(uint value)
+    {
+        for (int rotation = 0; rotation < 16; rotation++)
+        {
+            uint imm8 = System.Numerics.BitOperations.RotateLeft(value, rotation * 2);
+            if (imm8 <= 0xFF)
+            {
+                return 0xE280C000 | ((uint)rotation << 8) | imm8;
+            }
+        }
+
+        throw new ArgumentOutOfRangeException(nameof(value));
+    }
+
+    /// <summary>The prologue and epilogue of a binding setter (r0 context, r1 index, r2 pointer): NULL context or pointer,
+    /// no guest bindings, index &gt;= <paramref name="limit"/>: the C# version; then <paramref name="body"/>, which
+    /// returns.</summary>
+    static uint[] BindingRoutine(uint limit, params uint[] body)
+    {
+        const int Prologue = 9;
+        int fallback = Prologue + body.Length;
+        return
+        [
+            0xE3500000,                                                          // 0 cmp r0, #0
+            Branch(EQ, 1, fallback),                                             // 1 beq fallback
+            0xE3520000,                                                          // 2 cmp r2, #0
+            Branch(EQ, 3, fallback),                                             // 3 beq fallback
+            0xE5D0C000 | Ctx(VitaSharp.Core.Gxm.GxmContext.GuestStateFlagOffset), // 4 ldrb r12, [r0, #flag]
+            0xE31C0000 | VitaSharp.Core.Gxm.GxmContext.GuestBindingsFlag,       // 5 tst r12, #bindings in guest memory
+            Branch(EQ, 6, fallback),                                             // 6 beq fallback
+            0xE3510000 | limit,                                                  // 7 cmp r1, #limit
+            Branch(HS, 8, fallback),                                             // 8 bhs fallback
+            .. body,
+            FallbackSvc,
+            BxLr,
+        ];
+    }
+
+    /// <summary>sceGxmSetVertexStream / sceGxmSet{Vertex,Fragment}UniformBuffer(ctx, index, data): the word at
+    /// <paramref name="offset"/> + index * 4.</summary>
+    static uint[] SetBindingWord(uint offset, uint limit) => BindingRoutine(limit,
+        AddR12R0(offset),          // add r12, r0, #offset
+        0xE78C2101,                // str r2, [r12, r1, lsl #2]
+        0xE3A00000,                // mov r0, #0
+        BxLr);
+
+    /// <summary>sceGxmSetFragmentTexture(ctx, index, texture): the texture's 16 bytes at the time of the call (the C#
+    /// version reads them then too).</summary>
+    static readonly uint[] SetFragmentTexture = BindingRoutine(16,
+        AddR12R0(VitaSharp.Core.Gxm.GxmContext.FragmentTexturesOffset), // add r12, r0, #textures
+        0xE08CC201,                // add r12, r12, r1, lsl #4
+        0xE5920000,                // ldr r0, [r2]
+        0xE5921004,                // ldr r1, [r2, #4]
+        0xE5923008,                // ldr r3, [r2, #8]
+        0xE592200C,                // ldr r2, [r2, #12]
+        0xE58C0000,                // str r0, [r12]
+        0xE58C1004,                // str r1, [r12, #4]
+        0xE58C3008,                // str r3, [r12, #8]
+        0xE58C200C,                // str r2, [r12, #12]
+        0xE3A00000,                // mov r0, #0
+        BxLr);
+
+    /// <summary>VITASHARP_GXM_GUEST_BINDINGS=1 (not readonly: tests switch it): the binding setters below are bound and new
+    /// immediate contexts keep their bindings in guest memory. Off: their C# versions are bound, as before.</summary>
+    internal static bool ContextBindings = Enabled && Mode is not ("precomputed" or "nogxmctx")
+        && Environment.GetEnvironmentVariable(EnvVars.GxmGuestBindings) is "1" or "on";
+
+    static readonly (string Name, string Library, uint[] Code)[] ContextBindingRoutines =
+    [
+        ("sceGxmSetVertexStream", Gxm, SetBindingWord(VitaSharp.Core.Gxm.GxmContext.StreamsOffset, 16)),
+        ("sceGxmSetVertexUniformBuffer", Gxm, SetBindingWord(VitaSharp.Core.Gxm.GxmContext.VertexUniformBuffersOffset, VitaSharp.Core.Gxm.GxmContext.BoundUniformBuffers)),
+        ("sceGxmSetFragmentUniformBuffer", Gxm, SetBindingWord(VitaSharp.Core.Gxm.GxmContext.FragmentUniformBuffersOffset, VitaSharp.Core.Gxm.GxmContext.BoundUniformBuffers)),
+        ("sceGxmSetFragmentTexture", Gxm, SetFragmentTexture),
+    ];
 
     /// <summary>VITASHARP_HLE_GUEST_CODE=nogxmctx: contexts without the guest layout, the setters below on SVCs (A/B).</summary>
     public static readonly bool ContextState = Enabled && Mode is not ("precomputed" or "nogxmctx");
@@ -722,6 +806,7 @@ public static class HleGuestCode
         .. (KernelRoutines ? KernelLeafRoutines : []),
         .. (LwMutexRoutines ? LwMutexRoutineTable : []),
         .. (ContextState ? ContextStateRoutines : []),
+        .. ContextBindingRoutines,
         .. (TextureRoutines ? ProgramParameterRoutines : []),
     ];
 
@@ -736,8 +821,11 @@ public static class HleGuestCode
         return d;
     }
 
-    /// <summary>True when <paramref name="nid"/> has a guest-code implementation.</summary>
-    public static bool Has(uint nid) => Enabled && RoutineByNid.ContainsKey(nid);
+    /// <summary>True when <paramref name="nid"/> has a guest-code implementation that is in use.</summary>
+    public static bool Has(uint nid) => Enabled && RoutineByNid.TryGetValue(nid, out int index) && InUse(index);
+
+    /// <summary>The binding setters are placed with the others and bound only with <see cref="ContextBindings"/>.</summary>
+    static bool InUse(int routine) => ContextBindings || !ContextBindingRoutines.Contains(Routines[routine]);
 
     // the routines of each address space use (AddressSpace.Id) and HLE registry (the SVC numbers of the fallbacks are the
     // registry's: processes sharing one space, or tests, each get their own copy): written once, on the first import
@@ -750,7 +838,7 @@ public static class HleGuestCode
     /// <paramref name="owner"/> (null: the delegate itself names it).</summary>
     public static uint AddressOf(uint nid, GuestMemory memory, Func<uint, uint> svcIndexOf, object? owner = null)
     {
-        if (!Enabled || !RoutineByNid.TryGetValue(nid, out int index) || AddressSpace.Current is not { } space) return 0;
+        if (!Enabled || !RoutineByNid.TryGetValue(nid, out int index) || !InUse(index) || AddressSpace.Current is not { } space) return 0;
         lock (Placed)
         {
             var key = (space, space.Id, owner ?? svcIndexOf);

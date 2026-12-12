@@ -86,6 +86,19 @@ void gfx_frame_end(void);
 void gfx_frame_end_queued(void);
 uint64_t gfx_frame_count(void);
 
+/* Scenes into the colour buffer the display shows now (its sync object): on the console the vertex phase of such a
+ * scene runs at its end (the kick) and only the fragment phase waits for the display to flip away from the buffer
+ * (gfx_flip_away, which queues the back buffer and waits for the GPU). gfx_front_pixels is that buffer's memory. */
+void gfx_front_scene_begin(void);
+void gfx_front_scene_end(void);
+void gfx_flip_away(void);
+const volatile uint32_t *gfx_front_pixels(void);
+
+/* Colour vertices in pixel coordinates of the current target written to `out` in device coordinates, and triangles
+ * drawn straight from such vertices in memory the caller keeps (no per-draw copy, as a game's static vertex buffer). */
+void gfx_color_vertices_to_device(ColorVertex *out, const ColorVertex *vertices, int count);
+void gfx_draw_color_buffer(const ColorVertex *deviceVertices, int count, SceGxmPrimitiveType primitive);
+
 /* Offscreen target (A8B8G8R8 linear colour, S8D24 depth/stencil); begin/end wrap one scene and end waits for the GPU. */
 bool gfx_offscreen_create(Offscreen *target, int width, int height, bool msaa);
 void gfx_offscreen_destroy(Offscreen *target);

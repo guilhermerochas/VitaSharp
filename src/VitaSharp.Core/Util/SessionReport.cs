@@ -240,7 +240,18 @@ public static class SessionReport
         long frames = Math.Max(1, VitaSharp.Core.Hle.Modules.Display.FramesPresented);
         IEnumerable<string> top = emu.Hle.Functions.Where(f => f.CallCount > 0).OrderByDescending(f => f.CallCount).Take(12)
             .Select(f => $"{f.Name} {f.CallCount} ({f.CallCount / (double)frames:F0}/frame)");
-        return $"PERF hle calls: {string.Join(", ", top)}; GXM uniforms copied {VitaSharp.Core.Hle.Modules.Gxm.UniformBytesCopied / 1024.0 / frames:F0} KB/frame";
+        return $"PERF hle calls: {string.Join(", ", top)}; GXM uniforms copied {VitaSharp.Core.Hle.Modules.Gxm.UniformBytesCopied / 1024.0 / frames:F0} KB/frame; "
+            + BindingSettersText(frames);
+    }
+
+    /// <summary>The GXM binding setters per frame: the ones guest code stored (bindings found changed at draws,
+    /// Gxm/GxmObjects.cs GxmContext.GuestBindingChanges) and the calls of their C# versions.</summary>
+    internal static string BindingSettersText(long frames)
+    {
+        frames = Math.Max(1, frames);
+        long guest = Interlocked.Read(ref VitaSharp.Core.Gxm.GxmContext.GuestBindingChanges);
+        long hle = Interlocked.Read(ref VitaSharp.Core.Hle.Modules.Gxm.BindingSetterHleCalls);
+        return $"GXM binding setters: in guest code {guest / (double)frames:F0}/frame (bindings changed at draws), HLE calls {hle / (double)frames:F0}/frame";
     }
 
     /// <summary>Native JIT verification and the native backend's report.</summary>

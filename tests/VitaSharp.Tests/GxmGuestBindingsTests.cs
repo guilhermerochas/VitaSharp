@@ -45,24 +45,14 @@ public sealed class GxmGuestBindingsTests : IDisposable
     private readonly GuestMemoryFixture _fixture;
     private readonly HleHarness _harness;
     private readonly Recorder _rec = new();
+    private readonly bool _contextBindings = VitaSharp.Core.Hle.HleGuestCode.ContextBindings;
     private Gxm Gxm => _harness.Module<Gxm>();
 
     public GxmGuestBindingsTests(GuestMemoryFixture fixture)
     {
         _fixture = fixture;
-        const string Key = "VITASHARP_GXM_GUEST_BINDINGS";
-        string? saved = Environment.GetEnvironmentVariable(Key);
-        Environment.SetEnvironmentVariable(Key, "1");
-        try
-        {
-            _harness = new HleHarness(fixture, "gxm-guest-bindings");
-            _ = Gxm;
-        }
-        finally
-        {
-            Environment.SetEnvironmentVariable(Key, saved);
-        }
-
+        VitaSharp.Core.Hle.HleGuestCode.ContextBindings = true;
+        _harness = new HleHarness(fixture, "gxm-guest-bindings");
         _harness.Emu.Gpu.Backend = _rec;
     }
 
@@ -71,6 +61,7 @@ public sealed class GxmGuestBindingsTests : IDisposable
         // the routines were placed in this harness's memory, which its end gives back: the next test places its own
         VitaSharp.Core.Hle.HleGuestCode.Forget(this);
         Call(Gxm, "sceGxmTerminate");
+        VitaSharp.Core.Hle.HleGuestCode.ContextBindings = _contextBindings;
         _harness.Dispose();
     }
 
@@ -319,6 +310,71 @@ public sealed class GxmGuestBindingsTests : IDisposable
         Assert.Equal(0x81000400u, drawn.Streams[0]);
         Assert.Equal(0u, drawn.VertexUbs[1]);
         Assert.Equal(default, drawn.FragmentTextures[1]);
+    }
+
+    /// <summary>F8 (PERF hle calls): the bindings the guest-code setters stored are counted apart from the calls of the C#
+    /// versions; a C# setter's binding on a context with the guest bindings reaches the draw too.</summary>
+    [Fact]
+    public void TheF8LineCountsGuestCodeSettersApartFromHleCalls()
+    {
+        Scene s = Setup();
+        uint ctx = Context();
+        long guestBefore = Interlocked.Read(ref VitaSharp.Core.Gxm.GxmContext.GuestBindingChanges);
+        long hleBefore = Interlocked.Read(ref Gxm.BindingSetterHleCalls);
+        DrawOne(ctx, s, c =>
+        {
+            Guest("sceGxmSetVertexStream", c, 0, 0x81000500);
+            Guest("sceGxmSetVertexUniformBuffer", c, 1, 0x81000600);
+            Guest("sceGxmSetFragmentTexture", c, 2, Texture(0x55));
+        });
+        Assert.True(Interlocked.Read(ref VitaSharp.Core.Gxm.GxmContext.GuestBindingChanges) - guestBefore >= 3, "the guest-code setters were not counted");
+        Assert.Equal(hleBefore, Interlocked.Read(ref Gxm.BindingSetterHleCalls));
+        Bindings drawn = DrawOne(ctx, s, c => Assert.Equal(0, Call(Gxm, "sceGxmSetVertexStream", c, 1u, 0x81000700u)));
+        Assert.Equal(hleBefore + 1, Interlocked.Read(ref Gxm.BindingSetterHleCalls));
+        Assert.Equal((0x81000500u, 0x81000700u), (drawn.Streams[0], drawn.Streams[1]));
+        string text = VitaSharp.Core.Util.SessionReport.BindingSettersText(1);
+        Assert.Contains("GXM binding setters: in guest code ", text);
+        Assert.Contains("HLE calls ", text);
+    }
+
+    /// <summary>Key off (the default): no binding setter has a guest-code version (its import is an HLE call, as before),
+    /// a new context's flag byte is the old one and its guest memory holds no binding, and the draw sees the C# setters'
+    /// bindings. The other context setters keep their guest code.</summary>
+    [Fact]
+    public void WithTheKeyOffTheBindingSettersStayHleCallsAndNothingIsStoredInTheContext()
+    {
+        Assert.Equal(Environment.GetEnvironmentVariable("VITASHARP_GXM_GUEST_BINDINGS") is "1" or "on", _contextBindings);
+        VitaSharp.Core.Hle.HleGuestCode.ContextBindings = false;
+        Scene s = Setup();
+        uint ctx = Context();
+        string[] setters = ["sceGxmSetVertexStream", "sceGxmSetVertexUniformBuffer", "sceGxmSetFragmentUniformBuffer", "sceGxmSetFragmentTexture"];
+        foreach (string name in setters)
+        {
+            uint nid = VitaSharp.Core.Hle.NidDatabase.LookupName(name).First(n => n.Library == "SceGxm").Nid;
+            Assert.False(VitaSharp.Core.Hle.HleGuestCode.Has(nid), $"{name} is guest code with the key off");
+            Assert.Equal(0u, VitaSharp.Core.Hle.HleGuestCode.AddressOf(nid, _fixture.Memory, _ => FallbackIndex, owner: this));
+        }
+
+        uint program = VitaSharp.Core.Hle.NidDatabase.LookupName("sceGxmSetVertexProgram").First(n => n.Library == "SceGxm").Nid;
+        Assert.NotEqual(0u, VitaSharp.Core.Hle.HleGuestCode.AddressOf(program, _fixture.Memory, _ => FallbackIndex, owner: this));
+        Assert.Equal(VitaSharp.Core.Gxm.GxmContext.GuestStateFlag, GuestMemory.Read<byte>(ctx + VitaSharp.Core.Gxm.GxmContext.GuestStateFlagOffset));
+
+        uint texture = Texture(0x66);
+        long hleBefore = Interlocked.Read(ref Gxm.BindingSetterHleCalls);
+        Bindings drawn = DrawOne(ctx, s, c =>
+        {
+            Assert.Equal(0, Call(Gxm, "sceGxmSetVertexStream", c, 3u, 0x81000800u));
+            Assert.Equal(0, Call(Gxm, "sceGxmSetVertexUniformBuffer", c, 4u, 0x81000900u));
+            Assert.Equal(0, Call(Gxm, "sceGxmSetFragmentUniformBuffer", c, 5u, 0x81000A00u));
+            Assert.Equal(0, Call(Gxm, "sceGxmSetFragmentTexture", c, 6u, texture));
+        });
+        Assert.Equal(hleBefore + 4, Interlocked.Read(ref Gxm.BindingSetterHleCalls));
+        Assert.Equal((0x81000800u, 0x81000900u, 0x81000A00u), (drawn.Streams[3], drawn.VertexUbs[4], drawn.FragmentUbs[5]));
+        Assert.Equal(GxmTextureDesc.Read(texture), drawn.FragmentTextures[6]);
+        for (uint offset = VitaSharp.Core.Gxm.GxmContext.StreamsOffset; offset < VitaSharp.Core.Gxm.GxmContext.GuestBindingsSize; offset += 4)
+        {
+            Assert.Equal(0u, GuestMemory.R32(ctx + offset));
+        }
     }
 
     /// <summary>A deferred context keeps its bindings in C# (its memory may be the game's): the guest-code setters go to

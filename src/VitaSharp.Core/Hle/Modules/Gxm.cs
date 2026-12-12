@@ -308,7 +308,7 @@ public sealed partial class Gxm : HleModule
     int sceGxmCreateContext(uint p, Ptr<uint> outContext)
     {
         if (p == 0 || outContext.Address == 0) return ERR_INVALID_POINTER;
-        uint h = AllocObj(GxmContext.GuestSize, "SceGxmContext");
+        uint h = AllocObj(GxmContext.GuestBindingsSize, "SceGxmContext");
         var c = new GxmContext
         {
             Handle = h,
@@ -316,7 +316,7 @@ public sealed partial class Gxm : HleModule
             VertexRing = GuestMemory.R32(p + 16), VertexRingSize = GuestMemory.R32(p + 20),
             FragmentRing = GuestMemory.R32(p + 24), FragmentRingSize = GuestMemory.R32(p + 28),
         };
-        AttachGuestState(c, HleGuestCode.ContextState);
+        AttachGuestState(c, HleGuestCode.ContextState, HleGuestCode.ContextBindings);
         _contexts[h] = c;
         outContext.Value = h;
         return 0;
@@ -419,9 +419,10 @@ public sealed partial class Gxm : HleModule
 
     /// <summary>Gives an immediate context the guest layout of its hot state (GxmContext.GuestState: the setters that are
     /// guest code write it there) and writes its current state into it.</summary>
-    void AttachGuestState(GxmContext c, bool on)
+    void AttachGuestState(GxmContext c, bool on, bool bindings)
     {
         c.GuestState = on;
+        c.GuestBindings = on && bindings;
         c.ResolveVertexProgram = h => _vertexPrograms.GetValueOrDefault(h);
         c.ResolveFragmentProgram = h => _fragmentPrograms.GetValueOrDefault(h);
         c.PublishGuestState();
@@ -1600,6 +1601,10 @@ public sealed partial class Gxm : HleModule
 
     // =========================================================== state setters
 
+    /// <summary>F8 (PERF hle calls): calls of the binding setters' C# versions (sceGxmSetVertexStream,
+    /// sceGxmSet{Vertex,Fragment}UniformBuffer, sceGxmSetFragmentTexture) that stored a binding, since the start.</summary>
+    public static long BindingSetterHleCalls;
+
     [Hle(Cost = HleCost.UserCall)] void sceGxmSetVertexProgram(uint ctx, uint vp) { if (Ctx(ctx) is { } c) Edit(c, _vertexPrograms.GetValueOrDefault(vp), static (c, p) => c.VertexProgram = p); }
     [Hle(Cost = HleCost.UserCall)] void sceGxmSetFragmentProgram(uint ctx, uint fp) { if (Ctx(ctx) is { } c) Edit(c, _fragmentPrograms.GetValueOrDefault(fp), static (c, p) => c.FragmentProgram = p); }
 
@@ -1609,7 +1614,8 @@ public sealed partial class Gxm : HleModule
         var c = Ctx(ctx);
         if (c == null || data == 0) return ERR_INVALID_POINTER;
         if (index >= 16) return ERR_INVALID_VALUE;
-        c.Streams[index] = data;
+        BindingSetterHleCalls++;
+        c.SetStream(index, data);
         return 0;
     }
 
@@ -1619,7 +1625,8 @@ public sealed partial class Gxm : HleModule
         var c = Ctx(ctx);
         if (c == null || texture == 0) return ERR_INVALID_POINTER;
         if (index >= 16) return ERR_INVALID_VALUE;
-        c.FragmentTextures[index] = GxmTextureDesc.Read(texture);
+        BindingSetterHleCalls++;
+        c.SetFragmentTexture(index, GxmTextureDesc.Read(texture));
         return 0;
     }
 
@@ -1640,7 +1647,8 @@ public sealed partial class Gxm : HleModule
         var c = Ctx(ctx);
         if (c == null || data == 0) return ERR_INVALID_POINTER;
         if (index >= 14) return ERR_INVALID_VALUE;
-        c.VertexUniformBuffers[index] = data;
+        BindingSetterHleCalls++;
+        c.SetUniformBuffer(fragment: false, index, data);
         return 0;
     }
 
@@ -1650,7 +1658,8 @@ public sealed partial class Gxm : HleModule
         var c = Ctx(ctx);
         if (c == null || data == 0) return ERR_INVALID_POINTER;
         if (index >= 14) return ERR_INVALID_VALUE;
-        c.FragmentUniformBuffers[index] = data;
+        BindingSetterHleCalls++;
+        c.SetUniformBuffer(fragment: true, index, data);
         return 0;
     }
 

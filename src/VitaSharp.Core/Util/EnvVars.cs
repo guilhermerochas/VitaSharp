@@ -575,6 +575,12 @@ public static class EnvVars
     /// copy arrays above 8 MB dropped when their draws ran. Default: each free snapshot keeps its copy array and a kick
     /// takes the one that fits best (no new array once the pool holds the largest scenes in flight).</summary>
     public const string GxmPool = "VITASHARP_GXM_POOL";
+    /// <summary>Where an immediate context keeps the bindings the per-draw setters write (sceGxmSetVertexStream,
+    /// sceGxmSet{Vertex,Fragment}UniformBuffer, sceGxmSetFragmentTexture; Gxm/GxmObjects.cs GxmContext.StreamsOffset): 1
+    /// (or on) = in the context's guest memory, the setters run as guest code (Hle/HleGuestCode) and the draw reads the
+    /// bindings from there, no HLE call per setter. Default (or 0): the C# setters, as before (the guest-code versions are
+    /// not bound).</summary>
+    public const string GxmGuestBindings = "VITASHARP_GXM_GUEST_BINDINGS";
     /// <summary>=all (A/B): a uniform buffer's copy stops at any bound buffer address after it, also at indices the
     /// program does not read (default: only the program's own buffers bound the copy).</summary>
     public const string UbClamp = "VITASHARP_UB_CLAMP";

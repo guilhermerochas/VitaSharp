@@ -302,12 +302,33 @@ public sealed class GxmContext
     /// <summary>Region clip min x, min y, max x, max y (words); the viewport's x offset, x scale, y offset, y scale,
     /// z offset, z scale (floats, sceGxmSetViewport's order).</summary>
     public const uint ClipOffset = 64, ViewportOffset = 80;
-    /// <summary>Guest bytes an immediate context's handle points to.</summary>
+    /// <summary>Guest bytes of the state layout above (contexts of older save states have only these).</summary>
     public const uint GuestSize = 128;
     public const byte ViewportSetFlag = 1, RegionClipSetFlag = 2;
+    /// <summary>Bits of the <see cref="GuestStateFlagOffset"/> byte: the state above / the bindings below live in guest
+    /// memory.</summary>
+    public const byte GuestStateFlag = 1, GuestBindingsFlag = 2;
+
+    // The bindings the per-draw setters write (FIFA 13: ~630 calls per frame of sceGxmSetVertexStream,
+    // sceGxmSet{Vertex,Fragment}UniformBuffer and sceGxmSetFragmentTexture) live in the context's guest memory too when
+    // GuestBindingsFlag is set, so those setters are guest code (Hle/HleGuestCode) storing a word or a 16-byte texture;
+    // SyncGuestState copies them into Streams, the uniform buffers 0-13 and FragmentTextures. The default uniform buffers
+    // (slot 14) and the vertex textures stay C# fields only.
+    /// <summary>Words: vertex streams 0-15, vertex uniform buffers 0-13, fragment uniform buffers 0-13; then the
+    /// fragment textures 0-15 (16 bytes each).</summary>
+    public const uint StreamsOffset = 128, VertexUniformBuffersOffset = 192, FragmentUniformBuffersOffset = 248, FragmentTexturesOffset = 304;
+    /// <summary>Uniform buffers a binding setter may set (0-13; 14 is the default one).</summary>
+    public const int BoundUniformBuffers = 14;
+    /// <summary>Guest bytes an immediate context's handle points to (the state and the bindings).</summary>
+    public const uint GuestBindingsSize = FragmentTexturesOffset + 16 * 16;
 
     /// <summary>The fields above live in guest memory (<see cref="GuestStateFlagOffset"/>).</summary>
     public bool GuestState;
+    /// <summary>The bindings live in guest memory too (<see cref="GuestBindingsFlag"/>; needs <see cref="GuestState"/>).</summary>
+    public bool GuestBindings;
+    /// <summary>F8 (PERF hle calls): bindings found changed by <see cref="SyncGuestState"/>, i.e. the guest-code binding
+    /// setters seen at draws (all contexts, since the start).</summary>
+    public static long GuestBindingChanges;
     /// <summary>Resolve a program handle the guest stored (Gxm's registered programs; null = unknown, as the setters did).</summary>
     public Func<uint, GxmVertexProgram?>? ResolveVertexProgram;
     public Func<uint, GxmFragmentProgram?>? ResolveFragmentProgram;
@@ -389,6 +410,104 @@ public sealed class GxmContext
         State.VpScaleY = GuestMemory.Read<float>(v + 12);
         State.VpOffZ = GuestMemory.Read<float>(v + 16);
         State.VpScaleZ = GuestMemory.Read<float>(v + 20);
+        if (GuestBindings)
+        {
+            SyncGuestBindings(h);
+        }
+    }
+
+    /// <summary>Copies the bindings guest code may have written into the C# arrays, counting the changed ones.</summary>
+    private void SyncGuestBindings(uint h)
+    {
+        int changed = CopyWords(h + StreamsOffset, Streams.AsSpan());
+        changed += CopyWords(h + VertexUniformBuffersOffset, VertexUniformBuffers.AsSpan(0, BoundUniformBuffers));
+        changed += CopyWords(h + FragmentUniformBuffersOffset, FragmentUniformBuffers.AsSpan(0, BoundUniformBuffers));
+        ReadOnlySpan<GxmTextureDesc> textures = GuestMemory.ReadSpan<GxmTextureDesc>(h + FragmentTexturesOffset, FragmentTextures.Length);
+        for (int i = 0; i < textures.Length; i++)
+        {
+            if (textures[i] != FragmentTextures[i])
+            {
+                FragmentTextures[i] = textures[i];
+                changed++;
+            }
+        }
+
+        if (changed != 0)
+        {
+            Interlocked.Add(ref GuestBindingChanges, changed);
+        }
+    }
+
+    private static int CopyWords(uint address, Span<uint> into)
+    {
+        ReadOnlySpan<uint> words = GuestMemory.ReadSpan<uint>(address, into.Length);
+        int changed = 0;
+        for (int i = 0; i < words.Length; i++)
+        {
+            if (words[i] != into[i])
+            {
+                into[i] = words[i];
+                changed++;
+            }
+        }
+
+        return changed;
+    }
+
+    /// <summary>Binding setters' C# versions (a context without the guest bindings, or a guest-code setter's argument
+    /// check failing over to C#): the C# array and, with <see cref="GuestBindings"/>, the guest copy.</summary>
+    public void SetStream(uint index, uint data)
+    {
+        Streams[index] = data;
+        if (GuestBindings)
+        {
+            GuestMemory.W32(Handle + StreamsOffset + index * 4, data);
+        }
+    }
+
+    public void SetUniformBuffer(bool fragment, uint index, uint data)
+    {
+        (fragment ? FragmentUniformBuffers : VertexUniformBuffers)[index] = data;
+        if (GuestBindings && index < BoundUniformBuffers)
+        {
+            GuestMemory.W32(Handle + (fragment ? FragmentUniformBuffersOffset : VertexUniformBuffersOffset) + index * 4, data);
+        }
+    }
+
+    public void SetFragmentTexture(uint index, GxmTextureDesc texture)
+    {
+        FragmentTextures[index] = texture;
+        if (GuestBindings)
+        {
+            WriteTexture(Handle + FragmentTexturesOffset + index * 16, texture);
+        }
+    }
+
+    private static void WriteTexture(uint address, GxmTextureDesc texture)
+    {
+        GuestMemory.W32(address, texture.W0);
+        GuestMemory.W32(address + 4, texture.W1);
+        GuestMemory.W32(address + 8, texture.W2);
+        GuestMemory.W32(address + 12, texture.W3);
+    }
+
+    private void PublishGuestBindings(uint h)
+    {
+        for (uint i = 0; i < Streams.Length; i++)
+        {
+            GuestMemory.W32(h + StreamsOffset + i * 4, Streams[i]);
+        }
+
+        for (uint i = 0; i < BoundUniformBuffers; i++)
+        {
+            GuestMemory.W32(h + VertexUniformBuffersOffset + i * 4, VertexUniformBuffers[i]);
+            GuestMemory.W32(h + FragmentUniformBuffersOffset + i * 4, FragmentUniformBuffers[i]);
+        }
+
+        for (uint i = 0; i < FragmentTextures.Length; i++)
+        {
+            WriteTexture(h + FragmentTexturesOffset + i * 16, FragmentTextures[i]);
+        }
     }
 
     /// <summary>Writes <see cref="State"/>, the programs, the visibility indices and the set flags into the guest copy
@@ -405,7 +524,12 @@ public sealed class GxmContext
         GuestMemory.Write(h + CullModeOffset, State.CullMode);
         GuestMemory.Write(h + FrontPolygonModeOffset, State.Front.PolygonMode);
         GuestMemory.Write(h + BackPolygonModeOffset, State.Back.PolygonMode);
-        GuestMemory.Write(h + GuestStateFlagOffset, (byte)1);
+        GuestMemory.Write(h + GuestStateFlagOffset, (byte)(GuestStateFlag | (GuestBindings ? GuestBindingsFlag : 0)));
+        if (GuestBindings)
+        {
+            PublishGuestBindings(h);
+        }
+
         GuestMemory.W32(h + VertexProgramOffset, _syncedVp = VertexProgram?.Handle ?? 0);
         GuestMemory.W32(h + FragmentProgramOffset, _syncedFp = FragmentProgram?.Handle ?? 0);
         GuestMemory.W32(h + VisFrontIndexOffset, VisFrontIndex);

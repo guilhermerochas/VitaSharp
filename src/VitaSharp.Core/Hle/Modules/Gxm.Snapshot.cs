@@ -252,8 +252,14 @@ public sealed partial class Gxm : ISnapshotState, IServiceThreadOwner
         for (int i = 0; i < n; i++)
         {
             var c = ReadContext(r);
-            // the guest layout of the hot state needs the 128-byte handle of this build's contexts (older states: 64)
-            if (!c.Deferred) AttachGuestState(c, HleGuestCode.ContextState && Emu.Memory.FindBlock(c.Handle) is { } b && b.Address == c.Handle && b.Size >= GxmContext.GuestSize);
+            // the guest layout of the hot state needs the 128-byte handle of this build's contexts (older states: 64), the
+            // guest bindings the larger one (older states: 128; their bindings stay with the C# setters)
+            if (!c.Deferred)
+            {
+                uint block = Emu.Memory.FindBlock(c.Handle) is { } b && b.Address == c.Handle ? b.Size : 0;
+                AttachGuestState(c, HleGuestCode.ContextState && block >= GxmContext.GuestSize,
+                    HleGuestCode.ContextBindings && block >= GxmContext.GuestBindingsSize);
+            }
             _contexts[c.Handle] = c;
         }
 

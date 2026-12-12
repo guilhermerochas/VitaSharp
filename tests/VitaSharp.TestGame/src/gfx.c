@@ -712,6 +712,41 @@ void gfx_frame_end_queued(void)
     frame_end(false);
 }
 
+void gfx_front_scene_begin(void)
+{
+    g_target.width = DISPLAY_WIDTH;
+    g_target.height = DISPLAY_HEIGHT;
+    g_target.msaa = false;
+    g_target.inScene = true;
+    g_target.isDisplay = true;
+    sceGxmBeginScene(g_context, 0, g_displayRenderTarget, NULL, NULL, g_displaySync[g_frontBuffer],
+                     &g_displaySurface[g_frontBuffer], &g_depthSurface);
+    gfx_reset_state();
+}
+
+void gfx_front_scene_end(void)
+{
+    sceGxmEndScene(g_context, NULL, NULL);
+    g_target.inScene = false;
+}
+
+const volatile uint32_t *gfx_front_pixels(void)
+{
+    return (const volatile uint32_t *)g_displayData[g_frontBuffer];
+}
+
+void gfx_flip_away(void)
+{
+    DisplayData displayData;
+    displayData.address = g_displayData[g_backBuffer];
+    sceGxmDisplayQueueAddEntry(g_displaySync[g_frontBuffer], g_displaySync[g_backBuffer], &displayData);
+    g_frontBuffer = g_backBuffer;
+    g_backBuffer = (g_backBuffer + 1) % DISPLAY_BUFFER_COUNT;
+    sceGxmFinish(g_context);
+    g_framePoolUsed = 0;
+    g_frameCount++;
+}
+
 static bool offscreen_create(Offscreen *target, int width, int height, bool msaa, SceGxmColorFormat format,
                              int bytesPerPixel, SceGxmColorSurfaceType surfaceType)
 {
@@ -893,6 +928,31 @@ void gfx_draw_color(const ColorVertex *vertices, int count, SceGxmPrimitiveType 
     sceGxmSetFragmentProgram(g_context, fragment);
     set_identity_wvp(g_colorWvpParam);
     sceGxmSetVertexStream(g_context, 0, gpuVertices);
+    draw_sequential(primitive, count);
+}
+
+void gfx_color_vertices_to_device(ColorVertex *out, const ColorVertex *vertices, int count)
+{
+    for (int index = 0; index < count; index++)
+    {
+        out[index].x = to_ndc_x(vertices[index].x);
+        out[index].y = to_ndc_y(vertices[index].y);
+        out[index].z = vertices[index].z;
+        out[index].color = vertices[index].color;
+    }
+}
+
+void gfx_draw_color_buffer(const ColorVertex *deviceVertices, int count, SceGxmPrimitiveType primitive)
+{
+    SceGxmFragmentProgram *fragment = fragment_program(FRAGMENT_COLOR, g_blend, g_target.msaa);
+    if (count <= 0 || count > INDEX_COUNT || fragment == NULL)
+    {
+        return;
+    }
+    sceGxmSetVertexProgram(g_context, g_colorVertexProgram);
+    sceGxmSetFragmentProgram(g_context, fragment);
+    set_identity_wvp(g_colorWvpParam);
+    sceGxmSetVertexStream(g_context, 0, deviceVertices);
     draw_sequential(primitive, count);
 }
 

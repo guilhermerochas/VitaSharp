@@ -1910,6 +1910,8 @@ void test_graphics_run(void)
     test_graphics_depthload_run();
     test_graphics_c10_run();
     test_graphics_chain_run();
+    test_graphics_held_run();
+    test_graphics_bindings_run();
     check_user_clip_planes(&target);
     gfx_offscreen_destroy(&target);
     gfx_free_gpu(g_textureUid, g_textureMemory);
