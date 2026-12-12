@@ -378,4 +378,88 @@ public sealed class ThreadPlacementTests
         Assert.Contains(lines, l => l.Contains("step 40: 'RenderThread' 0.71 0-7 -> 0-7, 'main' 0.65 0-5 -> 0-7*"));
         Assert.Contains(lines, l => l.Contains("step 41: 'RenderThread' 0.70 0-7 -> 0-7, 'ma/in' 0.25 0-7 -> 0-7*"));
     }
+
+    // ---------------------------------------------------------------- the GC pacer's thread (fila-android 0big-gc-f1)
+
+    private const int GcTid = 50;
+
+    /// <summary>A match on the phone: main and GPU worker hot, a busy job thread, the audio thread, a JIT worker, a shader
+    /// worker and a texture transcoder; with <paramref name="gcLoad"/> &gt;= 0 the GC pacer's thread too.</summary>
+    private static ThreadSample[] MatchWithHelpers(double gcLoad)
+    {
+        var threads = new List<ThreadSample>
+        {
+            new(Main, ThreadKind.Guest, "main", 0.8, Main),
+            new(Render, ThreadKind.Guest, "Job Thread", 0.5, Render),
+            new(12, ThreadKind.Guest, "audio", 0.05, 12),
+            new(Gpu, ThreadKind.Gpu, "GPU worker", 0.6, Gpu),
+            new(30, ThreadKind.JitWorker, "JIT worker", 0.2, 30),
+            new(40, ThreadKind.ShaderWorker, "Shader worker", 0.1, 40),
+            new(41, ThreadKind.Background, "Texture transcoder", 0.1, 41),
+        };
+        if (gcLoad >= 0)
+        {
+            threads.Add(new(GcTid, ThreadKind.Gc, "GC pacer", gcLoad, GcTid));
+        }
+
+        return threads.ToArray();
+    }
+
+    [Theory]
+    [InlineData(PlacementPolicy.System)]
+    [InlineData(PlacementPolicy.Fit)]
+    [InlineData(PlacementPolicy.Share)]
+    [InlineData(PlacementPolicy.Raw)]
+    public void TheIdleGcPacerRunsOnTheFastCoresAndInTheAdpfSession(PlacementPolicy policy)
+    {
+        // a workstation young GC runs on the thread that starts it: the phone's match GCs ran on the A55s at 33 ms (p50)
+        // for ~10 ms of work. The pacer's thread sleeps between collections (0 CPU over the window), and still has to
+        // be on the A76s when it wakes; before, the planner left it wherever the system put it
+        var planner = new ThreadPlacementPlanner(RedmiNote14(), policy: policy);
+        for (int step = 0; step < 3; step++)
+        {
+            PlacementPlan plan = planner.Plan(MatchWithHelpers(gcLoad: 0));
+            Assert.True(plan.Placements.TryGetValue(GcTid, out Placement gc), "the GC pacer's thread was not placed");
+            Assert.Equal(Placement.Big, gc);
+            Assert.Equal(0xC0UL, planner.MaskOf(gc));
+            Assert.Contains(GcTid, plan.HotTids);
+        }
+    }
+
+    [Theory]
+    [InlineData(PlacementPolicy.System)]
+    [InlineData(PlacementPolicy.Fit)]
+    [InlineData(PlacementPolicy.Share)]
+    [InlineData(PlacementPolicy.Raw)]
+    public void TheGcPacerChangesNoOtherThreadsPlacement(PlacementPolicy policy)
+    {
+        // the same steps with and without the pacer: main, GPU worker, guest threads, JIT, shader and background
+        // workers get the same cores, the same main thread and the same hot threads (the pacer takes no hot slot)
+        var with = new ThreadPlacementPlanner(RedmiNote14(), policy: policy, promoteMisfits: true);
+        var without = new ThreadPlacementPlanner(RedmiNote14(), policy: policy, promoteMisfits: true);
+        foreach (double gcLoad in new[] { 0.0, 0.4, 0.0, 1.0, 0.0 })
+        {
+            PlacementPlan a = with.Plan(MatchWithHelpers(gcLoad));
+            PlacementPlan b = without.Plan(MatchWithHelpers(-1));
+            Assert.Equal(b.MainTid, a.MainTid);
+            Assert.Equal(b.GpuTid, a.GpuTid);
+            Assert.Equal(b.ShadersOnBig, a.ShadersOnBig);
+            Assert.Equal(b.HotTids, a.HotTids.Where(t => t != GcTid).ToArray());
+            foreach ((int tid, Placement placement) in b.Placements)
+            {
+                Assert.Equal(placement, a.Placements[tid]);
+            }
+        }
+    }
+
+    [Fact]
+    public void WithOneKindOfCoreTheGcPacerIsLeftAlone()
+    {
+        // every core the same (no fast cluster): nothing is pinned, the pacer included
+        var planner = new ThreadPlacementPlanner(CpuTopology.Build(Enumerable.Range(0, 8).Select(i => (i, 2_000_000L, 1024))));
+        PlacementPlan plan = planner.Plan(MatchWithHelpers(gcLoad: 0));
+        Assert.False(planner.CanPlace);
+        Assert.Empty(plan.Placements);
+        Assert.Empty(plan.HotTids);
+    }
 }

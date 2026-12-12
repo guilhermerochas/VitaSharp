@@ -65,7 +65,10 @@ public static class NativeThread
     {
         Other, Guest, Gpu, JitWorker,
         /// <summary>Work nothing waits for right now (texture transcoding): never on a phone's fast cores.</summary>
-        Background
+        Background,
+        /// <summary>The thread that runs the frame-boundary young collections (Util/GcPacer.cs): a workstation GC runs
+        /// on the thread that starts it, so on a phone it belongs on the fast cores even while it sleeps.</summary>
+        Gc,
     }
 
     /// <summary>OS thread id to role, for the threads registered with <see cref="Register(string, Role)"/>. Entries

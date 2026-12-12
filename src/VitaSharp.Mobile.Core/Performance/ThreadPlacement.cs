@@ -5,7 +5,9 @@ namespace VitaSharp.Mobile.Core.Performance;
 /// <summary>The kinds of threads the placement knows (from <c>NativeThread.Roles</c> and names).</summary>
 public enum ThreadKind
 {
-    Guest, Gpu, JitWorker, ShaderWorker, Background, Other
+    Guest, Gpu, JitWorker, ShaderWorker, Background, Other,
+    /// <summary>The GC pacer's thread (<see cref="NativeThread.Role.Gc"/>).</summary>
+    Gc,
 }
 
 /// <summary>One thread at a placement step: its CPU use over the last window (1.0 = one core all the time) and the
