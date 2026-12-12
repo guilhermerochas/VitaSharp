@@ -443,4 +443,110 @@ public sealed unsafe partial class NativeJitTests
             return true;
         }
     }
+    /// <summary>
+    /// SIMD-only callouts in a row with static registers: x5-x15 are caller-saved, so a call needs the guest registers
+    /// stored before it and loaded after it, but the handlers of SIMD data operations never read or write R0-R14
+    /// (ArmFrontend.IsSimdDataOnly), so a run of them stores them once and loads them once ("arm 2
+    /// callouts" of the code-quality table was 78.5 host instructions per iteration with a copy around each call against
+    /// 67.0 with every optimisation off). The neighbours stay exact against the interpreter, with the key on and off: an
+    /// integer instruction between two callouts ends the run (it reads the registers), and a callout that stops the block
+    /// inside a run (a fault) leaves in the state the guest registers the code without the key leaves there, not the host
+    /// registers the call clobbered.
+    /// </summary>
+    [Arm64SandboxFact]
+    public void Arm64StaticRegsShareOneCopyAcrossSimdCalloutRuns()
+    {
+        if (Arm64Runner.Native)
+        {
+            return; // compiles for the sandbox's runtime and runs it in Unicorn
+        }
+
+        EnsureGuestPages();
+        using var arena = new ArenaScope();
+        bool was = Arm64Emitter.StaticRegs;
+        // vqshl.s32 d0,d1,d2; vqshl.s32 d3,d4,d5; vqshl.s32 d0,d1,d2; subs r2,r2,#1; bne loop
+        const string Run = "F2220411,F2253414,F2220411,E2522001,1AFFFFFA";
+        // vqshl.s32 d0,d1,d2; add r5,r5,r2; vqshl.s32 d3,d4,d5; subs r2,r2,#1; bne loop
+        const string Split = "F2220411,E0855002,F2253414,E2522001,1AFFFFFA";
+        var problems = new List<string>();
+        var accesses = new Dictionary<(bool, string), int>();
+        var stopped = new Dictionary<(string, int), uint[]>();
+        try
+        {
+            foreach (bool staticRegs in new[] { false, true })
+            {
+                Arm64Emitter.StaticRegs = staticRegs;
+                using var sb = new Arm64Sandbox(countInstructions: true);
+                foreach ((string name, string words) in new[] { ("run", Run), ("split", Split) })
+                {
+                    (double executed, int size, string diff) = MeasureLoop(sb, false, words, 40);
+                    output.WriteLine($"sra {(staticRegs ? "on " : "off")} {name,-6} {executed,5:F1} host instr/iteration, {size,4} words");
+                    if (diff.Length > 0)
+                    {
+                        problems.Add($"sra {staticRegs} {name}:{diff}");
+                    }
+
+                    Block b = BlockBuilder.Build(CodeBase, false);
+                    CompiledBlock cb = NativeArm64Compiler.Instance.Compile(b, sb.Stubs)!;
+                    accesses[(staticRegs, name)] = CountGuestRegisterAccesses(cb);
+
+                    // a fault at each callout of the first iteration: the state holds what the code without the key leaves
+                    for (int fail = 0; fail < 2; fail++)
+                    {
+                        CpuState* s = CpuState.Allocate();
+                        try
+                        {
+                            PerfState(s, false, 5);
+                            s->R[5] = 0x1234_5678;
+                            s->CycleAcc = 0;
+                            s->CheckWindow = 1L << 40;
+                            sb.FailCalloutAt = sb.Callouts + fail;
+                            sb.Run(s, cb.NativeEntry);
+                            sb.FailCalloutAt = -1;
+                            uint[] after = new uint[15];
+                            for (int r = 0; r < 15; r++)
+                            {
+                                after[r] = s->R[r]; // a clobbered host register reads (its number << 8)
+                            }
+
+                            if (!staticRegs)
+                            {
+                                stopped[(name, fail)] = after;
+                            }
+                            else
+                            {
+                                for (int r = 0; r < 15; r++)
+                                {
+                                    if (after[r] != stopped[(name, fail)][r])
+                                    {
+                                        problems.Add($"{name} fault at callout {fail}: R{r} = 0x{after[r]:X8} with static registers, 0x{stopped[(name, fail)][r]:X8} without");
+                                    }
+                                }
+                            }
+                        }
+                        finally
+                        {
+                            CpuState.Free(s);
+                        }
+                    }
+                }
+            }
+        }
+        finally
+        {
+            Arm64Emitter.StaticRegs = was;
+        }
+
+        foreach (((bool staticRegs, string name), int count) in accesses)
+        {
+            output.WriteLine($"sra {(staticRegs ? "on " : "off")} {name,-6} {count,3} R0-R14 state accesses in the block's code");
+        }
+
+        Assert.True(problems.Count == 0, string.Join("\n", problems));
+        // one store (5 STP + 1 STR) and one load (5 LDP + 1 LDR) for the run of three, plus the reload of its abort exit;
+        // a copy around each call is 3 x 12 = 36
+        Assert.True(accesses[(true, "run")] <= 18, $"run of three SIMD callouts: {accesses[(true, "run")]} accesses to R0-R14 in the state (at most 18)");
+        // the add between the callouts reads R2 and R5: two separate runs, a copy around each
+        Assert.Equal(24, accesses[(true, "split")]);
+    }
 }

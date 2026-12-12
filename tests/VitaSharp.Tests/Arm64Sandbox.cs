@@ -39,6 +39,9 @@ public sealed unsafe partial class Arm64Sandbox : IArm64Runner
     public readonly NativeRuntime.DispatchEntry* Dispatch;
     public long Callouts => _hits;
     private long _hits;
+    /// <summary>The callout with this number (counted from 0 by <see cref="Callouts"/>) does not run its handler and
+    /// returns 1, as one that took a data abort does: the block stops there; -1 = none.</summary>
+    public long FailCalloutAt = -1;
     private string? _fault;
 
     [SuppressMessage("Style", "IDE1006", Justification = "[ThreadStatic]: t_camelCase; .editorconfig cannot select the attribute")]
@@ -296,7 +299,7 @@ public sealed unsafe partial class Arm64Sandbox : IArm64Runner
         uc_reg_read(uc, RegX0 + 2, &x2);
         uc_reg_read(uc, RegX0 + 3, &x3);
         var bridge = (delegate* unmanaged<CpuState*, int, uint, uint, int>)NativeRuntime.CalloutAddress;
-        ulong r = (uint)bridge((CpuState*)x0, (int)x1, (uint)x2, (uint)x3);
+        ulong r = t_current != null && t_current._hits == t_current.FailCalloutAt ? 1 : (uint)bridge((CpuState*)x0, (int)x1, (uint)x2, (uint)x3);
         uc_reg_write(uc, RegX0, &r);
         ClobberCallerSaved(uc);
         if (t_current != null)
