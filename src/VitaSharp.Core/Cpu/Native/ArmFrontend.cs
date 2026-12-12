@@ -41,6 +41,11 @@ public sealed unsafe partial class ArmFrontend
     /// <see cref="Arm64Emitter.A64Opt.DeferRegions"/>, off for x64).</summary>
     public bool DeferRegions;
 
+    /// <summary>The ARM64 code keeps R0-R7 and R12-R14 in host registers (<see cref="Arm64Emitter.StaticRegs"/>): a deferred
+    /// region still stores those before its branch (<see cref="IrBuilder.BeginCond"/>), where a store is a register move
+    /// that deferring would only duplicate on both paths.</summary>
+    public bool StaticRegs;
+
     /// <summary>Indirect exits carry the target pc and Thumb temps (<see cref="IrBuilder.DynamicExitOperands"/>; ARM64).</summary>
     public bool DynamicExitOperands;
 
@@ -168,7 +173,7 @@ public sealed unsafe partial class ArmFrontend
                 bool cond = (d.Flags & InstFlags.Conditional) != 0;
                 if (cond)
                 {
-                    _builder.BeginCond(d.Cond, defer: DeferRegions && !d.EndsBlock && !last);
+                    _builder.BeginCond(d.Cond, defer: DeferRegions && !d.EndsBlock && !last, staticRegs: StaticRegs);
                 }
 
                 _builder.MarkInstruction(d.Address);
@@ -277,10 +282,18 @@ public sealed unsafe partial class ArmFrontend
         SetReg(15, B.And(target, B.Select(thumb, C(0xFFFFFFFE), C(0xFFFFFFFC))));
     }
 
+    /// <summary>
+    /// SIMD data operations whose interpreter handlers use only the D registers and FPSCR: they neither read nor write
+    /// R0-R14, the flags or guest memory. A callout to one keeps the core-register cache, and on ARM64 with static
+    /// registers a run of them shares one copy of the guest registers to the state and back.
+    /// </summary>
+    public static bool IsSimdDataOnly(Op op) => op is Op.Vfp_Arith or Op.Vfp_MovImm or Op.Vfp_Other or Op.Neon_ThreeSame
+        or Op.Neon_ThreeDiff or Op.Neon_Scalar or Op.Neon_Shift or Op.Neon_Misc or Op.Neon_Imm or Op.Neon_Vext or Op.Neon_Vtbl
+        or Op.Neon_VdupScalar;
+
     private bool Callout(in DecodedInst d)
     {
-        bool touchesCore = d.Op is not (Op.Vfp_Arith or Op.Vfp_MovImm or Op.Vfp_Other or Op.Neon_ThreeSame or Op.Neon_ThreeDiff
-            or Op.Neon_Scalar or Op.Neon_Shift or Op.Neon_Misc or Op.Neon_Imm or Op.Neon_Vext or Op.Neon_Vtbl or Op.Neon_VdupScalar);
+        bool touchesCore = !IsSimdDataOnly(d.Op);
         // the handler reads R15 for EndsBlock/last instructions only through the state, which Flush stores
         if (!touchesCore && (d.EndsBlock))
         {

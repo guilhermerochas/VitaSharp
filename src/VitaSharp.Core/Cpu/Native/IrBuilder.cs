@@ -213,7 +213,7 @@ public sealed unsafe class IrBuilder
     /// skip path, inserted before the branch by <see cref="EndRegion"/>. For regions that fall through only (the
     /// stores of a terminating region would be duplicated on both exits).
     /// </summary>
-    public void BeginCond(uint cond, bool defer = false)
+    public void BeginCond(uint cond, bool defer = false, bool staticRegs = false)
     {
         if (InRegion)
         {
@@ -252,6 +252,19 @@ public sealed unsafe class IrBuilder
         if (!defer)
         {
             Flush();
+        }
+        else if (staticRegs)
+        {
+            // the registers the ARM64 code keeps in host registers: a store is a move (often none), which deferring
+            // repeats on the region path and on the skip path and keeps the value's temp alive across the region
+            for (int s = 0; s < 15; s++)
+            {
+                if (_dirty[s] && Arm64Emitter.GuestHostRegister(s) >= 0)
+                {
+                    _dirty[s] = false;
+                    Emit(Store(s, _val[s]));
+                }
+            }
         }
 
         int label = NewLabel();
