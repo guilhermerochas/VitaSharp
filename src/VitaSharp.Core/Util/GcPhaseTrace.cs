@@ -21,7 +21,7 @@ namespace VitaSharp.Core.Util;
 public static class GcPhaseTrace
 {
     /// <summary>One traced blocking GC (times in <see cref="TimeSpan"/> ticks).</summary>
-    internal record struct Record(int Generation, long PauseTicks, long SuspendTicks, long GcTicks, long MarkStackTicks, long MarkFinalizeTicks, long MarkHandlesTicks, long MarkOlderTicks, long PromotedBytes, int TriggerThreadId);
+    internal record struct Record(int Generation, long PauseTicks, long SuspendTicks, long GcTicks, long MarkStackTicks, long MarkFinalizeTicks, long MarkHandlesTicks, long MarkOlderTicks, long PromotedBytes, int TriggerThreadId, int TriggerCore = -1);
 
     /// <summary>The runtime's event source (the same name on CoreCLR and Native AOT).</summary>
     private const string RuntimeSourceName = "Microsoft-Windows-DotNETRuntime";
@@ -107,7 +107,7 @@ public static class GcPhaseTrace
     /// <summary>The line from <paramref name="records"/> (pure, unit-tested): per generation the pause, suspension and
     /// GC times (p50/p90/max), the mean marking time by root kind, the mean and largest promotion; the threads that set
     /// the GCs off, busiest first.</summary>
-    internal static string Format(double seconds, ReadOnlySpan<Record> records, int lost, Func<int, string> threadName)
+    internal static string Format(double seconds, ReadOnlySpan<Record> records, int lost, Func<int, string> threadName, Func<int, long>? coreMaxKhz = null)
     {
         CultureInfo inv = CultureInfo.InvariantCulture;
         var line = new StringBuilder();
@@ -242,7 +242,7 @@ public static class GcPhaseTrace
     /// The GC event state machine and the window's records. <see cref="OnEvent"/> runs on the runtime's event
     /// dispatch thread, one event at a time; the records are handed over under a lock.
     /// </summary>
-    internal sealed class Aggregator(int capacity)
+    internal sealed class Aggregator(int capacity, Func<int, int>? coreOf = null)
     {
         // event ids of the runtime's GC events (ClrEtwAll.man)
         internal const int GcStart = 1;

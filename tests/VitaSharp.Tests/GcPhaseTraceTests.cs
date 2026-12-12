@@ -88,9 +88,67 @@ public sealed partial class GcPhaseTraceTests
 
         string line = GcPhaseTrace.Format(10.0, records, 0, id => id == 11 ? "precompile" : "host#" + id);
 
-        Assert.Equal("PERF gc phases (10.0 s, 3 GCs traced): gen0 2: pause p50/p90/max 40.0/60.0/60.0 ms, suspend 1.000/3.000/3.000 ms, GC 38.0/55.0/55.0 ms, mark mean stack 3.0 finalize 0.0 handles 1.0 older (cards) 38.0 ms, promoted mean 1536 KB (max 2048); "
-            + "gen1 1: pause p50/p90/max 150.0/150.0/150.0 ms, suspend 2.000/2.000/2.000 ms, GC 145.0/145.0/145.0 ms, mark mean stack 3.0 finalize 1.0 handles 2.0 older (cards) 120.0 ms, promoted mean 10240 KB (max 10240); gen2 0; "
+        Assert.Equal("PERF gc phases (10.0 s, 3 GCs traced): gen0 2: pause p50/p90/max 40.0/60.0/60.0 ms, suspend 1.000/3.000/3.000 ms, GC 38.0/55.0/55.0 ms, mark mean stack 3.0 finalize 0.0 handles 1.0 older (cards) 38.0 ms, promoted mean 1536 KB (max 2048), after marking (plan, relocate, compact) 4.5 ms; "
+            + "gen1 1: pause p50/p90/max 150.0/150.0/150.0 ms, suspend 2.000/2.000/2.000 ms, GC 145.0/145.0/145.0 ms, mark mean stack 3.0 finalize 1.0 handles 2.0 older (cards) 120.0 ms, promoted mean 10240 KB (max 10240), after marking (plan, relocate, compact) 19.0 ms; gen2 0; "
             + "triggered by 'precompile' 2 GCs (50.0 ms mean pause), 'host#22' 1 GCs (150.0 ms mean pause)", line);
+    }
+
+    /// <summary>Where each GC ran (0big-gc-f1): a workstation GC runs on the thread that set it off, so the line names
+    /// that thread's core and the core's maximum clock (a phone's A55 against its A76), per thread and per core, and the
+    /// GC time after the marking (plan, relocate, compact): the same work on a slow core shows as a longer pause there.</summary>
+    [Fact]
+    public void TheLineNamesTheCoreAndClockWhereEachGcRan()
+    {
+        const long Ms = TimeSpan.TicksPerMillisecond;
+        GcPhaseTrace.Record[] records =
+        [
+            new(0, 12 * Ms, 1 * Ms, 10 * Ms, 2 * Ms, 0, 1 * Ms, 5 * Ms, 1024 * 1024, 50, 6),
+            new(0, 10 * Ms, 1 * Ms, 8 * Ms, 2 * Ms, 0, 1 * Ms, 4 * Ms, 1024 * 1024, 50, 7),
+            new(0, 40 * Ms, 2 * Ms, 37 * Ms, 4 * Ms, 0, 2 * Ms, 20 * Ms, 1024 * 1024, 11, 2),
+            new(0, 30 * Ms, 2 * Ms, 27 * Ms, 4 * Ms, 0, 2 * Ms, 15 * Ms, 1024 * 1024, 11, -1),
+        ];
+
+        string line = GcPhaseTrace.Format(10.0, records, 0, id => id == 50 ? "GC pacer (nice 0)" : "main (nice 0)",
+            core => core >= 6 ? 2_200_000 : 2_000_000);
+
+        Assert.Contains(" KB (max 1024), after marking (plan, relocate, compact) 5.0 ms;", line);
+        Assert.Contains("triggered by 'main (nice 0)' 2 GCs (35.0 ms mean pause, cores 2), 'GC pacer (nice 0)' 2 GCs (11.0 ms mean pause, cores 6,7)", line);
+        Assert.EndsWith("; by core 2 (max 2000 MHz) 1 GCs (40.0 ms mean pause), 6 (max 2200 MHz) 1 GCs (12.0 ms mean pause), 7 (max 2200 MHz) 1 GCs (10.0 ms mean pause), unknown 1 GCs (30.0 ms mean pause)", line);
+
+        // no core known (Windows, macOS, a thread gone before its GC's events arrived): the line as before
+        string withoutCores = GcPhaseTrace.Format(10.0, [records[3]], 0, _ => "main", _ => 0);
+        Assert.DoesNotContain("by core", withoutCores);
+        Assert.EndsWith("triggered by 'main' 1 GCs (30.0 ms mean pause)", withoutCores);
+    }
+
+    /// <summary>The aggregator reads the core of the thread that set the GC off (GCTriggered's thread, else the
+    /// suspending one) once per GC.</summary>
+    [Fact]
+    public void TheRecordKeepsTheTriggeringThreadsCore()
+    {
+        var aggregator = new GcPhaseTrace.Aggregator(16, tid => tid == 42 ? 7 : -1);
+        FeedYoungGc(aggregator, 0);
+        int core = int.MinValue;
+        aggregator.TakeWindow((records, lost) =>
+        {
+            core = Assert.Single(records).TriggerCore;
+            return "";
+        });
+
+        Assert.Equal(7, core);
+    }
+
+    /// <summary>The core field of /proc/self/task/TID/stat (field 39, after a comm with spaces).</summary>
+    [Fact]
+    public void TheCoreComesFromTheStatLine()
+    {
+        string[] fields = Enumerable.Repeat("0", 50).ToArray();
+        fields[0] = "S";
+        fields[36] = "6";
+        Assert.Equal(6, HostThreadPlacement.ParseCore("1234 (GC pacer) " + string.Join(' ', fields)));
+        Assert.Equal(-1, HostThreadPlacement.ParseCore("1234 (short) S 1 2"));
+        fields[36] = "x6";
+        Assert.Equal(-1, HostThreadPlacement.ParseCore("1234 (GC pacer) " + string.Join(' ', fields)));
     }
 
     /// <summary>The runtime's event sequence of one young GC (ClrEtwAll.man ids and payload order) becomes one record:

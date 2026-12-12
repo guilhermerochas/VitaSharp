@@ -28,6 +28,9 @@ public static class HostThreadPlacement
         }
     }
 
+    /// <summary>The core a stat line says the thread last ran on (field 39); -1 when unknown.</summary>
+    internal static int ParseCore(string stat) => -1;
+
     /// <summary>The description from a stat line; <paramref name="maxKhz"/> gives a core's maximum clock (0: unknown).</summary>
     internal static string? Parse(string stat, Func<int, long> maxKhz)
     {
