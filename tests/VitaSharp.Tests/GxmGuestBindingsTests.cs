@@ -1,0 +1,337 @@
+using System.Collections.Concurrent;
+using VitaSharp.Core.Cpu;
+using VitaSharp.Core.Gpu;
+using VitaSharp.Core.Gxm.Shader;
+using VitaSharp.Core.Hle.Modules;
+using VitaSharp.Core.Memory;
+using static VitaSharp.Tests.HleHarness;
+
+namespace VitaSharp.Tests;
+
+/// <summary>
+/// The per-draw binding setters of libgxm (sceGxmSetVertexStream, sceGxmSet{Vertex,Fragment}UniformBuffer,
+/// sceGxmSetFragmentTexture) with VITASHARP_GXM_GUEST_BINDINGS=1: on the Vita they are user code storing into the
+/// context; here an immediate context keeps those bindings in its guest memory and the setters run as guest code, with
+/// no HLE call. FIFA 13 (Android, 11/12): ~630 of these calls a frame, ~1.4 us of HLE dispatch each on the render
+/// thread. A draw must see exactly the bindings the C# setters would have given it, and a call the C# version refuses
+/// (NULL context or pointer, index out of range) still goes to it and returns the same error.
+/// </summary>
+[Collection("guest")]
+public sealed class GxmGuestBindingsTests : IDisposable
+{
+    private const uint Width = 64, Height = 64;
+    private const uint FallbackIndex = 0x123;
+    private const uint InvalidValue = 0x805B0003, InvalidPointer = 0x805B0004;
+
+    private readonly record struct Bindings(uint[] Streams, uint[] VertexUbs, uint[] FragmentUbs, GxmTextureDesc[] FragmentTextures);
+
+    private sealed class Recorder : IGpuBackend
+    {
+        public readonly ConcurrentQueue<Bindings> Draws = new();
+
+        public void Execute(GpuCommand command)
+        {
+            if (command is DrawCommand d)
+            {
+                Draws.Enqueue(new Bindings([.. d.Streams], [.. d.VertexUniformAddrs.AsSpan(0, 14)], [.. d.FragmentUniformAddrs.AsSpan(0, 14)], [.. d.FragmentTextures]));
+            }
+        }
+
+        public void Dispose()
+        {
+        }
+    }
+
+    private readonly GuestMemoryFixture _fixture;
+    private readonly HleHarness _harness;
+    private readonly Recorder _rec = new();
+    private Gxm Gxm => _harness.Module<Gxm>();
+
+    public GxmGuestBindingsTests(GuestMemoryFixture fixture)
+    {
+        _fixture = fixture;
+        const string Key = "VITASHARP_GXM_GUEST_BINDINGS";
+        string? saved = Environment.GetEnvironmentVariable(Key);
+        Environment.SetEnvironmentVariable(Key, "1");
+        try
+        {
+            _harness = new HleHarness(fixture, "gxm-guest-bindings");
+            _ = Gxm;
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(Key, saved);
+        }
+
+        _harness.Emu.Gpu.Backend = _rec;
+    }
+
+    public void Dispose()
+    {
+        // the routines were placed in this harness's memory, which its end gives back: the next test places its own
+        VitaSharp.Core.Hle.HleGuestCode.Forget(this);
+        Call(Gxm, "sceGxmTerminate");
+        _harness.Dispose();
+    }
+
+    private uint Out() => _harness.Word(0);
+
+    private uint Context()
+    {
+        uint p = _harness.Alloc(0x24), o = Out();
+        GuestMemory.W32(p + 8, _harness.Alloc(0x1000));
+        GuestMemory.W32(p + 12, 0x1000);
+        GuestMemory.W32(p + 16, _harness.Alloc(0x4000));
+        GuestMemory.W32(p + 20, 0x4000);
+        GuestMemory.W32(p + 24, _harness.Alloc(0x4000));
+        GuestMemory.W32(p + 28, 0x4000);
+        Assert.Equal(0, Call(Gxm, "sceGxmCreateContext", p, new Ptr<uint>(o)));
+        return GuestMemory.R32(o);
+    }
+
+    private uint Program(bool fragment)
+    {
+        ulong[] code = fragment ? [] : [0x6081000460600003, 0x50C9000A20200180];
+        uint size = 0x100 + (uint)code.Length * 8;
+        uint p = _harness.Alloc(size);
+        GuestMemory.W32(p, 0x00505847);
+        GuestMemory.W32(p + 8, size);
+        if (fragment)
+        {
+            GuestMemory.W32(p + 0x14, GxpProgram.FlagFragment);
+        }
+
+        GuestMemory.W32(p + 0x3C, (uint)code.Length);
+        GuestMemory.W32(p + 0x40, 0x100 - 0x40);
+        for (int i = 0; i < code.Length; i++)
+        {
+            GuestMemory.W32(p + 0x100 + (uint)i * 8, (uint)code[i]);
+            GuestMemory.W32(p + 0x104 + (uint)i * 8, (uint)(code[i] >> 32));
+        }
+
+        return p;
+    }
+
+    private readonly record struct Scene(uint Rt, uint Color, uint Sync, uint Vp, uint Fp, uint Indices);
+
+    private Scene Setup()
+    {
+        uint init = _harness.Alloc(0x14);
+        GuestMemory.W32(init + 4, 2);
+        GuestMemory.W32(init + 16, 0x200000);
+        Assert.Equal(0, Call(Gxm, "sceGxmInitialize", init));
+        uint rtp = _harness.Alloc(0x14), o = Out();
+        GuestMemory.Write(rtp + 4, (ushort)Width);
+        GuestMemory.Write(rtp + 6, (ushort)Height);
+        GuestMemory.Write(rtp + 8, (ushort)1);
+        GuestMemory.W32(rtp + 16, 0x1234);
+        Assert.Equal(0, Call(Gxm, "sceGxmCreateRenderTarget", rtp, new Ptr<uint>(o)));
+        uint rt = GuestMemory.R32(o);
+        uint color = _harness.Alloc(0x40), data = _harness.Alloc(Width * Height * 4);
+        Assert.Equal(0, Call(Gxm, "sceGxmColorSurfaceInit", color, 0u, 0u, 0u, 0u, Width, Height, Width, data));
+        Assert.Equal(0, Call(Gxm, "sceGxmSyncObjectCreate", new Ptr<uint>(o)));
+        uint sync = GuestMemory.R32(o);
+        uint pp = _harness.Alloc(0x40);
+        Assert.Equal(0, Call(Gxm, "sceGxmShaderPatcherCreate", pp, new Ptr<uint>(o)));
+        uint patcher = GuestMemory.R32(o);
+        uint vid = Out(), fid = Out();
+        Assert.Equal(0, Call(Gxm, "sceGxmShaderPatcherRegisterProgram", patcher, Program(false), new Ptr<uint>(vid)));
+        Assert.Equal(0, Call(Gxm, "sceGxmShaderPatcherRegisterProgram", patcher, Program(true), new Ptr<uint>(fid)));
+        uint attr = _harness.Alloc(8), stream = _harness.Alloc(4), vp = Out(), fp = Out();
+        GuestMemory.Write(attr + 5, (byte)3);
+        GuestMemory.Write(stream, (ushort)12);
+        Assert.Equal(0, Call(Gxm, "sceGxmShaderPatcherCreateVertexProgram", patcher, GuestMemory.R32(vid), attr, 1u, stream, 1u, new Ptr<uint>(vp)));
+        Assert.Equal(0, Call(Gxm, "sceGxmShaderPatcherCreateFragmentProgram", patcher, GuestMemory.R32(fid), 0u, 0u, 0u, GuestMemory.R32(vp), new Ptr<uint>(fp)));
+        uint indices = _harness.Alloc(0x10);
+        GuestMemory.Write(indices + 2, (ushort)1);
+        GuestMemory.Write(indices + 4, (ushort)2);
+        _harness.Emu.Running = true;
+        return new Scene(rt, color, sync, GuestMemory.R32(vp), GuestMemory.R32(fp), indices);
+    }
+
+    /// <summary>Runs the guest-code version of <paramref name="name"/> (Hle/HleGuestCode) on a fresh core; returns r0 and
+    /// whether it left for its C# version (the arguments then still in r0-r3).</summary>
+    private unsafe uint RunGuest(string name, out bool fellBack, params uint[] args)
+    {
+        uint nid = VitaSharp.Core.Hle.NidDatabase.LookupName(name).First(n => n.Library == "SceGxm").Nid;
+        uint code = VitaSharp.Core.Hle.HleGuestCode.AddressOf(nid, _fixture.Memory, _ => FallbackIndex, owner: this);
+        Assert.True(code != 0, $"{name} has no guest-code version: every call is an HLE call");
+        uint trap = _harness.Alloc(0x10), stack = _harness.Alloc(0x100);
+        GuestMemory.W32(trap, 0xEF000000); // svc #0: where the routine returns to
+        using var core = new CpuCore(new BlockCache());
+        CpuState* s = core.State;
+        for (int i = 0; i < args.Length; i++)
+        {
+            s->R[i] = args[i];
+        }
+
+        s->R[13] = stack + 0x80;
+        s->R[14] = trap;
+        s->R[15] = code;
+        s->Thumb = 0;
+        Assert.Equal(ExitReason.Svc, core.Run());
+        fellBack = s->SvcImm == FallbackIndex;
+        if (fellBack)
+        {
+            for (int i = 0; i < args.Length; i++)
+            {
+                Assert.Equal(args[i], s->R[i]); // the C# version's arguments
+            }
+        }
+
+        return s->R[0];
+    }
+
+    /// <summary>A valid call of a binding setter stores without leaving guest code and returns 0.</summary>
+    private void Guest(string name, params uint[] args)
+    {
+        Assert.Equal(0u, RunGuest(name, out bool fellBack, args));
+        Assert.False(fellBack, $"{name} went to its C# version (an HLE call)");
+    }
+
+    private uint Texture(uint seed)
+    {
+        uint t = _harness.Alloc(0x10);
+        for (uint i = 0; i < 4; i++)
+        {
+            GuestMemory.W32(t + i * 4, seed * 0x01010101 + i);
+        }
+
+        return t;
+    }
+
+    private Bindings DrawOne(uint ctx, Scene s, Action<uint> bind)
+    {
+        int before = _rec.Draws.Count;
+        Assert.Equal(0, Call(Gxm, "sceGxmBeginScene", ctx, 0u, s.Rt, 0u, 0u, s.Sync, s.Color, 0u));
+        Invoke(Gxm, "sceGxmSetVertexProgram", ctx, s.Vp);
+        Invoke(Gxm, "sceGxmSetFragmentProgram", ctx, s.Fp);
+        bind(ctx);
+        Assert.Equal(0, Call(Gxm, "sceGxmDraw", ctx, 0u, 0u, s.Indices, 3u));
+        Assert.Equal(0, Call(Gxm, "sceGxmEndScene", ctx, 0u, 0u));
+        Assert.Equal(0, Call(Gxm, "sceGxmFinish", ctx));
+        _harness.Emu.Gpu.WaitIdle();
+        Assert.Equal(before + 1, _rec.Draws.Count);
+        return _rec.Draws.ToArray()[^1];
+    }
+
+    private static void AssertSame(Bindings want, Bindings got)
+    {
+        Assert.Equal(want.Streams, got.Streams);
+        Assert.Equal(want.VertexUbs, got.VertexUbs);
+        Assert.Equal(want.FragmentUbs, got.FragmentUbs);
+        Assert.Equal(want.FragmentTextures, got.FragmentTextures);
+    }
+
+    /// <summary>Streams, uniform buffers and textures set by the guest-code setters between draws reach each draw exactly
+    /// as the C# setters' do, also when the next draw changes some of them; none of those calls is an HLE call.</summary>
+    [Fact]
+    public void BindingSettersAreGuestCodeAndEachDrawSeesTheSameBindingsAsTheHlePath()
+    {
+        Scene s = Setup();
+        uint guestCtx = Context(), hleCtx = Context();
+        uint tex0 = Texture(0x11), tex15 = Texture(0x22), tex3 = Texture(0x33);
+        (string Name, uint Index, uint Data)[] first =
+        [
+            ("sceGxmSetVertexStream", 0, 0x81000000), ("sceGxmSetVertexStream", 15, 0x81000100),
+            ("sceGxmSetVertexUniformBuffer", 0, 0x81001000), ("sceGxmSetVertexUniformBuffer", 13, 0x81001100),
+            ("sceGxmSetFragmentUniformBuffer", 2, 0x81002000), ("sceGxmSetFragmentUniformBuffer", 13, 0x81002100),
+            ("sceGxmSetFragmentTexture", 0, tex0), ("sceGxmSetFragmentTexture", 15, tex15),
+        ];
+        (string Name, uint Index, uint Data)[] second =
+        [
+            ("sceGxmSetVertexStream", 0, 0x81000200), ("sceGxmSetVertexUniformBuffer", 0, 0x81001200),
+            ("sceGxmSetFragmentUniformBuffer", 7, 0x81002200), ("sceGxmSetFragmentTexture", 3, tex3),
+            ("sceGxmSetFragmentTexture", 0, tex3),
+        ];
+
+        Bindings hle1 = DrawOne(hleCtx, s, c =>
+        {
+            foreach ((string name, uint index, uint data) in first)
+            {
+                Assert.Equal(0, Call(Gxm, name, c, index, data));
+            }
+        });
+        Bindings guest1 = DrawOne(guestCtx, s, c =>
+        {
+            foreach ((string name, uint index, uint data) in first)
+            {
+                Guest(name, c, index, data);
+            }
+        });
+        AssertSame(hle1, guest1);
+        Assert.Equal(0x81000100u, guest1.Streams[15]);
+        Assert.Equal(GxmTextureDesc.Read(tex15), guest1.FragmentTextures[15]);
+
+        // the texture is read at the call: a later change of its words is not seen by the draw
+        GuestMemory.W32(tex3, 0xDEADBEEF);
+        Bindings hle2 = DrawOne(hleCtx, s, c =>
+        {
+            foreach ((string name, uint index, uint data) in second)
+            {
+                Assert.Equal(0, Call(Gxm, name, c, index, data));
+            }
+        });
+        Bindings guest2 = DrawOne(guestCtx, s, c =>
+        {
+            foreach ((string name, uint index, uint data) in second)
+            {
+                Guest(name, c, index, data);
+            }
+        });
+        AssertSame(hle2, guest2);
+        Assert.Equal(0x81000100u, guest2.Streams[15]); // kept from the first draw
+        Assert.Equal(0x81002200u, guest2.FragmentUbs[7]);
+    }
+
+    /// <summary>A call the C# setter refuses goes to it with its arguments untouched and returns its error; the binding
+    /// it would have changed is left as it was.</summary>
+    [Fact]
+    public void InvalidBindingCallsGoToTheHleVersionAndReturnItsError()
+    {
+        Scene s = Setup();
+        uint ctx = Context();
+        uint tex = Texture(0x44);
+        (string Name, uint Ctx, uint Index, uint Data, uint Error)[] calls =
+        [
+            ("sceGxmSetVertexStream", ctx, 16, 0x81000000, InvalidValue),
+            ("sceGxmSetVertexStream", ctx, 0, 0, InvalidPointer),
+            ("sceGxmSetVertexStream", 0, 0, 0x81000000, InvalidPointer),
+            ("sceGxmSetVertexStream", ctx, 0xFFFFFFFF, 0x81000000, InvalidValue),
+            ("sceGxmSetVertexUniformBuffer", ctx, 14, 0x81000000, InvalidValue),
+            ("sceGxmSetVertexUniformBuffer", ctx, 1, 0, InvalidPointer),
+            ("sceGxmSetFragmentUniformBuffer", ctx, 14, 0x81000000, InvalidValue),
+            ("sceGxmSetFragmentUniformBuffer", 0, 1, 0x81000000, InvalidPointer),
+            ("sceGxmSetFragmentTexture", ctx, 16, tex, InvalidValue),
+            ("sceGxmSetFragmentTexture", ctx, 1, 0, InvalidPointer),
+            ("sceGxmSetFragmentTexture", 0, 20, 0, InvalidPointer),
+        ];
+        Bindings drawn = DrawOne(ctx, s, c =>
+        {
+            Guest("sceGxmSetVertexStream", c, 0, 0x81000400);
+            foreach ((string name, uint context, uint index, uint data, uint error) in calls)
+            {
+                RunGuest(name, out bool fellBack, context, index, data);
+                Assert.True(fellBack, $"{name}({context:X}, {index}, {data:X}) did not go to its C# version");
+                Assert.Equal(error, (uint)Call(Gxm, name, context, index, data));
+            }
+        });
+        Assert.Equal(0x81000400u, drawn.Streams[0]);
+        Assert.Equal(0u, drawn.VertexUbs[1]);
+        Assert.Equal(default, drawn.FragmentTextures[1]);
+    }
+
+    /// <summary>A deferred context keeps its bindings in C# (its memory may be the game's): the guest-code setters go to
+    /// the C# versions, which store the binding.</summary>
+    [Fact]
+    public void DeferredContextBindingsStayWithTheHleSetters()
+    {
+        _ = Setup();
+        uint p = _harness.Alloc(0x30), o = Out();
+        Assert.Equal(0, Call(Gxm, "sceGxmCreateDeferredContext", p, new Ptr<uint>(o)));
+        uint deferred = GuestMemory.R32(o);
+        RunGuest("sceGxmSetVertexStream", out bool fellBack, deferred, 0, 0x81000000);
+        Assert.True(fellBack, "a deferred context's binding was stored by guest code");
+        Assert.Equal(0, Call(Gxm, "sceGxmSetVertexStream", deferred, 0u, 0x81000000u));
+    }
+}
