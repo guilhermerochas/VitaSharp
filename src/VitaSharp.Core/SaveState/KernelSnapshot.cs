@@ -314,7 +314,7 @@ internal static class KernelSnapshot
     /// </summary>
     internal static string? ModuleDifference(Emulator emu, byte[] objects, out List<LoadedModule> absentPreloads, out string moduleLists)
     {
-        var saved = new List<(string Path, uint Segment, int Owner)>();
+        var saved = new List<(string Name, string Path, uint Segment, int Owner)>();
         bool stateKernel = false;
         var r = new SnapshotReader(objects);
         r.ReadInt32();
@@ -323,13 +323,13 @@ internal static class KernelSnapshot
         {
             string kind = r.ReadStringNotNull();
             int uid = r.ReadInt32();
-            r.ReadStringNotNull();
+            string name = r.ReadStringNotNull();
             int owner = r.ReadInt32();
             r.ReadInt32();
             SnapshotReader block = r.ReadBlock();
             if (kind == Module)
             {
-                saved.Add((block.ReadStringNotNull(), block.ReadUInt32(), owner));
+                saved.Add((name, block.ReadStringNotNull(), block.ReadUInt32(), owner));
             }
             else if (kind == Process && uid == KernelSpace.KernelPid)
             {
@@ -339,10 +339,15 @@ internal static class KernelSnapshot
 
         FirmwareKernelModules? firmware = emu.FirmwareKernelIfShown;
         var unmatched = new List<LoadedModule>();
+        var session = emu.Kernel.Objects.Snapshot().OfType<ModuleObject>().Select(mo => mo.Module).ToList();
+        var stateNames = new Dictionary<(string Path, uint Segment), string>();
         var stateModules = new List<string>(saved.Count);
-        foreach ((string path, uint segment, int _) in saved)
+        for (int i = 0; i < saved.Count; i++)
         {
-            stateModules.Add($"{path} at 0x{segment:X8}");
+            (string name, string path, uint segment, int _) = saved[i];
+            string shown = StateModuleName(session, name, path, i + 1);
+            stateNames[(path, segment)] = shown;
+            stateModules.Add($"{shown} at 0x{segment:X8}");
         }
 
         var sessionModules = new List<string>();
@@ -388,8 +393,9 @@ internal static class KernelSnapshot
         var why = new List<string>();
         if (saved.Count > 0)
         {
+            // each with where the state has it and where this session has it (the same file), if anywhere
             why.Add($"{saved.Count} module(s) of the state are not loaded the same way here: "
-                + string.Join(", ", saved.Select(s => $"{s.Path} at 0x{s.Segment:X8}")));
+                + string.Join(", ", saved.Select(s => $"{stateNames[(s.Path, s.Segment)]}: state at 0x{s.Segment:X8}, {HereAt(session, s.Path)}")));
         }
 
         if (unmatched.Count > 0)
@@ -401,11 +407,55 @@ internal static class KernelSnapshot
         return string.Join("; ", why) + "; restart the game and load the state again";
     }
 
-    /// <summary>A module as the module checks name it: "name (path at 0x first segment)".</summary>
+    /// <summary>A module as the module checks name it: "name (path at 0x first segment)"; a plugin by its label only
+    /// ("plugin N (kernel, file hash) at 0x first segment"), never by its module name or path.</summary>
     internal static string Describe(LoadedModule module)
     {
-        uint segment = module.Segments.TryGetValue(0, out SegmentInfo segmentInfo) ? segmentInfo.Address : 0;
+        uint segment = FirstSegment(module);
+        if (module.PluginLabel.Length > 0)
+        {
+            return $"{module.PluginLabel} at 0x{segment:X8}";
+        }
+
         return $"{module.Name} ({module.Path} at 0x{segment:X8})";
+    }
+
+    private static uint FirstSegment(LoadedModule module) => module.Segments.TryGetValue(0, out SegmentInfo segmentInfo) ? segmentInfo.Address : 0;
+
+    /// <summary>Where this session has the module of <paramref name="path"/>: "here at 0x..." (each copy), or "not
+    /// loaded here".</summary>
+    private static string HereAt(List<LoadedModule> session, string path)
+    {
+        var here = session.Where(module => module.Path == path).Select(module => $"0x{FirstSegment(module):X8}").ToList();
+        return here.Count == 0 ? "not loaded here" : "here at " + string.Join(" and ", here);
+    }
+
+    /// <summary>
+    /// How the module checks name a module of the state (its object <paramref name="name"/> and file
+    /// <paramref name="path"/>): a plugin by the label of this session's module of the same file (its place in load
+    /// order and a short hash of the file), never by its name or path; a module this session does not have and that
+    /// is neither the firmware's nor the title's (it may be a plugin this session did not load) by its place in the
+    /// state's list (<paramref name="stateIndex"/>) and a short hash of its path. The firmware's partitions and the
+    /// title's mount are names the firmware fixes (os0:, vs0:, app0:), which is why they are compared by name.
+    /// </summary>
+    internal static string StateModuleName(List<LoadedModule> session, string name, string path, int stateIndex)
+    {
+        LoadedModule? same = session.FirstOrDefault(module => module.Path == path);
+        if (same != null)
+        {
+            return same.PluginLabel.Length > 0 ? same.PluginLabel : $"{name} ({path})";
+        }
+
+        foreach (string device in new[] { "os0:", "vs0:", "app0:" })
+        {
+            if (path.StartsWith(device, StringComparison.OrdinalIgnoreCase))
+            {
+                return $"{name} ({path})";
+            }
+        }
+
+        string hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(path)))[..8].ToLowerInvariant();
+        return $"module {stateIndex} of the state ({hash})";
     }
 
     /// <summary>
@@ -724,7 +774,7 @@ internal static class KernelSnapshot
                     // the saved UID, which the game's memory and the HLE state hold
                     ModuleObject mo = current.OfType<ModuleObject>().FirstOrDefault(x => !modulesSeen.Contains(x) && x.Module.Path == path
                         && (x.Module.Segments.TryGetValue(0, out SegmentInfo segmentInfo) ? segmentInfo.Address : 0) == seg0)
-                        ?? throw new SnapshotException($"module {name} ({path}) is not loaded the same way in this session; restart the game and load the state again");
+                        ?? throw new SnapshotException($"module {StateModuleName(current.OfType<ModuleObject>().Select(x => x.Module).ToList(), name, path, 0)} is not loaded the same way in this session; restart the game and load the state again");
                     modulesSeen.Add(mo);
                     if (!b.AtEnd)
                     {
@@ -736,7 +786,7 @@ internal static class KernelSnapshot
 
                         if (registered.Length != mo.Module.ExportLibraries.Count)
                         {
-                            throw new SnapshotException($"module {name} ({path}) has {mo.Module.ExportLibraries.Count} export entries here, the state {registered.Length}");
+                            throw new SnapshotException($"module {Describe(mo.Module)} has {mo.Module.ExportLibraries.Count} export entries here, the state {registered.Length}");
                         }
 
                         libraryRegistrations.Add((mo, registered));
@@ -771,7 +821,7 @@ internal static class KernelSnapshot
                 continue;
             }
 
-            throw new SnapshotException($"module {mo.Module.Name} ({mo.Module.Path}) was loaded in this session after the state was saved; restart the game and load the state again");
+            throw new SnapshotException($"module {Describe(mo.Module)} was loaded in this session after the state was saved; restart the game and load the state again");
         }
 
         if (firmwareUnsaved)

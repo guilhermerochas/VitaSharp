@@ -80,6 +80,30 @@ public sealed class Kernel
         process.Memory.Free(t.TlsBase);
     }
 
+    /// <summary>
+    /// <see cref="DeleteThread"/> for a thread ending with sceKernelExitDeleteThread, on its own host thread before the
+    /// threads waiting for its end wake (<see cref="GuestThread"/>'s end): the stack and TLS go back first and the
+    /// object after, so a thread that finds the thread gone (UNKNOWN_THREAD_ID) finds its memory back too. Nobody else
+    /// deletes it meanwhile: it is not dormant yet, and sceKernelDeleteThread refuses a thread that is not. False when
+    /// the thread was already deleted (its addresses may be a newer block's).
+    /// </summary>
+    internal bool DeleteEndedThread(GuestThread t)
+    {
+        if (!ReferenceEquals(Objects.Get<GuestThread>(t.Uid), t))
+        {
+            return false;
+        }
+
+        Emulator process = t.Process;
+        using (ProcessScope.Enter(process))
+        {
+            process.Memory.Free(t.StackAddr);
+            process.Memory.Free(t.TlsBase);
+        }
+
+        return Objects.Remove(t.Uid);
+    }
+
     /// <summary>"Module+0xOFFSET" (offset from the module's first segment) for a code address, for crash reports.</summary>
     public string Symbolize(uint addr)
     {

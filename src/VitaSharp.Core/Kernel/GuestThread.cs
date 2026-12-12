@@ -602,6 +602,14 @@ public sealed unsafe partial class GuestThread : KernelObject, IDisposable, Cpu.
         finally
         {
             FreeExceptionStacks();
+            // sceKernelExitDeleteThread: the stack and TLS go back before anyone waiting for the end wakes, so what a
+            // woken waiter allocates next never depends on how fast this host thread gets through the rest of the end
+            // (a phone writing the log line below: a kernel module then loaded 0x8000 higher one boot in five, and the
+            // save states of the other boots were refused). The Vita's threadmgr (FW 3.74) puts the thread on a
+            // deferred delete list and wakes the waiters, in no fixed order with the free; freeing first is one order
+            // the console allows, and the one a save state can count on. Without delete nothing changes: the stack
+            // stays until sceKernelDeleteThread.
+            bool stackFreed = delete && _emu.Kernel.DeleteEndedThread(this);
             Scheduler.Release(this);
             lock (WaitLock)
             {
@@ -609,6 +617,8 @@ public sealed unsafe partial class GuestThread : KernelObject, IDisposable, Cpu.
                 Status = ThreadStatus.Dormant;
                 Monitor.PulseAll(WaitLock);
             }
+
+            EndWokeWaiters?.Invoke(this);
             s_live.TryRemove(this, out _);
             WorkClock.Unregister(WorkMark);
             Core.LeaveLagLedger();
@@ -624,14 +634,15 @@ public sealed unsafe partial class GuestThread : KernelObject, IDisposable, Cpu.
             // WaitForExit returns; with how far it got (a thread that ends after a few instructions read something not
             // set yet: its last pc/lr locate the test in its code) and who started it (the F8 log; Rayman Legends'
             // audio thread, 05/12/2026)
-            Log.Info($"Thread '{Name}' uid=0x{Uid:X} exited with status 0x{status:X}{(delete ? " (deleted)" : "")} f{VitaSharp.Core.Hle.Modules.Display.FramesPresented}{ExitDetail()}");
-            _finished.Set();
-            _emu.Kernel.OnThreadExit(this);
+            string deleted = "";
             if (delete)
             {
-                _emu.Kernel.DeleteThread(this);
+                deleted = stackFreed ? " (deleted, stack freed before the waiters woke)" : " (deleted)";
             }
 
+            Log.Info($"Thread '{Name}' uid=0x{Uid:X} exited with status 0x{status:X}{deleted} f{VitaSharp.Core.Hle.Modules.Display.FramesPresented}{ExitDetail()}");
+            _finished.Set();
+            _emu.Kernel.OnThreadExit(this);
             t_current = null;
         }
     }

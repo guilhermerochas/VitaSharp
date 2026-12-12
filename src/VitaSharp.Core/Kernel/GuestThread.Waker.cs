@@ -88,6 +88,13 @@ public sealed unsafe partial class GuestThread
     internal static Action<GuestThread, HleFunction>? HleReturned { get; set; }
 
     /// <summary>
+    /// Test seam: called on an ending thread's host thread right after its end woke the threads waiting for it
+    /// (sceKernelWaitThreadEnd), before the rest of the end (the log line, the end event). A test holds the host thread
+    /// here, as a slow host (a phone writing the log) does, to see what a woken waiter finds. Null in normal runs.
+    /// </summary>
+    internal static Action<GuestThread>? EndWokeWaiters { get; set; }
+
+    /// <summary>
     /// Test seam: issues the HLE function <paramref name="name"/> on this thread (its own host thread) through the real
     /// dispatch path, as the guest's SVC does: cost charge, <see cref="WaitForWaker"/>, <see cref="HleReturned"/>.
     /// Up to four register arguments; returns R0.
