@@ -321,8 +321,8 @@ public static class EnvVars
     /// register pinning / compare-branch fusion; reported on the PERF cycles lines). ARM64 native blocks count the
     /// executed blocks and guest instructions (the PERF cycles line's "K blocks") only with it (Arm64Emitter.A64Opt.NoBlockCounts).</summary>
     public const string NativeCounters = "VITASHARP_NATIVE_COUNTERS";
-    /// <summary>=1: loading a save state keeps the translated blocks whose guest code the state did not change
-    /// (BlockCache.Revalidate) instead of dropping the whole translation cache (off until measured on the phone).</summary>
+    /// <summary>Loading a save state keeps the translated blocks whose guest code the state did not change
+    /// (BlockCache.Revalidate; the default, measured on the phone); =0 drops the whole translation cache, as before.</summary>
     public const string LoadKeepCode = "VITASHARP_LOAD_KEEP_CODE";
     public const string NativeDump = "VITASHARP_NATIVE_DUMP";
     /// <summary>=0: VCVT between floating-point and fixed-point stays an interpreter callout in native code (A/B
@@ -825,6 +825,12 @@ public static class EnvVars
     /// (Cpu/CodePrecompiler.cs BootBudget, default 500): the rest is translated in the background in the order the game
     /// first ran it. 0: no wait; "all": wait for the whole code cache (up to its first 65536 blocks), as before.</summary>
     public const string PrecompileBootMs = "VITASHARP_PRECOMPILE_BOOT_MS";
+    /// <summary>What the background code precompilation does once the game runs (Cpu/CodePrecompiler.cs
+    /// BackgroundBudget.ParseGameplayPolicy): "demand", only the code the game reaches and the blocks right after it (the
+    /// rest the JIT compiles on demand); "full" or 0, everything queued (as before); a number, everything within that
+    /// many KB per second of allocations; unset, "demand" on a phone (Android, or the desktop's phone profile) and "full"
+    /// elsewhere. The garbage of the translation made young GCs of ~90 ms in the first minute of FIFA 13 on a phone.</summary>
+    public const string PrecompileGameplay = "VITASHARP_PRECOMPILE_GAMEPLAY";
     /// <summary>The phone profile's host cores: a mask, hex (0x30) or decimal; 0 = not pinned; default two cores of the
     /// upper half (CPUs n-4 and n-2).</summary>
     public const string PhoneAffinity = "VITASHARP_PHONE_AFFINITY";

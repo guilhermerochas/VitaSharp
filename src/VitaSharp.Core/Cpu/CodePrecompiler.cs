@@ -36,6 +36,20 @@ public sealed class CodePrecompiler
 
     private const int Levels = 4;
 
+    /// <summary>What the background translation does once the game runs (<see cref="Util.EnvVars.PrecompileGameplay"/>).</summary>
+    public enum GameplayPolicy
+    {
+        /// <summary>Everything queued, as fast as the background slots go (as before).</summary>
+        Full,
+
+        /// <summary>Everything queued, within an allocation budget of bytes per second.</summary>
+        Budget,
+
+        /// <summary>Only what the game reached and the blocks right after what it runs; the rest the JIT compiles on
+        /// demand.</summary>
+        Demand,
+    }
+
     /// <summary>How many calls away from executed code the frontier goes: the functions a running function calls,
     /// not their callees. Measured in Assassin's Creed III: Liberation (first session, 128 MiB budget): 3 calls deep
     /// the frontier translated 258k blocks of which 26% ran and the budget ran out (23.8k blocks compiled while the
@@ -145,13 +159,292 @@ public sealed class CodePrecompiler
         private long _translated;
 
         public BackgroundBudget(int slots)
+            : this(slots, 0L)
         {
-            Slots = Math.Max(1, slots);
-            _slots = new SemaphoreSlim(Slots, Slots);
         }
 
+        /// <summary>A budget of <paramref name="slots"/> threads whose translation in the background allocates at most
+        /// <paramref name="bytesPerSecond"/> bytes per second on the managed heap (0: no limit), timed by
+        /// <paramref name="clock"/> (null: the host's; tests give their own).</summary>
+        public BackgroundBudget(int slots, long bytesPerSecond, Func<TimeSpan>? clock = null)
+            : this(slots, bytesPerSecond > 0 ? GameplayPolicy.Budget : GameplayPolicy.Full, bytesPerSecond, clock)
+        {
+        }
+
+        /// <summary>A budget of <paramref name="slots"/> threads for the policy <paramref name="policy"/>
+        /// (<see cref="GameplayPolicy"/>); <paramref name="bytesPerSecond"/> is the allocation budget of
+        /// <see cref="GameplayPolicy.Budget"/> (ignored by the others), timed by <paramref name="clock"/> (null: the host's).</summary>
+        public BackgroundBudget(int slots, GameplayPolicy policy, long bytesPerSecond = 0, Func<TimeSpan>? clock = null)
+        {
+            Policy = policy == GameplayPolicy.Budget && bytesPerSecond <= 0 ? GameplayPolicy.Full : policy;
+            Slots = Math.Max(1, slots);
+            _slots = new SemaphoreSlim(Slots, Slots);
+            BytesPerSecond = Policy == GameplayPolicy.Budget ? bytesPerSecond : 0;
+            long started = System.Diagnostics.Stopwatch.GetTimestamp();
+            _clock = clock ?? (() => System.Diagnostics.Stopwatch.GetElapsedTime(started));
+        }
+
+        private readonly Func<TimeSpan> _clock;
+
         /// <summary>The budget of the process's code cache.</summary>
-        public static BackgroundBudget Shared { get; } = new(BackgroundWorkers);
+        public static BackgroundBudget Shared { get; } = ForGameplay(
+            Environment.GetEnvironmentVariable(Util.EnvVars.PrecompileGameplay), OperatingSystem.IsAndroid() || Util.PhoneProfile.Active);
+
+        /// <summary>What the background translation does while the game runs.</summary>
+        public GameplayPolicy Policy { get; }
+
+        /// <summary>
+        /// The policy <see cref="Util.EnvVars.PrecompileGameplay"/> asks for: "demand", <see cref="GameplayPolicy.Demand"/>;
+        /// "full" or 0, <see cref="GameplayPolicy.Full"/> (as before); a number of KB per second,
+        /// <see cref="GameplayPolicy.Budget"/>; unset (or not understood), <see cref="GameplayPolicy.Demand"/> on a phone
+        /// (<paramref name="phone"/>) and <see cref="GameplayPolicy.Full"/> elsewhere.
+        /// </summary>
+        public static GameplayPolicy ParseGameplayPolicy(string? value, bool phone)
+        {
+            GameplayPolicy fallback = phone ? GameplayPolicy.Demand : GameplayPolicy.Full;
+            if (string.IsNullOrWhiteSpace(value))
+            {
+                return fallback;
+            }
+
+            string trimmed = value.Trim();
+            if (string.Equals(trimmed, "demand", StringComparison.OrdinalIgnoreCase))
+            {
+                return GameplayPolicy.Demand;
+            }
+
+            if (string.Equals(trimmed, "full", StringComparison.OrdinalIgnoreCase))
+            {
+                return GameplayPolicy.Full;
+            }
+
+            bool number = long.TryParse(trimmed, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out long kilobytes);
+            if (!number || kilobytes < 0 || kilobytes > long.MaxValue / 1024)
+            {
+                return fallback;
+            }
+
+            return kilobytes == 0 ? GameplayPolicy.Full : GameplayPolicy.Budget;
+        }
+
+        /// <summary>The budget of a process for <see cref="Util.EnvVars.PrecompileGameplay"/>: every background worker
+        /// with <see cref="GameplayPolicy.Full"/> (as before); one thread otherwise (the demand work is a few blocks, and
+        /// a budget waited for by many threads only parks them: 20 waited for it in FIFA 13 on a phone).</summary>
+        public static BackgroundBudget ForGameplay(string? value, bool phone, Func<TimeSpan>? clock = null)
+        {
+            GameplayPolicy policy = ParseGameplayPolicy(value, phone);
+            int slots = policy == GameplayPolicy.Full ? BackgroundWorkers : 1;
+            long bytesPerSecond = policy == GameplayPolicy.Budget ? GameplayBytesPerSecond(value, phone) : 0;
+            return new BackgroundBudget(slots, policy, bytesPerSecond, clock);
+        }
+
+        /// <summary>Whether the budget has room now (tests).</summary>
+        internal bool HasRoom
+        {
+            get
+            {
+                lock (_pace)
+                {
+                    Refill();
+                    return BytesPerSecond == 0 || _allowance > 0;
+                }
+            }
+        }
+
+        private long _warmUp;
+        private long _warmUpBlocks;
+
+        /// <summary>Bytes the background threads allocated warming up (the steps up to a thread's first block: its
+        /// decoder, IR and code buffers), which do not count against the budget: on the PC the first block of a new
+        /// thread allocated 174 KB, the next ones 648 B each.</summary>
+        public long WarmUpBytes => Interlocked.Read(ref _warmUp);
+
+        /// <summary>A background step allocated <paramref name="bytes"/>; <paramref name="warmUp"/>: a step of the thread's
+        /// warm-up (up to its first block), counted apart and not against the budget; <paramref name="warmUpBlock"/>: that
+        /// step translated the thread's first block (counted in <see cref="Translated"/>).</summary>
+        internal void Spend(long bytes, bool warmUp, bool warmUpBlock = false)
+        {
+            if (warmUp)
+            {
+                Interlocked.Add(ref _warmUp, bytes);
+                if (warmUpBlock)
+                {
+                    Interlocked.Increment(ref _warmUpBlocks);
+                }
+
+                return;
+            }
+
+            Spend(bytes);
+        }
+
+        /// <summary>The default of <see cref="GameplayBytesPerSecond"/> on a phone (KB per second).</summary>
+        public const int PhoneGameplayKilobytesPerSecond = 256;
+
+        /// <summary>
+        /// The allocation budget of the background translation while the game runs, from
+        /// <see cref="Util.EnvVars.PrecompileGameplay"/>: "full" or 0, no limit (as before); a number, that many KB per
+        /// second; unset (or not a number), <see cref="PhoneGameplayKilobytesPerSecond"/> on a phone
+        /// (<paramref name="phone"/>) and no limit elsewhere.
+        /// </summary>
+        public static long GameplayBytesPerSecond(string? value, bool phone)
+        {
+            long fallback = phone ? PhoneGameplayKilobytesPerSecond * 1024L : 0;
+            if (string.IsNullOrWhiteSpace(value))
+            {
+                return fallback;
+            }
+
+            if (string.Equals(value.Trim(), "full", StringComparison.OrdinalIgnoreCase))
+            {
+                return 0;
+            }
+
+            bool number = long.TryParse(value, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out long kilobytes);
+            return number && kilobytes >= 0 && kilobytes <= long.MaxValue / 1024 ? kilobytes * 1024 : fallback;
+        }
+
+        /// <summary>The allocation budget of the background translation, bytes per second (0: no limit).</summary>
+        public long BytesPerSecond { get; }
+
+        private readonly object _pace = new();
+        private double _allowance = double.NaN; // bytes the background may still allocate now (NaN: not started)
+        private TimeSpan _refilled;
+        private int _paced;
+        private long _allocated;
+        private readonly ConcurrentDictionary<CodePrecompiler, byte> _runs = new();
+
+        /// <summary>Bytes the background translation allocated so far on the managed heap.</summary>
+        public long AllocatedBytes => Interlocked.Read(ref _allocated);
+
+        /// <summary>Bytes allocated per block translated in the background in steady state (a thread's warm-up apart), on
+        /// average (0: none yet).</summary>
+        public long BytesPerBlock => Translated - Interlocked.Read(ref _warmUpBlocks) is var translated and > 0 ? AllocatedBytes / translated : 0;
+
+        /// <summary>Threads waiting for the allocation budget now.</summary>
+        public int Paced => Volatile.Read(ref _paced);
+
+        /// <summary>Blocks queued and not translated yet by the runs under this budget (report time: walks the runs).</summary>
+        public long BlocksLeft
+        {
+            get
+            {
+                long left = 0;
+                foreach (CodePrecompiler run in _runs.Keys)
+                {
+                    left += run.QueuedBlocks;
+                }
+
+                return left;
+            }
+        }
+
+        internal void Register(CodePrecompiler run)
+        {
+            _runs.TryAdd(run, 0);
+        }
+
+        internal void Forget(CodePrecompiler run)
+        {
+            _runs.TryRemove(run, out _);
+        }
+
+        /// <summary>
+        /// Waits, before a background thread takes more work, until the allocation budget has room
+        /// (<see cref="BytesPerSecond"/>, a token bucket that holds at most one second of it); false: cancelled. What a
+        /// game reaches before its translation the JIT compiles anyway, as Ryujinx's PTC translates its cache while the
+        /// game loads and only on demand after; the garbage of speculative translation does not pause the game.
+        /// </summary>
+        internal bool WaitForAllocation(CancellationToken cancel)
+        {
+            if (BytesPerSecond == 0)
+            {
+                return true;
+            }
+
+            bool counted = false;
+            try
+            {
+                while (true)
+                {
+                    double waitMs;
+                    lock (_pace)
+                    {
+                        Refill();
+                        if (_allowance > 0)
+                        {
+                            return true;
+                        }
+
+                        waitMs = -_allowance * 1000.0 / BytesPerSecond;
+                    }
+
+                    if (!counted)
+                    {
+                        counted = true;
+                        Interlocked.Increment(ref _paced);
+                    }
+
+                    if (cancel.WaitHandle.WaitOne((int)Math.Clamp(waitMs, 1, 100)))
+                    {
+                        return false;
+                    }
+                }
+            }
+            finally
+            {
+                if (counted)
+                {
+                    Interlocked.Decrement(ref _paced);
+                }
+            }
+        }
+
+        /// <summary>A background step allocated <paramref name="bytes"/>: they count against the budget.</summary>
+        internal void Spend(long bytes)
+        {
+            Interlocked.Add(ref _allocated, bytes);
+            if (BytesPerSecond == 0)
+            {
+                return;
+            }
+
+            lock (_pace)
+            {
+                Refill();
+                _allowance -= bytes;
+            }
+        }
+
+        /// <summary>Adds the budget of the time since the last refill, up to one second of it (under <see cref="_pace"/>).</summary>
+        private void Refill()
+        {
+            TimeSpan now = _clock();
+            if (double.IsNaN(_allowance))
+            {
+                _allowance = BytesPerSecond;
+                _refilled = now;
+                return;
+            }
+
+            if (now > _refilled)
+            {
+                _allowance = Math.Min(BytesPerSecond, _allowance + (now - _refilled).TotalSeconds * BytesPerSecond);
+                _refilled = now;
+            }
+        }
+
+        /// <summary>The "PERF precompile" line of the log and the F8 report.</summary>
+        public string Line() =>
+            $"PERF precompile: {Translated} blocks translated in the background so far ({BytesPerBlock} B allocated per block in steady state, "
+            + $"{WarmUpBytes / 1024} KB thread warm-up), {BlocksLeft} blocks left; "
+            + $"{Busy} of {Slots} background slots busy now, {Waiting} threads waiting for one; "
+            + Policy switch
+            {
+                GameplayPolicy.Demand => "policy demand: while the game runs, only the code it reaches and the blocks right after it",
+                GameplayPolicy.Budget => $"policy budget: allocation budget {BytesPerSecond / 1024} KB/s while the game runs, {Paced} threads waiting for it",
+                _ => "policy full: no allocation budget",
+            };
 
         public int Slots { get; }
 
@@ -239,6 +532,34 @@ public sealed class CodePrecompiler
     {
         _stop.Cancel();
         _work.Release(64);
+        _budget.Forget(this);
+    }
+
+    /// <summary>Whether nothing the game reached waits for translation (the demand work, <see cref="GameplayPolicy.Demand"/>):
+    /// no block it ran waits to be looked at, no block it reached (or right after one) waits to be translated.</summary>
+    public bool DemandIdle => Volatile.Read(ref _outstanding[Levels]) == 0 && Volatile.Read(ref _demandOutstanding) == 0;
+
+    /// <summary>The work of <see cref="GameplayPolicy.Demand"/>: the blocks the game reached and those right after what it
+    /// runs, newest first; the only work the background takes under that policy.</summary>
+    private readonly ConcurrentStack<(uint Pc, bool Thumb, int Depth)> _demand = new();
+    private int _demandOutstanding;
+
+    /// <summary>Whether the background works on demand only (<see cref="GameplayPolicy.Demand"/>).</summary>
+    private bool OnDemand => _budget.Policy == GameplayPolicy.Demand;
+
+    /// <summary>Blocks queued by this run and not translated yet (<see cref="BackgroundBudget.BlocksLeft"/>).</summary>
+    public long QueuedBlocks
+    {
+        get
+        {
+            long queued = 0;
+            for (int i = 0; i < Levels; i++)
+            {
+                queued += Volatile.Read(ref _outstanding[i]);
+            }
+
+            return queued;
+        }
     }
 
     private static ulong Key(uint pc, bool thumb) => pc | (thumb ? 1ul << 32 : 0);
@@ -247,17 +568,34 @@ public sealed class CodePrecompiler
     /// the same block from being queued later to be followed (once the game compiles code next to it).</summary>
     private const ulong NarrowKey = 1ul << 33;
 
-    private bool Add((uint Pc, bool Thumb) target, Priority priority, int depth = 0)
+    /// <summary>Marks demand work apart (<see cref="GameplayPolicy.Demand"/>, <see cref="Add"/>).</summary>
+    private const ulong DemandKey = 1ul << 34;
+
+    private bool Add((uint Pc, bool Thumb) target, Priority priority, int depth = 0, bool demand = false)
     {
         ulong key = Key(target.Pc, target.Thumb);
-        if (depth == NoFollow ? _seen.Contains(key) || !_seen.TryAdd(key | NarrowKey) : !_seen.TryAdd(key))
+        // demand work has keys of its own: a block waiting in a queue the background no longer takes (the code cache's
+        // backlog) still goes on top when the game is about to reach it
+        bool fresh = demand
+            ? _seen.TryAdd(key | DemandKey)
+            : depth == NoFollow ? !_seen.Contains(key) && _seen.TryAdd(key | NarrowKey) : _seen.TryAdd(key);
+        if (!fresh)
         {
             return false;
         }
 
         Interlocked.Increment(ref _outstanding[(int)priority]);
         Interlocked.Increment(ref _known);
-        _queues[(int)priority].TryAdd((target.Pc, target.Thumb, depth));
+        if (demand)
+        {
+            Interlocked.Increment(ref _demandOutstanding);
+            _demand.Push((target.Pc, target.Thumb, depth));
+        }
+        else
+        {
+            _queues[(int)priority].TryAdd((target.Pc, target.Thumb, depth));
+        }
+
         _work.Release();
         return true;
     }
@@ -298,6 +636,7 @@ public sealed class CodePrecompiler
     {
         var run = new CodePrecompiler(cache, space, follow, functionStart, pointersOf);
         run._budget = budget ?? BackgroundBudget.Shared;
+        run._budget.Register(run);
         foreach (((uint Pc, bool Thumb) target, Priority priority) in seeds)
         {
             if (priority == Priority.Cached && functionStart?.Invoke(target.Pc) is { } function and not 0)
@@ -395,6 +734,7 @@ public sealed class CodePrecompiler
         Jit.StaticExits = exits;
         Jit.ReuseFreedCode = true;
         bool lowered = false;
+        bool warmedUp = false; // the steps up to the thread's first block are its warm-up (BackgroundBudget.WarmUpBytes)
         while (!_stop.IsCancellationRequested && (stays || Volatile.Read(ref _foreground) != 0))
         {
             // once nothing waits for the boot step, the work left is speculative: below the game's threads, also on
@@ -411,26 +751,41 @@ public sealed class CodePrecompiler
 
             // in the background, a thread translates only while it holds a slot of the process's budget, so the runs
             // of later module loads do not add threads translating at once
+            // and, once the game runs, only while the allocation budget has room: the garbage of the translation is
+            // what the game's collections pause for (VITASHARP_PRECOMPILE_GAMEPLAY)
+            // the slot comes first: the thread that holds it is the one that waits for the allocation budget, the others
+            // wait for the slot
             bool background = Volatile.Read(ref _foreground) == 0;
             if (background && !_budget.Enter(_stop.Token))
             {
                 break;
             }
 
+            if (background && !_budget.WaitForAllocation(_stop.Token))
+            {
+                _budget.Exit();
+                break;
+            }
+
             bool worked;
+            bool translatedBlock = false;
+            bool warmUp = !warmedUp;
             long allocatedBefore = GC.GetAllocatedBytesForCurrentThread();
             try
             {
-                worked = Step(exits, background);
+                worked = Step(exits, background, out translatedBlock);
             }
             finally
             {
+                long allocated = GC.GetAllocatedBytesForCurrentThread() - allocatedBefore;
+                warmedUp |= translatedBlock;
                 if (background)
                 {
                     _budget.Exit();
+                    _budget.Spend(allocated, warmUp, warmUp && translatedBlock);
                 }
 
-                Util.AllocLedger.Add(s_allocations, GC.GetAllocatedBytesForCurrentThread() - allocatedBefore);
+                Util.AllocLedger.Add(s_allocations, allocated);
             }
 
             if (!worked)
@@ -449,8 +804,9 @@ public sealed class CodePrecompiler
     private static readonly System.Runtime.CompilerServices.StrongBox<long> s_allocations = Util.AllocLedger.Site("JIT precompile");
 
     /// <summary>One piece of work (a block that ran, or a queued block); false: there was none.</summary>
-    private bool Step(List<(uint Pc, bool Thumb)> exits, bool background)
+    private bool Step(List<(uint Pc, bool Thumb)> exits, bool background, out bool translatedBlock)
     {
+        translatedBlock = false;
         if (_executed.TryDequeue(out (Block Block, bool Interpreted) executed))
         {
             try
@@ -469,7 +825,7 @@ public sealed class CodePrecompiler
             return true;
         }
 
-        if (!TryTake(out (uint Pc, bool Thumb, int Depth) target, out int level))
+        if (!TryTake(background, out (uint Pc, bool Thumb, int Depth) target, out int level, out bool demand))
         {
             return false;
         }
@@ -477,7 +833,8 @@ public sealed class CodePrecompiler
         try
         {
             _budget.Translating?.Invoke();
-            if (Translate(target, level, exits) && background)
+            translatedBlock = Translate(target, level, exits);
+            if (translatedBlock && background)
             {
                 _budget.CountTranslated();
             }
@@ -490,13 +847,32 @@ public sealed class CodePrecompiler
         {
             Interlocked.Increment(ref _done);
             Interlocked.Decrement(ref _outstanding[level]);
+            if (demand)
+            {
+                Interlocked.Decrement(ref _demandOutstanding);
+            }
         }
 
         return true;
     }
 
-    private bool TryTake(out (uint Pc, bool Thumb, int Depth) target, out int level)
+    /// <summary>The next work: the demand work first; in the background under <see cref="GameplayPolicy.Demand"/>, only it
+    /// (the rest stays queued, and the JIT compiles what the game reaches of it).</summary>
+    private bool TryTake(bool background, out (uint Pc, bool Thumb, int Depth) target, out int level, out bool demand)
     {
+        demand = _demand.TryPop(out target);
+        if (demand)
+        {
+            level = (int)Priority.Running;
+            return true;
+        }
+
+        if (background && OnDemand)
+        {
+            level = 0;
+            return false;
+        }
+
         for (level = 0; level < Levels; level++)
         {
             if (_queues[level].TryTake(out target))
@@ -562,7 +938,8 @@ public sealed class CodePrecompiler
         // code the game only interprets, which is mostly cold (the whole functions of interpreted code were 28k
         // blocks of which 3.5% ran in Killzone: Mercenary with a code cache, and made the speculative budget churn
         // in Assassin's Creed III: Liberation without one)
-        if (InRecordedFunction(block, Priority.Running) || interpreted)
+        // on demand (GameplayPolicy.Demand), only that: what the game is about to reach, not the whole function
+        if (OnDemand || InRecordedFunction(block, Priority.Running) || interpreted)
         {
             if (interpreted && block.JitState == 0)
             {
@@ -680,7 +1057,7 @@ public sealed class CodePrecompiler
 
         foreach ((uint Pc, bool Thumb) exit in exits)
         {
-            if (_follow!(exit.Pc) && Add(exit, Priority.Running, NoFollow))
+            if (_follow!(exit.Pc) && Add(exit, Priority.Running, NoFollow, demand: OnDemand))
             {
                 Interlocked.Increment(ref _found);
             }
@@ -702,7 +1079,16 @@ public sealed class CodePrecompiler
         _seen.TryAdd(Key(block.Start, block.Thumb) | NarrowKey);
         Interlocked.Increment(ref _outstanding[(int)Priority.Running]);
         Interlocked.Increment(ref _known);
-        _queues[(int)Priority.Running].TryAdd((block.Start, block.Thumb, Reached));
+        if (OnDemand)
+        {
+            Interlocked.Increment(ref _demandOutstanding);
+            _demand.Push((block.Start, block.Thumb, Reached));
+        }
+        else
+        {
+            _queues[(int)Priority.Running].TryAdd((block.Start, block.Thumb, Reached));
+        }
+
         _work.Release();
     }
 

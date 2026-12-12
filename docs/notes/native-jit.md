@@ -218,6 +218,33 @@ Tests: `CodeInMemoryTheGuestFillsIsRecordedByItsBytesAndPrecompiledNextSession`,
 (CodeCacheTests), `RecordedShortVectorExpansionsRunCompiledAtTheirFirstExecutionInTheNextSession` (every LEN/STRIDE mode
 against the vector interpreter, plus another mode at its first run), `ShortVectorEntriesKeepTheirModeInTheCacheFile`.
 
+## perf/precompgc (2026-12-11): allocation budget of the background precompilation
+
+Once the game runs, the background threads of the code precompilation (`CodePrecompiler.BackgroundBudget`) take work
+only while a token bucket of managed-heap bytes per second has room (at most one second of it, refilled with time):
+`VITASHARP_PRECOMPILE_GAMEPLAY` = KB per second, `full` or `0` = no limit (as before); unset = 256 KB/s on Android and
+with the desktop's `--phone-profile`, no limit on a desktop. The boot step (waited for) is not limited. Why: on a phone
+FIFA 13 translated its code cache for 25-60 s of gameplay at ~1.4 KB per block (156 of 189 KB per frame), and every
+young GC paused the game ~90 ms; a lower thread priority (`VITASHARP_PRECOMPILE_IDLE=1`) only made it last longer.
+What the game reaches before its translation the JIT compiles when it gets hot (Ryujinx's PTC: translate the cache
+at load, afterwards only on demand). A save-state load dropped every translation (`SaveStates.LoadCore`), so the
+code the game reached next was translated again; it now keeps the unchanged ones by default (below). Log/F8: `PERF precompile: ...
+(N B allocated per block), M blocks left; ...; allocation budget X KB/s while the game runs, T threads waiting for it`.
+Tests: `PrecompileGameplayBudgetTests`.
+
+**perf/precompgc2 (2026-12-11): on demand during gameplay.** Measured on the phone (FIFA 13, 30 s windows), the budget
+of 256 KB/s worked only because it nearly stopped the translation (366 blocks in a minute, 507K left, 20 threads
+waiting for it; the bytes per block included each new thread's warm-up, 174 KB against 648 B in steady state on the
+PC): `full` 9-19 frames of 100 ms or more and 2.1-3.0 s of GC per minute, the budget 3-5 and 1.1-1.6 s, no
+precompilation at all 2 and 0.6-0.9 s. So the phone's default is now `VITASHARP_PRECOMPILE_GAMEPLAY=demand`
+(`CodePrecompiler.GameplayPolicy.Demand`), Ryujinx's PTC model: the boot step translates the code cache while the game
+loads; once it runs, one background thread translates only the blocks the game reached first (interpreted) and the
+blocks right after what it runs (their static exits), and the rest of the queue is left to the JIT. `full`/`0` = as
+before (the desktop's default); a number = the budget, which now counts steady bytes (a thread's warm-up apart) and is
+waited for by the one thread holding the single slot. Log/F8: `PERF precompile: N blocks translated in the background
+so far (B B allocated per block in steady state, W KB thread warm-up), M blocks left; ...; policy demand: ...` (or
+`policy budget: ...`, `policy full: ...`). Tests: `PrecompileGameplayPolicyTests`.
+
 ## perf/jitmem1 (2026-11-28): one host pointer for accesses through one base register (`abase`)
 
 Every guest access with an immediate offset was an `add w, wBase, #off` (the 32-bit guest address, with wrap) and an
@@ -400,7 +427,10 @@ links appear between two report lines, then the count stays flat; UC shows the s
 `SaveStates` dropping the whole translation cache (`Code.Clear()`). Guest code is otherwise dropped only by cache
 maintenance (ICIMVAU/ICIALLU), module load/unload and HLE stubs. Gameplay has no invalidation churn.
 
-**Keeping the JIT across a state load** (`VITASHARP_LOAD_KEEP_CODE=1`, off until measured). `BlockCache.Revalidate`
+**Keeping the JIT across a state load** (the default since perf/precompgc2; `VITASHARP_LOAD_KEEP_CODE=0` drops
+everything, as before; FIFA 13 on the phone: 123K blocks kept in 332 ms, GC 1,240 -> 906 ms per minute, 37.1 -> 39.2
+fps). What is kept is what translating the state's code again gives: a translation is a function of the decoded
+instructions (the frontend reads no other guest memory; `SaveStateKeepCodeTests`). `BlockCache.Revalidate`
 runs after the state's memory and this build's HLE routines are in place. It decodes every cached block's start
 again and keeps the block when the instructions are identical and every range its translation depends on (`_deps`:
 superblock continuations, successors whose dead state it used) is an unchanged block. The rest is retired as an

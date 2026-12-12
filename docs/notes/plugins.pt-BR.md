@@ -1,4 +1,4 @@
-<!-- pair: plugins.md sha256=48e12cc02c554eb8241483a8eb255161f41b20f02d2a00f8359f476737ce8d0f -->
+<!-- pair: plugins.md sha256=63bba8b9e63b7b219736af23df9311504541016d30ef37d67e5c71c429e22886 -->
 # Plugins (de kernel `.skprx` e de usuário `.suprx`)
 
 *English: [plugins.md](plugins.md).*
@@ -249,8 +249,8 @@ cache de código: traduzido antes de rodar, depois com hook).
 | Chamador interno do firmware (a chamada do próprio HLE à função com hook) | ok (`HleEntryCallTests`, `HleEntryCallLibraryTests`, `IoVfsMountTests.AHookOnTheVopLookupEntrySeesTheModulesOwnPathWalks`) | idem | idem | idem |
 
 O sandbox ARM64 (Unicorn) roda blocos traduzidos soltos, não o despachante, então não é um caminho da matriz; a matriz
-roda em ARM64 nativo quando o host é ARM64. Carregar estado com `VITASHARP_LOAD_KEEP_CODE=1` (traduções mantidas e
-conferidas pelos bytes) é lido uma vez por processo e não é uma célula (o load padrão descarta todas as traduções).
+roda em ARM64 nativo quando o host é ARM64. Carregar estado mantém as traduções e as confere pelos bytes (o padrão;
+`VITASHARP_LOAD_KEEP_CODE=0` descarta todas as traduções); a chave é lida uma vez por processo e não é uma célula.
 
 ### As chamadas do próprio firmware a uma função com hook
 
