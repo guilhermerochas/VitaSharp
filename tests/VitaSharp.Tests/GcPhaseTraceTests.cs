@@ -27,7 +27,7 @@ public sealed partial class GcPhaseTraceTests
             kept[i] = new byte[256];
         }
 
-        var counts = new int[3];
+        int[] counts = new int[3];
         double suspendMax = 0;
         long promotedGen2 = 0;
         var lines = new List<string>();
