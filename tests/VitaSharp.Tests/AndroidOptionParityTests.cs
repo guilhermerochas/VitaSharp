@@ -132,7 +132,7 @@ public sealed class AndroidOptionParityTests : IDisposable
         nameof(LauncherSettings.CpuBackend), nameof(LauncherSettings.CpuMhz), nameof(LauncherSettings.FastLoading), nameof(LauncherSettings.ResScale),
         nameof(LauncherSettings.FastShaderCompile), nameof(LauncherSettings.BackgroundShaderCompile),
         nameof(LauncherSettings.LoadShaderCacheBeforePlaying), nameof(LauncherSettings.PrecompileCode),
-        nameof(LauncherSettings.KernelPlugins), nameof(LauncherSettings.StartupView), nameof(LauncherSettings.TrophySound), nameof(LauncherSettings.ArCards), nameof(LauncherSettings.ArCardsBackground),
+        nameof(LauncherSettings.KernelPlugins), nameof(LauncherSettings.PspKernel), nameof(LauncherSettings.StartupView), nameof(LauncherSettings.TrophySound), nameof(LauncherSettings.ArCards), nameof(LauncherSettings.ArCardsBackground),
         nameof(LauncherSettings.Language),
     ];
 
@@ -177,7 +177,6 @@ public sealed class AndroidOptionParityTests : IDisposable
         [nameof(LauncherSettings.AudioDevice)] = "an OpenAL output of a PC (the phone routes audio itself)",
         [nameof(LauncherSettings.GpuDevice)] = "the Vulkan device of a PC with more than one GPU (a phone has one GPU)",
         [nameof(LauncherSettings.Model)] = "the PlayStation TV model option; its Android side (controllers on the phone) is a separate work item",
-        [nameof(LauncherSettings.PspKernel)] = "the PSP kernel option (VITASHARP_PSP_KERNEL works on both); its Android settings entry is part of the separate \"Kernel do PSP\" item",
     };
 
     /// <summary>Per-game options: the same property on <see cref="GameSettings"/> or desktop-only.</summary>
