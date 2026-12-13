@@ -65,13 +65,14 @@ public sealed unsafe partial class NativeJitTests
 
     private static string DefaultCodeHash(out int blocks, out int words, int randomBlocks = 1500)
     {
-        bool wasStatic = Arm64Emitter.StaticRegs, wasFaults = HostFaultAborts.Arm64FaultExits;
+        bool wasStatic = Arm64Emitter.StaticRegs, wasFaults = HostFaultAborts.Arm64FaultExits, wasWide = NativeArm64Compiler.WideVfp;
         using var sha = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         var rng = new Random(20261213);
         blocks = words = 0;
         try
         {
             Arm64Emitter.StaticRegs = false;
+            NativeArm64Compiler.WideVfp = false;
             foreach ((string _, bool thumb, string text) in s_perfBlocks)
             {
                 HashBlock(sha, GuestBytes(thumb, text), thumb, 0, ref blocks, ref words);
@@ -97,6 +98,7 @@ public sealed unsafe partial class NativeJitTests
         finally
         {
             Arm64Emitter.StaticRegs = wasStatic;
+            NativeArm64Compiler.WideVfp = wasWide;
             HostFaultAborts.Arm64FaultExits = wasFaults;
         }
 

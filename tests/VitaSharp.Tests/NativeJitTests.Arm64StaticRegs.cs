@@ -397,6 +397,19 @@ public sealed unsafe partial class NativeJitTests
         Assert.Contains("block counts on", off);
         Assert.Contains("static registers off", off);
         Assert.Contains("native flags off", off);
+        bool wasWide = NativeArm64Compiler.WideVfp;
+        try
+        {
+            foreach (bool wide in new[] { false, true })
+            {
+                NativeArm64Compiler.WideVfp = wide;
+                Assert.Contains($"64-bit VFP accesses {(wide ? "on" : "off")} (VITASHARP_JIT_VFP64)", NativeRuntime.FormatArm64Mode(new Arm64Emitter.Runtime()));
+            }
+        }
+        finally
+        {
+            NativeArm64Compiler.WideVfp = wasWide;
+        }
     }
 
     /// <summary>
