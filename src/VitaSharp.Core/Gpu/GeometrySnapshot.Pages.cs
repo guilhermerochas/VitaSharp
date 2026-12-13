@@ -17,6 +17,10 @@ namespace VitaSharp.Core.Gpu;
 /// </summary>
 public sealed partial class GeometrySnapshot
 {
+    /// <summary>Snapshots made before one that holds another scene's copy is taken: the display queue's depth, as many as
+    /// a game with scenes held behind the display has in flight anyway.</summary>
+    private const int PagePool = 3;
+
     private static bool s_pageCopies;
 
     /// <summary>On with VITASHARP_GXM_HELD_PAGES=1 (tests switch it). Also keeps the record of handed-out pages it relies
@@ -150,8 +154,10 @@ public sealed partial class GeometrySnapshot
     }
 
     /// <summary>Under the free list's lock: the free snapshot whose copy covers most bytes of <paramref name="merged"/>
-    /// (scenes that alternate each find their own), the latest of equals; with none covering any, the best fit.</summary>
-    private static int MostCovered(List<(uint Start, uint End)> merged, int bytes, int space)
+    /// (scenes that alternate each find their own), the latest of equals; with none covering any, the one unused for longest,
+    /// so that a scene does not take the copy another scene comes back to. -1: make one, the pool is below
+    /// <see cref="PagePool"/>.</summary>
+    private static int MostCovered(List<(uint Start, uint End)> merged, int space)
     {
         int best = -1;
         long most = 0;
@@ -181,7 +187,34 @@ public sealed partial class GeometrySnapshot
             }
         }
 
-        return best >= 0 ? best : BestFit(bytes);
+        if (best >= 0)
+        {
+            return best;
+        }
+
+        if (s_free.Count + Volatile.Read(ref s_alive) < PagePool)
+        {
+            return -1;
+        }
+
+        return Oldest();
+    }
+
+    /// <summary>Under the free list's lock: the free snapshot unused for longest; -1 with none free. Not the one with room:
+    /// with a single large array in the pool, two scenes would take it from each other at every kick. The array grows
+    /// instead, once.</summary>
+    private static int Oldest()
+    {
+        int oldest = -1;
+        for (int i = 0; i < s_free.Count; i++)
+        {
+            if (oldest < 0 || s_free[i]._takenAt < s_free[oldest]._takenAt)
+            {
+                oldest = i;
+            }
+        }
+
+        return oldest;
     }
 
     private bool Keeps(int space) => _keptCount > 0 && _keptSpace == space && _keptGeneration == DirtyPages.HandedOutGeneration;
@@ -207,9 +240,9 @@ public sealed partial class GeometrySnapshot
         GeometrySnapshot? snapshot = null;
         lock (s_free)
         {
-            if (s_free.Count > 0)
+            int index = MostCovered(merged, space);
+            if (index >= 0)
             {
-                int index = MostCovered(merged, total, space);
                 snapshot = s_free[index];
                 s_free.RemoveAt(index);
             }

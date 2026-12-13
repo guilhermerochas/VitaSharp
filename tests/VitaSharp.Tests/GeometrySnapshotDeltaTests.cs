@@ -338,6 +338,45 @@ public sealed class GeometrySnapshotDeltaTests : IDisposable
         Assert.True(late <= 8 * 4 * Page, $"8 frames with one written page each copied {late / 1024} KB");
     }
 
+    /// <summary>A pool with one large array and two scenes that need it, one run before the other is kicked: neither takes
+    /// the other's copy again and again because it is the only one with room.</summary>
+    [Fact]
+    public void TwoScenesDoNotTakeTheOnlyLargeCopyFromEachOther()
+    {
+        const int Held = 8; // as many as the pool keeps: none is free below
+        var held = new List<(GeometrySnapshot Snapshot, List<DrawCommand> Scene)>();
+        for (int i = 0; i < Held + 3; i++)
+        {
+            List<DrawCommand> small = [Draw(Buffer(1, (uint)i + 40), Page)];
+            held.Add((GeometrySnapshot.Take(small)!, small));
+        }
+
+        for (int i = Held; i < held.Count; i++)
+        {
+            Release(held[i].Snapshot, held[i].Scene); // the pool: three small arrays made here
+        }
+
+        List<DrawCommand> shadow = [Draw(Buffer(40, 60), 40 * Page)];
+        List<DrawCommand> main = [Draw(Buffer(48, 61), 48 * Page)];
+        Settle();
+        long late = 0;
+        for (int frame = 0; frame < 8; frame++)
+        {
+            long copied = Kick(shadow) + Kick(main);
+            if (frame >= 2)
+            {
+                late += copied;
+            }
+        }
+
+        for (int i = 0; i < Held; i++)
+        {
+            Release(held[i].Snapshot, held[i].Scene);
+        }
+
+        Assert.True(late == 0, $"two unchanged scenes copied {late / 1024} KB in six frames");
+    }
+
     /// <summary>Ranges that grow, shrink, move and come back, with and without room beside the kept ones.</summary>
     [Fact]
     public void RangesThatGrowShrinkAndMoveAreServedWhole()

@@ -134,6 +134,7 @@ public sealed class GeometrySnapshotEndSceneFastTests(GuestMemoryFixture fixture
         List<DrawCommand> first = Scene(12, 7);
         List<DrawCommand> second = Scene(9, 11);
         var rng = new Random(3);
+        var frames = new System.Text.StringBuilder();
         for (int frame = 0; frame < 10; frame++)
         {
             foreach (List<DrawCommand> scene in new[] { first, second })
@@ -141,6 +142,7 @@ public sealed class GeometrySnapshotEndSceneFastTests(GuestMemoryFixture fixture
                 DirtyPages.Sweep();
                 GeometrySnapshot fast = GeometrySnapshot.Take(scene)!;
                 byte[] whole = ReadMemory(scene);
+                frames.Append($" [{frame}: kept {GeometrySnapshot.KeptBytes - kept}, written {GeometrySnapshot.WrittenBytes}, handed out {GeometrySnapshot.HandedOutBytes}, unmatched {GeometrySnapshot.UnmatchedBytes}]");
                 Assert.Equal(whole, ReadThrough(fast, scene));
                 if (frame % 3 != 2)
                 {
@@ -159,7 +161,7 @@ public sealed class GeometrySnapshotEndSceneFastTests(GuestMemoryFixture fixture
             }
         }
 
-        Assert.True(GeometrySnapshot.KeptBytes > kept, "nothing was kept: the frames did not test the copy by page");
+        Assert.True(GeometrySnapshot.KeptBytes > kept, $"nothing was kept: the frames did not test the copy by page:{frames}");
     }
 
     [Fact]
