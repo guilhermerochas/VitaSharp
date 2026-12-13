@@ -5,7 +5,7 @@ using VitaSharp.Core.Util;
 namespace VitaSharp.Core.Gpu;
 
 /// <summary>
-/// VITASHARP_GXM_HELD_PAGES=1: a snapshot keeps its copy when its draws ran, and the next held scene that takes it copies
+/// VITASHARP_GXM_HELD_PAGES (on by default on the phone, <see cref="GpuWorkerDefaults"/>): a snapshot keeps its copy when its draws ran, and the next held scene that takes it copies
 /// only the pages written since (FIFA 13: 95 % of the ~8 MB copied for each held scene were the bytes of the scene before,
 /// at the same addresses: static stadium and player meshes).
 ///
@@ -23,7 +23,7 @@ public sealed partial class GeometrySnapshot
 
     private static bool s_pageCopies;
 
-    /// <summary>On with VITASHARP_GXM_HELD_PAGES=1 (tests switch it). Also keeps the record of handed-out pages it relies
+    /// <summary><see cref="GpuWorkerDefaults.HeldPages"/> at start (tests switch it). Also keeps the record of handed-out pages it relies
     /// on (<see cref="DirtyPages.TrackHandedOut"/>).</summary>
     public static bool PageCopies
     {
@@ -42,7 +42,7 @@ public sealed partial class GeometrySnapshot
     /// handed-out pages has to see every writer.</summary>
     internal static void InitPageCopies()
     {
-        if (!s_pageCopies && Environment.GetEnvironmentVariable(EnvVars.GxmHeldPages) == "1")
+        if (!s_pageCopies && GpuWorkerDefaults.HeldPages(Environment.GetEnvironmentVariable(EnvVars.GxmHeldPages), GpuWorkerDefaults.Phone))
         {
             PageCopies = true;
         }

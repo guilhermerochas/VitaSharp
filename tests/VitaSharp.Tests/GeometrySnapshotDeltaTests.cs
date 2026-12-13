@@ -4,6 +4,7 @@ using VitaSharp.Core.Gxm;
 using VitaSharp.Core.Gxm.Shader;
 using VitaSharp.Core.Hle.Modules;
 using VitaSharp.Core.Memory;
+using VitaSharp.Core.Util;
 using VitaSharp.Renderer.Vulkan;
 
 namespace VitaSharp.Tests;
@@ -336,6 +337,35 @@ public sealed class GeometrySnapshotDeltaTests : IDisposable
         }
 
         Assert.True(late <= 8 * 4 * Page, $"8 frames with one written page each copied {late / 1024} KB");
+    }
+
+    [Fact]
+    public void HeldPagesAreOnByDefaultOnThePhoneOnly()
+    {
+        Assert.True(GpuWorkerDefaults.HeldPages(null, phone: true));
+        Assert.False(GpuWorkerDefaults.HeldPages(null, phone: false)); // the desktop copies every range whole
+        Assert.False(GpuWorkerDefaults.HeldPages("0", phone: true)); // the A/B variant on the phone
+        Assert.True(GpuWorkerDefaults.HeldPages("1", phone: false));
+    }
+
+    /// <summary>The variable forces either state at start, whatever the system's default.</summary>
+    [Theory]
+    [InlineData("1", true)]
+    [InlineData("0", false)]
+    public void TheVariableForcesTheStateAtStart(string value, bool on)
+    {
+        string? before = Environment.GetEnvironmentVariable(EnvVars.GxmHeldPages);
+        try
+        {
+            GeometrySnapshot.PageCopies = false;
+            Environment.SetEnvironmentVariable(EnvVars.GxmHeldPages, value);
+            GeometrySnapshot.InitPageCopies();
+            Assert.Equal(on, GeometrySnapshot.PageCopies);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(EnvVars.GxmHeldPages, before);
+        }
     }
 
     /// <summary>A pool with one large array and two scenes that need it, one run before the other is kicked: neither takes

@@ -393,13 +393,14 @@ states were from an older snapshot schema.
 ## GPU worker defaults on the phone, 12 December 2026 (perf/gw1)
 
 FIFA 13 (Mali-G57, release be441582a): the GPU worker spent 22-24 ms of CPU a frame (665 draws, 457 descriptor sets and
-1437 descriptor writes, 14-16 MB uploaded, 1.3-2.1 MB a frame past the 16 MB upload ring). Two defaults change on
+1437 descriptor writes, 14-16 MB uploaded, 1.3-2.1 MB a frame past the 16 MB upload ring). Three defaults change on
 Android and in the desktop's phone profile (`Core/Gpu/GpuWorkerDefaults.cs`); the desktop keeps the old paths, and each
 variable set to `0` (or the ring to `16`) brings back the old path for an A/B session:
 
 | Variable | Phone default | What it does |
 |---|---|---|
 | `VITASHARP_SNAPSHOT_SLOTS` | 1 (desktop 0) | a held scene's copied geometry is uploaded once per range and frame slot; its draws bind it at their offset (they uploaded it draw by draw) |
+| `VITASHARP_GXM_HELD_PAGES` | 1 (desktop 0) | a held scene's geometry copy starts from the copy an earlier scene left and copies only the pages written since (it copied every range whole at each kick); the `PERF held scenes` line tells the KB kept and copied again |
 | `VITASHARP_TEXSET_PERSIST` | still 0 (opt-in) until it is measured again on the phone | rewritten in perf/gw2 (VulkanRenderer.TexSetPersist.cs): a draw binds a kept set only while its units resolve to the views the set was written with. The earlier version compared a rewritten texture's view with itself and bound the old picture when the content cache had given the texture another image (1 frame of 672 in a Table Top Tanks dump), and made a 32-byte closure for every set it allocated (~80 bytes a frame with a texture rewritten every frame). Sets no draw uses any more are written again instead of filling the pool; the renderer's PERF line says how many exist, how many are bound again and how many are written per frame |
 | `VITASHARP_UPLOAD_RING_MB` | 32 on Android (desktop 64) | the 16 MB ring overflowed into new 16 MB chunks 0.16-0.47 times a frame (8 slots: 256 MB of host-visible memory instead of 128) |
 
