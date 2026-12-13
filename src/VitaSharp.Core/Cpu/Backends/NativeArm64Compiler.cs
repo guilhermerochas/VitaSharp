@@ -164,6 +164,7 @@ public sealed unsafe class NativeArm64Compiler : IBlockCompiler
         armFrontend.HleCallouts = hleCallouts;
         armFrontend.DeferRegions = (Arm64Emitter.Opts & Arm64Emitter.A64Opt.DeferRegions) != 0;
         armFrontend.StaticRegs = stubs.StaticRegs && stubs.PinnedCounters; // as Arm64Emitter.Prepare decides it
+        armFrontend.NativeFlags = stubs.NativeFlags && stubs.PinnedCounters;
         armFrontend.DynamicExitOperands = true;
         armFrontend.HostFaultExits = HostFaultAborts.Arm64FaultExits; // data aborts through host faults where supported
         List<uint> deps = t_deps ??= new();

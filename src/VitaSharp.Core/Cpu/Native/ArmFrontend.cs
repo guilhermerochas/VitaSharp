@@ -46,6 +46,10 @@ public sealed unsafe partial class ArmFrontend
     /// that deferring would only duplicate on both paths.</summary>
     public bool StaticRegs;
 
+    /// <summary>The ARM64 code keeps the guest flags in NZCV (<see cref="Arm64Emitter.NativeFlags"/>): a deferred region
+    /// stores those before its branch too, for the same reason.</summary>
+    public bool NativeFlags;
+
     /// <summary>Indirect exits carry the target pc and Thumb temps (<see cref="IrBuilder.DynamicExitOperands"/>; ARM64).</summary>
     public bool DynamicExitOperands;
 
@@ -173,7 +177,7 @@ public sealed unsafe partial class ArmFrontend
                 bool cond = (d.Flags & InstFlags.Conditional) != 0;
                 if (cond)
                 {
-                    _builder.BeginCond(d.Cond, defer: DeferRegions && !d.EndsBlock && !last, staticRegs: StaticRegs);
+                    _builder.BeginCond(d.Cond, defer: DeferRegions && !d.EndsBlock && !last, staticRegs: StaticRegs, nativeFlags: NativeFlags);
                 }
 
                 _builder.MarkInstruction(d.Address);

@@ -65,6 +65,7 @@ public static class StateLiveness
             armFrontend.HleCallouts = like.HleCallouts;
             armFrontend.DeferRegions = like.DeferRegions;
             armFrontend.StaticRegs = like.StaticRegs;
+            armFrontend.NativeFlags = like.NativeFlags;
         }
         IrBlock ir = armFrontend.Translate(b);
         int written = 0, readFirst = 0, depth = 0;

@@ -459,6 +459,10 @@ x25 (made with one `mrs` only before an instruction that overwrites flags still 
 uses them), or a known 0 or 1; a flag temp becomes a register only when it is needed as a value. Two paths that meet
 after a region that sets flags both bring them in x25. An instruction that can host-fault saves them first if it writes
 NZCV itself, and the fault exit takes them from there. An exit does not bring flags its target overwrites first.
+Deferred regions (`A64Opt.DeferRegions`) store the guest flags before their branch, as they do the static registers:
+there the store is free, after the region it needs a register per flag (seed 3301, 600 blocks: 43 longer -> 5 with this
+key alone, 50 -> 0 with the static registers too). A setter that keeps a flag (TST, TEQ, MOVS) before an exit that
+brings all four costs up to four instructions to put the kept ones back into NZCV.
 
 **Instructions that write NZCV and are not guest flags** (`Arm64Emitter.ClobbersHostFlags`): carry-ins of ADC/SBC, TST,
 CmpEq, Select, register shifts, 64-bit adds, STREX, 16-bit VCVT to fixed point, VCMP and every handler call. The tests
