@@ -143,6 +143,7 @@ public sealed unsafe partial class GuestMemory : IDisposable
             throw new InvalidOperationException("Only one guest memory per process");
         }
 
+        Gpu.GeometrySnapshot.InitPageCopies();
         bool separate = separateSpaces ?? Environment.GetEnvironmentVariable(EnvVars.SharedAddressSpace) != "1";
         if (separate)
         {
@@ -370,7 +371,7 @@ public sealed unsafe partial class GuestMemory : IDisposable
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static ref T Ref<T>(uint addr) where T : unmanaged
     {
-        DirtyPages.MarkRange(addr, (uint)sizeof(T));
+        DirtyPages.MarkHandedOut(addr, (uint)sizeof(T));
         return ref Unsafe.AsRef<T>(Base + addr);
     }
 
@@ -383,14 +384,14 @@ public sealed unsafe partial class GuestMemory : IDisposable
     /// </summary>
     public static Span<byte> Span(uint addr, int length)
     {
-        DirtyPages.MarkRange(addr, (uint)length);
+        DirtyPages.MarkHandedOut(addr, (uint)length);
         return new(Base + addr, length);
     }
 
     /// <inheritdoc cref="Span(uint, int)"/>
     public static Span<T> Span<T>(uint addr, int count) where T : unmanaged
     {
-        DirtyPages.MarkRange(addr, (uint)((long)count * sizeof(T)));
+        DirtyPages.MarkHandedOut(addr, (uint)((long)count * sizeof(T)));
         return new(Base + addr, count);
     }
 

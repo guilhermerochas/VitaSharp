@@ -19,7 +19,8 @@ namespace VitaSharp.Core.Memory;
 /// <item>GPU writebacks into guest memory (they go through writable spans).</item>
 /// </list>
 /// Producers mark AFTER the data store, and only when the byte is still clear (a load first keeps the cache line shared
-/// between cores while a page stays dirty).
+/// between cores while a page stays dirty). Writable spans and references mark before the caller stores: see
+/// DirtyPages.HandedOut.cs.
 ///
 /// The single consumer (the GPU worker thread) calls <see cref="Sweep"/> to fold the table into per-page versions
 /// and clear it, then asks <see cref="WrittenSince"/> whether a range changed after the sweep it last validated at.
@@ -28,7 +29,7 @@ namespace VitaSharp.Core.Memory;
 /// visible by the following sweep. A store can reach into the page after the one it marks (unaligned or 8/16-byte
 /// stores at a page end), so the sweep gives the next page the same version.
 /// </summary>
-public static unsafe class DirtyPages
+public static unsafe partial class DirtyPages
 {
     public const int PageShift = 12;
     public const uint Pages = 1u << (32 - PageShift);

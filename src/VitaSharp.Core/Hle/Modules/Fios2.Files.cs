@@ -284,7 +284,8 @@ public sealed partial class Fios2
         {
             if (offset >= f.ArchiveData.Length) return 0;
             int n = (int)Math.Min(len, f.ArchiveData.Length - offset);
-            f.ArchiveData.AsSpan((int)offset, n).CopyTo(GuestMemory.Span(buf, n));
+            using var landing = new DirtyPages.BulkWrite(buf, n);
+            f.ArchiveData.AsSpan((int)offset, n).CopyTo(landing.Span);
             return n;
         }
         long total = 0;

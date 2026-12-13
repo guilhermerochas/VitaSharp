@@ -169,7 +169,13 @@ public sealed unsafe partial class VulkanRenderer
             uint length = next - at;
             if (GuestMemory.IsMapped(at) && !DirtyPages.WrittenSince(at, length, stamp) && !DirtyPages.MarkedNow(at, length))
             {
-                written += CopyChangedWords(stored.Slice((int)(at - addr), (int)length), new Span<byte>(GuestMemory.Ptr(at), (int)length));
+                int changed = CopyChangedWords(stored.Slice((int)(at - addr), (int)length), new Span<byte>(GuestMemory.Ptr(at), (int)length));
+                if (changed != 0)
+                {
+                    DirtyPages.RecordHandedOut(at, length); // not marked: whoever keeps a copy by page learns of it here
+                }
+
+                written += changed;
             }
 
             at = next;

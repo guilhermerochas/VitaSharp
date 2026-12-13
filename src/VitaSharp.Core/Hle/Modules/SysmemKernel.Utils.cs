@@ -635,7 +635,8 @@ public sealed partial class SysmemKernel
                 return GuestInflater.NoRoom;
             }
 
-            int taken = inflater.TakeOutput(GuestMemory.Span(destination + written, inflater.Pending));
+            using var landing = new DirtyPages.BulkWrite(destination + written, inflater.Pending);
+            int taken = inflater.TakeOutput(landing.Span);
             written += (uint)taken;
             if (status == ZlibStreamInflater.Status.Done)
             {

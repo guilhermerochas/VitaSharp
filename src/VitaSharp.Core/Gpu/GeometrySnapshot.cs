@@ -248,9 +248,11 @@ public sealed partial class GeometrySnapshot
 
         Interlocked.Decrement(ref s_alive);
         _count = 0;
+        _keptCount = _filledCount; // GeometrySnapshot.Pages.cs: 0 unless the copy was filled by page
         if (!s_keepLargest && _data.Length > OldMaxKeptBytes)
         {
             _data = [];
+            _keptCount = 0;
         }
 
         lock (s_free)
@@ -319,7 +321,31 @@ public sealed partial class GeometrySnapshot
 
         long copyStart = System.Diagnostics.Stopwatch.GetTimestamp();
         Interlocked.Add(ref DrawCopyStats.RangeTicks, copyStart - rangeStart);
-        GeometrySnapshot snapshot = Rent(merged.Count, (int)Math.Max(total, 1));
+        long copied = total;
+        GeometrySnapshot snapshot = s_pageCopies && DirtyPages.Enabled
+            ? TakePages(merged, (int)Math.Max(total, 1), out copied)
+            : TakeWhole(merged, (int)Math.Max(total, 1));
+        snapshot._count = merged.Count;
+        Interlocked.Increment(ref s_taken);
+        Interlocked.Add(ref s_copiedBytes, copied);
+        Interlocked.Add(ref DrawCopyStats.GeometryBytes, copied);
+        Interlocked.Add(ref DrawCopyStats.GeometryTicks, System.Diagnostics.Stopwatch.GetTimestamp() - copyStart);
+        snapshot._references = draws.Count;
+        Interlocked.Increment(ref s_alive);
+        foreach (DrawCommand draw in draws)
+        {
+            draw.Geometry = snapshot;
+        }
+
+        CountKick(rangeStart);
+        return snapshot;
+    }
+
+    /// <summary>A snapshot with every range copied whole.</summary>
+    private static GeometrySnapshot TakeWhole(List<(uint Start, uint End)> merged, int total)
+    {
+        GeometrySnapshot snapshot = Rent(merged.Count, total);
+        snapshot._filledCount = 0;
         uint[] starts = snapshot._starts, ends = snapshot._ends;
         int[] offsets = snapshot._offsets;
         byte[] data = snapshot._data;
@@ -332,18 +358,6 @@ public sealed partial class GeometrySnapshot
             offsets[i] = offset;
             GuestMemory.ReadSpan(start, (int)(end - start)).CopyTo(data.AsSpan(offset));
             offset += (int)(end - start);
-        }
-
-        snapshot._count = merged.Count;
-        Interlocked.Increment(ref s_taken);
-        Interlocked.Add(ref s_copiedBytes, total);
-        Interlocked.Add(ref DrawCopyStats.GeometryBytes, total);
-        Interlocked.Add(ref DrawCopyStats.GeometryTicks, System.Diagnostics.Stopwatch.GetTimestamp() - copyStart);
-        snapshot._references = draws.Count;
-        Interlocked.Increment(ref s_alive);
-        foreach (DrawCommand draw in draws)
-        {
-            draw.Geometry = snapshot;
         }
 
         return snapshot;
