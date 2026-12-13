@@ -9,12 +9,14 @@ namespace VitaSharp.Core.Gpu;
 /// pipeline of a submitted draw and hands their compilation to its shader workers). It used to run on the submitting
 /// (game) thread for every command, before the command was queued: on FIFA 13's render thread (Android, 11/12) that is
 /// ~560 draws a frame of hint keys, dictionary lookups and a pipeline signature, part of the ~4.8 ms "body of the draws".
-/// With VITASHARP_GPU_PREFETCH=worker (off by default) the game's thread only adds the command
-/// to a second queue, and the GPU worker prefetches what is behind it: in its waits (a display release hold, a scene gate,
-/// a sync object), where it sits idle ~6.5 ms a frame on the phone, and at the latest when it takes each command, before
-/// running it. The prefetch only starts compilation early and never changes what is drawn; the commands are prefetched in
-/// submission order (the renderer predicts a scene's render target from its BeginScene), each one once and before it runs.
-/// Dolphin, yuzu and Ryujinx decode the guest's commands on their GPU thread the same way.
+/// Almost all of them repeat a combination of programs, texture formats and state asked before and start nothing. With
+/// VITASHARP_GPU_PREFETCH=worker (off by default) the game's thread prefetches only the first draw of each combination
+/// (<see cref="PrefetchRequests"/>), right at its submission: its compilation starts even while the GPU thread is held in
+/// a present or a shader wait. The repeated draws go to a second queue and the GPU worker prefetches them: in its waits (a
+/// display release hold, a scene gate, a sync object), where it sits idle ~6.5 ms a frame on the phone, and at the latest
+/// when it takes each command, before running it. The prefetch only starts compilation early and never changes what is
+/// drawn. A BeginScene is prefetched on both sides: each predicts the render target of its own draws from it. Every
+/// other command is prefetched once, and each side keeps the submission order.
 /// </summary>
 public sealed partial class GpuQueue
 {
@@ -31,38 +33,69 @@ public sealed partial class GpuQueue
         set => _prefetchOnWorker = value;
     }
 
-    /// <summary>Commands submitted and not prefetched yet, in submission order (worker mode).</summary>
+    /// <summary>Commands left for the worker to prefetch, in submission order (worker mode).</summary>
     private readonly ConcurrentQueue<GpuCommand> _prefetchPending = new();
 
     /// <summary>One in this many prefetches on a game thread is timed (the count is exact; the time is scaled).</summary>
     private const int GuestPrefetchSample = 8;
 
+    /// <summary>The draws already asked of the current backend; a new backend starts with an empty one
+    /// (<see cref="InstallBackend"/>).</summary>
+    private volatile PrefetchRequests _prefetchRequests = new();
+
+    /// <summary>The submitted draws' scene (<see cref="PrefetchRequests.SceneKey"/>); submitting thread(s): a stale value
+    /// only mispredicts, as the renderer's.</summary>
+    private ulong _prefetchSceneKey;
+
+    /// <summary>The calling thread is the GPU worker (a backend keeps apart what it predicts for each side).</summary>
+    public bool OnWorkerThread => Thread.CurrentThread == _worker;
+
+    private static long s_prefetchSubmissions;
     private static long s_guestPrefetches, s_guestPrefetchTicks, s_workerPrefetches, s_workerPrefetchTicks;
     private static volatile bool s_prefetchWorkerMode;
 
     /// <summary>Submit: the prefetch of <paramref name="cmd"/>, on this thread or handed to the worker.</summary>
     private void PrefetchSubmitted(GpuCommand cmd)
     {
-        if (_prefetchOnWorker)
-        {
-            s_prefetchWorkerMode = true;
-            if (_backend != null)
-            {
-                // before the command is queued: the worker drains this queue when it takes the command
-                _prefetchPending.Enqueue(cmd);
-            }
-
-            return;
-        }
-
-        s_prefetchWorkerMode = false;
+        bool onWorker = _prefetchOnWorker;
+        s_prefetchWorkerMode = onWorker;
+        PrefetchRequests requests = _prefetchRequests; // before the backend: a swap in between loses a mark, no request
         if (Backend is not { } backend)
         {
             return;
         }
 
-        long n = Interlocked.Increment(ref s_guestPrefetches);
-        long t0 = n % GuestPrefetchSample == 0 ? Stopwatch.GetTimestamp() : 0;
+        // the sample covers the whole step, with the marks and the hand-over to the worker
+        long t0 = Interlocked.Increment(ref s_prefetchSubmissions) % GuestPrefetchSample == 0 ? Stopwatch.GetTimestamp() : 0;
+        if (!onWorker)
+        {
+            PrefetchHere(backend, cmd);
+        }
+        else if (cmd is DrawCommand draw && PrefetchRequests.TryKey(draw, _prefetchSceneKey, out ulong key) && requests.FirstTime(key))
+        {
+            PrefetchHere(backend, cmd);
+        }
+        else
+        {
+            if (cmd is BeginSceneCommand scene)
+            {
+                _prefetchSceneKey = PrefetchRequests.SceneKey(scene);
+                PrefetchHere(backend, cmd);
+            }
+
+            // before the command is queued: the worker drains this queue when it takes the command
+            _prefetchPending.Enqueue(cmd);
+        }
+
+        if (t0 != 0)
+        {
+            Interlocked.Add(ref s_guestPrefetchTicks, (Stopwatch.GetTimestamp() - t0) * GuestPrefetchSample);
+        }
+    }
+
+    private static void PrefetchHere(IGpuBackend backend, GpuCommand cmd)
+    {
+        Interlocked.Increment(ref s_guestPrefetches);
         try
         {
             backend.Prefetch(cmd);
@@ -70,11 +103,6 @@ public sealed partial class GpuQueue
         catch (Exception e)
         {
             Log.WarnOnce("gpu-prefetch", $"GPU backend prefetch failed: {e}");
-        }
-
-        if (t0 != 0)
-        {
-            Interlocked.Add(ref s_guestPrefetchTicks, (Stopwatch.GetTimestamp() - t0) * GuestPrefetchSample);
         }
     }
 

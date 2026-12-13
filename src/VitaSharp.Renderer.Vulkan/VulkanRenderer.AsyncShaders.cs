@@ -263,6 +263,9 @@ public sealed unsafe partial class VulkanRenderer
     private readonly RecentFirstQueue<ShaderJob> _speculativeShaderJobs = new();
     private Thread[]? _shaderWorkers;
     private uint _prefetchColorFormat; // submitting thread(s): a stale value only mispredicts
+    /// <summary>The same for the commands the GPU worker prefetches (VITASHARP_GPU_PREFETCH=worker): it is at an earlier
+    /// scene than the submitting thread.</summary>
+    private uint _workerPrefetchColorFormat;
     private int _statAsyncQueued, _statAsyncWaited;
 
     /// <summary>Prefetch calls in progress (<see cref="StopShaderWorkers"/> waits for them before tearing down).</summary>
@@ -272,7 +275,8 @@ public sealed unsafe partial class VulkanRenderer
     private volatile bool _deviceLost;
 
     /// <summary>Called for every command before it runs, in submission order: on the submitting (guest) thread before it
-    /// is queued, or on the GPU worker ahead of execution (VITASHARP_GPU_PREFETCH=worker, GpuQueue.Prefetch.cs).</summary>
+    /// is queued, or a repeated draw on the GPU worker ahead of execution (VITASHARP_GPU_PREFETCH=worker,
+    /// GpuQueue.Prefetch.cs), which also gets the BeginScenes: each side predicts from its own.</summary>
     public void Prefetch(GpuCommand command)
     {
         if (!_asyncShaders || _stopShaderJobs || _deviceLost)
@@ -288,10 +292,11 @@ public sealed unsafe partial class VulkanRenderer
                 return; // re-checked after announcing ourselves (see StopShaderWorkers)
             }
 
+            bool onWorker = _queue?.OnWorkerThread == true;
             switch (command)
             {
                 case BeginSceneCommand b:
-                    _prefetchColorFormat = b.Color?.ColorFormat ?? 0;
+                    (onWorker ? ref _workerPrefetchColorFormat : ref _prefetchColorFormat) = b.Color?.ColorFormat ?? 0;
                     if (b.Color is { } surface)
                     {
                         // its combinations with the programs created so far are built before its draws (VulkanRenderer.ProgramLoad.cs)
@@ -300,7 +305,7 @@ public sealed unsafe partial class VulkanRenderer
 
                     if (_asyncPipelines)
                     {
-                        PredictScene(b);
+                        (onWorker ? ref _workerPrefetchScene : ref _prefetchScene) = PredictScene(b);
                     }
 
                     break;
@@ -324,7 +329,7 @@ public sealed unsafe partial class VulkanRenderer
                     }
 
                     GxmFragmentProgram gxmFragmentProgram = d.FragmentProgram;
-                    uint cf = _prefetchColorFormat;
+                    uint cf = onWorker ? _workerPrefetchColorFormat : _prefetchColorFormat;
                     ulong fk = HintKey(d.FragmentTextures, gxmFragmentProgram.Info.TexturesUsed, null, null, cf, outputFormat: NativeOutputFormat(gxmFragmentProgram));
                     if (NeedsJob(gxmFragmentProgram.Info.Program, fk))
                     {
@@ -337,7 +342,7 @@ public sealed unsafe partial class VulkanRenderer
 
                     if (_asyncPipelines)
                     {
-                        PrefetchPipeline(d, vk, fk, cf);
+                        PrefetchPipeline(d, vk, fk, cf, onWorker ? _workerPrefetchScene : _prefetchScene);
                     }
 
                     break;
@@ -358,18 +363,17 @@ public sealed unsafe partial class VulkanRenderer
     private sealed record PredictedScene(bool HasColor, Format RtFormat, Format Attach, SampleCountFlags Samples, uint ColorFormat = 0);
 
     private static readonly PredictedScene s_noColorScene = new(false, Format.Undefined, Format.Undefined, SampleCountFlags.Count1Bit);
-    private PredictedScene _prefetchScene = s_noColorScene;
+    private PredictedScene _prefetchScene = s_noColorScene, _workerPrefetchScene = s_noColorScene;
     private readonly ConcurrentDictionary<(ulong, ulong), bool> _msOkPrefetch = new();
     private readonly ConcurrentDictionary<ulong, byte> _seenDrawSignatures = new(); // several guest threads may submit
     private readonly ConcurrentDictionary<PipelineKey, ManualResetEventSlim> _pipelineInflight = new();
     private int _statPipelinesPrefetched, _statPipelineWaits;
 
-    private void PredictScene(BeginSceneCommand beginSceneCommand)
+    private PredictedScene PredictScene(BeginSceneCommand beginSceneCommand)
     {
         if (beginSceneCommand.Color is not { } c)
         {
-            _prefetchScene = s_noColorScene;
-            return;
+            return s_noColorScene;
         }
         Format f = SurfaceFormat(c.ColorFormat);
         f = RenderableFormat(f);
@@ -386,13 +390,13 @@ public sealed unsafe partial class VulkanRenderer
                 samples = sampleCountFlags;
             }
         }
-        _prefetchScene = new PredictedScene(true, f, attach, samples, c.ColorFormat);
-        PrebuildMsaaLoad(_prefetchScene);
+        var scene = new PredictedScene(true, f, attach, samples, c.ColorFormat);
+        PrebuildMsaaLoad(scene);
+        return scene;
     }
 
-    private void PrefetchPipeline(DrawCommand d, ulong vk, ulong fk, uint colorFormat)
+    private void PrefetchPipeline(DrawCommand d, ulong vk, ulong fk, uint colorFormat, PredictedScene scene)
     {
-        PredictedScene scene = _prefetchScene;
         DrawState drawState = d.State;
         GxmBlendInfo? blend = d.FragmentProgram.Blend;
         GxmVertexProgram gxmVertexProgram = d.VertexProgram;

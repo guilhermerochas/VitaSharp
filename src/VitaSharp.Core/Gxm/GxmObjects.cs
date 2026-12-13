@@ -172,8 +172,19 @@ public sealed class GxmProgramInfo
     }
 }
 
+/// <summary>Numbers the vertex and fragment program objects (<see cref="GxmVertexProgram.CreationId"/>).</summary>
+internal static class GxmProgramIds
+{
+    private static uint s_last;
+
+    public static uint Next() => Interlocked.Increment(ref s_last);
+}
+
 public sealed class GxmVertexProgram
 {
+    /// <summary>The number of this object among the programs created since the host process started: unlike its handle or
+    /// its address, never used again (Gpu/PrefetchRequests).</summary>
+    public readonly uint CreationId = GxmProgramIds.Next();
     public required uint Handle;
     public required GxmProgramInfo Info;
     public required GxmVertexAttribute[] Attributes;
@@ -199,6 +210,9 @@ public static class GxmBlendInfoReader
 
 public sealed class GxmFragmentProgram
 {
+    /// <summary>The number of this object among the programs created since the host process started: unlike its handle or
+    /// its address, never used again (Gpu/PrefetchRequests).</summary>
+    public readonly uint CreationId = GxmProgramIds.Next();
     public required uint Handle;
     public required GxmProgramInfo Info;
     public GxmBlendInfo? Blend;

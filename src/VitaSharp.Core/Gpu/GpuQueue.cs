@@ -45,6 +45,7 @@ public sealed partial class GpuQueue : IDisposable
     private void InstallBackend(IGpuBackend? value)
     {
         _backend = value;
+        _prefetchRequests = new PrefetchRequests(); // after the backend (GpuQueue.Prefetch.cs)
         value?.Attach(this);
     }
 
@@ -656,7 +657,7 @@ public sealed partial class GpuQueue : IDisposable
     public long Submit(GpuCommand cmd)
     {
         cmd.Space ??= AddressSpace.Current; // the submitting thread's process, unless the command names another
-        PrefetchSubmitted(cmd); // here or on the worker (GpuQueue.Prefetch.cs)
+        PrefetchSubmitted(cmd); // here, or repeated draws on the worker (GpuQueue.Prefetch.cs)
         long seq = SharedByProcesses ? SubmitArbitrated(cmd) : Enqueue(cmd);
         TrackSceneThread(cmd);
         if (cmd is BeginSceneCommand or EndSceneCommand)
