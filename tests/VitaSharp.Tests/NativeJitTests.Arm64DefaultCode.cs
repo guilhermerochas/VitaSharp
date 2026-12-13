@@ -35,7 +35,35 @@ public sealed unsafe partial class NativeJitTests
         Assert.Equal(ExpectedDefaultCode, hash);
     }
 
-    private static string DefaultCodeHash(out int blocks, out int words)
+    /// <summary>SHA-256 of the code <see cref="DefaultRuntimeCodeHash"/> emits, recorded at 60387c2f8, before the fixed guest
+    /// registers (VITASHARP_JIT_SRA) and the guest flags in NZCV existed.</summary>
+    private const string ExpectedDefaultRuntimeCode = "34DD64D1A900E4712FD1A983C41BC6D4772F1118EB456C6DAE578733C8B5ECD7";
+
+    /// <summary>The code around the blocks (the trampoline with its epilogue, the dispatcher's entry) is word by word the one
+    /// from before the two options too.</summary>
+    [Fact]
+    public void Arm64DefaultRuntimeCodeIsUnchanged()
+    {
+        string hash = DefaultRuntimeCodeHash();
+        output.WriteLine(hash);
+        Assert.Equal(ExpectedDefaultRuntimeCode, hash);
+    }
+
+    private static string DefaultRuntimeCodeHash()
+    {
+        using var sha = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        foreach ((bool pinned, bool counts) in new[] { (false, true), (true, true), (true, false) })
+        {
+            sha.AppendData(Arm64Emitter.EmitTrampoline(out int epilogue, pinned, blockCounts: counts));
+            sha.AppendData(BitConverter.GetBytes(epilogue));
+        }
+
+        sha.AppendData(Arm64Emitter.EmitDispatchEntry(0x1000));
+        sha.AppendData(Arm64Emitter.EmitDispatchEntry(0x1000, 0x100000));
+        return Convert.ToHexString(sha.GetHashAndReset());
+    }
+
+    private static string DefaultCodeHash(out int blocks, out int words, int randomBlocks = 1500)
     {
         bool wasStatic = Arm64Emitter.StaticRegs, wasFaults = HostFaultAborts.Arm64FaultExits;
         using var sha = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
@@ -50,7 +78,7 @@ public sealed unsafe partial class NativeJitTests
                 HashBlock(sha, GuestBytes(thumb, text), thumb, 1, ref blocks, ref words);
             }
 
-            for (int i = 0; i < 1500; i++)
+            for (int i = 0; i < randomBlocks; i++)
             {
                 bool thumb = (i & 1) != 0;
                 byte[] code = new byte[64];
