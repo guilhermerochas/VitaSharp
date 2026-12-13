@@ -121,6 +121,21 @@ public sealed class OnScreenControlsView : View
     /// <summary>A finger went down (view coordinates): the game screen shows its auto-hidden chrome again.</summary>
     public event Action<float, float>? FingerDown;
 
+    /// <summary>A pointer event while this view holds the pointer capture (the controller's touch pad,
+    /// GameActivity.Touchpad.cs); false leaves it to Android.</summary>
+    public Func<MotionEvent, bool>? TouchpadEvent { get; set; }
+
+    /// <summary>The window's pointer capture was given (true) or ended (false).</summary>
+    public Action<bool>? TouchpadCapture { get; set; }
+
+    public override bool OnCapturedPointerEvent(MotionEvent? e) => (e != null && TouchpadEvent?.Invoke(e) == true) || base.OnCapturedPointerEvent(e);
+
+    public override void OnPointerCaptureChange(bool hasCapture)
+    {
+        base.OnPointerCaptureChange(hasCapture);
+        TouchpadCapture?.Invoke(hasCapture);
+    }
+
     public override bool OnTouchEvent(MotionEvent? e)
     {
         if (e == null || Width == 0 || Height == 0)

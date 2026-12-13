@@ -188,6 +188,8 @@ public sealed partial class GameActivity : Activity, ISurfaceHolderCallback, Inp
         _controls = new OnScreenControlsView(this, _pad) { ControlsOpacity = prefs.OnScreenOpacity, Haptics = prefs.Haptics, HapticStrength = prefs.HapticStrength };
         root.AddView(_controls, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.MatchParent));
         _controls.FingerDown += OnFingerDown;
+        _controls.TouchpadEvent = OnCapturedTouchpad;
+        _controls.TouchpadCapture = OnTouchpadCapture;
         root.AddView(TopBar(), new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent, GravityFlags.Top));
         _toast = Chip("", 14);
         _toast.Visibility = ViewStates.Gone;
@@ -379,6 +381,7 @@ public sealed partial class GameActivity : Activity, ISurfaceHolderCallback, Inp
     public override void OnWindowFocusChanged(bool hasFocus)
     {
         base.OnWindowFocusChanged(hasFocus);
+        UpdatePointerCapture(); // Android ends a capture with the window's focus
         if (hasFocus)
             EnterImmersive();
         // a dialog (IME text entry, the fatal message) took the key events: the key-up of a key held now would never come
@@ -439,17 +442,19 @@ public sealed partial class GameActivity : Activity, ISurfaceHolderCallback, Inp
     public void OnInputDeviceAdded(int deviceId)
     {
         var d = InputDevice.GetDevice(deviceId);
+        TouchpadDeviceAdded(deviceId, d);
         if (!IsGameController(d))
             return;
         var axes = d!.MotionRanges?.Select(r => (int)r.Axis).Distinct().ToArray() ?? [];
         AppServices.Gamepads.Connect(deviceId, d.Name ?? Loc.Get("MController"), d.VendorId, d.ProductId, axes);
-        Log.Info($"Controller connected: {d.Name} ({d.VendorId:X4}:{d.ProductId:X4}), axes {string.Join(",", axes)}");
+        Log.Info($"Controller connected: {d.Name} ({d.VendorId:X4}:{d.ProductId:X4}), sources 0x{(int)d.Sources:X8}, axes {string.Join(",", axes)}");
     }
 
     public void OnInputDeviceChanged(int deviceId) => OnInputDeviceAdded(deviceId);
 
     public void OnInputDeviceRemoved(int deviceId)
     {
+        TouchpadDeviceRemoved(deviceId);
         AppServices.Gamepads.Disconnect(deviceId);
         Log.Info($"Controller {deviceId} disconnected");
     }
@@ -583,6 +588,12 @@ public sealed partial class GameActivity : Activity, ISurfaceHolderCallback, Inp
 
     public override bool OnGenericMotionEvent(MotionEvent? e)
     {
+        // the cursor of a controller's touch pad over the game: neither a touch nor the paired mouse
+        if (e != null && !MenuVisible && Touchpads.Owns(e.DeviceId, (int)e.Source))
+        {
+            return true;
+        }
+
         if (e != null && !MenuVisible && OnHidMouse(e))
         {
             return true;

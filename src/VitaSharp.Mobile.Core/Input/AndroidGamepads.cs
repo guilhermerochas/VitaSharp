@@ -78,6 +78,8 @@ public sealed class AndroidGamepads
         public readonly bool[] KeyDpad = new bool[4];
         // L2/R2 as keys (digital) and as axes (analog); the trigger is the larger of the two
         public readonly float[] KeyTrigger = new float[2], AxisTrigger = new float[2];
+        // the pointer id of each touch pad finger (meaningful while the finger is down)
+        public readonly int[] FingerIds = new int[PadSnapshot.MaxFingers];
     }
 
     private readonly object _lock = new();
@@ -252,6 +254,75 @@ public sealed class AndroidGamepads
             UpdateDpad(d);
             return true;
         }
+    }
+
+    /// <summary>The fingers on a controller's touch pad now (0..1, origin top-left) and whether it is pressed in, from
+    /// <see cref="ControllerTouchpads"/>. A finger keeps its contact while its id is in the list.</summary>
+    public bool OnTouchpad(int deviceId, ReadOnlySpan<(int Id, float X, float Y)> fingers, bool click)
+    {
+        lock (_lock)
+        {
+            if (!_devices.TryGetValue(deviceId, out Device? device))
+            {
+                return false;
+            }
+
+            PadSnapshot pad = device.Pad;
+            pad.HasTouchpad = true;
+            pad.Buttons[(int)PadButton.Touchpad] = click;
+            for (int contact = 0; contact < PadSnapshot.MaxFingers; contact++)
+            {
+                pad.FingerDown[contact] = pad.FingerDown[contact] && IndexOf(fingers, device.FingerIds[contact]) >= 0;
+            }
+
+            foreach ((int id, float x, float y) in fingers)
+            {
+                int contact = ContactOf(device, id);
+                if (contact < 0)
+                {
+                    continue; // more fingers than the touch pad has contacts
+                }
+
+                device.FingerIds[contact] = id;
+                pad.FingerDown[contact] = true;
+                pad.FingerX[contact] = x;
+                pad.FingerY[contact] = y;
+            }
+
+            return true;
+        }
+    }
+
+    private static int IndexOf(ReadOnlySpan<(int Id, float X, float Y)> fingers, int id)
+    {
+        for (int i = 0; i < fingers.Length; i++)
+        {
+            if (fingers[i].Id == id)
+            {
+                return i;
+            }
+        }
+
+        return -1;
+    }
+
+    /// <summary>The contact finger <paramref name="id"/> holds, else a free one, else -1.</summary>
+    private static int ContactOf(Device device, int id)
+    {
+        int free = -1;
+        for (int contact = PadSnapshot.MaxFingers - 1; contact >= 0; contact--)
+        {
+            if (!device.Pad.FingerDown[contact])
+            {
+                free = contact;
+            }
+            else if (device.FingerIds[contact] == id)
+            {
+                return contact;
+            }
+        }
+
+        return free;
     }
 
     // pads with analog triggers often report L2/R2 as keys too: keep whichever is pressed further

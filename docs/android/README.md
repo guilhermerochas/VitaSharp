@@ -585,6 +585,13 @@ happened with `mono-aot` and in the earlier phone runs, so it is a driver issue,
   A finger that starts on a stick keeps it wherever it moves until it lifts. The F8 capture's `context.txt` has an
   `input: on-screen fingers:` line: how many fingers went to the front touch, the rear touch, outside the image and
   each control (`OnScreenPad.RoutingLine`). Tests: `OnScreenLayoutTests`, `AndroidAppTests`.
+- **Touch pad of a DualShock 4 / DualSense** (`ControllerTouchpads`, `GameActivity.Touchpad.cs`, tests
+  `ControllerTouchpadsTests`): Android reports it as a mouse, from the controller's device or from a second one with
+  the same vendor and product ids. The game screen captures the pointer while one is connected, so the touch pad gives
+  its fingers (`SOURCE_TOUCHPAD`) and there is no cursor; they go to the controller profile as on the desktop: front
+  touch, rear with L2 held, both with R2 held, apart from the fingers on the screen. The pause menu and the loading
+  screen give the pointer back. With a real mouse connected, or when the phone refuses the capture, pressing the touch
+  pad touches the point under its cursor. The log says each controller's sources and whether the capture was accepted.
 - **Vibration** (Ajustes > Controles, `OnScreenHaptics`): one pulse for every newly pressed control, also with another
   finger on a stick. From Android 10 a pulse is the phone's predefined effect picked by the strength (Fraca = tick,
   Média = click, Forte = heavy click), tuned by the maker for its motor; before Android 10 a 20/30/45 ms one-shot at
