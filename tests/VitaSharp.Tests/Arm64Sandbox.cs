@@ -111,11 +111,13 @@ public sealed unsafe partial class Arm64Sandbox : IArm64Runner
         }
     }
 
-    private const int UC_HOOK_MEM_READ = 1024, UC_HOOK_MEM_WRITE = 2048;
+    private const int UC_HOOK_MEM_READ = 1024, UC_HOOK_MEM_WRITE = 2048, UC_MEM_WRITE = 17;
 
     /// <summary>Accesses to the run's <see cref="CpuState.R"/>[0..14] made while <see cref="Counting"/> (sandboxes
     /// created with instruction counting only).</summary>
     public long GuestRegisterAccesses;
+    /// <summary>The stores among <see cref="GuestRegisterAccesses"/>.</summary>
+    public long GuestRegisterStores;
     private ulong _state;
 
     [UnmanagedCallersOnly]
@@ -124,6 +126,10 @@ public sealed unsafe partial class Arm64Sandbox : IArm64Runner
         if (t_current is { Counting: true } sb && address + (ulong)size > sb._state && address < sb._state + 15 * 4)
         {
             sb.GuestRegisterAccesses++;
+            if (type == UC_MEM_WRITE)
+            {
+                sb.GuestRegisterStores++;
+            }
         }
     }
 
