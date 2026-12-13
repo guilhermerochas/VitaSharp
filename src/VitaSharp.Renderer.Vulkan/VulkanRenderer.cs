@@ -113,6 +113,11 @@ public sealed class VulkanRendererOptions
     /// <summary>CPU transfers over a writeback in flight run when its frame retires instead of the worker waiting for it
     /// (VulkanRenderer.TransferDefer.cs): null = VITASHARP_TRANSFER_DEFER, else on on Android only.</summary>
     public bool? TransferDefer;
+    /// <summary>Texture descriptor sets kept across submits (VulkanRenderer.TexSetPersist.cs): null = VITASHARP_TEXSET_PERSIST,
+    /// else off.</summary>
+    public bool? TexSetPersist;
+    /// <summary>With <see cref="TexSetPersist"/>: sets in their pool; 0 = the default (tests of a full pool).</summary>
+    public int KeptTexSets;
     /// <summary>
     /// A renderer disposed to be replaced on the same surface (state load, LoadExec, a graphics option) hands its Vulkan
     /// instance, device, surface and swapchain to the next one instead of destroying them; the next one recreates the
@@ -311,6 +316,8 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
     public VulkanRenderer(VulkanRendererOptions options)
     {
         _options = options;
+        _texSetPersist = options.TexSetPersist ?? Environment.GetEnvironmentVariable(EnvVars.TexSetPersist) == "1";
+        _keptTexSetLimit = options.KeptTexSets > 0 ? options.KeptTexSets : KeptTexSetLimit;
         InitPassTime(options.PassTime, options.FirstPresent);
         _clipOption = options.ClipStats;
         _clipZwAll = options.ClipZwAllDraws;

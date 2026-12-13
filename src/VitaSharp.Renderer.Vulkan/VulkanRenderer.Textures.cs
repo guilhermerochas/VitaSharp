@@ -300,12 +300,12 @@ public sealed unsafe partial class VulkanRenderer
         uint mask = units >= 32 ? used : used & ((1u << units) - 1);
         // the draw ring and the draw trace record where each unit's texture came from: every unit is resolved
         bool recordSources = _drawRing != null || TracingThisFrame;
-        if (s_texSetReuse && !s_texLookupOld && !recordSources && ReusedTextureSet(vertexStage, textures, mask, cubeSamplers, units) is { } reused)
+        if ((s_texSetReuse || _texSetPersist) && !s_texLookupOld && !recordSources && ReusedTextureSet(vertexStage, textures, mask, cubeSamplers, units) is { } reused)
         {
             ProfMark(ProfPhase.TexHit);
             return reused;
         }
-        _reuseOk = s_texSetReuse && !s_texLookupOld && !recordSources;
+        _reuseOk = (s_texSetReuse || _texSetPersist) && !s_texLookupOld && !recordSources;
         _reuseDeps = 0;
         _reuseMem = 0;
         if (s_texLookupOld)
@@ -410,7 +410,7 @@ public sealed unsafe partial class VulkanRenderer
             }
             if (same)
             {
-                if (s_texSetPersist && !cache.Kept)
+                if (_texSetPersist && !cache.Kept)
                 {
                     _reuseOk = false; // a frame-pool set: gone at the next pool reset
                 }
@@ -420,7 +420,7 @@ public sealed unsafe partial class VulkanRenderer
             }
         }
         // a set that will be kept across submits comes from the persistent texture-set pool (VulkanRenderer.TexSetReuse.cs)
-        bool kept = s_texSetPersist && _reuseOk;
+        bool kept = _texSetPersist && _reuseOk;
         DescriptorSet set = kept ? AllocKeptTexSet(layout) : AllocSet(layout);
         uint n = 0;
         for (int i = 0; i < units; i++)

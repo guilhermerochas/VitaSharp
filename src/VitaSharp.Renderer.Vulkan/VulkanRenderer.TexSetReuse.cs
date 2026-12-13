@@ -27,8 +27,8 @@ namespace VitaSharp.Renderer.Vulkan;
 /// </summary>
 public sealed unsafe partial class VulkanRenderer
 {
-    private static readonly bool s_texSetPersist = Environment.GetEnvironmentVariable(EnvVars.TexSetPersist) == "1";
-    private static readonly bool s_texSetReuse = s_texSetPersist || Environment.GetEnvironmentVariable(EnvVars.TexSetReuse) == "1";
+    private readonly bool _texSetPersist;
+    private static readonly bool s_texSetReuse = Environment.GetEnvironmentVariable(EnvVars.TexSetReuse) == "1";
 
     private sealed class ReuseEntry
     {
@@ -69,7 +69,13 @@ public sealed unsafe partial class VulkanRenderer
     private long _statReuseHits, _statReuseMisses, _statReuseRejected, _statReuseOld, _statReuseRechecks, _statTexPoolRecycles;
     /// <summary>VITASHARP_TEXSET_PERSIST: the pool kept sets are allocated from (recycled when full).</summary>
     private DescriptorPool _texSetPool;
-    private const int TexSetPoolSets = 4096;
+    internal const int KeptTexSetLimit = 4096;
+    private readonly int _keptTexSetLimit;
+    private int _keptTexSetCount;
+    /// <summary>Kept sets that exist, and the stages served by one of an earlier submit (tests).</summary>
+    internal int KeptTexSetCount => _keptTexSetCount;
+
+    internal long KeptTexSetHits => _statReuseOld;
 
     private static ulong ReuseKey(GxmTextureDesc[] textures, uint mask, uint cube, int units)
     {
@@ -101,7 +107,7 @@ public sealed unsafe partial class VulkanRenderer
         }
         if (kind == TexSource.Memory)
         {
-            if (!s_texSetPersist)
+            if (!_texSetPersist)
             {
                 return;
             }
@@ -132,7 +138,7 @@ public sealed unsafe partial class VulkanRenderer
             return null;
         }
         bool fresh = reuseEntry.Serial == _frameSerial;
-        if ((!fresh && !s_texSetPersist) || reuseEntry.Epoch != _texEpoch || reuseEntry.Mask != mask || reuseEntry.Cube != cube || reuseEntry.Units != units)
+        if ((!fresh && !_texSetPersist) || reuseEntry.Epoch != _texEpoch || reuseEntry.Mask != mask || reuseEntry.Cube != cube || reuseEntry.Units != units)
         {
             _statReuseMisses++;
             return null;
@@ -202,7 +208,7 @@ public sealed unsafe partial class VulkanRenderer
     {
         if (!_reuseOk)
         {
-            if (s_texSetReuse)
+            if (s_texSetReuse || _texSetPersist)
             {
                 _statReuseRejected++;
             }
@@ -258,8 +264,8 @@ public sealed unsafe partial class VulkanRenderer
         {
             if (_texSetPool.Handle == 0)
             {
-                sizes[0] = new DescriptorPoolSize(DescriptorType.CombinedImageSampler, TexSetPoolSets * 16);
-                var pci = new DescriptorPoolCreateInfo { SType = StructureType.DescriptorPoolCreateInfo, MaxSets = TexSetPoolSets, PoolSizeCount = 1, PPoolSizes = sizes };
+                sizes[0] = new DescriptorPoolSize(DescriptorType.CombinedImageSampler, (uint)_keptTexSetLimit * 16);
+                var pci = new DescriptorPoolCreateInfo { SType = StructureType.DescriptorPoolCreateInfo, MaxSets = (uint)_keptTexSetLimit, PoolSizeCount = 1, PPoolSizes = sizes };
                 _vk.CreateDescriptorPool(_dev, in pci, null, out _texSetPool).Ok("texture set pool");
             }
             var ai = new DescriptorSetAllocateInfo { SType = StructureType.DescriptorSetAllocateInfo, DescriptorPool = _texSetPool, DescriptorSetCount = 1, PSetLayouts = &layout };
@@ -267,12 +273,14 @@ public sealed unsafe partial class VulkanRenderer
             if (r == Result.Success)
             {
                 _statSets++;
+                _keptTexSetCount++;
                 return set;
             }
             // full: every kept set is forgotten and the pool goes once the GPU is done with the frames that bind them
             DescriptorPool old = _texSetPool;
             _texSetPool = default;
             _statTexPoolRecycles++;
+            _keptTexSetCount = 0;
             DestroyAfterGpu(() => _vk.DestroyDescriptorPool(_dev, old, null));
             ForgetKeptTexSets();
         }
@@ -296,8 +304,8 @@ public sealed unsafe partial class VulkanRenderer
         ForgetKeptTexSets();
     }
 
-    private string TexSetReuseReport() => !s_texSetReuse ? "" :
+    private string TexSetReuseReport() => !s_texSetReuse && !_texSetPersist ? "" :
         $"; texture set reuse (VITASHARP_TEXSET_REUSE): {_statReuseHits / Math.Max(1.0, _workFrames):F0} hits/frame, {_statReuseMisses / Math.Max(1.0, _workFrames):F0} misses, {_statReuseRejected / Math.Max(1.0, _workFrames):F0} not kept"
         + $"; view epoch bumps/frame: {_epochBumps[0] / Math.Max(1.0, _workFrames):F2} released ({string.Join(" ", _releaseSites.OrderByDescending(kv => kv.Value).Take(4).Select(kv => $"{kv.Key} {kv.Value / Math.Max(1.0, _workFrames):F2}"))}), {_epochBumps[1] / Math.Max(1.0, _workFrames):F2} sampled view, {_epochBumps[2] / Math.Max(1.0, _workFrames):F2} alias"
-        + (!s_texSetPersist ? "" : $"; persistent sets (VITASHARP_TEXSET_PERSIST): {_statReuseOld / Math.Max(1.0, _workFrames):F0} hits/frame from earlier submits, {_statReuseRechecks / Math.Max(1.0, _workFrames):F1} texture re-checks/frame, {_statTexPoolRecycles} pool recycles");
+        + (!_texSetPersist ? "" : $"; persistent sets (VITASHARP_TEXSET_PERSIST): {_statReuseOld / Math.Max(1.0, _workFrames):F0} hits/frame from earlier submits, {_statReuseRechecks / Math.Max(1.0, _workFrames):F1} texture re-checks/frame, {_statTexPoolRecycles} pool recycles");
 }

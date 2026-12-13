@@ -1655,6 +1655,72 @@ static void check_surface_cpu_rewrite(void)
     gfx_offscreen_destroy(&surface);
 }
 
+/* The middle pixel of `target` after one scene that covers it with `texture`. */
+static uint32_t draw_whole_texture(Offscreen *target, const SceGxmTexture *texture)
+{
+    gfx_offscreen_begin(target);
+    gfx_clear(RGBA(9, 9, 9, 255));
+    gfx_set_blend(BLEND_NONE);
+    draw_textured_quad(0, 0, TEX_SIZE, TEX_SIZE, 0.0f, 0.0f, 1.0f, 1.0f, texture);
+    gfx_offscreen_end(target);
+    return gfx_offscreen_pixel(target, TEX_SIZE / 2, TEX_SIZE / 2);
+}
+
+/*
+ * One SceGxmTexture drawn again with the same control words after the memory it reads changed: the GPU reads memory, so
+ * every draw shows what it holds then (an emulator that keeps a draw's texture bindings must see the change).
+ *   texture_rewrite_same_set     the CPU rewrites the texels before each of four draws;
+ *   texture_unchanged_same_set   the neighbour: drawn twice with nothing in between, the same colour;
+ *   texture_rendered_same_set    a scene renders into the texture's memory after a draw that read the CPU's texels.
+ */
+static void check_texture_rewrite_same_set(Offscreen *target)
+{
+    /* memory no scene ever rendered into (that is texture_rendered_same_set's) */
+    volatile uint32_t *texels = (volatile uint32_t *)g_textureMemory;
+    SceGxmTexture texture;
+    sceGxmTextureInitLinear(&texture, g_textureMemory, SCE_GXM_TEXTURE_FORMAT_U8U8U8U8_ABGR, TEX_SIZE, TEX_SIZE, 0);
+    sceGxmTextureSetMinFilter(&texture, SCE_GXM_TEXTURE_FILTER_POINT);
+    sceGxmTextureSetMagFilter(&texture, SCE_GXM_TEXTURE_FILTER_POINT);
+
+    const uint32_t words[4] = {RGBA(255, 0, 0, 255), RGBA(0, 255, 0, 255), RGBA(0, 0, 255, 255), RGBA(255, 0, 0, 255)};
+    uint32_t shown[4];
+    bool rewritten = true;
+    for (int pass = 0; pass < 4; pass++)
+    {
+        for (int index = 0; index < TEX_SIZE * TEX_SIZE; index++)
+        {
+            texels[index] = words[pass];
+        }
+        shown[pass] = draw_whole_texture(target, &texture);
+        rewritten = rewritten && shown[pass] == words[pass];
+    }
+    result_check(AREA, "texture_rewrite_same_set", rewritten, "%08X %08X %08X %08X", (unsigned int)shown[0],
+                 (unsigned int)shown[1], (unsigned int)shown[2], (unsigned int)shown[3]);
+
+    uint32_t again = draw_whole_texture(target, &texture);
+    result_check(AREA, "texture_unchanged_same_set", again == words[3], "%08X", (unsigned int)again);
+
+    Offscreen source;
+    if (!gfx_offscreen_create(&source, TEX_SIZE, TEX_SIZE, false))
+    {
+        result_add(AREA, "texture_rendered_same_set", RESULT_FAIL, "cannot create the surface");
+        return;
+    }
+    sceGxmTextureSetData(&texture, source.colorData);
+    for (int index = 0; index < TEX_SIZE * TEX_SIZE; index++)
+    {
+        ((volatile uint32_t *)source.colorData)[index] = words[0];
+    }
+    draw_whole_texture(target, &texture);
+    gfx_offscreen_begin(&source);
+    gfx_clear(RGBA(0, 255, 255, 255));
+    gfx_offscreen_end(&source);
+    uint32_t rendered = draw_whole_texture(target, &texture);
+    result_check(AREA, "texture_rendered_same_set", color_near(rendered, 0, 255, 255, 255, 0), "%08X",
+                 (unsigned int)rendered);
+    gfx_offscreen_destroy(&source);
+}
+
 /* U8U8U8U8 colour surfaces in each swizzle (SCE_GXM_COLOR_SWIZZLE4_*, gxm.h names the bytes from the top bits down:
  * ABGR = bytes R,G,B,A; ARGB = A8R8G8B8, bytes B,G,R,A; RGBA = bytes A,B,G,R; BGRA = bytes A,R,G,B). */
 typedef struct SurfaceSwizzleCase
@@ -1904,6 +1970,7 @@ void test_graphics_run(void)
     check_render_to_texture_tiled_rows(&target);
     check_surface_swizzles(&target);
     check_surface_cpu_rewrite();
+    check_texture_rewrite_same_set(&target);
     check_msaa(&target);
     test_graphics_fetch_run();
     test_graphics_near_run();
