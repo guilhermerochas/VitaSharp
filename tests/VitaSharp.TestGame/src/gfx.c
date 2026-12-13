@@ -117,6 +117,11 @@ SceGxmContext *gfx_context(void)
     return g_context;
 }
 
+SceGxmShaderPatcher *gfx_shader_patcher(void)
+{
+    return g_patcher;
+}
+
 uint64_t gfx_frame_count(void)
 {
     return g_frameCount;

@@ -73,6 +73,7 @@ void test_threads_run(void);
 void test_vfp_nan_run(void);
 void test_system_run(bool withDialogs);
 void test_perf_run(int seconds, bool interactive);
+void test_bench_run(void);
 void test_kplugin_run(void);
 /* The GXM display queue with displayQueueMaxPendingCount 1 and 2: runs before the app initialises GXM. */
 void test_display_queue_run(void);
