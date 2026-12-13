@@ -359,7 +359,19 @@ public sealed class GeometrySnapshot
         uint indexBytes = draw.IndexCount * (draw.Index32 ? 4u : 2u);
         AddRange(ranges, draw.IndexAddress, indexBytes);
         uint minIndex = uint.MaxValue, maxIndex = 0;
-        if (draw.Index32)
+        if (VectorIndexScan)
+        {
+            if (draw.Index32)
+            {
+                (minIndex, maxIndex) = MinMax(GuestMemory.ReadSpan<uint>(draw.IndexAddress, (int)draw.IndexCount));
+            }
+            else
+            {
+                (ushort low, ushort high) = MinMax(GuestMemory.ReadSpan<ushort>(draw.IndexAddress, (int)draw.IndexCount));
+                (minIndex, maxIndex) = (low, high);
+            }
+        }
+        else if (draw.Index32)
         {
             foreach (uint index in GuestMemory.ReadSpan<uint>(draw.IndexAddress, (int)draw.IndexCount))
             {
@@ -412,6 +424,44 @@ public sealed class GeometrySnapshot
                 AddRange(ranges, (uint)start, (uint)length);
             }
         }
+    }
+
+    /// <summary>VITASHARP_GXM_INDEX_SCAN=vector (not readonly: tests switch it): <see cref="MinMax"/> instead of one
+    /// index at a time. The scan was the largest part of a held scene's kick on a phone (about 3 ms of 6 per kick).</summary>
+    internal static bool VectorIndexScan = Environment.GetEnvironmentVariable(EnvVars.GxmIndexScan) == "vector";
+
+    /// <summary>The lowest and highest of <paramref name="values"/> (not empty), a vector of them at a time.</summary>
+    internal static (T Min, T Max) MinMax<T>(ReadOnlySpan<T> values)
+        where T : unmanaged, System.Numerics.INumber<T>, System.Numerics.IMinMaxValue<T>
+    {
+        T min = T.MaxValue, max = T.MinValue;
+        int i = 0;
+        int lanes = System.Numerics.Vector<T>.Count;
+        if (System.Numerics.Vector.IsHardwareAccelerated && values.Length >= lanes)
+        {
+            var low = new System.Numerics.Vector<T>(T.MaxValue);
+            var high = new System.Numerics.Vector<T>(T.MinValue);
+            for (; i <= values.Length - lanes; i += lanes)
+            {
+                var vector = new System.Numerics.Vector<T>(values.Slice(i, lanes));
+                low = System.Numerics.Vector.Min(low, vector);
+                high = System.Numerics.Vector.Max(high, vector);
+            }
+
+            for (int lane = 0; lane < lanes; lane++)
+            {
+                min = T.Min(min, low[lane]);
+                max = T.Max(max, high[lane]);
+            }
+        }
+
+        for (; i < values.Length; i++)
+        {
+            min = T.Min(min, values[i]);
+            max = T.Max(max, values[i]);
+        }
+
+        return (min, max);
     }
 
     private static void AddRange(List<(uint Start, uint End)> ranges, uint start, uint length)
