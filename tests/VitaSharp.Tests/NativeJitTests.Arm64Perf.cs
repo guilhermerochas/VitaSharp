@@ -176,6 +176,17 @@ public sealed unsafe partial class NativeJitTests
         Arm64Emitter.A64Opt old = Arm64Emitter.Opts;
         CpuState* s = CpuState.Allocate();
         int compared = 0, shorter = 0;
+        // with the guest flags in NZCV every branch is fused, whatever the option says: the sizes to compare with are those
+        // of the code without them (compiled only)
+        Arm64Emitter.Runtime withoutNativeFlags = sb.Stubs;
+        withoutNativeFlags.NativeFlags = false;
+        int shorterThanUnfused = 0;
+        var longerThanFused = new List<string>();
+        // TST, TEQ and MOVS keep V (and C): with all four flags read after the block, the kept ones have to be put together
+        // with the new ones in NZCV (MRS, UBFX, BFI, MSR), where the code without it stores only the flags that changed
+        uint[] keepsFlags = [0xE1100001, 0xE1300001, 0xE1B03080];
+        const int MergeBytes = 4 * 4;
+        int longerForKeptFlags = 0;
         var failures = new List<string>();
         try
         {
@@ -215,6 +226,22 @@ public sealed unsafe partial class NativeJitTests
                     {
                         shorter++;
                     }
+
+                    if (sb.Stubs.NativeFlags)
+                    {
+                        Arm64Emitter.Opts = old & ~Arm64Emitter.A64Opt.FuseBranch;
+                        int unfused = NativeArm64Compiler.Instance.Compile(b, withoutNativeFlags)!.Native!.Value.Size;
+                        Arm64Emitter.Opts = old | Arm64Emitter.A64Opt.FuseBranch;
+                        int fusedSize = NativeArm64Compiler.Instance.Compile(b, withoutNativeFlags)!.Native!.Value.Size;
+                        int nativeSize = Math.Max(size[0], size[1]);
+                        shorterThanUnfused += nativeSize < unfused ? 1 : 0;
+                        bool merges = keepsFlags.Contains(setter);
+                        longerForKeptFlags += merges && nativeSize > fusedSize ? 1 : 0;
+                        if (nativeSize > fusedSize + (merges ? MergeBytes : 0))
+                        {
+                            longerThanFused.Add($"{setter:X8} cond {cond}: {nativeSize} bytes with native flags, {fusedSize} fused and {unfused} unfused without");
+                        }
+                    }
                 }
             }
         }
@@ -225,6 +252,15 @@ public sealed unsafe partial class NativeJitTests
         }
         output.WriteLine($"compared {compared} runs; fused code shorter for {shorter} of {setters.Length * 14} setter/condition pairs");
         Assert.True(failures.Count == 0, string.Join("\n", failures));
+        if (sb.Stubs.NativeFlags)
+        {
+            output.WriteLine($"native flags: {shorterThanUnfused} pairs shorter than unfused code without them, {longerForKeptFlags} longer than fused code without them for the flags their setter keeps (at most {MergeBytes} bytes), {longerThanFused.Count} longer otherwise");
+            Assert.True(longerThanFused.Count == 0, string.Join("\n", longerThanFused));
+            // the six setters of all four flags, under every condition
+            Assert.True(shorterThanUnfused >= 6 * 14, $"native flags shortened only {shorterThanUnfused} blocks");
+            return;
+        }
+
         // CMP/CMN/ADDS/SUBS/ADCS/SBCS under HI/LS/GT/LE save four instructions (GE/LT save one, which the literal pool's
         // 8-byte alignment can absorb); TST/TEQ/MOVS leave C/V to older flags and are not fused for those conditions
         Assert.True(shorter >= 6 * 4, $"fusion shortened only {shorter} blocks");
@@ -547,6 +583,13 @@ public sealed unsafe partial class NativeJitTests
         CpuState* s = CpuState.Allocate();
         var failures = new Dictionary<string, (int, string)>();
         int compared = 0, shorter = 0, longer = 0, detailed = 0;
+        int wordsSaved = 0, wordsAdded = 0, mostAdded = 0, wordsWithout = 0;
+        // with static registers and the guest flags in NZCV, what a region would keep back is stored before its branch already:
+        // the option has nothing left to shorten, and the code is held against that of static registers alone (compiled only)
+        bool nothingToDefer = sb.Stubs.StaticRegs && sb.Stubs.NativeFlags;
+        Arm64Emitter.Runtime withoutNativeFlags = sb.Stubs;
+        withoutNativeFlags.NativeFlags = false;
+        int wordsWith = 0, wordsStaticOnly = 0;
         try
         {
             for (int it = 0; it < iterations; it++)
@@ -622,13 +665,25 @@ public sealed unsafe partial class NativeJitTests
                         Record(failures, $"deferred {mode == 1}", b, diff);
                     }
                 }
+                wordsWithout += words[0] / 4;
+                wordsWith += words[1] / 4;
+                if (nothingToDefer)
+                {
+                    Arm64Emitter.Opts = old | Arm64Emitter.A64Opt.DeferRegions;
+                    wordsStaticOnly += NativeArm64Compiler.Instance.Compile(b, withoutNativeFlags)!.Native!.Value.Size / 4;
+                }
+
                 if (words[1] < words[0])
                 {
+                    wordsSaved += (words[0] - words[1]) / 4;
                     shorter++;
                 }
 
                 if (words[1] > words[0])
                 {
+                    int added = (words[1] - words[0]) / 4;
+                    wordsAdded += added;
+                    mostAdded = Math.Max(mostAdded, added);
                     longer++;
                 }
             }
@@ -639,9 +694,19 @@ public sealed unsafe partial class NativeJitTests
             CpuState.Free(s);
         }
         output.WriteLine($"compared {compared} runs, {shorter} blocks shorter, {longer} longer with deferred regions; failing kinds {failures.Count}");
+        output.WriteLine($"{wordsSaved} words saved in the shorter blocks, {wordsAdded} added in the longer ones (at most {mostAdded} in one block), of {wordsWithout} words without deferred regions");
         foreach ((string? k, (int count, string? ex)) in failures.OrderByDescending(f => f.Value.Item1).Take(40))
         {
             output.WriteLine($"{k,-40} x{count,-5} {ex}");
+        }
+
+        if (nothingToDefer)
+        {
+            output.WriteLine($"{wordsWith} words with both options, {wordsStaticOnly} with static registers alone");
+            Assert.True(failures.Count == 0, $"{failures.Count} kinds of differences (see output)");
+            Assert.True(longer == 0, "deferred regions made code longer");
+            Assert.True(wordsWith <= wordsStaticOnly, $"{wordsWith} words with native flags, {wordsStaticOnly} without them");
+            return;
         }
 
         Assert.True(shorter > 2 * longer && shorter > 0, "deferred regions made code longer");

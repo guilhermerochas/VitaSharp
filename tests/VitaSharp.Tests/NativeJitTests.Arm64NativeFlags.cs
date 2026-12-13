@@ -51,14 +51,20 @@ public sealed unsafe partial class NativeJitTests
     }
 
     /// <summary>Guest flag state accesses (LDR/STR, LDP/STP of W registers at x19 + N..V), CSETs and NZCV writes in the
-    /// words of a compiled block.</summary>
+    /// instructions of a compiled block (its constants, host addresses that differ in every process, are not looked at).</summary>
     private static (int State, int Csets, int FlagWrites) CountFlagWork(CompiledBlock cb)
     {
         int offset = StateLayout.Of(nameof(CpuState.N)), state = 0, csets = 0, writes = 0;
         uint* words = (uint*)cb.NativeEntry;
-        for (int i = 0; i < cb.Native!.Value.Size / 4; i++)
+        int end = cb.Native!.Value.Size / 4;
+        for (int i = 0; i < end; i++)
         {
             uint word = words[i];
+            if ((word & 0x3B000000) == 0x18000000)
+            {
+                end = Math.Min(end, i + ((int)(word << 8) >> 13)); // LDR (literal): the constants follow the code
+            }
+
             bool baseIsState = ((word >> 5) & 0x1F) == 19;
             if (baseIsState && (word & 0xFF800000) == 0xB9000000)
             {
@@ -646,6 +652,27 @@ public sealed unsafe partial class NativeJitTests
         Assert.True(failures.Count == 0, string.Join("\n", failures));
     }
 
+    /// <summary>The fused conditions test with the guest flags in NZCV.</summary>
+    [Arm64SandboxTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Arm64NativeFlagsFusedConditions(bool fixedRegs)
+    {
+        using var modes = new Arm64Modes(true, fixedRegs);
+        Arm64FusedConditionsMatchInterpreter();
+    }
+
+    /// <summary>The deferred regions test with the guest flags in NZCV: a flag kept back until after a conditional region
+    /// needs a register there, while storing it before the branch costs nothing.</summary>
+    [Arm64SandboxTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Arm64NativeFlagsDeferredRegions(bool fixedRegs)
+    {
+        using var modes = new Arm64Modes(true, fixedRegs);
+        Arm64DeferredRegionsMatchInterpreter(600, 3301);
+    }
+
     /// <summary>
     /// Blocks of the greatest length, with and without data abort guards (their exits are laid out after the block): longer
     /// than the one-instruction budget check reaches (32 KB) they are lowered with its long form, and with a budget that is
@@ -653,10 +680,11 @@ public sealed unsafe partial class NativeJitTests
     /// its short form could be encoded at all.
     /// </summary>
     [Arm64SandboxTheory]
-    [InlineData("E0B44005")]                            // adcs r4, r4, r5
-    [InlineData("E1901F9F,E1803F94")]                   // ldrex r1, [r0]; strex r3, r4, [r0]
-    [InlineData("E8B000FE,E240001C,E0D44001")]         // ldmia r0!, {r1-r7}; sub r0, r0, #28; sbcs r4, r4, r1
-    public void Arm64NativeFlagsInLongBlocks(string words)
+    [InlineData("E0B44005", false)]                     // adcs r4, r4, r5
+    [InlineData("E1901F9F,E1803F94", false)]            // ldrex r1, [r0]; strex r3, r4, [r0]
+    [InlineData("E8B000FE,E240001C,E0D44001", false)]   // ldmia r0!, {r1-r7}; sub r0, r0, #28; sbcs r4, r4, r1
+    [InlineData("E8901FFE", true)]                      // ldmia r0, {r1-r12}: with the guards' exits, more than a TBZ reaches
+    public void Arm64NativeFlagsInLongBlocks(string words, bool outOfReach)
     {
         EnsureGuestPages();
         uint[] pattern = words.Split(',').Select(w => Convert.ToUInt32(w, 16)).ToArray();
@@ -704,6 +732,10 @@ public sealed unsafe partial class NativeJitTests
                 output.WriteLine($"flags {flags} static {fixedRegs} guards {guards}: {longest} words, long form {far}, short form: {shortForm}");
                 Assert.True(flags || !far, "the default code has no short form");
                 Assert.True(far || shortForm == "fits", "a block whose short form does not reach was not lowered again");
+                // an ARM64 host takes the aborts through host faults: without a guard per access the same block is half as
+                // long (10300 words with its exits) and its branch still reaches
+                bool guardCode = guards && !HostFaultAborts.Arm64FaultExits;
+                Assert.Equal(flags && guardCode && outOfReach, shortForm != "fits");
                 var compiled = new Dictionary<uint, CompiledBlock>();
                 for (int k = 0; k < 8; k++)
                 {
