@@ -360,7 +360,7 @@ public static class EnvVars
     /// compiled ahead on the shader workers; Gpu/GpuQueue.Prefetch.cs): worker (or 1) = the submitting game thread
     /// only for the first draw of each combination of programs, texture formats and state, the GPU worker for the rest, while
     /// it waits and at the latest before it runs each one; guest (or 0) = the submitting game thread,
-    /// before the command is queued (old path). Default: guest.
+    /// before the command is queued (old path). Default: worker on the phone, guest elsewhere.
     /// The log's PERF prefetch line says the time on each side.</summary>
     public const string GpuPrefetch = "VITASHARP_GPU_PREFETCH";
     /// <summary>=0: one process's GPU scene at a time (the others' submissions wait); default: processes sharing the GPU
@@ -597,8 +597,8 @@ public static class EnvVars
     /// <summary>Where an immediate context keeps the bindings the per-draw setters write (sceGxmSetVertexStream,
     /// sceGxmSet{Vertex,Fragment}UniformBuffer, sceGxmSetFragmentTexture; Gxm/GxmObjects.cs GxmContext.StreamsOffset): 1
     /// (or on) = in the context's guest memory, the setters run as guest code (Hle/HleGuestCode) and the draw reads the
-    /// bindings from there, no HLE call per setter. Default (or 0): the C# setters, as before (the guest-code versions are
-    /// not bound).</summary>
+    /// bindings from there, no HLE call per setter. 0: the C# setters (the guest-code versions are not bound).
+    /// Default: 1 on the phone, 0 elsewhere.</summary>
     public const string GxmGuestBindings = "VITASHARP_GXM_GUEST_BINDINGS";
     /// <summary>=all (A/B): a uniform buffer's copy stops at any bound buffer address after it, also at indices the
     /// program does not read (default: only the program's own buffers bound the copy).</summary>

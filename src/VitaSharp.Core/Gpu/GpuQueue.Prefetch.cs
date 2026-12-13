@@ -10,7 +10,7 @@ namespace VitaSharp.Core.Gpu;
 /// (game) thread for every command, before the command was queued: on FIFA 13's render thread (Android, 11/12) that is
 /// ~560 draws a frame of hint keys, dictionary lookups and a pipeline signature, part of the ~4.8 ms "body of the draws".
 /// Almost all of them repeat a combination of programs, texture formats and state asked before and start nothing. With
-/// VITASHARP_GPU_PREFETCH=worker (off by default) the game's thread prefetches only the first draw of each combination
+/// VITASHARP_GPU_PREFETCH=worker (the default on the phone, Gpu/GpuWorkerDefaults) the game's thread prefetches only the first draw of each combination
 /// (<see cref="PrefetchRequests"/>), right at its submission: its compilation starts even while the GPU thread is held in
 /// a present or a shader wait. The repeated draws go to a second queue and the GPU worker prefetches them: in its waits (a
 /// display release hold, a scene gate, a sync object), where it sits idle ~6.5 ms a frame on the phone, and at the latest
@@ -22,7 +22,7 @@ public sealed partial class GpuQueue
 {
     /// <summary>VITASHARP_GPU_PREFETCH=worker (or 1): the GPU worker prefetches; otherwise the submitting thread (old
     /// path). What every queue starts with.</summary>
-    internal static readonly bool s_prefetchOnWorkerKey = Environment.GetEnvironmentVariable(EnvVars.GpuPrefetch) is "worker" or "1";
+    internal static readonly bool s_prefetchOnWorkerKey = GpuWorkerDefaults.PrefetchOnWorker(Environment.GetEnvironmentVariable(EnvVars.GpuPrefetch), GpuWorkerDefaults.Phone);
 
     private volatile bool _prefetchOnWorker = s_prefetchOnWorkerKey;
 

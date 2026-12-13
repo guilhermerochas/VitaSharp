@@ -661,10 +661,10 @@ public static class HleGuestCode
         0xE3A00000,                // mov r0, #0
         BxLr);
 
-    /// <summary>VITASHARP_GXM_GUEST_BINDINGS=1 (not readonly: tests switch it): the binding setters below are bound and new
+    /// <summary>VITASHARP_GXM_GUEST_BINDINGS=1, the phone's default (not readonly: tests switch it): the binding setters below are bound and new
     /// immediate contexts keep their bindings in guest memory. Off: their C# versions are bound, as before.</summary>
     internal static bool ContextBindings = Enabled && Mode is not ("precomputed" or "nogxmctx")
-        && Environment.GetEnvironmentVariable(EnvVars.GxmGuestBindings) is "1" or "on";
+        && Gpu.GpuWorkerDefaults.GuestBindings(Environment.GetEnvironmentVariable(EnvVars.GxmGuestBindings), Gpu.GpuWorkerDefaults.Phone);
 
     static readonly (string Name, string Library, uint[] Code)[] ContextBindingRoutines =
     [

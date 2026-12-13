@@ -33,6 +33,18 @@ public static class GpuWorkerDefaults
     /// <summary><see cref="EnvVars.SnapshotSlots"/>: a held scene's geometry uploaded once per copied range and frame.</summary>
     public static bool SnapshotSlots(string? value, bool phone) => Switch(value, phone);
 
+    /// <summary><see cref="EnvVars.GpuPrefetch"/>: the GPU worker prefetches the repeated draws, not the game's thread
+    /// ("worker" or "1"; "guest" or "0": the game's thread).</summary>
+    public static bool PrefetchOnWorker(string? value, bool phone) => value?.Trim() switch
+    {
+        "worker" => true,
+        "guest" => false,
+        _ => Switch(value, phone),
+    };
+
+    /// <summary><see cref="EnvVars.GxmGuestBindings"/>: the binding setters run as guest code.</summary>
+    public static bool GuestBindings(string? value, bool phone) => value?.Trim() == "on" || Switch(value, phone);
+
     /// <summary><see cref="EnvVars.UploadRingMb"/>: the upload ring of each command-buffer slot in MB, 8-64.</summary>
     public static int UploadRingMb(string? value, bool android)
     {

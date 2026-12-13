@@ -1,7 +1,6 @@
 using System.Runtime.InteropServices;
 using VitaSharp.Core.Cpu.Native;
 using VitaSharp.Core.Gpu;
-using VitaSharp.Core.Kernel;
 
 namespace VitaSharp.Core.Util;
 
@@ -17,14 +16,16 @@ internal static class MeasureKeys
         Arm64Emitter.Runtime? stubs = RuntimeInformation.ProcessArchitecture == Architecture.Arm64 && NativeRuntime.IsCreated
             ? NativeRuntime.Instance.Arm64Stubs
             : null;
-        return Format(stubs?.StaticRegs, stubs?.NativeFlags, GeometrySnapshot.VectorIndexScan, Hle.Modules.Gxm.UbReuse, Scheduler.WakerKeepsCore);
+        return Format(stubs?.StaticRegs, stubs?.NativeFlags, GeometrySnapshot.VectorIndexScan, Hle.Modules.Gxm.UbReuse,
+            GpuQueue.s_prefetchOnWorkerKey, Hle.HleGuestCode.ContextBindings);
     }
 
     /// <summary>The text of <see cref="Line"/>; null: the ARM64 code is not running (another host, or not yet).</summary>
-    internal static string Format(bool? staticRegisters, bool? nativeFlags, bool vectorIndexScan, bool uniformReuse, bool wakerKeepsCore) =>
+    internal static string Format(bool? staticRegisters, bool? nativeFlags, bool vectorIndexScan, bool uniformReuse,
+        bool prefetchOnWorker, bool guestBindings) =>
         $"PERF measure keys: {EnvVars.JitSra} {State(staticRegisters)}, {EnvVars.JitNativeFlags} {State(nativeFlags)}, "
         + $"{EnvVars.GxmIndexScan} {State(vectorIndexScan)}, {EnvVars.UbReuse} {State(uniformReuse)}, "
-        + $"{EnvVars.SchedWakerKeep} {State(wakerKeepsCore)}";
+        + $"{EnvVars.GpuPrefetch} {State(prefetchOnWorker)}, {EnvVars.GxmGuestBindings} {State(guestBindings)}";
 
     private static string State(bool? on) => on switch
     {
