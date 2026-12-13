@@ -228,6 +228,57 @@ public sealed class CodeCache
         _configurationKey = configurationKey ?? CodeCacheFile.ConfigurationKey;
         code.FirstUse = OnFirstUse;
         code.FirstRun = OnFirstRun;
+        int demandRuns = ParseCoveredDemandRuns(Environment.GetEnvironmentVariable(Util.EnvVars.CoveredDemandRuns),
+            OperatingSystem.IsAndroid() || Util.PhoneProfile.Active);
+        code.CoveredDemandRuns = demandRuns;
+        code.CoveredDemand = demandRuns > 0 ? OnCoveredDemand : null;
+    }
+
+    /// <summary>The runs <see cref="Util.EnvVars.CoveredDemandRuns"/> asks for: a number from 2 (a smaller one is 2: the
+    /// first run already goes to the demand); 0, off; unset or not understood, 2 on a phone (<paramref name="phone"/>)
+    /// and 0 elsewhere.</summary>
+    public static int ParseCoveredDemandRuns(string? value, bool phone)
+    {
+        int fallback = phone ? 2 : 0;
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return fallback;
+        }
+
+        if (!int.TryParse(value.Trim(), System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out int runs) || runs < 0)
+        {
+            return fallback;
+        }
+
+        return runs == 0 ? 0 : Math.Max(2, runs);
+    }
+
+    /// <summary>
+    /// The interpreter ran a block with no compiled code again (<see cref="BlockCache.CoveredDemandRuns"/> runs or more,
+    /// once per load): when a record covers it, it goes to the demand work as at its first run (<see cref="OnFirstRun"/>).
+    /// The first run is not enough after a save-state load: the blocks kept by the load ran before it, and below the
+    /// JIT's threshold (64 runs and 2000 instructions on ARM64) a block that runs once a frame waited ~9 s for code (FIFA
+    /// 13 on a phone: 540 exits a frame to kept blocks without code, ~7 us each, minutes after the load). Dynarmic, Box64,
+    /// FEX and ARMeilleure translate at the first run; Ryujinx's PPTC translates the recorded profile at boot. Code
+    /// outside every record keeps the JIT's threshold.
+    /// </summary>
+    private void OnCoveredDemand(Block block)
+    {
+        CheckCovered(block);
+        if (block.OutsideCodeCache)
+        {
+            return;
+        }
+
+        if (block.FirstRan == 0)
+        {
+            block.FirstRan = Jit.NextUse();
+        }
+
+        foreach (CodePrecompiler run in Volatile.Read(ref _active))
+        {
+            run.Expand(block, interpreted: true);
+        }
     }
 
     /// <summary>A block's compiled code ran for the first time: the runs widen their frontier around it.</summary>
@@ -762,6 +813,11 @@ public sealed class CodeCache
         if (_code.FirstRun == OnFirstRun)
         {
             _code.FirstRun = null;
+        }
+
+        if (_code.CoveredDemand == OnCoveredDemand)
+        {
+            _code.CoveredDemand = null;
         }
 
         foreach (CodePrecompiler run in runs)
