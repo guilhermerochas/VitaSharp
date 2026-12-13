@@ -319,12 +319,14 @@ public sealed unsafe partial class NativeJitTests
         string line = VitaSharp.Core.Util.SessionReport.CycleLine("RenderThread", core, window, "since the last report", -1).Replace(',', '.');
         Assert.Contains("(300 K blocks. 1500 K instructions)", line);
 
-        string on = NativeRuntime.FormatArm64Mode(new Arm64Emitter.Runtime { PinnedCounters = true, NoBlockCounts = true, StaticRegs = true });
+        string on = NativeRuntime.FormatArm64Mode(new Arm64Emitter.Runtime { PinnedCounters = true, NoBlockCounts = true, StaticRegs = true, NativeFlags = true });
         Assert.Contains("block counts off", on);
         Assert.Contains("static registers on", on);
+        Assert.Contains("native flags on (VITASHARP_JIT_NFLAGS)", on);
         string off = NativeRuntime.FormatArm64Mode(new Arm64Emitter.Runtime { PinnedCounters = true });
         Assert.Contains("block counts on", off);
         Assert.Contains("static registers off", off);
+        Assert.Contains("native flags off", off);
     }
 
     /// <summary>

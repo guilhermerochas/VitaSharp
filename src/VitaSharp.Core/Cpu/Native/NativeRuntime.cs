@@ -205,7 +205,8 @@ public sealed unsafe partial class NativeRuntime
     /// <summary>The text of <see cref="Arm64ModeText"/> for <paramref name="stubs"/>.</summary>
     public static string FormatArm64Mode(Arm64Emitter.Runtime stubs) =>
         $"ARM64 code: block counts {(stubs.PinnedCounters && stubs.NoBlockCounts ? "off (blocks and instructions above count only interpreted blocks; VITASHARP_NATIVE_COUNTERS=1 counts native ones)" : "on")}, " +
-        $"static registers {(stubs.StaticRegs ? "on" : "off")} (VITASHARP_JIT_SRA)";
+        $"static registers {(stubs.StaticRegs ? "on" : "off")} (VITASHARP_JIT_SRA), " +
+        $"native flags {(stubs.NativeFlags ? "on" : "off")} (VITASHARP_JIT_NFLAGS)";
 
     /// <summary>
     /// Rewrites the patch site of a two-word link slot (target, site): a direct B to <paramref name="target"/> (a BL at

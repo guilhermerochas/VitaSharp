@@ -381,6 +381,10 @@ public static class EnvVars
     /// (static register allocation, Arm64Emitter.StaticRegs): linked blocks neither load nor store them; the state in
     /// memory is written at every way out of generated code (epilogue, callouts, host fault exits).</summary>
     public const string JitSra = "VITASHARP_JIT_SRA";
+    /// <summary>=1 (A/B, off by default): ARM64 backend keeps the guest's N Z C V in the host's NZCV between blocks
+    /// (Arm64Emitter.NativeFlags): linked blocks neither compute nor store a word per flag; the state in memory is written at
+    /// every way out of generated code (epilogue, callouts, host fault exits). Independent of VITASHARP_JIT_SRA.</summary>
+    public const string JitNativeFlags = "VITASHARP_JIT_NFLAGS";
     public const string NativeNoinline = "VITASHARP_NATIVE_NOINLINE";
     public const string NativeNolink = "VITASHARP_NATIVE_NOLINK";
     public const string NativeTierup = "VITASHARP_NATIVE_TIERUP";

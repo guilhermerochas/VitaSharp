@@ -258,6 +258,9 @@ public sealed unsafe partial class Arm64Emitter
         /// <summary>With <see cref="PinnedCounters"/>: the trampoline keeps the guest's R0-R7 and R12-R14 in fixed host registers
         /// (<see cref="Arm64Emitter.StaticRegs"/>); blocks compiled for this runtime read and write them there.</summary>
         public bool StaticRegs;
+        /// <summary>With <see cref="PinnedCounters"/>: the trampoline keeps the guest's N Z C V in the host's NZCV
+        /// (<see cref="Arm64Emitter.NativeFlags"/>); blocks compiled for this runtime find and leave them there.</summary>
+        public bool NativeFlags;
     }
 
     /// <summary>Byte offsets in the last prepared block of each static exit's patch site (<see cref="Runtime.PatchLinks"/>),

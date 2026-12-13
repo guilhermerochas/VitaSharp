@@ -83,7 +83,7 @@ public sealed unsafe partial class Arm64Sandbox : IArm64Runner
         int epi = 0;
         bool pinned = (Arm64Emitter.Opts & Arm64Emitter.A64Opt.PinnedCounters) != 0;
         noBlockCounts &= pinned;
-        bool staticRegs = pinned && Arm64Emitter.StaticRegs;
+        bool staticRegs = pinned && Arm64Emitter.StaticRegs, nativeFlags = pinned && Arm64Emitter.NativeFlags;
         _tramp = (ulong)code.Place(_ => Arm64Emitter.EmitTrampoline(out epi, pinned, blockCounts: !noBlockCounts, staticRegs: staticRegs));
         Stubs = new Arm64Emitter.Runtime
         {
@@ -97,6 +97,7 @@ public sealed unsafe partial class Arm64Sandbox : IArm64Runner
             // the device's exit layout (patch sites; tests link through the slots, so the sites stay unlinked)
             PatchLinks = pinned && (Arm64Emitter.Opts & Arm64Emitter.A64Opt.PatchLinks) != 0,
             StaticRegs = staticRegs,
+            NativeFlags = nativeFlags,
         };
         Check(uc_hook_add(_unicorn, out _, UC_HOOK_CODE, (void*)(delegate* unmanaged<nint, ulong, uint, void*, void>)&OnCallout, null, CalloutStub, CalloutStub), "hook callout");
         Check(uc_hook_add(_unicorn, out _, UC_HOOK_CODE, (void*)(delegate* unmanaged<nint, ulong, uint, void*, void>)&OnFake, null, FakeStub, FakeStub), "hook fake");
@@ -314,7 +315,7 @@ public sealed unsafe partial class Arm64Sandbox : IArm64Runner
         }
     }
 
-    private const int RegQ0 = 104;
+    private const int RegQ0 = 104, RegNzcv = 3;
 
     /// <summary>
     /// What a real AAPCS64 callee may do: the handler ran on the host, so without this the emulated caller-saved
@@ -328,6 +329,11 @@ public sealed unsafe partial class Arm64Sandbox : IArm64Runner
             ulong junk = 0xDEAD_0000_0000_0000UL | (uint)n << 8;
             uc_reg_write(uc, RegX0 + n, &junk);
         }
+
+        ulong flags = 0;
+        uc_reg_read(uc, RegNzcv, &flags);
+        flags ^= 0xF000_0000; // NZCV does not survive a call either: every flag changes
+        uc_reg_write(uc, RegNzcv, &flags);
         ulong* q = stackalloc ulong[2];
         for (int n = 0; n < 32; n++)
         {
