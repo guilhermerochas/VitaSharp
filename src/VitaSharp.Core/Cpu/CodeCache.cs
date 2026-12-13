@@ -811,7 +811,7 @@ public sealed class CodeCache
             }
 
             // a short-vector expansion is compiled once it ran (RunVectorBlock), or translated from a record
-            if (!block.Invalidated && block.VectorVariant is { JitState: 2, VectorFpscr: not 0 } vector && vector.Code != null)
+            if (!block.Invalidated && block.VectorVariant is { JitState: 2, VectorFpscr: not 0 } vector && vector.HasCode)
             {
                 vectors.Add(vector);
             }
@@ -891,7 +891,7 @@ public sealed class CodeCache
             {
                 aheadBy[block.AheadPriority]++;
                 ranBy[block.AheadPriority] += block.JitState == 2 ? 1 : 0;
-                bytesBy[block.AheadPriority] += block.Code?.Native is { } info ? info.Size : 0;
+                bytesBy[block.AheadPriority] += block.NativeInfo is { } info ? info.Size : 0;
             }
 
             if (block.JitState == Jit.AheadPending)

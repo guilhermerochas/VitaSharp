@@ -514,7 +514,7 @@ public sealed unsafe partial class NativeRuntime
                 return;
             }
 
-            (target._linkedFrom ??= new List<nint>()).Add(slot);
+            target.AddLink(slot);
             Volatile.Write(ref *(nint*)slot, target.NativeEntry);
             if (s_instance is { PatchLinks: true } rt)
             {
@@ -577,8 +577,11 @@ public sealed unsafe partial class NativeRuntime
             return;
         }
 
-        foreach (nint slot in b._linkedFrom)
+        nint[] links = b._linkedFrom;
+        int count = b._linkedCount;
+        for (int i = 0; i < count; i++)
         {
+            nint slot = links[i];
             if (*(nint*)slot == entry)
             {
                 Volatile.Write(ref *(nint*)slot, 0);
@@ -589,8 +592,9 @@ public sealed unsafe partial class NativeRuntime
             }
         }
 
-        Interlocked.Add(ref Unlinks, b._linkedFrom.Count);
+        Interlocked.Add(ref Unlinks, count);
         b._linkedFrom = null;
+        b._linkedCount = 0;
     }
 
     // ------------------------------------------------------------------ crash diagnostics

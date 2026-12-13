@@ -17,14 +17,26 @@ public static class GcWindow
     private static Mark? s_previous;
     private static long s_lastPauseTicks = -1;
     private static long s_longestFramePauseTicks;
+    private static int s_lastGen0 = -1;
+    private static int s_lastGen2 = -1;
+    private static long s_longestYoungTicks;
+    private static long s_longestGen2FrameTicks;
 
     /// <summary>Once per presented frame (Display): the GC pause time inside the frame (a read of the runtime's pause
-    /// total, no allocation).</summary>
+    /// total and collection counts, no allocation), split by what ran in it: a frame with only young GCs gives the
+    /// pause per young GC, a frame in which a gen2 GC started gives the frame's whole pause (a long young pause with
+    /// little promoted points at card marking, a long gen2 one at the size of the live graph: 14-dotnet-gc §2.3-2.4).</summary>
     public static void OnPresent()
     {
         long pause = GC.GetTotalPauseDuration().Ticks;
+        int gen0 = GC.CollectionCount(0);
+        int gen2 = GC.CollectionCount(2);
         long last = s_lastPauseTicks;
+        int lastGen0 = s_lastGen0;
+        int lastGen2 = s_lastGen2;
         s_lastPauseTicks = pause;
+        s_lastGen0 = gen0;
+        s_lastGen2 = gen2;
         if (last < 0)
         {
             return;
@@ -34,6 +46,24 @@ public static class GcWindow
         if (inFrame > Volatile.Read(ref s_longestFramePauseTicks))
         {
             Volatile.Write(ref s_longestFramePauseTicks, inFrame);
+        }
+
+        int collections = gen0 - lastGen0;
+        if (collections <= 0 || inFrame <= 0)
+        {
+            return;
+        }
+
+        if (gen2 != lastGen2)
+        {
+            if (inFrame > Volatile.Read(ref s_longestGen2FrameTicks))
+            {
+                Volatile.Write(ref s_longestGen2FrameTicks, inFrame);
+            }
+        }
+        else if (inFrame / collections > Volatile.Read(ref s_longestYoungTicks))
+        {
+            Volatile.Write(ref s_longestYoungTicks, inFrame / collections);
         }
     }
 
@@ -45,9 +75,40 @@ public static class GcWindow
     {
         Mark now = Take(frame);
         double longestMs = TimeSpan.FromTicks(Interlocked.Exchange(ref s_longestFramePauseTicks, 0)).TotalMilliseconds;
-        string? line = s_previous is { } before && now.Frame > before.Frame ? Format(before, now, longestMs) : null;
+        double youngMs = TimeSpan.FromTicks(Interlocked.Exchange(ref s_longestYoungTicks, 0)).TotalMilliseconds;
+        double gen2FrameMs = TimeSpan.FromTicks(Interlocked.Exchange(ref s_longestGen2FrameTicks, 0)).TotalMilliseconds;
+        string? line = s_previous is { } before && now.Frame > before.Frame
+            ? Format(before, now, longestMs) + Kinds(youngMs, gen2FrameMs, LastGen2(GCKind.FullBlocking), LastGen2(GCKind.Background))
+            : null;
         s_previous = now;
         return line;
+    }
+
+    /// <summary>The last gen2 GC of a kind: its number and its pauses (a background GC has two short ones).</summary>
+    internal readonly record struct Gen2Gc(long Index, double PauseMs);
+
+    private static Gen2Gc LastGen2(GCKind kind)
+    {
+        GCMemoryInfo info = GC.GetGCMemoryInfo(kind);
+        double pauseMs = 0;
+        foreach (TimeSpan pause in info.PauseDurations)
+        {
+            pauseMs += pause.TotalMilliseconds;
+        }
+
+        return new Gen2Gc(info.Index, pauseMs);
+    }
+
+    /// <summary>The split of the window's pauses by kind (pure, unit-tested): the longest young GC (pause per GC of a
+    /// frame without a gen2 GC), the longest frame pause with a gen2 GC, and the last blocking and background gen2.</summary>
+    internal static string Kinds(double longestYoungMs, double longestGen2FrameMs, Gen2Gc lastBlocking, Gen2Gc lastBackground)
+    {
+        CultureInfo inv = CultureInfo.InvariantCulture;
+        return string.Format(inv,
+            "; longest young GC {0:F1} ms, longest frame with a gen2 GC {1:F1} ms; last blocking gen2 {2}, last background gen2 {3}",
+            longestYoungMs, longestGen2FrameMs,
+            lastBlocking.Index > 0 ? string.Format(inv, "#{0} paused {1:F1} ms", lastBlocking.Index, lastBlocking.PauseMs) : "none",
+            lastBackground.Index > 0 ? string.Format(inv, "#{0} paused {1:F1} ms", lastBackground.Index, lastBackground.PauseMs) : "none");
     }
 
     /// <summary>The line from two samples (pure, unit-tested).</summary>

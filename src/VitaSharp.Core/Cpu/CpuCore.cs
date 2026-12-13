@@ -1274,7 +1274,7 @@ public sealed unsafe partial class CpuCore : IDisposable
     /// abort in native code, which may have run several linked blocks).</summary>
     private uint ItStateOfCached(uint pc)
     {
-        foreach (Block b in _cache.Blocks)
+        foreach (Block b in _cache.LiveBlocks)
         {
             if (b.Thumb && pc >= b.Start && pc < b.End)
             {
@@ -1372,7 +1372,7 @@ public sealed unsafe partial class CpuCore : IDisposable
             Util.Log.Info($"VFP short-vector mode: block 0x{vector.Start:X8} compiled for FPSCR 0x{vector.VectorFpscr:X8} by {code.Backend.Name} ({vector.Insts.Length} expanded instructions)");
         }
 
-        Volatile.Write(ref vector.Code, code); // last: RunVectorBlock runs the code once it sees it
+        vector.SetCode(code); // last (a release write): RunVectorBlock runs the code once it sees it
     }
 
     /// <summary>
@@ -1393,7 +1393,7 @@ public sealed unsafe partial class CpuCore : IDisposable
         Block vector = BlockBuilder.ForVectorMode(scalar, mode);
         vector.JitState = 1;
         CompileVectorHere(vector, space);
-        if (vector.Code == null)
+        if (!vector.HasCode)
         {
             return false;
         }
@@ -1451,7 +1451,7 @@ public sealed unsafe partial class CpuCore : IDisposable
             }
         }
 
-        if (Volatile.Read(ref vector.Code) == null)
+        if (!vector.HasCode)
         {
             // compiled on its second run, not once as hot as any block: interpreted, each vector element goes through
             // the managed VFP handler (~2000 host cycles per vector instruction), and a vector loop's blocks run few
@@ -1480,7 +1480,7 @@ public sealed unsafe partial class CpuCore : IDisposable
                 ThreadPool.UnsafeQueueUserWorkItem(static work => CompileVectorQueued(work), (vector, Memory.AddressSpace.Current), preferLocal: false);
             }
 
-            if (Volatile.Read(ref vector.Code) == null)
+            if (!vector.HasCode)
             {
                 return false;
             }

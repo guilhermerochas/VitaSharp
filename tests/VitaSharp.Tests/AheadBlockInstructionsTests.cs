@@ -76,6 +76,69 @@ public sealed unsafe class AheadBlockInstructionsTests(GuestMemoryFixture fixtur
         Assert.Equal(0, allocated);
     }
 
+    /// <summary>The precompilation reads a block several times right after translating it (the exits it follows): those
+    /// reads decoded the guest code into a new array each time.</summary>
+    [Fact]
+    public void ReadingAReleasedBlockOnTheThreadThatReleasedItAllocatesNothing()
+    {
+        uint code = WriteBlocks();
+        var cache = new BlockCache();
+        Block block = cache.Get(code, false);
+        int length = block.Insts.Length;
+        block.JitState = Jit.AheadPending;
+        block.ReleaseInstructions();
+        int total = 0;
+        long before = ThreadAllocations.Start();
+        for (int i = 0; i < 1000; i++)
+        {
+            total += block.Insts.Length;
+        }
+
+        long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        Assert.Equal(1000 * length, total);
+        Assert.Equal(0, allocated);
+        Assert.True(block.InstructionsReleased); // the block itself still keeps none
+    }
+
+    /// <summary>The instructions a thread released last are found by what they were decoded from: never for a block
+    /// decoded from other bytes at the same address, the other mode, another block, or a block that runs.</summary>
+    [Fact]
+    public void TheInstructionsReleasedLastAreNeverReadForOtherCode()
+    {
+        uint code = WriteBlocks();
+        var cache = new BlockCache();
+        Block first = cache.Get(code, false);
+        DecodedInst[] firstInsts = first.Insts;
+        Block other = cache.Get(code + 0x010, false);
+        DecodedInst[] otherInsts = other.Insts;
+        foreach (Block block in new[] { first, other })
+        {
+            block.JitState = Jit.AheadPending;
+            block.ReleaseInstructions();
+        }
+
+        Assert.Equal(firstInsts, first.Insts);
+        Assert.Equal(otherInsts, other.Insts);
+        Assert.Equal(firstInsts, first.Insts);
+
+        // rewritten and invalidated: the block decoded from the new bytes reads the new instructions once released
+        GuestMemory.W32(code + 0x004, 0xE0800003); // add r0, r0, r3
+        cache.Invalidate(code, 16);
+        Block rewritten = cache.Get(code, false);
+        Assert.NotSame(first, rewritten);
+        Assert.True(first.Invalidated);
+        rewritten.JitState = Jit.AheadPending;
+        rewritten.ReleaseInstructions();
+        Assert.Equal(0xE0800003u, rewritten.Insts[1].Raw);
+        Assert.Equal(otherInsts, other.Insts);
+
+        // another process's cache with the same code at the same address: the same instructions
+        Block twin = new BlockCache().Get(code, false);
+        twin.JitState = Jit.AheadPending;
+        twin.ReleaseInstructions();
+        Assert.Equal(rewritten.Insts, twin.Insts);
+    }
+
     [Fact]
     public void BlocksOutsideACacheAndVectorExpansionsKeepTheirInstructions()
     {
