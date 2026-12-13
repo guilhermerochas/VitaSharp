@@ -1,4 +1,4 @@
-<!-- pair: user-guide.pt-BR.md sha256=b7fa3ef683f96fe34aaae5a7abc3eb1f7931263e0d39c0d049a426f32947ac48 -->
+<!-- pair: user-guide.pt-BR.md sha256=c4084dbe152bcf1c9f4c61e4cff3f470b620d8c1265891cef40beb5ad5006b7a -->
 # User guide
 
 **English** | [Português](user-guide.pt-BR.md)
@@ -72,7 +72,8 @@ content only the console's secure processor decrypts. To run it, dump the decryp
 (the 0x5CE0 bytes SceCompat loads at its window + 0x600000) and place it at `keys/pcbc.bin` in the data folder
 (`%APPDATA%\VitaSharp\keys\pcbc.bin` on Windows, the same `keys` folder next to `fs` on Linux and macOS; the older
 place `os0:kd/pcbc.bin` still works). The option **Settings > Advanced > PSP kernel**
-(`--psp-kernel=auto|firmware|reimplementation`) chooses between that file (your console's firmware) and VitaSharp's
+(`--psp-kernel=auto|firmware|reimplementation`; on Android **Ajustes > Depuração > Kernel do PSP**, from the next game
+on) chooses between that file (your console's firmware) and VitaSharp's
 own reimplementation; Automatic, the default, takes the file when it is there. How to dump it and the F8 line:
 [PSP compatibility notes](notes/psp-compat.md), "PSP kernel".
 The core's KIRK crypto engine (which decrypts the PSP's `~PSP` modules) needs the KIRK keys, which are not in

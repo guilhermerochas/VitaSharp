@@ -184,6 +184,10 @@ public sealed class SettingsView : Screen<SettingsState>
                     ToggleRow(Loc.Get("MKernelPlugins"), p.KernelPlugins, v => Change(x => x.KernelPlugins = v),
                         detail: Loc.Get("MKernelPluginsDetail")),
                     Divider(),
+                    Row(Loc.Get("PspKernel"), PspKernelSettings.Label(p.PspKernel),
+                        () => Pick(Loc.Get("PspKernel"), PspKernelSettings.Choices, v => p.PspKernel = v),
+                        detail: Loc.Get("PspKernelDetail") + "\n" + PspKernelSettings.Status(p.PspKernel, AppServices.Data.Fs)),
+                    Divider(),
                     Row(Loc.Get("MLastGameLog"), null, Copy(System.IO.Path.Combine(AppServices.Data.Logs, "last.log")), detail: "logs/last.log"),
                     Divider(),
                     Row(Loc.Get("MShareLog"), null, ShareLog)

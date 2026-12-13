@@ -57,6 +57,10 @@ public sealed class AppPreferences
     /// <summary>The emulator option "Ativar Plugins do Kernel": the plugins of ur0:tai / ux0:tai config.txt load (off:
     /// the pure firmware, no plugin).</summary>
     public bool KernelPlugins { get; set; }
+    /// <summary>"Kernel do PSP": where the PSP compatibility core's kernel comes from, the desktop launcher's option of the
+    /// same name and values (--psp-kernel=): "auto" (the default), "firmware" or "reimplementation"
+    /// (<see cref="PspKernelSettings"/>).</summary>
+    public string PspKernel { get; set; } = PspKernelSettings.Auto;
     /// <summary>Opacity of the on-screen controls, 0.1..1.</summary>
     public float OnScreenOpacity { get; set; } = 0.55f;
     /// <summary>The on-screen controls show in the game screen: the button by the fps counter and the pause menu's
