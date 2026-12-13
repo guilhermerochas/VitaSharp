@@ -1,4 +1,4 @@
-<!-- pair: user-guide.pt-BR.md sha256=c4084dbe152bcf1c9f4c61e4cff3f470b620d8c1265891cef40beb5ad5006b7a -->
+<!-- pair: user-guide.pt-BR.md sha256=7a2534f9e1301e6cd7f942c1870d33a0c4212a81d445ded9332441e275257a00 -->
 # User guide
 
 **English** | [Português](user-guide.pt-BR.md)
@@ -326,7 +326,7 @@ where the Vita is, never before; refused, the position stays undetermined.
 
 **Pause menu, save states and Record everything.** The PS button (on screen or on the controller) pauses a game
 started on its own: **Continuar**, **Salvar estado** / **Carregar estado** (6 slots with a picture), **Ajustes** (rear
-touch, on-screen controls, MSAA, frame rate, pre-recording), **Recentralizar** (motion), **Gravar tudo** and **Sair do
+touch, on-screen controls, internal resolution, MSAA, frame rate, pre-recording), **Recentralizar** (motion), **Gravar tudo** and **Sair do
 jogo**. **Gravar tudo** records the same bug report as the desktop's F8 (save state, input, GPU dump, frames, audio and
 detailed log) into `captures/` until **Parar gravação**; **Marcar o problema** marks the moment. Send the `.zip` as in the
 README's [Report a bug](../README.md#report-a-bug).
@@ -336,8 +336,9 @@ slot opens the game already loading that state (as the desktop's `--load-state`;
 it). Below them are the game's **Gravar tudo** recordings with their date and size; tapping one shares the `.zip`.
 From adb: `am start ... --es titleId <ID> --ei loadSlot <1-6>`.
 
-**Per-game settings.** In the game's details: internal resolution (50%, 75%, native, 2x, 3x or 4x, as the desktop's),
-MSAA, frame rate (**Nativo**, the game's own pacing, by default; **Fixo em 30**, **Fixo em 60** or **Sem limite**, as
+**Per-game settings.** In the game's details: internal resolution (50%, 75%, native, 2x, 3x or 4x, as the desktop's;
+also in the pause menu, applied with the game running and saved for it; if the phone cannot change it, the resolution
+goes back to the one before, with a notice), MSAA, frame rate (**Nativo**, the game's own pacing, by default; **Fixo em 30**, **Fixo em 60** or **Sem limite**, as
 the desktop's `--frame-rate`; also in the pause menu, applied right away, and shown next to the FPS counter), VSync,
 the FPS counter, CPU backend, clock and GPU profile and the system language the game sees (**Idioma do sistema**),
 saved per game (**Voltar ao padrão de Ajustes** goes back to the global settings). The global default resolution is

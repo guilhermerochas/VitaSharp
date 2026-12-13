@@ -233,6 +233,12 @@ public sealed partial class GameActivity
         }
         Add(ToggleRow(Loc.Get("MRearTouch"), Loc.Get("MRearTouchDetail"), () => _pad.RearTouch, v => _pad.RearTouch = v));
         Add(ToggleRow(Loc.Get("MOnScreenControls"), null, () => _pad.Visible, SetControlsShown));
+        if (_session is { } scaleSession)
+        {
+            Add(ChoiceRow(Loc.Get("MInternalResolution"), Loc.Get("MInternalResolutionDetail"),
+                () => SettingsChoices.LabelOf(SettingsChoices.ResScales, scaleSession.ResScaleValue),
+                show => scaleSession.SetResScale(SettingsChoices.NextResScale(scaleSession.ResScaleValue), () => RunOnUiThread(show))));
+        }
         if (_session is { } msaaSession)
         {
             Add(ChoiceRow(Loc.Get("MMsaa"), Loc.Get("MMsaaDetail"),
@@ -516,17 +522,23 @@ public sealed partial class GameActivity
     }
 
     /// <summary>A row showing the current choice on the right; a press moves to the next one (<paramref name="next"/>).</summary>
-    AView ChoiceRow(string label, string? detail, Func<string> current, Action next)
+    AView ChoiceRow(string label, string? detail, Func<string> current, Action next) => ChoiceRow(label, detail, current, _ => next());
+
+    /// <summary>A row whose press goes to the next choice; <paramref name="next"/> gets the action that shows the value
+    /// again, for a change that ends later and may be refused.</summary>
+    AView ChoiceRow(string label, string? detail, Func<string> current, Action<Action> next)
     {
         var row = Row(label, detail);
         var value = Text(current(), 14, InterMedium, CAccent);
         row.AddView(value, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent) { Gravity = GravityFlags.CenterVertical, LeftMargin = Dp(12) });
         MakeButton(row, () =>
         {
-            next();
-            value.Text = current();
+            next(Show);
+            Show();
         });
         return row;
+
+        void Show() => value.Text = current();
     }
 
     AView ActionRow(string label, string? detail, Action onClick)

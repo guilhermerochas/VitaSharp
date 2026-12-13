@@ -1,4 +1,4 @@
-<!-- pair: user-guide.md sha256=fc35775b20cda8d4a9cafa0283f2e31466d9a6c76ed0bb2d4a01c3aa2be74590 -->
+<!-- pair: user-guide.md sha256=7fa84e6e8944f853c55589dd406a0a88e430664acf3457efb27e56b16384e81f -->
 # Guia do usuário
 
 [English](user-guide.md) | **Português**
@@ -331,7 +331,7 @@ primeira vez que um jogo pergunta onde o Vita está, nunca antes; recusada, a po
 
 **Menu de pausa, save states e Gravar tudo.** O botão PS (na tela ou no controle) pausa um jogo iniciado sozinho:
 **Continuar**, **Salvar estado** / **Carregar estado** (6 slots com imagem), **Ajustes** (toque traseiro, controles na
-tela, MSAA, taxa de quadros, pré-gravação), **Recentralizar** (movimento), **Gravar tudo** e **Sair do jogo**. **Gravar
+tela, resolução interna, MSAA, taxa de quadros, pré-gravação), **Recentralizar** (movimento), **Gravar tudo** e **Sair do jogo**. **Gravar
 tudo** grava o mesmo relatório de bug do F8 do desktop (save state, entrada, GPU dump, quadros, áudio e log detalhado) em
 `captures/` até **Parar gravação**; **Marcar o problema** marca o momento. Envie o `.zip` como em
 [Relatar um bug](../README.pt-BR.md#relatar-um-bug) no README.
@@ -341,7 +341,9 @@ slot abre o jogo já carregando aquele estado (como o `--load-state` do desktop;
 abaixo ficam as gravações do **Gravar tudo** do jogo, com data e tamanho; tocar numa compartilha o `.zip`. Pelo adb:
 `am start ... --es titleId <ID> --ei loadSlot <1-6>`.
 
-**Ajustes por jogo.** Nos detalhes do jogo: resolução interna (50%, 75%, nativa, 2x, 3x ou 4x, como no desktop), MSAA,
+**Ajustes por jogo.** Nos detalhes do jogo: resolução interna (50%, 75%, nativa, 2x, 3x ou 4x, como no desktop;
+também no menu de pausa, vale com o jogo rodando e fica salva para ele; se o celular não conseguir trocar, volta à
+resolução anterior, com um aviso), MSAA,
 taxa de quadros (**Nativo**, o ritmo do próprio jogo, por padrão; **Fixo em 30**, **Fixo em 60** ou **Sem limite**,
 como o `--frame-rate` do desktop; também no menu de pausa, vale na hora, e aparece ao lado do contador de FPS), VSync,
 o contador de FPS, backend de CPU, clock, perfil de GPU e o idioma do sistema que o jogo vê (**Idioma do sistema**),

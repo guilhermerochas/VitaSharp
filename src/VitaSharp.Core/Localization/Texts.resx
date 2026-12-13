@@ -3094,7 +3094,7 @@
     <value>Game settings</value>
   </data>
   <data name="MGameSettingsNote" xml:space="preserve">
-    <value>CPU, GPU and resolution are on the game's page in the app</value>
+    <value>The CPU and GPU options are on the game's page in the app</value>
   </data>
   <data name="MRearTouch" xml:space="preserve">
     <value>Rear touch</value>
