@@ -207,6 +207,26 @@ public sealed class AndroidPerformanceTests : IDisposable
         }
     }
 
+    /// <summary>FIFA 13 on the phone: the recorder is the busiest guest thread, so the planner counts it as the main one;
+    /// it still goes to the fast cores, and comes back to every core when another thread records.</summary>
+    [Fact]
+    public void GxmSceneRecorderThatIsTheBusiestThreadStaysOnTheFastCoresUnderTheSystemPolicy()
+    {
+        ThreadSample gpu = new(20, ThreadKind.Gpu, "GPU worker", 0.6, 20);
+        ThreadSample[] threads = [Guest(10, 0.5), Guest(11, 0.9), Guest(12, 0.2), gpu];
+        var p = new ThreadPlacementPlanner(HelioG99(), policy: PlacementPolicy.System, gpuSubmitterOnFastCores: true);
+        for (int step = 0; step < 5; step++)
+        {
+            PlacementPlan plan = p.Plan(threads, gpuSubmitterTid: 11);
+            Assert.Equal(11, plan.MainTid);
+            Assert.Equal(Placement.Big, plan.Placements[11]);
+            Assert.Equal(Placement.All, plan.Placements[20]);
+        }
+
+        Assert.Equal(Placement.All, p.Plan(threads, gpuSubmitterTid: 0).Placements[11]);
+        Assert.Equal(Placement.All, new ThreadPlacementPlanner(HelioG99(), policy: PlacementPolicy.System).Plan(threads, gpuSubmitterTid: 11).Placements[11]);
+    }
+
     [Fact]
     public void OneFastCoreKeepsItForTheMainThreadAndTheGpuGoesToTheMidCores()
     {
