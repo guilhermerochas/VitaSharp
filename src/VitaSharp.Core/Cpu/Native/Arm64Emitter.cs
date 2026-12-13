@@ -352,7 +352,7 @@ public sealed unsafe partial class Arm64Emitter
             return false;
         }
 
-        if (!_nativeFlags || _assembler.Count <= MaxShortBranchWords)
+        if (!_nativeFlags || _assembler.Count <= s_maxShortBranchWords)
         {
             return true;
         }

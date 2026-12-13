@@ -35,10 +35,10 @@ public sealed unsafe partial class Arm64Emitter
 
     /// <summary>The words a TBZ reaches. A longer block is lowered again with the long form of the budget check
     /// (<see cref="Prepare"/>), so no jump of it can be out of range. Tests may change it.</summary>
-    internal static int MaxShortBranchWords = (1 << 13) - 1;
+    internal static int s_maxShortBranchWords = (1 << 13) - 1;
 
     /// <summary>Blocks lowered twice for it (tests).</summary>
-    internal static long FarExitBlocks;
+    internal static long s_farExitBlocks;
 
     /// <summary>Where the guest flags are at a point of the block (masks: a flag may be in several places), and which flag
     /// temps the host flags hold (-1: none) without their own register having the value yet.</summary>
@@ -54,7 +54,7 @@ public sealed unsafe partial class Arm64Emitter
 
     /// <summary><see cref="Runtime.NativeFlags"/> for the block being compiled.</summary>
     private bool _nativeFlags;
-    /// <summary>The second pass over a block longer than <see cref="MaxShortBranchWords"/>.</summary>
+    /// <summary>The second pass over a block longer than <see cref="s_maxShortBranchWords"/>.</summary>
     private bool _farExits;
     private FlagPlaces _places;
     /// <summary>The code before this point can fall through to it (false after an exit, until the next label).</summary>
@@ -192,7 +192,7 @@ public sealed unsafe partial class Arm64Emitter
 
         _places = new FlagPlaces { Host = AllFlags, TempN = -1, TempZ = -1, TempC = -1, TempV = -1 };
         _reached = true;
-        FarExitBlocks += _farExits ? 1 : 0;
+        s_farExitBlocks += _farExits ? 1 : 0;
         _abortFlagsInStateUsed = false;
         _regionEnd = -1;
         _auditFrom = 0;

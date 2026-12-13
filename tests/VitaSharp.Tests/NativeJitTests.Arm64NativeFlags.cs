@@ -698,7 +698,7 @@ public sealed unsafe partial class NativeJitTests
         program[^3] = 0xEA000000; // b end
         program[^2] = 0xE1A00000;
         program[^1] = 0xEAFFFFFE; // end: b .
-        int end = program.Length - 1, wasReach = Arm64Emitter.MaxShortBranchWords;
+        int end = program.Length - 1, wasReach = Arm64Emitter.s_maxShortBranchWords;
         CpuState* s = CpuState.Allocate();
         try
         {
@@ -714,11 +714,11 @@ public sealed unsafe partial class NativeJitTests
                     cache.ArmDataAborts();
                 }
 
-                long farBefore = Arm64Emitter.FarExitBlocks;
+                long farBefore = Arm64Emitter.s_farExitBlocks;
                 int longest = NativeArm64Compiler.Instance.Compile(cache.Get(CodeBase, false), sb.Stubs, hleCallouts: true)!.Native!.Value.Size / 4;
-                bool far = Arm64Emitter.FarExitBlocks != farBefore;
+                bool far = Arm64Emitter.s_farExitBlocks != farBefore;
                 string shortForm = "fits";
-                Arm64Emitter.MaxShortBranchWords = int.MaxValue;
+                Arm64Emitter.s_maxShortBranchWords = int.MaxValue;
                 try
                 {
                     NativeArm64Compiler.Instance.Compile(cache.Get(CodeBase, false), sb.Stubs, hleCallouts: true);
@@ -728,7 +728,7 @@ public sealed unsafe partial class NativeJitTests
                     shortForm = e.Message;
                 }
 
-                Arm64Emitter.MaxShortBranchWords = wasReach;
+                Arm64Emitter.s_maxShortBranchWords = wasReach;
                 output.WriteLine($"flags {flags} static {fixedRegs} guards {guards}: {longest} words, long form {far}, short form: {shortForm}");
                 Assert.True(flags || !far, "the default code has no short form");
                 Assert.True(far || shortForm == "fits", "a block whose short form does not reach was not lowered again");
@@ -757,7 +757,7 @@ public sealed unsafe partial class NativeJitTests
         }
         finally
         {
-            Arm64Emitter.MaxShortBranchWords = wasReach;
+            Arm64Emitter.s_maxShortBranchWords = wasReach;
             CpuState.Free(s);
         }
     }
