@@ -50,7 +50,7 @@ public sealed class FirmwarePage : Screen<FirmwareState>
         var fw = st?.Installed;
         return Page(Loc.Get("MFirmware"),
             VStack(
-                st?.FontsNeeded == true ? Note(Loc.Get("FwFontsNeeded")) : null,
+                st?.FontsNeeded == true ? Note(FontNotices.Needed(AppServices.Data.Fs)) : null,
                 Card(
                     Row(Loc.Get("MVersion"), fw?.Version ?? Loc.Get("MNotInstalled"), valueColor: fw != null ? Palette.Ok : Palette.Muted),
                     fw != null ? Divider() : null,
@@ -116,7 +116,7 @@ public sealed class FirmwarePage : Screen<FirmwareState>
                 else
                 {
                     // a system update carries no sa0: the font package is the next file to pick
-                    pickFonts = await Confirm(Loc.Get("MFontsNeededTitle"), Loc.Format("MInstalledWhat", info.Display) + "\n\n" + Loc.Get("FwFontsNeeded"),
+                    pickFonts = await Confirm(Loc.Get("MFontsNeededTitle"), Loc.Format("MInstalledWhat", info.Display) + "\n\n" + FontNotices.Needed(AppServices.Data.Fs),
                         Loc.Get("MInstallFonts"), Loc.Get("MNotNow"));
                 }
             }

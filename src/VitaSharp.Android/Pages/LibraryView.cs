@@ -6,6 +6,7 @@ using VitaSharp.Android.Services;
 using VitaSharp.Android.Ui;
 using VitaSharp.Core.Package;
 using VitaSharp.Core.Util;
+using VitaSharp.Core.Firmware;
 using VitaSharp.Mobile.Core.Firmware;
 using VitaSharp.Mobile.Core.Library;
 using VitaSharp.Mobile.Core.Storage;
@@ -207,7 +208,7 @@ public sealed class LibraryView : Screen<LibraryState>
     {
         var fw = State.Firmware;
         string detail = fw is not { Shell: true } ? Loc.Get("MInstallFirmwareFirst")
-            : fw.FontsNeeded ? Loc.Get("MShellFontsMissing")
+            : fw.FontsNeeded ? FontNotices.ShellCard(AppServices.Data.Fs)
             : Loc.Format("MShellFullscreen", fw.Installed?.Version ?? "");
         return Border(
                 Grid("Auto", "Auto,*,Auto",
@@ -229,10 +230,10 @@ public sealed class LibraryView : Screen<LibraryState>
                     Navigation?.PushAsync<FirmwarePage>();
                     return;
                 }
-                // without the system fonts the shell (its first-time setup included) draws no text: warn and offer the
+                // without the system fonts the shell (its first-time setup included) has a font of this device, or no text: warn and offer the
                 // font package, or open it anyway (the emulator blocks nothing)
                 if (!State.Firmware.SystemReady
-                    && await Confirm(Loc.Get("MFontsNeededTitle"), Loc.Get("FwFontsNeeded"), Loc.Get("MInstallFonts"), Loc.Get("MOpenAnyway")))
+                    && await Confirm(Loc.Get("MFontsNeededTitle"), FontNotices.Needed(AppServices.Data.Fs), Loc.Get("MInstallFonts"), Loc.Get("MOpenAnyway")))
                 {
                     FirmwarePage.PickFontPackageOnOpen = true;
                     Navigation?.PushAsync<FirmwarePage>();

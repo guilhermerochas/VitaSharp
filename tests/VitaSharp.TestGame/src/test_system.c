@@ -6,6 +6,7 @@
  * message and IME dialogs.
  */
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include <psp2/appmgr.h>
@@ -22,6 +23,7 @@
 #include <psp2/net/netctl.h>
 #include <psp2/pspnet_adhoc.h>
 #include <psp2/power.h>
+#include <psp2/pvf.h>
 #include <psp2/rtc.h>
 #include <psp2/sysmodule.h>
 #include <psp2/udcd.h>
@@ -1040,6 +1042,66 @@ static void check_udcd_state_for_game(void)
                  (unsigned int)result, (unsigned int)state.state, cable);
 }
 
+static ScePvfPointer pvf_alloc(ScePvfPointer userData, ScePvfU32 size)
+{
+    (void)userData;
+    return malloc(size);
+}
+
+static ScePvfPointer pvf_realloc(ScePvfPointer userData, ScePvfPointer oldPointer, ScePvfU32 size)
+{
+    (void)userData;
+    return realloc(oldPointer, size);
+}
+
+static void pvf_free(ScePvfPointer userData, ScePvfPointer pointer)
+{
+    (void)userData;
+    free(pointer);
+}
+
+/*
+ * The system fonts (ScePvf). A console always has them in sa0:, so opening jpn0 and ltn0 works and they have letters;
+ * in the emulator without the font package a font of the host stands in for them.
+ */
+static void check_pvf_system_fonts(void)
+{
+    ScePvfInitRec init;
+    memset(&init, 0, sizeof(init));
+    init.maxNumFonts = 2;
+    init.allocFunc = pvf_alloc;
+    init.reallocFunc = pvf_realloc;
+    init.freeFunc = pvf_free;
+    ScePvfError error = 0;
+    ScePvfLibId library = scePvfNewLib(&init, &error);
+    result_check(AREA, "pvf_new_lib", library != 0 && error == 0, "0x%08X", (unsigned int)error);
+    if (library == 0)
+    {
+        return;
+    }
+    static const struct
+    {
+        const char *name;
+        int index;
+        ScePvfCharCode letter;
+    } fonts[] = { { "pvf_open_japanese", 0, 'A' }, { "pvf_open_latin", 4, 0xE7 } };
+    for (size_t i = 0; i < ARRAY_COUNT(fonts); i++)
+    {
+        ScePvfFontId font = scePvfOpen(library, fonts[i].index, 0, &error);
+        ScePvfIrect rect;
+        memset(&rect, 0, sizeof(rect));
+        bool letter = font != 0 && scePvfIsElement(font, fonts[i].letter) != 0
+                      && scePvfGetCharImageRect(font, fonts[i].letter, &rect) == 0;
+        result_check(AREA, fonts[i].name, letter && rect.width > 0 && rect.height > 0, "0x%08X letter %dx%d",
+                     (unsigned int)error, (int)rect.width, (int)rect.height);
+        if (font != 0)
+        {
+            scePvfClose(font);
+        }
+    }
+    scePvfDoneLib(library);
+}
+
 void test_system_run(bool withDialogs)
 {
     if (!withDialogs)
@@ -1068,6 +1130,7 @@ void test_system_run(bool withDialogs)
         check_commerce2_empty_store();
         check_np_message();
         check_udcd_state_for_game();
+        check_pvf_system_fonts();
         return;
     }
     app_show_progress("System", "message dialog ...");

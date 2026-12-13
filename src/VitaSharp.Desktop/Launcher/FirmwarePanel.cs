@@ -211,8 +211,8 @@ public sealed class FirmwarePanel : StackPanel
         }
         else if (!result!.FontPackage)
         {
-            // a system update alone: the shell and many games draw no text until the font package is installed
-            _detail.Text = Loc.Format("FwInstalledIn", result.Display, Program.FsRoot) + " " + Loc.Get("FwFontsNeeded");
+            // a system update alone: the screen asks for the font package
+            _detail.Text = Loc.Format("FwInstalledIn", result.Display, Program.FsRoot) + " " + FontNotices.Needed(Program.FsRoot);
             _detail.Foreground = Brushes.Orange;
         }
         else

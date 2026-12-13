@@ -1,4 +1,4 @@
-<!-- pair: user-guide.md sha256=7fa84e6e8944f853c55589dd406a0a88e430664acf3457efb27e56b16384e81f -->
+<!-- pair: user-guide.md sha256=ac38bc64083013294cfa25e4df407e5ddae24285c439c1822e3a1b7d58dc316a -->
 # Guia do usuário
 
 [English](user-guide.md) | **Português**
@@ -65,8 +65,9 @@ o **Sistema do Vita**: na página **Sistema do Vita**, **Instalar firmware (.PUP
 fontes do sistema (`sa0:data/font/pgf` e `pvf`) vêm de fábrica, aqui vêm do pacote de fontes do firmware (outro .PUP,
 instalado pelos mesmos botões **Instalar firmware (.PUP)…** / **Instalar pacote de fontes (.PUP)...**, ou
 `install-firmware <.PUP do pacote de fontes>`) ou do `sa0` do Vita3K (copiado sozinho depois de instalar a atualização,
-quando o Vita3K o tem). Sem elas o Sistema do Vita e vários jogos ficam sem texto, por isso o launcher (desktop e
-Android) não abre o Sistema do Vita antes de elas estarem instaladas e diz o que falta; o `font_package` do
+quando o Vita3K o tem). Sem as fontes PVF o VitaSharp usa as fontes do aparelho no Sistema do Vita e nos jogos que
+as pedem (nada é copiado; o log diz o arquivo usado), e os jogos que usam as fontes PGF, mais antigas, ficam sem texto.
+O launcher (desktop e Android) diz o que falta e oferece o pacote antes de abrir o Sistema do Vita; o `font_package` do
 `firmware.json` e a página do firmware mostram se as duas pastas de fontes estão lá.
 
 **Núcleo de compatibilidade PSP (em andamento).** O emulador de PSP do firmware dá boot num núcleo MIPS a partir do

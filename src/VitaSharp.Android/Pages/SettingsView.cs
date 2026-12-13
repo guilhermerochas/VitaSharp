@@ -4,6 +4,7 @@ using VitaSharp.Android.Services;
 using VitaSharp.Android.Ui;
 using VitaSharp.Core.Host;
 using VitaSharp.Core.Util;
+using VitaSharp.Core.Firmware;
 using VitaSharp.Mobile.Core.Firmware;
 using VitaSharp.Mobile.Core.Settings;
 
@@ -66,7 +67,7 @@ public sealed class SettingsView : Screen<SettingsState>
                     Row(Loc.Get("MFirmware"), fw?.Summary ?? "\u2026", () => Navigation?.PushAsync<FirmwarePage>(),
                         valueColor: fw?.Installed != null ? Palette.Ok : Palette.Muted),
                     Divider(),
-                    // without the system fonts the shell draws no text: warn and offer the font package, or open it anyway
+                    // without the system fonts the shell has a font of this device, or no text: warn and offer the font package, or open it anyway
                     Row(Loc.Get("MVitaSystem"), fw is { SystemReady: true } ? Loc.Get("MReady") : fw is { Shell: true } ? Loc.Get("MFontsNeededTitle") : Loc.Get("MNeedsFirmware"), async () =>
                     {
                         if (fw is not { Shell: true })
@@ -75,7 +76,7 @@ public sealed class SettingsView : Screen<SettingsState>
                             return;
                         }
                         if (!fw.SystemReady
-                            && await Confirm(Loc.Get("MFontsNeededTitle"), Loc.Get("FwFontsNeeded"), Loc.Get("MInstallFonts"), Loc.Get("MOpenAnyway")))
+                            && await Confirm(Loc.Get("MFontsNeededTitle"), FontNotices.Needed(AppServices.Data.Fs), Loc.Get("MInstallFonts"), Loc.Get("MOpenAnyway")))
                         {
                             FirmwarePage.PickFontPackageOnOpen = true;
                             Navigation?.PushAsync<FirmwarePage>();

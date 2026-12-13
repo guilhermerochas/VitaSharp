@@ -1,4 +1,5 @@
 using VitaSharp.Core.Firmware;
+using VitaSharp.Core.Hle.Font;
 
 namespace VitaSharp.Tests;
 
@@ -43,6 +44,34 @@ public class FirmwareFontsTests
             Assert.True(FirmwareInfo.HasSystemFonts(tmp));
             File.Delete(Path.Combine(tmp, "sa0", "data", "font", "pgf", "ltn0.pgf"));
             Assert.False(FirmwareInfo.HasSystemFonts(tmp));
+        }
+        finally
+        {
+            FirmwareInstaller.DeleteTree(tmp);
+        }
+    }
+
+    /// <summary>The screens say "a font of this device is used" only while the PVF fonts are missing and the device has
+    /// one; the font package is still asked for (HasSystemFonts stays false).</summary>
+    [Fact]
+    public void TheNoticesFollowTheFontOfTheDevice()
+    {
+        string tmp = NewTempRoot();
+        try
+        {
+            string fonts = Path.Combine(tmp, "device");
+            Directory.CreateDirectory(fonts);
+            File.WriteAllBytes(Path.Combine(fonts, "latin.ttf"), FontTestData.Ttf(['A', 0xE7]));
+            HostFontCandidate[] list = [new(HostFontGroup.Latin, "latin.ttf")];
+            using var device = new HostFontCatalog([fonts], list);
+            using var bare = new HostFontCatalog([Path.Combine(tmp, "nothing")], list);
+
+            Assert.True(FontNotices.DeviceFontInUse(tmp, device));
+            Assert.False(FontNotices.DeviceFontInUse(tmp, bare));
+            Assert.False(FirmwareInfo.HasSystemFonts(tmp));
+            Write(tmp, "sa0/data/font/pvf/ltn0.pvf");
+            Assert.False(FontNotices.DeviceFontInUse(tmp, device));
+            Assert.False(FirmwareInfo.HasSystemFonts(tmp)); // the PGF fonts are still missing
         }
         finally
         {
