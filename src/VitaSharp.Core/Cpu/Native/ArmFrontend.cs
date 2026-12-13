@@ -284,8 +284,7 @@ public sealed unsafe partial class ArmFrontend
 
     /// <summary>
     /// SIMD data operations whose interpreter handlers use only the D registers and FPSCR: they neither read nor write
-    /// R0-R14, the flags or guest memory. A callout to one keeps the core-register cache, and on ARM64 with static
-    /// registers a run of them shares one copy of the guest registers to the state and back.
+    /// R0-R14, the flags or guest memory. A callout to one keeps the core-register cache.
     /// </summary>
     public static bool IsSimdDataOnly(Op op) => op is Op.Vfp_Arith or Op.Vfp_MovImm or Op.Vfp_Other or Op.Neon_ThreeSame
         or Op.Neon_ThreeDiff or Op.Neon_Scalar or Op.Neon_Shift or Op.Neon_Misc or Op.Neon_Imm or Op.Neon_Vext or Op.Neon_Vtbl

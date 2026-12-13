@@ -546,7 +546,9 @@ public sealed unsafe partial class NativeJitTests
         // one store (5 STP + 1 STR) and one load (5 LDP + 1 LDR) for the run of three, plus the reload of its abort exit;
         // a copy around each call is 3 x 12 = 36
         Assert.True(accesses[(true, "run")] <= 18, $"run of three SIMD callouts: {accesses[(true, "run")]} accesses to R0-R14 in the state (at most 18)");
-        // the add between the callouts reads R2 and R5: two separate runs, a copy around each
-        Assert.Equal(24, accesses[(true, "split")]);
+        // all stored before the first callout (6), the pairs of R2 and R5 loaded for the add between the callouts (2), and
+        // all but R5, written at the end of the block, loaded after the second (6) and in the abort exit (6); a copy around
+        // each callout was 24 (Arm64StaticRegsCalloutKeepsOnlyWhatIsNeeded counts the registers of every iteration)
+        Assert.Equal(20, accesses[(true, "split")]);
     }
 }

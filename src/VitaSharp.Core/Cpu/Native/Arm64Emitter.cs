@@ -370,7 +370,8 @@ public sealed unsafe partial class Arm64Emitter
         _scratchRsb1 = _sra ? X3 : X9;
         _scratchRsb2 = _sra ? X4 : X10;
         _abortUsed = _slotPathUsed = _tailZeroUsed = false;
-        _abortReloadUsed = _regsInState = false;
+        _abortReloadUsed = false;
+        EnterWithGuestRegisters();
         bool fpEntry = false, calls = false, faultExits = false;
         {
             Span<IrInst> all = System.Runtime.InteropServices.CollectionsMarshal.AsSpan(ir.Insts);
@@ -475,6 +476,8 @@ public sealed unsafe partial class Arm64Emitter
                     VcFlushAll();
                 }
 
+                ReloadGuestRegisters(); // the fault's exit stores the host registers (StaticRegs)
+
                 faultMark = _assembler.Count;
                 fpcrAtMark = _fpcrHost;
                 continue;
@@ -517,14 +520,13 @@ public sealed unsafe partial class Arm64Emitter
                 continue;
             }
             _cur = i;
-            _lowerEnd = insts.Length;
             Lower(insts[i], slotFor, ref exitIndex);
         }
         _exitCost = 0; // the abort path charges the whole block
         if (_abortReloadUsed)
         {
-            // an abort between SIMD-only callouts that share one copy of the guest registers (CalloutBatch): they are
-            // still in the state, and the epilogue stores the host registers
+            // a callout stopped the block: the guest registers are in the state (the call destroyed the host ones), and
+            // the epilogue stores the host registers
             _assembler.Bind(_abortReload);
             LoadGuestRegisters(_assembler);
         }
@@ -585,12 +587,12 @@ public sealed unsafe partial class Arm64Emitter
             Array.Clear(_vcDirty);
             _vcAny = _vcAnyDirty = false;
             ForgetHostFlags();
+            EnterWithGuestRegisters();
             _fpcrHost = fpcrHost;
             int stub = _assembler.Count;
             for (int k = irFrom; k < irTo; k++)
             {
                 _cur = k;
-                _lowerEnd = irTo;
                 Lower(insts[k], slotFor, ref exitIndex);
             }
 
@@ -609,11 +611,11 @@ public sealed unsafe partial class Arm64Emitter
             _hfZ = hfZ;
             _hfC = hfC;
             _hfV = hfV;
+            EnterWithGuestRegisters();
             _fpcrHost = false;
             for (int k = irFrom; k < irTo; k++)
             {
                 _cur = k;
-                _lowerEnd = irTo;
                 Lower(insts[k], slotFor, ref exitIndex);
             }
         }
@@ -663,6 +665,7 @@ public sealed unsafe partial class Arm64Emitter
             VcFlushAll();
         }
 
+        ReloadGuestRegisters(); // the guard's exit stores the host registers (StaticRegs)
         if (_fpcrHost)
         {
             EnsureGuestFpcr();
@@ -1074,6 +1077,90 @@ public sealed unsafe partial class Arm64Emitter
         assembler.Ldr(s_guestHost[14], State, s_offR + 56);
     }
 
+    /// <summary>The fixed guest registers (R0-R7, R12-R14) as a mask of bits 1 &lt;&lt; r.</summary>
+    private const uint FixedMask = 0x70FF;
+
+    /// <summary>Under <see cref="StaticRegs"/>, at this point of the straight-line code: the fixed guest registers whose
+    /// value is only in the state (a call destroyed x5-x15 and nothing has needed them since). No branch, label, exit,
+    /// guard or fault mark is lowered with one of these left (<see cref="ReloadGuestRegisters"/>).</summary>
+    private uint _onlyInState;
+
+    /// <summary>The fixed guest registers the state may hold an old value of: written since they were last stored, or not
+    /// stored since the last entry or label (what the code before left in them is not known). Never one of
+    /// <see cref="_onlyInState"/>.</summary>
+    private uint _newerThanState;
+
+    /// <summary>The state of every way into a piece of code (block entry, label, out-of-line exit): every fixed guest
+    /// register is in its host register, and the state may be old.</summary>
+    private void EnterWithGuestRegisters()
+    {
+        _onlyInState = 0;
+        _newerThanState = _sra ? FixedMask : 0;
+    }
+
+    /// <summary>Stores the fixed guest registers the state has an old value of, adjacent ones as pairs.</summary>
+    private void StoreChangedGuestRegisters()
+    {
+        for (int r = 0; r < 15; r += 2)
+        {
+            uint pair = (_newerThanState >> r) & 3;
+            if (pair == 3)
+            {
+                _assembler.StpW(s_guestHost[r], s_guestHost[r + 1], State, s_offR + 4 * r);
+            }
+            else if (pair != 0)
+            {
+                int single = pair == 1 ? r : r + 1;
+                StState(s_guestHost[single], s_offR + 4 * single);
+            }
+        }
+    }
+
+    /// <summary>Loads the fixed guest registers that are only in the state among R<paramref name="even"/> and the next one
+    /// (the pair costs the same one instruction).</summary>
+    private void ReloadGuestPair(int even)
+    {
+        uint pair = (_onlyInState >> even) & 3;
+        if (pair == 3)
+        {
+            _assembler.LdpW(s_guestHost[even], s_guestHost[even + 1], State, s_offR + 4 * even);
+        }
+        else if (pair != 0)
+        {
+            int single = pair == 1 ? even : even + 1;
+            LdState(s_guestHost[single], s_offR + 4 * single);
+        }
+
+        _onlyInState &= ~(3u << even);
+    }
+
+    /// <summary>Loads every fixed guest register that is only in the state (LDR and LDP: NZCV and the scratch registers
+    /// stay as they are).</summary>
+    private void ReloadGuestRegisters()
+    {
+        for (int r = 0; r < 15 && _onlyInState != 0; r += 2)
+        {
+            ReloadGuestPair(r);
+        }
+    }
+
+    /// <summary>The guest register whose host register <paramref name="host"/> is, as a mask (0: none).</summary>
+    private static uint GuestMaskOfHost(int host)
+    {
+        int guest = Array.IndexOf(s_guestHost, host);
+        return guest >= 0 ? 1u << guest : 0;
+    }
+
+    /// <summary>
+    /// Ops that can be lowered with guest registers only in the state: straight-line code that neither leaves the block nor
+    /// uses x5-x15 other than as the guest registers its temps were planned in (<see cref="PlanStaticRegs"/>; GetReg and
+    /// SetReg keep <see cref="_onlyInState"/> themselves). Everything else (labels, branches, exits, the exclusives'
+    /// scratch registers, ops with a handler path of their own) finds all of them in their host registers.
+    /// </summary>
+    private static bool KeepsRegistersInState(in IrInst x) => x.Op is IrOp.GetReg or IrOp.SetReg or IrOp.Callout
+        || (!LinearScan.IsCallSite(x) && x.Op is not (IrOp.Label or IrOp.CondBranch or IrOp.BranchIf or IrOp.ExitStatic
+            or IrOp.ExitDynamic or IrOp.LdrEx or IrOp.StrEx));
+
     private int[] _planned = new int[256], _planDef = new int[256], _planLast = new int[256], _planUses = new int[256];
 
     /// <summary>
@@ -1362,11 +1449,18 @@ public sealed unsafe partial class Arm64Emitter
             VcForget();
         }
 
-        if (_regsInState && !IsSimdDataCallout(x))
+        if (_onlyInState != 0)
         {
-            // the run of SIMD-only callouts ended at the previous op: the guest registers come back from the state
-            LoadGuestRegisters(assembler);
-            _regsInState = false;
+            if (!KeepsRegistersInState(x))
+            {
+                ReloadGuestRegisters();
+            }
+            else if (x.Op != IrOp.GetReg && x.D >= 0 && InReg(x.D, out int result))
+            {
+                // a result computed in a guest register's host register (PlanStaticRegs), before its SetReg: a load of
+                // that register from the state may not come after it
+                _onlyInState &= ~GuestMaskOfHost(result);
+            }
         }
 
         if (_fpcrHost && NeedsGuestFpcr(x.Op))
@@ -1386,6 +1480,11 @@ public sealed unsafe partial class Arm64Emitter
                 {
                     // the guest register is in its host register: a temp planned there (PlanStaticRegs) needs nothing
                     int host = s_guestHost[x.Imm];
+                    if ((_onlyInState & (1u << (int)x.Imm)) != 0)
+                    {
+                        ReloadGuestPair((int)x.Imm & ~1);
+                    }
+
                     if (x.D < 0 || (InReg(x.D, out int own) && own == host))
                     {
                         return;
@@ -1429,6 +1528,8 @@ public sealed unsafe partial class Arm64Emitter
                 if (_sra && IsFixed(x.Imm))
                 {
                     LoadTo(s_guestHost[x.Imm], x.A); // nothing when the value was computed in place (PlanStaticRegs)
+                    _onlyInState &= ~(1u << (int)x.Imm);
+                    _newerThanState |= 1u << (int)x.Imm;
                     return;
                 }
 
@@ -1771,6 +1872,7 @@ public sealed unsafe partial class Arm64Emitter
             // ---------------- control
             case IrOp.Label:
                 assembler.Bind(_labels[x.Imm]);
+                EnterWithGuestRegisters();
                 return;
             case IrOp.BranchIf:
             {
@@ -1790,7 +1892,7 @@ public sealed unsafe partial class Arm64Emitter
                 CondBranch(x);
                 return;
             case IrOp.Callout:
-                CallHandler(x.Imm, x.Imm2, x.Imm3, batch: CalloutBatch(x));
+                CallHandler(x.Imm, x.Imm2, x.Imm3);
                 return;
             case IrOp.ExitStatic:
             {
@@ -2108,8 +2210,12 @@ public sealed unsafe partial class Arm64Emitter
     /// Calls the interpreter handler of <paramref name="op"/> with FPCR in the host mode. The guest mode is restored
     /// right after the call, or with <see cref="A64Opt.LazyFpcr"/> (unless <paramref name="restore"/>) only before the
     /// next op that needs it, so a run of callouts separated by integer code switches FPCR twice instead of twice per call.
+    /// Under <see cref="StaticRegs"/> the call destroys x5-x15 and its handler may read and write the guest registers in
+    /// the state: the ones the state has an old value of are stored before it, and after it all of them are only in the
+    /// state, loaded when something needs them (<see cref="ReloadGuestRegisters"/>). A handler path that merges with code
+    /// that made no call (<paramref name="restore"/>) loads them at once, and what it stored is not known after the merge.
     /// </summary>
-    private void CallHandler(uint op, uint ins, uint pc, bool restore = false, bool batch = false)
+    private void CallHandler(uint op, uint ins, uint pc, bool restore = false)
     {
         Arm64Assembler assembler = _assembler;
         if (!_fpcrHost)
@@ -2117,10 +2223,9 @@ public sealed unsafe partial class Arm64Emitter
             assembler.LdrX(X16, SP, FrameHostFpcr);
             assembler.Msr(SysReg.Fpcr, X16);
         }
-        if (_sra && !_regsInState)
+        if (_sra)
         {
-            // the handler reads and writes the guest registers in the state, and x5-x15 do not survive the call
-            StoreGuestRegisters(assembler);
+            StoreChangedGuestRegisters();
         }
 
         assembler.MovSp(X0, State); // mov x0, x19 (ADD #0 is fine for non-SP registers too)
@@ -2129,15 +2234,17 @@ public sealed unsafe partial class Arm64Emitter
         assembler.MovImm(X3, pc);
         assembler.LdrLit(X16, _rt.Callout);
         assembler.Blr(X16);
-        _regsInState = false;
-        if (batch)
+        if (_sra)
         {
-            // the next op is a SIMD-only callout too: the registers stay in the state until the run ends (Lower)
-            _regsInState = true;
-        }
-        else if (_sra)
-        {
-            LoadGuestRegisters(assembler); // x0 (the result) is not one of them
+            if (restore)
+            {
+                LoadGuestRegisters(assembler); // x0 (the result) is not one of them
+            }
+            else
+            {
+                _onlyInState = FixedMask;
+                _newerThanState = 0;
+            }
         }
 
         if (_lazyFpcr && !restore)
@@ -2151,7 +2258,7 @@ public sealed unsafe partial class Arm64Emitter
             _fpcrHost = false;
         }
         _abortUsed = true;
-        if (_regsInState)
+        if (_onlyInState != 0)
         {
             _abortReloadUsed = true;
             assembler.Cbnz(X0, _abortReload); // reloads the guest registers, then the abort path
@@ -2162,35 +2269,10 @@ public sealed unsafe partial class Arm64Emitter
         }
     }
 
-    /// <summary>Under <see cref="StaticRegs"/>, the guest registers are in the state and x5-x15 hold nothing: a run of
-    /// SIMD-only callouts (<see cref="CalloutBatch"/>) stored them before its first call and reloads them after its last.</summary>
-    private bool _regsInState;
-
-    /// <summary>An abort exit from inside such a run, which reloads the guest registers before the abort path.</summary>
+    /// <summary>The abort exit of a callout that left the guest registers in the state: it loads them, then goes on as the
+    /// abort path.</summary>
     private int _abortReload;
     private bool _abortReloadUsed;
-
-    /// <summary>The end of the IR range being lowered (the next op is lowered right after the current one below it).</summary>
-    private int _lowerEnd;
-
-    /// <summary>A callout whose handler uses only the D registers and FPSCR (<see cref="ArmFrontend.IsSimdDataOnly"/>).</summary>
-    private static bool IsSimdDataCallout(in IrInst x) => x.Op == IrOp.Callout && x.Imm < (uint)Op.Count && ArmFrontend.IsSimdDataOnly((Op)x.Imm);
-
-    /// <summary>
-    /// Under <see cref="StaticRegs"/>, SIMD-only callout <paramref name="x"/> is followed by another one in the same
-    /// straight-line range: x5-x15 are caller-saved, so each call needs the guest registers stored before and loaded
-    /// after it, but neither handler reads or writes them, so the run stores them once and loads them once (Dynarmic and
-    /// FEX likewise spill their static registers around a host call only at the run's edges).
-    /// </summary>
-    private bool CalloutBatch(in IrInst x)
-    {
-        if (!_sra || !IsSimdDataCallout(x) || _cur + 1 >= _lowerEnd)
-        {
-            return false;
-        }
-
-        return IsSimdDataCallout(_ir.Insts[_cur + 1]);
-    }
 
     private void SetFlagOut(int t, Cond c)
     {

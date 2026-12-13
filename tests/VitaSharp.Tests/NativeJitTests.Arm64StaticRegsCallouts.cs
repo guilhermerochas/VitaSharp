@@ -21,10 +21,11 @@ public sealed unsafe partial class NativeJitTests
         // back: what an earlier block left in them is not known here, and the call destroys x5-x15
         ("alone", "F2220411,E2522001,1AFFFFFC", 11, 11),
         // vqshl; add r5,r5,r2; vqshl; subs; bne. Between the callouts only R2 and R5 are read (loaded with the other
-        // half of their pairs) and only R5 is written, so the second callout stores one register
-        ("integer between", "F2220411,E0855002,F2253414,E2522001,1AFFFFFA", 12, 15),
+        // half of their pairs), and R5's new value reaches its register at the end of the block: the second callout
+        // stores nothing
+        ("integer between", "F2220411,E0855002,F2253414,E2522001,1AFFFFFA", 11, 13),
         // vqshl; mov r0,#1; mov r1,#2; vqshl; subs; bne. R0 and R1 are written before anything reads them
-        ("overwritten", "F2220411,E3A00001,E3A01002,F2253414,E2522001,1AFFFFF9", 13, 11),
+        ("overwritten", "F2220411,E3A00001,E3A01002,F2253414,E2522001,1AFFFFF9", 11, 9),
         // vqshl; mrs r6,apsr; add r5,r5,r2; mrs r7,apsr; subs; bne. MRS's handler writes a guest register, so the state is
         // the truth after it, but only what changed since the last copy is stored before it. After such a callout the
         // block leaves through an indirect exit, which no loop links: one run is one iteration
