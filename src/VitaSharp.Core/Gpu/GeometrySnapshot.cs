@@ -280,6 +280,7 @@ public sealed class GeometrySnapshot
         List<(uint Start, uint End)> merged = t_merged ??= new List<(uint Start, uint End)>();
         ranges.Clear();
         merged.Clear();
+        long rangeStart = System.Diagnostics.Stopwatch.GetTimestamp();
         Span<uint> attributeEnds = stackalloc uint[16];
         foreach (DrawCommand draw in draws)
         {
@@ -316,6 +317,8 @@ public sealed class GeometrySnapshot
             return null;
         }
 
+        long copyStart = System.Diagnostics.Stopwatch.GetTimestamp();
+        Interlocked.Add(ref DrawCopyStats.RangeTicks, copyStart - rangeStart);
         GeometrySnapshot snapshot = Rent(merged.Count, (int)Math.Max(total, 1));
         uint[] starts = snapshot._starts, ends = snapshot._ends;
         int[] offsets = snapshot._offsets;
@@ -334,6 +337,8 @@ public sealed class GeometrySnapshot
         snapshot._count = merged.Count;
         Interlocked.Increment(ref s_taken);
         Interlocked.Add(ref s_copiedBytes, total);
+        Interlocked.Add(ref DrawCopyStats.GeometryBytes, total);
+        Interlocked.Add(ref DrawCopyStats.GeometryTicks, System.Diagnostics.Stopwatch.GetTimestamp() - copyStart);
         snapshot._references = draws.Count;
         Interlocked.Increment(ref s_alive);
         foreach (DrawCommand draw in draws)
