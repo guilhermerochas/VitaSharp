@@ -82,6 +82,8 @@ void *gfx_frame_alloc(size_t size, size_t alignment);
 /* Display frame: begins the scene and clears it; frame_end also lets the common dialogs draw. */
 void gfx_frame_begin(uint32_t clearColor);
 void gfx_frame_end(void);
+/* Ends and queues the frame without waiting for the GPU, as a game does (gfx_frame_end calls sceGxmFinish). */
+void gfx_frame_end_queued(void);
 uint64_t gfx_frame_count(void);
 
 /* Offscreen target (A8B8G8R8 linear colour, S8D24 depth/stencil); begin/end wrap one scene and end waits for the GPU. */

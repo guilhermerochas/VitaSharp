@@ -671,7 +671,7 @@ void gfx_frame_begin(uint32_t clearColor)
     gfx_clear(clearColor);
 }
 
-void gfx_frame_end(void)
+static void frame_end(bool waitForGpu)
 {
     sceGxmEndScene(g_context, NULL, NULL);
     g_target.inScene = false;
@@ -694,9 +694,22 @@ void gfx_frame_end(void)
     g_frontBuffer = g_backBuffer;
     g_backBuffer = (g_backBuffer + 1) % DISPLAY_BUFFER_COUNT;
 
-    sceGxmFinish(g_context);
+    if (waitForGpu)
+    {
+        sceGxmFinish(g_context);
+    }
     g_framePoolUsed = 0;
     g_frameCount++;
+}
+
+void gfx_frame_end(void)
+{
+    frame_end(true);
+}
+
+void gfx_frame_end_queued(void)
+{
+    frame_end(false);
 }
 
 static bool offscreen_create(Offscreen *target, int width, int height, bool msaa, SceGxmColorFormat format,
