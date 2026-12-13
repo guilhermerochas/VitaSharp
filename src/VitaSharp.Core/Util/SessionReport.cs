@@ -572,6 +572,7 @@ public static class SessionReport
         // already parsed at another address costs only its record
         yield return $"PERF gxm programs: {VitaSharp.Core.Gxm.GxmProgramInfo.ParsedCount} parsed, {VitaSharp.Core.Gxm.GxmProgramInfo.ReusedCount} registered again at another address (parse shared)";
         yield return VitaSharp.Core.Gpu.DrawCopyStats.Line(frames);
+        yield return VitaSharp.Core.Gpu.DrawStageStats.Line(frames);
 
         // scenes into a buffer still displayed: the worker waits for its release, and draws kicked meanwhile read a copy
         // of their geometry; both reuse their objects (a count that keeps growing means something allocates per scene)

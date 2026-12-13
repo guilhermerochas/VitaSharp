@@ -656,14 +656,24 @@ public sealed partial class GpuQueue : IDisposable
 
     public long Submit(GpuCommand cmd)
     {
+        DrawStageTimer untimed = default;
+        return SubmitTimed(cmd, ref untimed);
+    }
+
+    /// <summary><see cref="Submit"/> of a draw whose body may be timed (PERF draw body).</summary>
+    internal long SubmitTimed(GpuCommand cmd, ref DrawStageTimer timer)
+    {
         cmd.Space ??= AddressSpace.Current; // the submitting thread's process, unless the command names another
         PrefetchSubmitted(cmd); // here, or repeated draws on the worker (GpuQueue.Prefetch.cs)
+        timer.End(DrawStage.Prefetch);
         long seq = SharedByProcesses ? SubmitArbitrated(cmd) : Enqueue(cmd);
         TrackSceneThread(cmd);
         if (cmd is BeginSceneCommand or EndSceneCommand)
         {
             CountSubmittedScene(cmd, cmd.Pid != 0 ? cmd.Pid : Kernel.ProcessScope.CurrentPid);
         }
+
+        timer.End(DrawStage.Queue);
         return seq;
     }
 

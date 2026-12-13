@@ -2327,7 +2327,7 @@ public sealed partial class Gxm : HleModule
     }
 
     int Draw(GxmContext c, GxmVertexProgram? vp, GxmFragmentProgram? fp, uint[] vUbs, uint[] fUbs, GxmTextureDesc[] vTex, GxmTextureDesc[] fTex,
-        uint[] streams, uint primType, uint indexType, uint indexData, uint indexCount, uint instanceCount)
+        uint[] streams, uint primType, uint indexType, uint indexData, uint indexCount, uint instanceCount, ref DrawStageTimer timer)
     {
         if (c.Deferred) { if (!c.InCommandList) return ERR_NOT_WITHIN_COMMAND_LIST; }
         else if (!c.InScene) return ERR_NOT_WITHIN_SCENE;
@@ -2350,7 +2350,7 @@ public sealed partial class Gxm : HleModule
         else
         {
             uint visAddress = visEnabled ? VisibilityAddress(c, visIndex) : 0;
-            SubmitDraw(in c.State, vp, fp, vUbs, fUbs, vTex, fTex, streams, primType, indexType, indexData, indexCount, instanceCount, visAddress, visIncrement);
+            SubmitDraw(in c.State, vp, fp, vUbs, fUbs, vTex, fTex, streams, primType, indexType, indexData, indexCount, instanceCount, visAddress, visIncrement, ref timer);
         }
 
         if (c.VertexDefaultReserved)
@@ -2368,12 +2368,14 @@ public sealed partial class Gxm : HleModule
 
     void SubmitDraw(in DrawState state, GxmVertexProgram vp, GxmFragmentProgram fp, uint[] vUbs, uint[] fUbs, GxmTextureDesc[] vTex,
         GxmTextureDesc[] fTex, uint[] streams, uint primType, uint indexType, uint indexData, uint indexCount, uint instanceCount,
-        uint visAddress, bool visIncrement)
+        uint visAddress, bool visIncrement, ref DrawStageTimer timer)
     {
+        timer.End(DrawStage.State);
         var cmd = Gpu.RentDraw();
         cmd.VertexProgram = vp;
         cmd.FragmentProgram = fp;
         cmd.State = state;
+        timer.End(DrawStage.Command);
         // one zero-filled arena slice holds both stages' uniform blocks until the GPU worker executed the draw
         int vBytes = vp.Info.DataBytes, fBytes = fp.Info?.DataBytes ?? 0, vAligned = UniformArena.Align(vBytes);
         // the chunk spans are heap memory a renderer frees when it ends: taken and used only inside the scope
@@ -2408,6 +2410,7 @@ public sealed partial class Gxm : HleModule
             cmd.FragmentDefaultContent = fp.Info != null ? DefaultContent(fp.Info, fUbs, ref t_fragmentDefault) : 0;
         }
 
+        timer.End(DrawStage.Uniforms);
         vUbs.AsSpan(0, Math.Min(vUbs.Length, 15)).CopyTo(cmd.VertexUniformAddrs);
         fUbs.AsSpan(0, Math.Min(fUbs.Length, 15)).CopyTo(cmd.FragmentUniformAddrs);
         cmd.PrimitiveType = (byte)(primType >> 26);
@@ -2423,7 +2426,15 @@ public sealed partial class Gxm : HleModule
         vTex.CopyTo(cmd.VertexTextures, 0);
         fTex.CopyTo(cmd.FragmentTextures, 0);
         streams.CopyTo(cmd.Streams, 0);
-        if (_sceneGate is { Hold.Done: false } held)
+        KeepHeldDraw(_sceneGate, cmd);
+        timer.End(DrawStage.Command);
+        Gpu.SubmitTimed(cmd, ref timer);
+    }
+
+    /// <summary>A draw of a scene held behind a display release is kept for the scene's kick.</summary>
+    void KeepHeldDraw(SceneGate? scene, DrawCommand cmd)
+    {
+        if (scene is { Hold.Done: false } held)
         {
             // queued behind a display-release hold: its geometry is copied at the scene's kick (SnapshotHeldDraws)
             if (held.HeldDraws == null)
@@ -2434,8 +2445,6 @@ public sealed partial class Gxm : HleModule
 
             held.HeldDraws.Add(cmd);
         }
-
-        Gpu.Submit(cmd);
     }
 
     // =========================================================== deferred contexts / command lists
@@ -2677,8 +2686,9 @@ public sealed partial class Gxm : HleModule
                 st.RegionClipMode = im.RegionClipMode;
                 st.ClipMinX = im.ClipMinX; st.ClipMinY = im.ClipMinY; st.ClipMaxX = im.ClipMaxX; st.ClipMaxY = im.ClipMaxY;
             }
+            DrawStageTimer untimed = default; // the line is about the draw calls
             SubmitDraw(in st, d.Vp, d.Fp, d.VUbs, d.FUbs, d.VTex, d.FTex, d.Streams, d.PrimType, d.IndexType, d.IndexData, d.IndexCount,
-                d.InstanceCount, d.VisEnabled ? VisibilityAddress(c, d.VisIndex) : 0, d.VisIncrement);
+                d.InstanceCount, d.VisEnabled ? VisibilityAddress(c, d.VisIndex) : 0, d.VisIncrement, ref untimed);
         }
         if (Gpu.Pending > 20000) Gpu.WaitFor(Gpu.Submitted - 2000);
         return 0;
@@ -2770,9 +2780,10 @@ public sealed partial class Gxm : HleModule
     /// ring block (a stale matrix: flat full-screen colours).</summary>
     int DrawImmediate(GxmContext c, uint primType, uint indexType, uint indexData, uint indexCount, uint instanceCount)
     {
+        DrawStageTimer timer = DrawStageStats.Begin(precomputed: false);
         c.SyncGuestState(); // programs and state written by guest code
         ImmediateDrawState(c, out var vUbs, out var fUbs, out var vTex, out var fTex);
-        return Draw(c, c.VertexProgram, c.FragmentProgram, vUbs, fUbs, vTex, fTex, c.Streams, primType, indexType, indexData, indexCount, instanceCount);
+        return Draw(c, c.VertexProgram, c.FragmentProgram, vUbs, fUbs, vTex, fTex, c.Streams, primType, indexType, indexData, indexCount, instanceCount, ref timer);
     }
 
     /// <summary>The uniform buffers and textures an immediate draw uses (see <see cref="DrawImmediate"/>).</summary>
@@ -2983,6 +2994,7 @@ public sealed partial class Gxm : HleModule
         var c = Ctx(ctx);
         if (c == null || draw == 0) return ERR_INVALID_POINTER;
         if (!c.Deferred && !c.InScene) return ERR_NOT_WITHIN_SCENE;
+        DrawStageTimer timer = DrawStageStats.Begin(precomputed: true);
         c.SyncGuestState(); // programs and state written by guest code
         var vp = c.VertexProgram; var fp = c.FragmentProgram;
         // per-context scratch copies (Draw copies them into the pooled command): no arrays cloned per draw
@@ -3007,7 +3019,7 @@ public sealed partial class Gxm : HleModule
         uint sp = GuestMemory.R32(draw + 8), sc = Math.Min(GuestMemory.Read<ushort>(draw + 12), (ushort)16);
         for (uint i = 0; i < sc; i++) streams[i] = GuestMemory.R32(sp + i * 4);
         return Draw(c, vp, fp, vUbs, fUbs, vTex, fTex, streams, GuestMemory.R32(draw + 4), GuestMemory.R32(draw + 16),
-            GuestMemory.R32(draw + 20), GuestMemory.R32(draw + 24), GuestMemory.R32(draw + 28));
+            GuestMemory.R32(draw + 20), GuestMemory.R32(draw + 24), GuestMemory.R32(draw + 28), ref timer);
     }
 
     // =========================================================== programs

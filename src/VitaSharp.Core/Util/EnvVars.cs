@@ -606,6 +606,9 @@ public static class EnvVars
     /// (same program, same bound buffers, same default buffer contents) reads that block instead of a copy of its own,
     /// also where slots are not split (Hle/Modules/Gxm.UniformReuse).</summary>
     public const string UbReuse = "VITASHARP_UB_REUSE";
+    /// <summary>=0: the PERF draw body line (the time of each step of a draw call on the game's thread, one call in 17
+    /// timed; Gpu/DrawStageStats) is not measured. Default: on.</summary>
+    public const string DrawStages = "VITASHARP_DRAW_STAGES";
     /// <summary>=scalar (A/B): the kick of a held scene looks for the lowest and highest index of its draws one index at a
     /// time; default: with vector instructions (Gpu/GeometrySnapshot). The ranges copied are the same.</summary>
     public const string GxmIndexScan = "VITASHARP_GXM_INDEX_SCAN";
