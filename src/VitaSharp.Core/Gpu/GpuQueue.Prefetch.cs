@@ -22,9 +22,9 @@ public sealed partial class GpuQueue
 {
     /// <summary>VITASHARP_GPU_PREFETCH=worker (or 1): the GPU worker prefetches; otherwise the submitting thread (old
     /// path). What every queue starts with.</summary>
-    internal static readonly bool PrefetchOnWorkerKey = Environment.GetEnvironmentVariable(EnvVars.GpuPrefetch) is "worker" or "1";
+    internal static readonly bool s_prefetchOnWorkerKey = Environment.GetEnvironmentVariable(EnvVars.GpuPrefetch) is "worker" or "1";
 
-    private volatile bool _prefetchOnWorker = PrefetchOnWorkerKey;
+    private volatile bool _prefetchOnWorker = s_prefetchOnWorkerKey;
 
     /// <summary>The GPU worker runs the prefetch of the submitted commands (tests switch it).</summary>
     internal bool PrefetchOnWorker

@@ -207,7 +207,7 @@ public sealed class GpuQueuePrefetchTests
         bool onWorker = Environment.GetEnvironmentVariable("VITASHARP_GPU_PREFETCH") is "worker" or "1";
         using var queue = new GpuQueue();
         Assert.Equal(onWorker, queue.PrefetchOnWorker);
-        Assert.Equal(onWorker, GpuQueue.PrefetchOnWorkerKey);
+        Assert.Equal(onWorker, GpuQueue.s_prefetchOnWorkerKey);
     }
 
     /// <summary>A prefetch that throws on the worker is logged once; the command still runs, and so do the next ones.</summary>
