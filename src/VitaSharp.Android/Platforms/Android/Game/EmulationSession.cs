@@ -127,6 +127,7 @@ public sealed partial class EmulationSession : IDisposable
             Net = net,
             Rpcn = rpcn,
             KernelPlugins = prefs.KernelPlugins,
+            PspKernel = PspKernelSettings.Option(prefs.PspKernel), // "Kernel do PSP" (automatic: VITASHARP_PSP_KERNEL in env.txt, else auto)
             SystemLanguage = _settings.SystemLanguageValue, // "Idioma do sistema" of this game
             // "Carregar o cache de shaders antes de jogar" (global and per game): the progress and "Cancelar" are the game
             // screen's loading screen (GameActivity.LoadingScreen.cs)

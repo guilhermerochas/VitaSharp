@@ -60,7 +60,7 @@ public sealed class AppPreferences
     /// <summary>"Kernel do PSP": where the PSP compatibility core's kernel comes from, the desktop launcher's option of the
     /// same name and values (--psp-kernel=): "auto" (the default), "firmware" or "reimplementation"
     /// (<see cref="PspKernelSettings"/>).</summary>
-    public string PspKernel { get; set; } = "";
+    public string PspKernel { get; set; } = PspKernelSettings.Auto;
     /// <summary>Opacity of the on-screen controls, 0.1..1.</summary>
     public float OnScreenOpacity { get; set; } = 0.55f;
     /// <summary>The on-screen controls show in the game screen: the button by the fps counter and the pause menu's
