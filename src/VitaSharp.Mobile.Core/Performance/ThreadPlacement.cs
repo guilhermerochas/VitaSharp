@@ -302,8 +302,9 @@ public sealed class ThreadPlacementPlanner
         var hot = new List<int>();
         if (_main != 0)
         {
+            // the recorder may be the busiest guest thread itself (FIFA 13's RenderThread)
             hot.Add(_main);
-            placements[_main] = hotPlacement;
+            placements[_main] = GpuSubmitterOnFastCores && _main == gpuSubmitterTid ? Placement.Big : hotPlacement;
         }
         ThreadSample gpu = threads.FirstOrDefault(t => t.Kind == ThreadKind.Gpu);
         if (gpu.Tid != 0)
