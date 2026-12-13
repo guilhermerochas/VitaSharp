@@ -270,8 +270,8 @@ public sealed unsafe partial class NativeJitTests
 
     /// <summary>
     /// A STREX whose page went away after its LDREX (the monitor is armed for it, so the store is made and faults) leaves
-    /// the registers it started with: its code uses the host registers of R0-R3 as scratch, and the fault comes when they
-    /// hold something else.
+    /// the registers and flags it started with: its code uses the host registers of R0-R3 as scratch and compares, and the
+    /// fault comes when they and NZCV hold something else.
     /// </summary>
     [Arm64SandboxTheory]
     [InlineData("E1884F95,EAFFFFFE", false)]          // strex r4, r5, [r8]
@@ -300,25 +300,35 @@ public sealed unsafe partial class NativeJitTests
                 var cache = new BlockCache();
                 cache.ArmDataAborts();
                 using IArm64Runner sb = Arm64Runner.Create();
-                (sb as Arm64Sandbox)?.ProtectGuestPage(AbortTestAddress);
-                var start = new RandomState(new Random(5));
-                start.Regs[8] = AbortTestAddress;
-                start.Apply(s, false);
-                s->AbortGuard = 1;
-                s->ExclusiveValid = 1;
-                s->ExclusiveAddr = AbortTestAddress;
-                s->ExclusiveGen = generationBefore;
-                RunArm64(sb, s, NativeArm64Compiler.Instance.Compile(cache.Get(CodeBase, false), sb.Stubs)!.NativeEntry);
-                generation = generationBefore; // the store that faulted held its granule
-                string label = $"flags {flags} static {fixedRegs}";
-                Assert.True(s->Exit == ExitReason.DataAbort, $"{label}: {s->Exit}");
-                for (int r = 0; r < 15; r++)
+                CompiledBlock compiled = NativeArm64Compiler.Instance.Compile(cache.Get(CodeBase, false), sb.Stubs)!;
+                for (uint nzcv = 0; nzcv < 16; nzcv += 5)
                 {
-                    uint expected = start.Regs[r] + (addsOne && r == 1 ? 1u : 0u);
-                    Assert.True(expected == s->R[r], $"{label}: R{r} {s->R[r]:X8}, expected {expected:X8}");
-                }
+                    // the sandbox raises one fault per page, an ARM64 process every one (Arm64NativeFlagsAtHostFaults); the
+                    // pages are 32 KB apart, so their first words share one generation
+                    uint unmapped = Arm64Runner.Native ? AbortTestAddress : AbortTestAddress + nzcv * 0x8000;
+                    Assert.Equal(0, GuestMemory.MappedTable(GuestMemory.Base)[unmapped >> 12]);
+                    (sb as Arm64Sandbox)?.ProtectGuestPage(unmapped);
+                    var start = new RandomState(new Random(5));
+                    start.Regs[8] = unmapped;
+                    start.Flags = nzcv << 28;
+                    start.Apply(s, false);
+                    s->AbortGuard = 1;
+                    s->ExclusiveValid = 1;
+                    s->ExclusiveAddr = unmapped;
+                    s->ExclusiveGen = generationBefore;
+                    RunArm64(sb, s, compiled.NativeEntry);
+                    generation = generationBefore; // the store that faulted held its granule
+                    string label = $"flags {flags} static {fixedRegs} NZCV {nzcv:X}";
+                    Assert.True(s->Exit == ExitReason.DataAbort, $"{label}: {s->Exit}");
+                    for (int r = 0; r < 15; r++)
+                    {
+                        uint expected = start.Regs[r] + (addsOne && r == 1 ? 1u : 0u);
+                        Assert.True(expected == s->R[r], $"{label}: R{r} {s->R[r]:X8}, expected {expected:X8}");
+                    }
 
-                Assert.Equal(start.Flags >> 28, s->N << 3 | s->Z << 2 | s->C << 1 | s->V);
+                    uint found = s->N << 3 | s->Z << 2 | s->C << 1 | s->V;
+                    Assert.True(nzcv == found, $"{label}: NZCV {found:X}");
+                }
             }
         }
         finally
