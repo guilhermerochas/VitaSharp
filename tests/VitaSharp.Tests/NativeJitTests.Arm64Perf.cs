@@ -183,10 +183,12 @@ public sealed unsafe partial class NativeJitTests
         int shorterThanUnfused = 0;
         var longerThanFused = new List<string>();
         // TST, TEQ and MOVS keep V (and C): with all four flags read after the block, the kept ones have to be put together
-        // with the new ones in NZCV (MRS, UBFX, BFI, MSR), where the code without it stores only the flags that changed
+        // with the new ones in NZCV (MRS, UBFX, BFI, MSR), where the code without it stores only the flags that changed. It
+        // is an allowance for the few pairs that need it, not for the three setters: their number is fixed too, and all the
+        // pairs together may not be longer than the fused code
         uint[] keepsFlags = [0xE1100001, 0xE1300001, 0xE1B03080];
-        const int MergeBytes = 4 * 4;
-        int longerForKeptFlags = 0;
+        const int MergeBytes = 4 * 4, MostPairsThatMerge = 14;
+        int longerForKeptFlags = 0, nativeBytes = 0, fusedBytes = 0;
         var failures = new List<string>();
         try
         {
@@ -235,6 +237,8 @@ public sealed unsafe partial class NativeJitTests
                         int fusedSize = NativeArm64Compiler.Instance.Compile(b, withoutNativeFlags)!.Native!.Value.Size;
                         int nativeSize = Math.Max(size[0], size[1]);
                         shorterThanUnfused += nativeSize < unfused ? 1 : 0;
+                        nativeBytes += nativeSize;
+                        fusedBytes += fusedSize;
                         bool merges = keepsFlags.Contains(setter);
                         longerForKeptFlags += merges && nativeSize > fusedSize ? 1 : 0;
                         if (nativeSize > fusedSize + (merges ? MergeBytes : 0))
@@ -254,8 +258,10 @@ public sealed unsafe partial class NativeJitTests
         Assert.True(failures.Count == 0, string.Join("\n", failures));
         if (sb.Stubs.NativeFlags)
         {
-            output.WriteLine($"native flags: {shorterThanUnfused} pairs shorter than unfused code without them, {longerForKeptFlags} longer than fused code without them for the flags their setter keeps (at most {MergeBytes} bytes), {longerThanFused.Count} longer otherwise");
+            output.WriteLine($"native flags: {shorterThanUnfused} pairs shorter than unfused code without them, {longerForKeptFlags} longer than fused code without them for the flags their setter keeps (at most {MergeBytes} bytes), {longerThanFused.Count} longer otherwise; {nativeBytes} bytes in all, {fusedBytes} fused without them");
             Assert.True(longerThanFused.Count == 0, string.Join("\n", longerThanFused));
+            Assert.True(longerForKeptFlags <= MostPairsThatMerge, $"{longerForKeptFlags} pairs longer for the flags their setter keeps");
+            Assert.True(nativeBytes <= fusedBytes, $"{nativeBytes} bytes with native flags, {fusedBytes} fused without them");
             // the six setters of all four flags, under every condition
             Assert.True(shorterThanUnfused >= 6 * 14, $"native flags shortened only {shorterThanUnfused} blocks");
             return;
