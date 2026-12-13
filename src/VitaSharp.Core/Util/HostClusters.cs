@@ -109,7 +109,9 @@ public static class HostClusters
 /// (/proc/self/task) and <paramref name="coresRoot"/> (/sys/devices/system/cpu) into <see cref="Window"/>.</summary>
 internal sealed class ClusterSampler(string threadsRoot, string coresRoot)
 {
-    private readonly Dictionary<int, (string Sched, string Stat, long RunNs)> _threads = [];
+    private readonly Dictionary<int, (string Sched, string Stat, long RunNs, long Registration)> _threads = [];
+    /// <summary>Ended threads by the registration they had: not read again until a new thread registers with the id.</summary>
+    private readonly Dictionary<int, long> _ended = [];
     private readonly Dictionary<int, (string Cur, long MaxKhz)> _cores = [];
     private readonly byte[] _buffer = new byte[1024];
 
@@ -128,15 +130,23 @@ internal sealed class ClusterSampler(string threadsRoot, string coresRoot)
 
     private void SampleThread(int tid, string name)
     {
-        if (!_threads.TryGetValue(tid, out (string Sched, string Stat, long RunNs) entry))
+        // taken before the reads: a thread that registers with this id meanwhile has another one
+        long registration = NativeThread.Registration(tid);
+        if (_ended.TryGetValue(tid, out long endedRegistration) && endedRegistration == registration)
         {
-            entry = ($"{threadsRoot}/{tid}/schedstat", $"{threadsRoot}/{tid}/stat", -1);
+            return;
+        }
+
+        if (!_threads.TryGetValue(tid, out (string Sched, string Stat, long RunNs, long Registration) entry) || entry.Registration != registration)
+        {
+            entry = ($"{threadsRoot}/{tid}/schedstat", $"{threadsRoot}/{tid}/stat", -1, registration);
         }
 
         int length = Read(entry.Sched);
         if (length <= 0 || !HostClusters.TryRunNs(_buffer.AsSpan(0, length), out long runNs))
         {
             _threads.Remove(tid);
+            _ended[tid] = registration;
             return;
         }
 
@@ -144,11 +154,12 @@ internal sealed class ClusterSampler(string threadsRoot, string coresRoot)
         if (length <= 0 || !HostClusters.TryCore(_buffer.AsSpan(0, length), out int core))
         {
             _threads.Remove(tid);
+            _ended[tid] = registration;
             return;
         }
 
         long lastNs = entry.RunNs;
-        _threads[tid] = (entry.Sched, entry.Stat, runNs);
+        _threads[tid] = (entry.Sched, entry.Stat, runNs, registration);
         if (lastNs < 0 || runNs <= lastNs)
         {
             return;
