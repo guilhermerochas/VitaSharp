@@ -157,10 +157,10 @@ public sealed unsafe class NativeArm64Compiler : IBlockCompiler
     }
 
     /// <summary>
-    /// Doubleword VFP code (<see cref="Util.EnvVars.JitVfp64"/>=1, off by default; tests may change it): each D register of
+    /// Doubleword VFP code (<see cref="Util.EnvVars.JitVfp64"/>; on by default on Android, off elsewhere; tests may change it): each D register of
     /// VLDM/VSTM/VLDR/VSTR is one guest access into or from the SIMD register cache (<see cref="ArmFrontend.WideVfp"/>).
     /// </summary>
-    public static bool WideVfp = Environment.GetEnvironmentVariable(Util.EnvVars.JitVfp64) == "1";
+    public static bool WideVfp = Arm64Emitter.OnByDefault(Environment.GetEnvironmentVariable(Util.EnvVars.JitVfp64), OperatingSystem.IsAndroid());
 
     /// <summary>The block's optimised IR, as <see cref="Arm64Emitter"/> takes it (also what <see cref="Arm64BlockCost"/>
     /// measures). <paramref name="translated"/>: when the frontend was done (compile-phase statistics).</summary>

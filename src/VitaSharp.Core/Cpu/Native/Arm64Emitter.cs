@@ -193,7 +193,8 @@ public sealed unsafe partial class Arm64Emitter
     public static bool StaticRegs = OnByDefault(Environment.GetEnvironmentVariable(Util.EnvVars.JitSra), OperatingSystem.IsAndroid());
 
     /// <summary>The static registers and the native flags go on together on Android, where both were measured together on a
-    /// phone (FIFA 13); "1" or "0" forces either one.</summary>
+    /// phone (FIFA 13); the 64-bit VFP accesses (<see cref="NativeArm64Compiler.WideVfp"/>) go on with them. "1" or "0" forces
+    /// any of them.</summary>
     internal static bool OnByDefault(string? value, bool android) => value?.Trim() switch
     {
         "1" => true,

@@ -444,7 +444,7 @@ and after a load with another loop body the new code runs, not the old translati
 
 ## perf/jitvfp64 (2026-12-13): doubleword VFP accesses (`VITASHARP_JIT_VFP64=1`)
 
-Off by default, ARM64 only (read in `NativeArm64Compiler.Lower`); without it the code does not change
+On by default on Android only (`=0` turns it off), ARM64 only (read in `NativeArm64Compiler.Lower`); without it the code does not change
 (`Arm64DefaultCodeIsUnchanged`).
 
 **Why.** Each D register of VLDM/VSTM/VLDR/VSTR was two 32-bit accesses through general registers and two S entries of the
@@ -1134,7 +1134,7 @@ callouts in lock loops plus NEON callouts); IL 24.6. That regression is what the
 - `VITASHARP_JIT_NFLAGS=1`: ARM64 guest flags kept in the host's NZCV between linked blocks (see "perf/bigjit-nflags");
   default: on on Android, off elsewhere.
 - `VITASHARP_JIT_VFP64=1`: ARM64 one 64-bit guest access per D register of VLDM/VSTM/VLDR/VSTR (see
-  "perf/jitvfp64"); off by default.
+  "perf/jitvfp64"); default: on on Android, off elsewhere.
 - `VITASHARP_NATIVE_VALIDATE=1`: validate IR of every block.
 - `VITASHARP_NATIVE_COUNTERS=1`: x64 blocks count executed VFP/NEON ops and conditional branches (PERF cycles lines).
 - `VITASHARP_NATIVE_CORPUS=file`: append every compiled block (for `CompileCostBenchmark`, read via `VITASHARP_BENCH_CORPUS`).

@@ -392,7 +392,7 @@ public static class EnvVars
     /// (Arm64Emitter.NativeFlags): linked blocks neither compute nor store a word per flag; the state in memory is written at
     /// every way out of generated code (epilogue, callouts, host fault exits). Independent of VITASHARP_JIT_SRA.</summary>
     public const string JitNativeFlags = "VITASHARP_JIT_NFLAGS";
-    /// <summary>=1 (A/B, off by default): ARM64 backend moves each D register of VLDM/VSTM/VLDR/VSTR with one 64-bit guest
+    /// <summary>1 or 0 (A/B; default: 1 on Android, 0 elsewhere): ARM64 backend moves each D register of VLDM/VSTM/VLDR/VSTR with one 64-bit guest
     /// access instead of two 32-bit ones through general registers (NativeArm64Compiler.WideVfp).</summary>
     public const string JitVfp64 = "VITASHARP_JIT_VFP64";
     public const string NativeNoinline = "VITASHARP_NATIVE_NOINLINE";
