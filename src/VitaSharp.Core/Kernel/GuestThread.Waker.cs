@@ -52,10 +52,8 @@ public sealed unsafe partial class GuestThread
 
     private long _wakerWaitLimitTicks = s_wakerWaitLimitTicks;
 
-    private int _waitingForWaker;
-
     /// <summary>Test seam: the thread is held at a system call, waiting for its waker.</summary>
-    internal bool IsWaitingForWaker => Volatile.Read(ref _waitingForWaker) != 0;
+    internal bool IsWaitingForWaker => (Volatile.Read(ref _wakerWaitSequence) & 1) != 0;
 
     /// <summary>The window after a wake-up that is kept in step (guest cycles): ~0.3 ms at 333 MHz, past what any call
     /// "right after" the waking one is, and past one pacing window (so a waker that sleeps off its pacing just after the
@@ -127,20 +125,22 @@ public sealed unsafe partial class GuestThread
         throw new ArgumentException($"no implemented HLE function {name}");
     }
 
-    /// <summary>The thread's blocking wait ended because <paramref name="waker"/> woke it (null: no guest thread did,
-    /// a timeout, a host-side signal), at <paramref name="wakerCycles"/> of the waker's cycles and after
-    /// <paramref name="wakerReleases"/> of its core releases (both taken at the waking call).</summary>
-    internal void WokenBy(GuestThread? waker, long wakerCycles, int wakerReleases)
+    /// <summary>The thread's wait ended because of the last signal on <paramref name="signalled"/> (null: the thread
+    /// blocks, nothing woke it yet). Its signaller becomes the waker (none when no guest thread signalled it: a
+    /// timeout, a host-side signal), with its cycles and core releases at the waking call.</summary>
+    internal void WokenBy(KernelObject? signalled)
     {
+        GuestThread? waker = signalled?.Signaller;
         if (waker == null || waker == this)
         {
             _waker = null;
             return;
         }
 
-        _wakerBase = wakerCycles;
+        _wakerBase = signalled!.SignallerProgress;
         _wokenBase = OwnCycles;
-        _wakerReleases = wakerReleases;
+        _wakerReleases = signalled.SignallerCoreReleases;
+        _wakerSignalTicks = signalled.SignalHostTicks;
         _waker = waker;
     }
 
@@ -177,6 +177,7 @@ public sealed unsafe partial class GuestThread
         _wakerBase = starter.OwnCycles;
         _wokenBase = OwnCycles - StartupCycles;
         _wakerReleases = starter.CoreReleases;
+        _wakerSignalTicks = Util.GuestClock.HostNow();
         _waker = starter;
         _heldByStarter = true;
     }
@@ -231,12 +232,20 @@ public sealed unsafe partial class GuestThread
         long limitTicks = WakerWaitLimitTicks;
         long start = Stopwatch.GetTimestamp();
         int rounds = 0;
-        Volatile.Write(ref _waitingForWaker, 1);
+        bool ringUndone = false;
+        _wakerWaitTarget = ahead;
+        Volatile.Write(ref _wakerWaitSequence, _wakerWaitSequence + 1);
         while (WakerStillRunning(waker) && waker.Progress - _wakerBase < ahead && !Core.StopRequested)
         {
             if (EmulationPause.IsPaused)
             {
                 start = Stopwatch.GetTimestamp(); // the waker parks; the limit counts running time only
+            }
+            else if (waker.IsWaitingForWaker && HoldsOldestOfAWakerRing())
+            {
+                Interlocked.Increment(ref WakerCyclesReleased);
+                ringUndone = true;
+                break;
             }
             else if (Stopwatch.GetTimestamp() - start > limitTicks)
             {
@@ -256,8 +265,8 @@ public sealed unsafe partial class GuestThread
                 Util.PreciseSleep.Microseconds(50);
             }
         }
-        Volatile.Write(ref _waitingForWaker, 0);
-        if (!WakerStillRunning(waker) || waker.Progress - _wakerBase >= WakerReleaseCycles || Core.StopRequested)
+        Volatile.Write(ref _wakerWaitSequence, _wakerWaitSequence + 1);
+        if (ringUndone || !WakerStillRunning(waker) || waker.Progress - _wakerBase >= WakerReleaseCycles || Core.StopRequested)
         {
             _waker = null;
         }

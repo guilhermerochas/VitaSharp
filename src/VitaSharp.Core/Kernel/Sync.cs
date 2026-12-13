@@ -165,7 +165,7 @@ public static class Wait
                         // are not a thread's doing
                         if (self != null && a != SceError.WAIT_TIMEOUT && a != SceError.NOTIFY_CALLBACK && sync is KernelObject cancelled)
                         {
-                            self.WokenBy(cancelled.Signaller, cancelled.SignallerProgress, cancelled.SignallerCoreReleases);
+                            self.WokenBy(cancelled);
                         }
 
                         return a;
@@ -189,7 +189,7 @@ public static class Wait
                     // woken by, or found ready after, the object's last signaller: it is this thread's waker
                     if (self != null && sync is KernelObject kernelObject)
                     {
-                        self.WokenBy(kernelObject.Signaller, kernelObject.SignallerProgress, kernelObject.SignallerCoreReleases);
+                        self.WokenBy(kernelObject);
                     }
                     if (waited && !deferLatency)
                     {
@@ -306,7 +306,7 @@ public static class Wait
                 if (self != null)
                 {
                     bool leftLock = Scheduler.Release(self, sync);
-                    self.WokenBy(null, 0, 0); // a thread that blocks is no longer ahead of an earlier waker
+                    self.WokenBy(null); // a thread that blocks is no longer ahead of an earlier waker
                     if (leftLock)
                     {
                         if (armed)

@@ -73,7 +73,7 @@ public abstract class KernelObject
     /// <summary>The calling thread took this object's state without waiting (a wait that was already satisfied, a
     /// poll): the thread that signalled it is its waker, as for a wake-up. Waiting there on the Vita would not have
     /// changed the order: the signaller's next calls still come right after its signal.</summary>
-    protected void ObserveSignal() => GuestThread.Current?.WokenBy(Signaller, SignallerProgress, SignallerCoreReleases);
+    protected void ObserveSignal() => GuestThread.Current?.WokenBy(this);
 
     /// <summary>The object's last <paramref name="last"/> operations for the thread dumps (<see cref="SyncHistory"/>),
     /// times relative to <paramref name="nowTicks"/> (<see cref="SyncHistory.Now"/>); empty for objects without a
