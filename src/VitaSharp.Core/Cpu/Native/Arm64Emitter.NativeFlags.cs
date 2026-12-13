@@ -20,10 +20,10 @@ namespace VitaSharp.Core.Cpu.Native;
 public sealed unsafe partial class Arm64Emitter
 {
     /// <summary>
-    /// Guest flags in the host flags (<see cref="Util.EnvVars.JitNativeFlags"/>=1, off by default), for runtimes built with
+    /// Guest flags in the host flags (<see cref="Util.EnvVars.JitNativeFlags"/>; on by default on Android, off elsewhere), for runtimes built with
     /// it (<see cref="Runtime.NativeFlags"/>, pinned counters only); tests may change it before building a runtime.
     /// </summary>
-    public static bool NativeFlags = Environment.GetEnvironmentVariable(Util.EnvVars.JitNativeFlags) == "1";
+    public static bool NativeFlags = OnByDefault(Environment.GetEnvironmentVariable(Util.EnvVars.JitNativeFlags), OperatingSystem.IsAndroid());
 
     /// <summary>The register with the saved copy of NZCV (bits 31-28): callee-saved, so it survives the callouts.</summary>
     private const int SavedFlags = 25;

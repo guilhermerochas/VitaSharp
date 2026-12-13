@@ -185,12 +185,21 @@ public sealed unsafe partial class Arm64Emitter
     public static A64Opt Opts = ParseOpts(Environment.GetEnvironmentVariable(Util.EnvVars.NativeA64NoOpt));
 
     /// <summary>
-    /// Static register allocation (<see cref="Util.EnvVars.JitSra"/>=1, off by default): the guest's R0-R7 and R12-R14 live in
+    /// Static register allocation (<see cref="Util.EnvVars.JitSra"/>; on by default on Android, off elsewhere): the guest's R0-R7 and R12-R14 live in
     /// fixed host registers (<see cref="GuestHostRegister"/>) for the whole native run, like Box64's and FEX's mapping of
     /// the x86 registers. Runtimes built with it (<see cref="Runtime.StaticRegs"/>, pinned counters only) load them in the
     /// trampoline and store them in the epilogue; tests may change it before building a runtime.
     /// </summary>
-    public static bool StaticRegs = Environment.GetEnvironmentVariable(Util.EnvVars.JitSra) == "1";
+    public static bool StaticRegs = OnByDefault(Environment.GetEnvironmentVariable(Util.EnvVars.JitSra), OperatingSystem.IsAndroid());
+
+    /// <summary>The static registers and the native flags go on together on Android, where both were measured together on a
+    /// phone (FIFA 13); "1" or "0" forces either one.</summary>
+    internal static bool OnByDefault(string? value, bool android) => value?.Trim() switch
+    {
+        "1" => true,
+        "0" => false,
+        _ => android,
+    };
 
     public static A64Opt ParseOpts(string? noOpt)
     {

@@ -444,7 +444,7 @@ and after a load with another loop body the new code runs, not the old translati
 
 ## perf/bigjit-nflags (2026-12-13): guest flags in the host's NZCV (`VITASHARP_JIT_NFLAGS=1`)
 
-Off by default and independent of `VITASHARP_JIT_SRA`; without it the code is the one described below, word by word
+On by default on Android only (with `VITASHARP_JIT_SRA`, from which it is independent; `=0` turns it off); without it the code is the one described below, word by word
 (`Arm64DefaultCodeIsUnchanged` hashes 1522 blocks against the code of 69f0b92d6). Pinned counters only.
 
 **Why.** A guest compare at the end of a block cost a `cset` per flag and two `stp`, and the next block loaded the words
@@ -477,7 +477,7 @@ Device's mode (budget only), host instructions per iteration, default -> nflags 
 
 ## perf/bigjit-sra (2026-12-11): guest registers in host registers (`VITASHARP_JIT_SRA=1`)
 
-Off by default; without the key (or with `=0`) every block is the code described below. Only with pinned counters
+On by default on Android only; without the key elsewhere, or with `=0`, every block is the code described below. Only with pinned counters
 (the device's mode).
 
 **Why.** The code-quality table (`Arm64CodeQualityTable`) showed that a linked loop spends most of its host instructions
@@ -1109,9 +1109,9 @@ callouts in lock loops plus NEON callouts); IL 24.6. That regression is what the
 - `VITASHARP_NATIVE_A64_NOOPT=all|pin,backedge,fuse,pair,vcache,fpcr,fpcheck,dirty,lit`: ARM64 backend optimisations off
   (bisection on a device, see "perf/arm64-jit").
 - `VITASHARP_JIT_SRA=1`: ARM64 static registers, guest R0-R7 and R12-R14 kept in host registers between linked blocks (see
-  "perf/bigjit-sra"); off by default.
+  "perf/bigjit-sra"); default: on on Android, off elsewhere.
 - `VITASHARP_JIT_NFLAGS=1`: ARM64 guest flags kept in the host's NZCV between linked blocks (see "perf/bigjit-nflags");
-  off by default.
+  default: on on Android, off elsewhere.
 - `VITASHARP_NATIVE_VALIDATE=1`: validate IR of every block.
 - `VITASHARP_NATIVE_COUNTERS=1`: x64 blocks count executed VFP/NEON ops and conditional branches (PERF cycles lines).
 - `VITASHARP_NATIVE_CORPUS=file`: append every compiled block (for `CompileCostBenchmark`, read via `VITASHARP_BENCH_CORPUS`).
