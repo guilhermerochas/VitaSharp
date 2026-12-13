@@ -324,8 +324,10 @@ public sealed class ThreadPlacementPlanner
 
             if (GpuSubmitterOnFastCores && g.Tid == gpuSubmitterTid)
             {
+                // under every policy: with PlacementPolicy.System (the phone's default) the hot placement is every core,
+                // which undid the move to the fast cores at the next step, so the switch had no effect
                 hot.Add(g.Tid);
-                placements[g.Tid] = hotPlacement;
+                placements[g.Tid] = Placement.Big;
             }
             else if (busy && hot.Count < slots)
             {

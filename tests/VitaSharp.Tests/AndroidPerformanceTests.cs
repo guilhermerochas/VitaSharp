@@ -186,6 +186,27 @@ public sealed class AndroidPerformanceTests : IDisposable
         Assert.Equal(Placement.NotBig, off.Placements[11]);
     }
 
+    /// <summary>The phone's default policy leaves the hot threads on every core; the recorder asked onto the fast cores
+    /// stays there step after step, and nothing else moves.</summary>
+    [Fact]
+    public void GxmSceneRecorderStaysOnTheFastCoresUnderTheSystemPolicy()
+    {
+        ThreadSample gpu = new(20, ThreadKind.Gpu, "GPU worker", 0.6, 20);
+        ThreadSample[] threads = [Guest(10, 0.6), Guest(11, 0.5), Guest(12, 0.5), gpu];
+        var p = new ThreadPlacementPlanner(HelioG99(), policy: PlacementPolicy.System, gpuSubmitterOnFastCores: true);
+        var off = new ThreadPlacementPlanner(HelioG99(), policy: PlacementPolicy.System);
+        for (int step = 0; step < 5; step++)
+        {
+            PlacementPlan plan = p.Plan(threads, gpuSubmitterTid: 11);
+            PlacementPlan before = off.Plan(threads, gpuSubmitterTid: 11);
+            Assert.Equal(Placement.Big, plan.Placements[11]);
+            Assert.NotEqual(Placement.Big, before.Placements[11]);
+            Assert.Equal(before.Placements[10], plan.Placements[10]);
+            Assert.Equal(before.Placements[12], plan.Placements[12]);
+            Assert.Equal(before.Placements[20], plan.Placements[20]);
+        }
+    }
+
     [Fact]
     public void OneFastCoreKeepsItForTheMainThreadAndTheGpuGoesToTheMidCores()
     {
