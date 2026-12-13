@@ -457,7 +457,7 @@ fixed (first version) one temp register was left with block counts and the spill
 the key (arm sum 38.6 against 33.2 host instructions per iteration), so the eleven registers hot code uses most are
 fixed and the temps keep x21-x25 and x27. The trampoline loads them after the memory base, the epilogue stores them
 first, and the handler call (`CallHandler`, the only `blr` in blocks: interpreter, HLE, FP and vector slow paths)
-stores all eleven before the call and loads them after,
+stores the changed ones before the call and loads what is needed after (Callouts below),
 so every reader of `CpuState.R` (callouts, the dispatcher, save states, thread switches, the debugger, interrupts, the
 native verifier) sees them in the state. Linked blocks neither store nor load them. Host faults: the fault handler
 only changes the pc to the block's fault stub, which ends in the epilogue (store), so the abort sees the registers of
@@ -474,14 +474,23 @@ Device's mode (budget only), host instructions per iteration without -> with the
 vfp mat4 98.1 -> 93.4. A loop with two callouts gets longer (54.1 -> 76.4, ~11 host instructions per handler call:
 the eleven fixed registers are stored before and loaded after every `blr`).
 
-Callouts (2026-12-12). x5-x15 are caller-saved, so any C# call destroys them: a mask of the registers a handler reads
-cannot remove the store and the reload, only where they go. What the key does instead: a run of consecutive SIMD-only
-callouts (`ArmFrontend.IsSimdDataOnly`: VFP/NEON data operations whose handlers use only D registers and FPSCR, the
-same list that keeps the core-register cache across their callouts without the key) stores the registers before the
-first call and reloads them after the last (`Arm64Emitter.CalloutBatch`); the next op of any other kind reloads first,
-and an abort inside the run goes through a reload before the abort path. Every other callout (HLE, VMSR, interpreter
-fallback, exclusives) still stores and reloads all eleven: an HLE call can block, switch threads or be held for a save
-state, which read the whole register file. Deferred regions (`A64Opt.DeferRegions`) store the fixed registers before
+Callouts (2026-12-13). x5-x15 are caller-saved, so any C# call destroys them. `Arm64Emitter` keeps two masks of the
+fixed registers while it lowers straight-line code: `_newerThanState` (written since they were last stored; all of them
+at a block's entry and at a label, where what the code before left in them is not known) and `_onlyInState` (a call
+destroyed the host register and nothing has needed it since). A callout stores the first set and leaves all eleven in
+the second; a register is loaded when a `GetReg` reads it (with the other half of its pair, the same one instruction),
+not at all when it is written first, and all that are left are loaded before a label, branch, exit, guard, fault mark
+or exclusive, so code that can leave the block always finds every register in its host register. That holds for every
+handler: after one that writes guest registers the state is the truth and the loads read it. The abort exit of a
+callout loads all eleven from the state before the abort path, whose epilogue stores them. A handler path that merges
+with inline code (an FP op without `fpentry`) still loads everything at once. Per iteration of a loop (registers stored
++ loaded, `Arm64StaticRegsCalloutKeepsOnlyWhatIsNeeded`): one callout 11 + 11 as before; two with an add between them
+22 + 22 -> 11 + 13 (83.5 -> 73.5 host instructions); two with two constants set between them 22 + 22 -> 11 + 9 (80.5 ->
+67.5); one SIMD callout and two MRS 33 + 33 -> 12 + 15 (163 -> 142, 120 without the key).
+The floor is one store and one load of all eleven per run of callouts (12 instructions): the registers the block does
+not touch still hold guest values that the call destroys, so "arm 2 callouts" stays at 64.4 host instructions per
+iteration in the device's mode (54.1 without the key). Going below needs guest registers in callee-saved host
+registers, or one call for a whole run. Deferred regions (`A64Opt.DeferRegions`) store the fixed registers before
 their branch (a move) instead of on both paths, which made 162 of 1200 fuzzed blocks longer with the key (now 34
 shorter, 7 longer). `Arm64BlockCost` compiles with the key like the device. Device's mode with the key: arm 2 callouts
 77.4 -> 64.4 (54.1 without the key: one store and one reload per run remain), arm max 31.5 -> 30.5; the rest unchanged.
