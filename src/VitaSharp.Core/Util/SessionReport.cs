@@ -558,6 +558,7 @@ public static class SessionReport
         yield return HostTimeoutTimer.PerfLine(frames);
         yield return GuestClock.LagLine();
         yield return VitaSharp.Core.Kernel.WorkClock.Line();
+        yield return MeasureKeys.Line();
         if (GcWindow.Line(frames) is { } gcWindow)
         {
             yield return gcWindow;

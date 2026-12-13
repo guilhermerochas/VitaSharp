@@ -6,8 +6,8 @@ using VitaSharp.Core.Kernel;
 namespace VitaSharp.Core.Util;
 
 /// <summary>
-/// The "PERF measure keys" line of the periodic summary: the state of every A/B key of this measurement build, read from
-/// what the running program uses (not from the environment), so a boot's log says which side of the comparison it is.
+/// The "PERF measure keys" line (periodic summary, end of run): the state of every A/B key of this measurement build,
+/// read from what the running program uses (not from the environment), so a log says which side of the comparison it is.
 /// </summary>
 internal static class MeasureKeys
 {
