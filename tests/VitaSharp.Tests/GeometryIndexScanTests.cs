@@ -174,7 +174,7 @@ public sealed class GeometryIndexScanTests(GuestMemoryFixture fx)
                     Index32 = index32,
                 };
                 draw.Streams[0] = vertices;
-                GeometrySnapshot? snapshot = GeometrySnapshot.Take([draw]);
+                var snapshot = GeometrySnapshot.Take([draw]);
                 Assert.NotNull(snapshot);
                 Assert.True(snapshot.TryGet(indices, Count * (index32 ? 4 : 2), out _));
                 Assert.True(snapshot.TryGet(vertices + Lowest * Stride, (Highest - Lowest) * Stride + 12, out ReadOnlySpan<byte> bytes));

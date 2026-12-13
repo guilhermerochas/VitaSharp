@@ -18,12 +18,12 @@ public static class DrawCopyStats
 
     /// <summary>Uniform bytes by path: copied from guest memory, zeroed after a shorter copy, read from the block of an
     /// earlier draw instead.</summary>
-    internal static readonly long[] Copied = new long[2], Zeroed = new long[2], Reused = new long[2], UniformTicks = new long[2];
+    public static readonly long[] Copied = new long[2], Zeroed = new long[2], Reused = new long[2], UniformTicks = new long[2];
 
     /// <summary>Game threads, at a scene's end: scenes, kicks of held scenes, and Stopwatch ticks of the whole scene end,
     /// of waiting for the hold's lock, of finding the geometry ranges (index scan) and copying them, and of the
     /// dirty-page sweep.</summary>
-    internal static long SceneEnds, HeldKicks, SceneEndTicks, LockTicks, RangeTicks, GeometryTicks, GeometryBytes, SweepTicks;
+    public static long SceneEnds, HeldKicks, SceneEndTicks, LockTicks, RangeTicks, GeometryTicks, GeometryBytes, SweepTicks;
 
     private static int s_workerDraws;
 
