@@ -303,22 +303,64 @@ public sealed partial class Pvf : HleModule
         string file = SystemFonts[index].File, key = SystemFontDir + file;
         if (SystemFontOverride == null && s_files.TryGetValue(key, out var cached)) return cached;
         byte[]? data = SystemFontOverride != null ? SystemFontOverride(file) : ReadVfs(key);
-        if (data == null) { error = ERR_FILEOPEN; return null; }
+        if (data == null)
+        {
+            // never kept in s_files: the font package may be installed while the emulator runs
+            PvfFace? standIn = DeviceFace(index);
+            if (standIn == null)
+            {
+                WarnMissing(key);
+                error = ERR_FILEOPEN;
+            }
+
+            return standIn;
+        }
+
         var face = PvfFace.Open(data, 0);
         if (face == null) { error = ERR_ILLEGALVERSION; return null; }
         if (SystemFontOverride == null) face = s_files.GetOrAdd(key, face);
         return face;
     }
 
+    /// <summary>The font of this device that stands in for a system font whose file is missing (a console always has
+    /// the files: they come from the factory, and a system update alone does not carry them); null when there is none.</summary>
+    PvfFace? DeviceFace(int index)
+    {
+        HostFontCatalog? device = HostFontsOverride ?? (SystemFontOverride == null ? HostFontCatalog.ThisDevice : null);
+        if (device == null)
+        {
+            return null;
+        }
+
+        (string file, ushort family, ushort style, ushort language, _) = SystemFonts[index];
+        // libpvf's codes: family 2 = serif; style 2 = italic, 5 = bold, 6 = bold italic
+        PvfFace? face = device.Find((HostFontGroup)language, family == 2, style is 5 or 6, style is 2 or 6, out string deviceFile);
+        if (face != null)
+        {
+            Log.InfoOnce($"pvf-device-{file}", $"ScePvf: {file} is not installed, using this device's {deviceFile} (face {face.SubIndex}) instead");
+        }
+
+        return face;
+    }
+
+    static void WarnMissing(string vitaPath) =>
+        Log.WarnOnce($"pvf-missing-{vitaPath}", $"ScePvf: font file {vitaPath} not found (install the firmware fonts into sa0:data/font/pvf)");
+
     byte[]? ReadVfs(string vitaPath)
     {
         string? host = Emu?.Vfs.Resolve(vitaPath);
-        if (host == null || !File.Exists(host))
+        return host != null && File.Exists(host) ? File.ReadAllBytes(host) : null;
+    }
+
+    byte[]? ReadUserFile(string vitaPath)
+    {
+        byte[]? data = ReadVfs(vitaPath);
+        if (data == null)
         {
-            Log.WarnOnce($"pvf-missing-{vitaPath}", $"ScePvf: font file {vitaPath} not found (install the firmware fonts into sa0:data/font/pvf)");
-            return null;
+            WarnMissing(vitaPath);
         }
-        return File.ReadAllBytes(host);
+
+        return data;
     }
 
     bool HasFreeSlot(PvfLib lib) { lock (_lock) return Array.IndexOf(lib.Slots, null) >= 0; }
@@ -407,7 +449,7 @@ public sealed partial class Pvf : HleModule
         if (errorCode.IsNull) return 0;
         if (filename == 0) return Fail(errorCode, ERR_ARG);
         string path = GuestMemory.ReadCString(filename);
-        return OpenData(libId, mode, () => ReadVfs(path), subFontIndex, errorCode);
+        return OpenData(libId, mode, () => ReadUserFile(path), subFontIndex, errorCode);
     }
 
     [Hle]
@@ -629,8 +671,9 @@ public sealed partial class Pvf : HleModule
             if (v >= 0) return v >= 2147483648f ? int.MaxValue : (int)MathF.Ceiling(v);
             return v <= -2147483648f ? int.MinValue : (int)MathF.Floor(v);
         }
-        int height = face.Ascender - face.Descender + face.LineGap;
-        int[] m = [0, Metric(height), Metric(face.Ascender), Metric(face.Descender), 0, 0, 0, 0,
+        (int ascender, int descender, int lineGap) = face.LineMetrics;
+        int height = ascender - descender + lineGap;
+        int[] m = [0, Metric(height), Metric(ascender), Metric(descender), 0, 0, 0, 0,
             Metric(face.AdvanceWidthMax), Metric(face.MaxVerticalAdvanceUnits)];
         GuestMemory.Fill(fontInfo, 0, 0x130);
         for (int i = 0; i < m.Length; i++)
