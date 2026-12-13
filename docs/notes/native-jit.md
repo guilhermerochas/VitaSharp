@@ -442,6 +442,35 @@ comparison. Tests: `CodeRevalidateTests` (unchanged blocks are the same objects 
 changed ARM and Thumb-32 code and a dependent block are dropped; a compiled x64 loop keeps its entry and runs again,
 and after a load with another loop body the new code runs, not the old translation).
 
+## perf/bigjit-nflags (2026-12-13): guest flags in the host's NZCV (`VITASHARP_JIT_NFLAGS=1`)
+
+Off by default and independent of `VITASHARP_JIT_SRA`; without it the code is the one described below, word by word
+(`Arm64DefaultCodeIsUnchanged` hashes 1522 blocks against the code of 69f0b92d6). Pinned counters only.
+
+**Why.** A guest compare at the end of a block cost a `cset` per flag and two `stp`, and the next block loaded the words
+back, only because the cycle budget (`adds x28` + `b.ge`) and other compares of the emitter overwrite NZCV.
+
+**The change.** NZCV holds the guest's N Z C V at every block entry and every way out (linked exit, shared tails,
+epilogue). The trampoline loads them from the state last and the epilogue stores them first, so the dispatcher, the HLE,
+save states, thread switches and the native verifier find them in `CpuState`. The budget is `add x28` + `tbz x28, #63`
+(TBZ reaches 32 KB: a block of more than 8191 words is lowered again with a `tbnz` over a `b`), and the dispatch table and return
+stack compare with `eor` + `cbz`/`cbnz`. Inside a block each flag's places are tracked (`FlagPlaces`): NZCV, a copy in
+x25 (made with one `mrs` only before an instruction that overwrites flags still needed), the state (after a handler that
+uses them), or a known 0 or 1; a flag temp becomes a register only when it is needed as a value. Two paths that meet
+after a region that sets flags both bring them in x25. An instruction that can host-fault saves them first if it writes
+NZCV itself, and the fault exit takes them from there. An exit does not bring flags its target overwrites first.
+
+**Instructions that write NZCV and are not guest flags** (`Arm64Emitter.ClobbersHostFlags`): carry-ins of ADC/SBC, TST,
+CmpEq, Select, register shifts, 64-bit adds, STREX, 16-bit VCVT to fixed point, VCMP and every handler call. The tests
+check the words emitted for every other IR instruction (`AuditHostFlags`): a new lowering with a compare must be listed.
+
+Device's mode (budget only), host instructions per iteration, default -> nflags | sra -> both: arm sum 31.1 -> 25.7 |
+26.4 -> 21.0, arm cmp 26.1 -> 20.7 | 23.4 -> 18.0, arm max 34.2 -> 25.8 | 30.5 -> 22.1, thumb memcpy 44.1 -> 38.7 |
+39.4 -> 34.0, vfp mat4 98.1 -> 92.7 | 93.4 -> 88.0, arm 2 callouts 54.1 -> 49.6 | 64.4 -> 59.9
+(`Arm64NativeFlagsCostTable`). Not measured on a device yet.
+
+**References.** FEX keeps the x86 flags in NZCV between blocks; Box64's NATIVEFLAGS does it inside a block.
+
 ## perf/bigjit-sra (2026-12-11): guest registers in host registers (`VITASHARP_JIT_SRA=1`)
 
 Off by default; without the key (or with `=0`) every block is the code described below. Only with pinned counters
@@ -1076,6 +1105,8 @@ callouts in lock loops plus NEON callouts); IL 24.6. That regression is what the
   (bisection on a device, see "perf/arm64-jit").
 - `VITASHARP_JIT_SRA=1`: ARM64 static registers, guest R0-R7 and R12-R14 kept in host registers between linked blocks (see
   "perf/bigjit-sra"); off by default.
+- `VITASHARP_JIT_NFLAGS=1`: ARM64 guest flags kept in the host's NZCV between linked blocks (see "perf/bigjit-nflags");
+  off by default.
 - `VITASHARP_NATIVE_VALIDATE=1`: validate IR of every block.
 - `VITASHARP_NATIVE_COUNTERS=1`: x64 blocks count executed VFP/NEON ops and conditional branches (PERF cycles lines).
 - `VITASHARP_NATIVE_CORPUS=file`: append every compiled block (for `CompileCostBenchmark`, read via `VITASHARP_BENCH_CORPUS`).

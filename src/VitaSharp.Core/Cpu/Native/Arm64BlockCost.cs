@@ -37,6 +37,7 @@ public readonly record struct Arm64BlockCost(int GuestInstructions, long GuestCy
         TwoWayDispatch = true,
         PatchLinks = (Arm64Emitter.Opts & Arm64Emitter.A64Opt.PatchLinks) != 0,
         StaticRegs = Arm64Emitter.StaticRegs, // VITASHARP_JIT_SRA: the code the device runs (with the pinned counters)
+        NativeFlags = Arm64Emitter.NativeFlags, // VITASHARP_JIT_NFLAGS
     };
 
     /// <summary>The cost of <paramref name="b"/>, null when the backend rejects it. <paramref name="successors"/> finds

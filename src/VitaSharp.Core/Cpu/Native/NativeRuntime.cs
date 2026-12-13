@@ -78,10 +78,11 @@ public sealed unsafe partial class NativeRuntime
             bool noCounts = pinned && (Arm64Emitter.Opts & Arm64Emitter.A64Opt.NoBlockCounts) != 0
                 && Environment.GetEnvironmentVariable(Util.EnvVars.NativeCounters) != "1";
             bool staticRegs = pinned && Arm64Emitter.StaticRegs;
+            bool nativeFlags = pinned && Arm64Emitter.NativeFlags;
             int trampSize = 0;
             byte* entry64 = Code.Place(_ =>
             {
-                byte[] t = Arm64Emitter.EmitTrampoline(out epi, pinned, blockCounts: !noCounts, staticRegs: staticRegs);
+                byte[] t = Arm64Emitter.EmitTrampoline(out epi, pinned, blockCounts: !noCounts, staticRegs: staticRegs, nativeFlags: nativeFlags);
                 trampSize = t.Length;
                 return t;
             });
@@ -94,7 +95,7 @@ public sealed unsafe partial class NativeRuntime
             ulong epilogue = (ulong)(entry64 + epi);
             if (!NoLink)
             {
-                ResumeEntry = (nint)Code.Place(_ => Arm64Emitter.EmitDispatchEntry(epilogue, TwoWay ? (ulong)Code.ExecBase : 0, staticRegs));
+                ResumeEntry = (nint)Code.Place(_ => Arm64Emitter.EmitDispatchEntry(epilogue, TwoWay ? (ulong)Code.ExecBase : 0, staticRegs, nativeFlags));
             }
 
             if (s_skipGcTransition)
@@ -113,6 +114,7 @@ public sealed unsafe partial class NativeRuntime
                 NoBlockCounts = noCounts,
                 PatchLinks = pinned && (Arm64Emitter.Opts & Arm64Emitter.A64Opt.PatchLinks) != 0,
                 StaticRegs = staticRegs,
+                NativeFlags = nativeFlags,
             };
             PatchLinks = Arm64Stubs.PatchLinks;
             return;

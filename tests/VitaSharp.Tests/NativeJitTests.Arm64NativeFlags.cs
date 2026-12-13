@@ -2,6 +2,7 @@ using VitaSharp.Core.Cpu;
 using VitaSharp.Core.Cpu.Backends;
 using VitaSharp.Core.Cpu.Native;
 using VitaSharp.Core.Memory;
+using VitaSharp.Core.Util;
 
 namespace VitaSharp.Tests;
 
@@ -37,7 +38,7 @@ public sealed unsafe partial class NativeJitTests
         }
     }
 
-    /// <summary>The modes to test: default, native flags, and both options in the sandbox; the process's one on an ARM64
+    /// <summary>The modes to test: the four combinations of the two options in the sandbox; the process's one on an ARM64
     /// host.</summary>
     private static (bool Flags, bool Static)[] FlagModes()
     {
@@ -46,7 +47,7 @@ public sealed unsafe partial class NativeJitTests
             return [(NativeRuntime.Instance.Arm64Stubs.NativeFlags, NativeRuntime.Instance.Arm64Stubs.StaticRegs)];
         }
 
-        return [(false, false), (true, false), (true, true)];
+        return [(false, false), (true, false), (false, true), (true, true)];
     }
 
     /// <summary>Guest flag state accesses (LDR/STR, LDP/STP of W registers at x19 + N..V), CSETs and NZCV writes in the
@@ -385,6 +386,77 @@ public sealed unsafe partial class NativeJitTests
         return r;
     }
 
+    /// <summary>An HLE that changes R0 and the flags and then fails.</summary>
+    private sealed class FailingHandler : CpuCore.ISvcHandler
+    {
+        public uint Flags;
+
+        public bool TryHandleSvc(CpuState* s) => TryHandleSvcNative(s);
+
+        public bool TryHandleSvcNative(CpuState* s)
+        {
+            s->R[0] = 0xCAFE_0000 | Flags;
+            s->N = Flags >> 3 & 1;
+            s->Z = Flags >> 2 & 1;
+            s->C = Flags >> 1 & 1;
+            s->V = Flags & 1;
+            throw new InvalidOperationException("the handler failed");
+        }
+    }
+
+    /// <summary>
+    /// A handler that writes the flags and then stops the block leaves its own flags in the state, not an older copy: a
+    /// SIMD handler earlier in the block made one (its abort path takes the flags from there), the ADCS after it and the
+    /// failing handler changed them since. With static registers both kinds of handler leave through a path that also loads
+    /// the guest registers.
+    /// </summary>
+    [Arm64SandboxFact]
+    public void Arm64NativeFlagsOfAHandlerThatStopsTheBlock()
+    {
+        EnsureGuestPages();
+        // cmp r0, r1; vqshl.s32 d0, d1, d2 (a SIMD handler); adcs r4, r4, r5; svc #1 (fails); b .
+        uint[] program = [0xE1500001, 0xF2220411, 0xE0B44005, 0xEF000001, 0xEAFFFFFE];
+        CpuCore? oldCore = CpuCore.CurrentCore;
+        using var core = new CpuCore(new BlockCache());
+        var handler = new FailingHandler();
+        core.SvcHandler = handler;
+        CpuCore.CurrentCore = core;
+        CpuState* s = CpuState.Allocate();
+        var problems = new List<string>();
+        try
+        {
+            foreach ((bool flags, bool fixedRegs) in FlagModes())
+            {
+                using var modes = new Arm64Modes(flags, fixedRegs);
+                using var arena = new ArenaScope();
+                using IArm64Runner sb = Arm64Runner.Create();
+                PlaceProgram(program);
+                CompiledBlock compiled = NativeArm64Compiler.Instance.Compile(BlockBuilder.Build(CodeBase, false), sb.Stubs, hleCallouts: true)!;
+                for (uint expected = 0; expected < 16; expected++)
+                {
+                    handler.Flags = expected;
+                    new RandomState(new Random((int)expected)).Apply(s, false);
+                    s->R[0] = 5;
+                    s->R[1] = 5;
+                    Assert.Throws<InvalidOperationException>(() => RunArm64(sb, s, compiled.NativeEntry));
+                    s->CalloutFault = 0;
+                    uint found = s->N << 3 | s->Z << 2 | s->C << 1 | s->V;
+                    if (found != expected || s->R[0] != (0xCAFE_0000 | expected))
+                    {
+                        problems.Add($"flags {flags} static {fixedRegs}: NZCV {found:X} R0 {s->R[0]:X8}, the handler left {expected:X} and {0xCAFE_0000 | expected:X8}");
+                    }
+                }
+            }
+        }
+        finally
+        {
+            CpuCore.CurrentCore = oldCore;
+            CpuState.Free(s);
+        }
+
+        Assert.True(problems.Count == 0, string.Join("\n", problems));
+    }
+
     /// <summary>The data abort matrix with the guest flags in NZCV: guards and host fault exits leave the flags the
     /// instruction started with (LDM/STM with writeback, PUSH/POP, VLDM, exclusives).</summary>
     [Arm64SandboxTheory]
@@ -433,9 +505,9 @@ public sealed unsafe partial class NativeJitTests
     [InlineData("E1500001,11510000,E5983000,E1A04061,EAFFFFFE")]          // cmp; cmpne r1,r0; ldr (aborts); mov r4,r1,rrx
     public void Arm64NativeFlagsAtHostFaults(string words)
     {
-        if (Arm64Runner.Native || !HostFaultAborts.Supported)
+        if (!HostFaultAborts.Supported || (Arm64Runner.Native && !HostFaultAborts.Arm64FaultExits))
         {
-            return; // needs the sandbox's emulated fault handler
+            return; // this host takes no data aborts from host faults
         }
 
         EnsureGuestPages();
@@ -452,17 +524,21 @@ public sealed unsafe partial class NativeJitTests
                 PlaceProgram(program);
                 var cache = new BlockCache();
                 cache.ArmDataAborts();
+                using IArm64Runner sb = Arm64Runner.Create();
                 var rng = new Random(99);
                 for (int k = 0; k < 60; k++)
                 {
-                    // one sandbox per run, as the data abort matrix does: a second fault on the page is not raised in the same one
-                    using var sb = new Arm64Sandbox();
-                    sb.ProtectGuestPage(AbortTestAddress);
+                    // the sandbox: another page per run, since its emulator does not raise a second fault on one page (a
+                    // sandbox per fault, as the data abort matrix has, takes minutes here). An ARM64 process takes every
+                    // fault on the same page, through the real signal handler.
+                    uint unmapped = Arm64Runner.Native ? AbortTestAddress : AbortTestAddress + (uint)k * 0x1000;
+                    Assert.Equal(0, GuestMemory.MappedTable(GuestMemory.Base)[unmapped >> 12]);
+                    (sb as Arm64Sandbox)?.ProtectGuestPage(unmapped);
                     void RunNative(Block block, CpuState* state) => RunArm64(sb, state, NativeArm64Compiler.Instance.Compile(block, sb.Stubs, successors: (pc, thumb) => cache.Get(pc, thumb))!.NativeEntry);
                     var start = new RandomState(rng);
                     start.Regs[0] = (uint)rng.Next(4) << 30 | (uint)rng.Next(3);
                     start.Regs[1] = (uint)rng.Next(4) << 30 | (uint)rng.Next(3);
-                    start.Regs[8] = AbortTestAddress;
+                    start.Regs[8] = unmapped;
                     start.Flags = (uint)rng.Next(16) << 28;
                     start.Apply(s, false);
                     s->AbortGuard = 1; // the process has a data abort handler: the interpreter checks every access too
@@ -509,9 +585,16 @@ public sealed unsafe partial class NativeJitTests
     [Arm64SandboxTheory]
     [InlineData(400, 7001, int.MaxValue)]
     [InlineData(250, 7002, 3)]
+    [InlineData(250, 7003, 5)]
+    [InlineData(300, 7004, int.MaxValue)]
     public void Arm64NativeFlagsRandomProgramsMatchInterpreter(int iterations, int seed, int temps)
     {
         EnsureGuestPages();
+        if (int.TryParse(Environment.GetEnvironmentVariable(EnvVars.FuzzIter), out int itOverride))
+        {
+            iterations = itOverride;
+        }
+
         int wasTemps = Arm64Emitter.MaxTempRegisters;
         CpuState* s = CpuState.Allocate();
         var failures = new List<string>();
@@ -561,6 +644,90 @@ public sealed unsafe partial class NativeJitTests
         }
 
         Assert.True(failures.Count == 0, string.Join("\n", failures));
+    }
+
+    /// <summary>
+    /// Blocks of the greatest length, with and without data abort guards (their exits are laid out after the block): longer
+    /// than the one-instruction budget check reaches (32 KB) they are lowered with its long form, and with a budget that is
+    /// spent at once and one that is not they end in the interpreter's state. The log has each block's length and whether
+    /// its short form could be encoded at all.
+    /// </summary>
+    [Arm64SandboxTheory]
+    [InlineData("E0B44005")]                            // adcs r4, r4, r5
+    [InlineData("E1901F9F,E1803F94")]                   // ldrex r1, [r0]; strex r3, r4, [r0]
+    [InlineData("E8B000FE,E240001C,E0D44001")]         // ldmia r0!, {r1-r7}; sub r0, r0, #28; sbcs r4, r4, r1
+    public void Arm64NativeFlagsInLongBlocks(string words)
+    {
+        EnsureGuestPages();
+        uint[] pattern = words.Split(',').Select(w => Convert.ToUInt32(w, 16)).ToArray();
+        uint[] program = new uint[BlockBuilder.MaxInstructions * 2 / pattern.Length * pattern.Length + 4];
+        for (int i = 0; i < program.Length - 4; i++)
+        {
+            program[i] = pattern[i % pattern.Length];
+        }
+
+        program[^4] = 0x23A02001; // movhs r2, #1
+        program[^3] = 0xEA000000; // b end
+        program[^2] = 0xE1A00000;
+        program[^1] = 0xEAFFFFFE; // end: b .
+        int end = program.Length - 1, wasReach = Arm64Emitter.MaxShortBranchWords;
+        CpuState* s = CpuState.Allocate();
+        try
+        {
+            foreach ((bool flags, bool fixedRegs, bool guards) in FlagModes().SelectMany(mode => new[] { (mode.Flags, mode.Static, false), (mode.Flags, mode.Static, true) }))
+            {
+                using var modes = new Arm64Modes(flags, fixedRegs);
+                using var arena = new ArenaScope();
+                using IArm64Runner sb = Arm64Runner.Create();
+                PlaceProgram(program);
+                var cache = new BlockCache();
+                if (guards)
+                {
+                    cache.ArmDataAborts();
+                }
+
+                long farBefore = Arm64Emitter.FarExitBlocks;
+                int longest = NativeArm64Compiler.Instance.Compile(cache.Get(CodeBase, false), sb.Stubs, hleCallouts: true)!.Native!.Value.Size / 4;
+                bool far = Arm64Emitter.FarExitBlocks != farBefore;
+                string shortForm = "fits";
+                Arm64Emitter.MaxShortBranchWords = int.MaxValue;
+                try
+                {
+                    NativeArm64Compiler.Instance.Compile(cache.Get(CodeBase, false), sb.Stubs, hleCallouts: true);
+                }
+                catch (InvalidOperationException e)
+                {
+                    shortForm = e.Message;
+                }
+
+                Arm64Emitter.MaxShortBranchWords = wasReach;
+                output.WriteLine($"flags {flags} static {fixedRegs} guards {guards}: {longest} words, long form {far}, short form: {shortForm}");
+                Assert.True(flags || !far, "the default code has no short form");
+                Assert.True(far || shortForm == "fits", "a block whose short form does not reach was not lowered again");
+                var compiled = new Dictionary<uint, CompiledBlock>();
+                for (int k = 0; k < 8; k++)
+                {
+                    var start = new RandomState(new Random(k));
+                    start.Regs[0] = DataBase + 0x1000;
+                    start.Apply(s, false);
+                    while (s->R[15] != CodeBase + 4 * (uint)end)
+                    {
+                        CpuCore.Interpret(s, cache.Get(s->R[15], false));
+                    }
+
+                    Snapshot interpreted = Take(s, null);
+                    start.Apply(s, false);
+                    RunProgram(sb, s, program, end, (k & 1) == 0 ? 1 : 1L << 40, compiled, cache);
+                    string diff = Diff(interpreted, Take(s, null));
+                    Assert.True(diff.Length == 0, $"flags {flags} static {fixedRegs} guards {guards} run {k}:{diff}");
+                }
+            }
+        }
+        finally
+        {
+            Arm64Emitter.MaxShortBranchWords = wasReach;
+            CpuState.Free(s);
+        }
     }
 
     private static uint[] RandomFlagProgram(Random rng)

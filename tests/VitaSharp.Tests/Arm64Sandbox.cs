@@ -84,7 +84,7 @@ public sealed unsafe partial class Arm64Sandbox : IArm64Runner
         bool pinned = (Arm64Emitter.Opts & Arm64Emitter.A64Opt.PinnedCounters) != 0;
         noBlockCounts &= pinned;
         bool staticRegs = pinned && Arm64Emitter.StaticRegs, nativeFlags = pinned && Arm64Emitter.NativeFlags;
-        _tramp = (ulong)code.Place(_ => Arm64Emitter.EmitTrampoline(out epi, pinned, blockCounts: !noBlockCounts, staticRegs: staticRegs));
+        _tramp = (ulong)code.Place(_ => Arm64Emitter.EmitTrampoline(out epi, pinned, blockCounts: !noBlockCounts, staticRegs: staticRegs, nativeFlags: nativeFlags));
         Stubs = new Arm64Emitter.Runtime
         {
             Epilogue = _tramp + (ulong)epi,
