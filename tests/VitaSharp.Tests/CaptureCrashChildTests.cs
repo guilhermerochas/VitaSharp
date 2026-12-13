@@ -82,7 +82,10 @@ public sealed class CaptureCrashChildTests(GuestMemoryFixture fixture) : IDispos
                 return false;
             }
         }, "the frames and the input to reach the disk");
-        File.WriteAllText(Path.Combine(root, "ready.txt"), Environment.ProcessId.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        // written aside and renamed: the parent polls for ready.txt and must never open it half written
+        string written = Path.Combine(root, "ready.tmp");
+        File.WriteAllText(written, Environment.ProcessId.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        File.Move(written, Path.Combine(root, "ready.txt"));
         // killed by the parent long before this ends
         Thread.Sleep(TimeSpan.FromMinutes(3));
     }
