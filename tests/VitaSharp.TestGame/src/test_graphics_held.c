@@ -14,6 +14,12 @@
  * sceGxmBeginScene waits for it):
  *   gxm_held_kick                   the held scene draws the pool as it was at its kick (green)
  *   gxm_held_kick_next_scene        the next scene draws the pool rewritten after its sceGxmBeginScene (red)
+ * Then one vertex buffer of eight pages, a rectangle at the start of each page, drawn by three scenes kicked into the
+ * front buffer. Only the sixth page is rewritten (its rectangle red instead of green) between the second and the third,
+ * which first clears the band: what an emulator keeps of the geometry of an earlier held scene must be exactly the
+ * pages the game did not write.
+ *   held_partial_rewrite            the rewritten page's rectangle has its new colour (red)
+ *   held_partial_rewrite_kept       the rectangles of the pages before and after it are drawn as they were (green)
  * Every scene here is clipped (region clip) to the 128x32 band of its checks: VitaSharp keeps a display-sized colour
  * buffer on the host GPU and writes back to memory only the small rectangles its draws can reach (up to 64x64 pixels,
  * as games read back luminance blocks), so a scene over the whole display would leave the checked pixels unread
@@ -30,11 +36,14 @@
 /* the band of each part's checks: 128x32 pixels, tile aligned */
 #define HELD_BAND_WIDTH 128
 #define HELD_BAND_HEIGHT 32
+/* held_partial_rewrite: pages of the vertex buffer, their size, and the page rewritten */
+#define PARTIAL_PAGES 8
+#define PARTIAL_PAGE_SIZE 4096
+#define PARTIAL_REWRITTEN 5
 
-static void rect_vertices(ColorVertex *device, float x, float y, uint32_t color)
+static void sized_rect_vertices(ColorVertex *device, float x, float y, float size, uint32_t color)
 {
     ColorVertex screen[HELD_VERTICES];
-    const float size = 16.0f;
     const float xs[HELD_VERTICES] = {x, x + size, x, x + size, x + size, x};
     const float ys[HELD_VERTICES] = {y, y, y + size, y, y + size, y + size};
     for (int index = 0; index < HELD_VERTICES; index++)
@@ -45,6 +54,11 @@ static void rect_vertices(ColorVertex *device, float x, float y, uint32_t color)
         screen[index].color = color;
     }
     gfx_color_vertices_to_device(device, screen, HELD_VERTICES);
+}
+
+static void rect_vertices(ColorVertex *device, float x, float y, uint32_t color)
+{
+    sized_rect_vertices(device, x, y, 16.0f, color);
 }
 
 /* Draws of the current scene clipped to the band of rows [bandTop, bandTop + HELD_BAND_HEIGHT). */
@@ -72,6 +86,63 @@ static void check_pixel(const char *check, const volatile uint32_t *pixels, int 
     uint32_t pixel = pixels[y * DISPLAY_STRIDE + x];
     result_check(AREA, check, pixel == expected, "pixel (%d,%d) 0x%08X, expected 0x%08X", x, y, (unsigned int)pixel,
                  (unsigned int)expected);
+}
+
+/* The vertices at the start of a page of the buffer. */
+static ColorVertex *partial_page(ColorVertex *buffer, int page)
+{
+    return (ColorVertex *)((uint8_t *)buffer + page * PARTIAL_PAGE_SIZE);
+}
+
+/* A held scene drawing the rectangle of every page of the buffer. */
+static void partial_scene(ColorVertex *buffer)
+{
+    gfx_front_scene_begin();
+    clip_to_band(128);
+    gfx_clear(RGBA(0, 0, 0, 255));
+    gfx_set_blend(BLEND_NONE);
+    for (int page = 0; page < PARTIAL_PAGES; page++)
+    {
+        gfx_draw_color_buffer(partial_page(buffer, page), HELD_VERTICES, SCE_GXM_PRIMITIVE_TRIANGLES);
+    }
+    gfx_front_scene_end();
+}
+
+static void partial_rewrite_run(void)
+{
+    SceUID uid;
+    ColorVertex *buffer = (ColorVertex *)gfx_alloc_gpu(PARTIAL_PAGES * PARTIAL_PAGE_SIZE, false, &uid);
+    if (buffer == NULL)
+    {
+        result_add(AREA, "held_partial_rewrite", RESULT_FAIL, "cannot allocate the vertex buffer");
+        return;
+    }
+    gfx_frame_begin(RGBA(0, 0, 0, 255));
+    gfx_frame_end();
+    const volatile uint32_t *front = gfx_front_pixels();
+    for (int page = 0; page < PARTIAL_PAGES; page++)
+    {
+        sized_rect_vertices(partial_page(buffer, page), 16.0f * page, 136.0f, 12.0f, RGBA(0, 255, 0, 255));
+    }
+    partial_scene(buffer);
+    partial_scene(buffer);
+    sized_rect_vertices(partial_page(buffer, PARTIAL_REWRITTEN), 16.0f * PARTIAL_REWRITTEN, 136.0f, 12.0f,
+                        RGBA(255, 0, 0, 255));
+    partial_scene(buffer);
+    gfx_flip_away();
+
+    check_pixel("held_partial_rewrite", front, 16 * PARTIAL_REWRITTEN + 6, 142, RGBA(255, 0, 0, 255));
+    int wrong = 0;
+    for (int page = 0; page < PARTIAL_PAGES; page++)
+    {
+        if (page != PARTIAL_REWRITTEN && front[142 * DISPLAY_STRIDE + 16 * page + 6] != RGBA(0, 255, 0, 255))
+        {
+            wrong++;
+        }
+    }
+    result_check(AREA, "held_partial_rewrite_kept", wrong == 0, "%d of %d unchanged rectangles are not green", wrong,
+                 PARTIAL_PAGES - 1);
+    gfx_free_gpu(uid, buffer);
 }
 
 void test_graphics_held_run(void)
@@ -120,4 +191,6 @@ void test_graphics_held_run(void)
     check_pixel("gxm_held_kick", front, 24, 72, RGBA(0, 255, 0, 255));
     check_pixel("gxm_held_kick_next_scene", front, 72, 72, RGBA(255, 0, 0, 255));
     gfx_free_gpu(uid, vertices);
+
+    partial_rewrite_run();
 }
