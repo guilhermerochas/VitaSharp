@@ -22,10 +22,7 @@ public static class HostClusters
     public const int SampleMs = 200;
 
     private static readonly object s_lock = new();
-    private static readonly ClusterWindow s_window = new();
-    private static readonly Dictionary<int, (string Sched, string Stat, long RunNs)> s_threads = [];
-    private static readonly Dictionary<int, (string Cur, long MaxKhz)> s_cores = [];
-    private static readonly byte[] s_buffer = new byte[1024];
+    private static readonly ClusterSampler s_sampler = new("/proc/self/task", "/sys/devices/system/cpu");
     private static Timer? s_timer;
     private static long s_windowStart;
 
@@ -48,8 +45,8 @@ public static class HostClusters
                 return null;
             }
 
-            string? line = s_window.Line((now - s_windowStart) / 1000.0);
-            s_window.Clear();
+            string? line = s_sampler.Window.Line((now - s_windowStart) / 1000.0);
+            s_sampler.Window.Clear();
             s_windowStart = now;
             return line;
         }
@@ -59,52 +56,8 @@ public static class HostClusters
     {
         lock (s_lock)
         {
-            foreach (KeyValuePair<int, string> thread in NativeThread.Names)
-            {
-                SampleThread(thread.Key, thread.Value);
-            }
+            s_sampler.Sample(NativeThread.Names);
         }
-    }
-
-    private static void SampleThread(int tid, string name)
-    {
-        if (!s_threads.TryGetValue(tid, out (string Sched, string Stat, long RunNs) entry))
-        {
-            entry = ($"/proc/self/task/{tid}/schedstat", $"/proc/self/task/{tid}/stat", -1);
-        }
-
-        int length = Read(entry.Sched);
-        if (length <= 0 || !TryRunNs(s_buffer.AsSpan(0, length), out long runNs))
-        {
-            s_threads.Remove(tid);
-            return;
-        }
-
-        length = Read(entry.Stat);
-        if (length <= 0 || !TryCore(s_buffer.AsSpan(0, length), out int core))
-        {
-            s_threads.Remove(tid);
-            return;
-        }
-
-        long lastNs = entry.RunNs;
-        s_threads[tid] = (entry.Sched, entry.Stat, runNs);
-        if (lastNs < 0 || runNs <= lastNs)
-        {
-            return;
-        }
-
-        if (!s_cores.TryGetValue(core, out (string Cur, long MaxKhz) coreEntry))
-        {
-            length = Read($"/sys/devices/system/cpu/cpu{core}/cpufreq/cpuinfo_max_freq");
-            long maxKhz = length > 0 && Utf8Parser.TryParse(s_buffer.AsSpan(0, length), out long parsed, out _) ? parsed : 0;
-            coreEntry = ($"/sys/devices/system/cpu/cpu{core}/cpufreq/scaling_cur_freq", maxKhz);
-            s_cores[core] = coreEntry;
-        }
-
-        length = Read(coreEntry.Cur);
-        long curKhz = length > 0 && Utf8Parser.TryParse(s_buffer.AsSpan(0, length), out long current, out _) ? current : 0;
-        s_window.Add(name, coreEntry.MaxKhz, runNs - lastNs, curKhz);
     }
 
     /// <summary>The run time on a CPU (ns): the first field of /proc/.../schedstat.</summary>
@@ -150,17 +103,81 @@ public static class HostClusters
 
         return false;
     }
+}
 
-    /// <summary>Reads a small proc/sys file into <see cref="s_buffer"/>: its length, 0 when it cannot be read.</summary>
-    private static int Read(string path)
+/// <summary>Reads the named threads' run time, core and clock (PERF clusters) under <paramref name="threadsRoot"/>
+/// (/proc/self/task) and <paramref name="coresRoot"/> (/sys/devices/system/cpu) into <see cref="Window"/>.</summary>
+internal sealed class ClusterSampler(string threadsRoot, string coresRoot)
+{
+    private readonly Dictionary<int, (string Sched, string Stat, long RunNs)> _threads = [];
+    private readonly Dictionary<int, (string Cur, long MaxKhz)> _cores = [];
+    private readonly byte[] _buffer = new byte[1024];
+
+    public ClusterWindow Window { get; } = new();
+
+    /// <summary>Reads that failed, each one an exception (tests).</summary>
+    public long FailedReads { get; private set; }
+
+    public void Sample(IEnumerable<KeyValuePair<int, string>> threads)
+    {
+        foreach (KeyValuePair<int, string> thread in threads)
+        {
+            SampleThread(thread.Key, thread.Value);
+        }
+    }
+
+    private void SampleThread(int tid, string name)
+    {
+        if (!_threads.TryGetValue(tid, out (string Sched, string Stat, long RunNs) entry))
+        {
+            entry = ($"{threadsRoot}/{tid}/schedstat", $"{threadsRoot}/{tid}/stat", -1);
+        }
+
+        int length = Read(entry.Sched);
+        if (length <= 0 || !HostClusters.TryRunNs(_buffer.AsSpan(0, length), out long runNs))
+        {
+            _threads.Remove(tid);
+            return;
+        }
+
+        length = Read(entry.Stat);
+        if (length <= 0 || !HostClusters.TryCore(_buffer.AsSpan(0, length), out int core))
+        {
+            _threads.Remove(tid);
+            return;
+        }
+
+        long lastNs = entry.RunNs;
+        _threads[tid] = (entry.Sched, entry.Stat, runNs);
+        if (lastNs < 0 || runNs <= lastNs)
+        {
+            return;
+        }
+
+        if (!_cores.TryGetValue(core, out (string Cur, long MaxKhz) coreEntry))
+        {
+            length = Read($"{coresRoot}/cpu{core}/cpufreq/cpuinfo_max_freq");
+            long maxKhz = length > 0 && Utf8Parser.TryParse(_buffer.AsSpan(0, length), out long parsed, out _) ? parsed : 0;
+            coreEntry = ($"{coresRoot}/cpu{core}/cpufreq/scaling_cur_freq", maxKhz);
+            _cores[core] = coreEntry;
+        }
+
+        length = Read(coreEntry.Cur);
+        long curKhz = length > 0 && Utf8Parser.TryParse(_buffer.AsSpan(0, length), out long current, out _) ? current : 0;
+        Window.Add(name, coreEntry.MaxKhz, runNs - lastNs, curKhz);
+    }
+
+    /// <summary>Reads a small proc/sys file into <see cref="_buffer"/>: its length, 0 when it cannot be read.</summary>
+    private int Read(string path)
     {
         try
         {
             using SafeFileHandle handle = File.OpenHandle(path);
-            return RandomAccess.Read(handle, s_buffer, 0);
+            return RandomAccess.Read(handle, _buffer, 0);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
+            FailedReads++;
             return 0;
         }
     }
