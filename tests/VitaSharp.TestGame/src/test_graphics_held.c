@@ -14,10 +14,11 @@
  * sceGxmBeginScene waits for it):
  *   gxm_held_kick                   the held scene draws the pool as it was at its kick (green)
  *   gxm_held_kick_next_scene        the next scene draws the pool rewritten after its sceGxmBeginScene (red)
- * Then one vertex buffer of eight pages, a rectangle at the start of each page, drawn by three scenes kicked into the
- * front buffer. Only the sixth page is rewritten (its rectangle red instead of green) between the second and the third,
- * which first clears the band: what an emulator keeps of the geometry of an earlier held scene must be exactly the
- * pages the game did not write.
+ * Then one vertex buffer of eight pages, a rectangle at the start of each page, drawn by a scene kicked into the front
+ * buffer in each of six frames (each frame's draws run before the next kick, so an emulator can start from the geometry
+ * it copied for an earlier one). Only the sixth page is rewritten (its rectangle red instead of green) before the last
+ * scene, which first clears the band: what an emulator keeps of the geometry of an earlier held scene must be exactly
+ * the pages the game did not write.
  *   held_partial_rewrite            the rewritten page's rectangle has its new colour (red)
  *   held_partial_rewrite_kept       the rectangles of the pages before and after it are drawn as they were (green)
  * Every scene here is clipped (region clip) to the 128x32 band of its checks: VitaSharp keeps a display-sized colour
@@ -40,6 +41,8 @@
 #define PARTIAL_PAGES 8
 #define PARTIAL_PAGE_SIZE 4096
 #define PARTIAL_REWRITTEN 5
+/* frames with a held scene over the unchanged buffer before the rewrite */
+#define PARTIAL_FRAMES 5
 
 static void sized_rect_vertices(ColorVertex *device, float x, float y, float size, uint32_t color)
 {
@@ -105,6 +108,9 @@ static void partial_scene(ColorVertex *buffer)
     {
         gfx_draw_color_buffer(partial_page(buffer, page), HELD_VERTICES, SCE_GXM_PRIMITIVE_TRIANGLES);
     }
+    /* a texture in every frame, as in a game, outside the clipped band (VitaSharp looks for the written pages only in
+     * frames that read a texture or a vertex buffer from memory) */
+    gfx_draw_text(200.0f, 200.0f, 1, RGBA(255, 255, 255, 255), "held");
     gfx_front_scene_end();
 }
 
@@ -119,13 +125,16 @@ static void partial_rewrite_run(void)
     }
     gfx_frame_begin(RGBA(0, 0, 0, 255));
     gfx_frame_end();
-    const volatile uint32_t *front = gfx_front_pixels();
     for (int page = 0; page < PARTIAL_PAGES; page++)
     {
         sized_rect_vertices(partial_page(buffer, page), 16.0f * page, 136.0f, 12.0f, RGBA(0, 255, 0, 255));
     }
-    partial_scene(buffer);
-    partial_scene(buffer);
+    for (int frame = 0; frame < PARTIAL_FRAMES; frame++)
+    {
+        partial_scene(buffer);
+        gfx_flip_away();
+    }
+    const volatile uint32_t *front = gfx_front_pixels();
     sized_rect_vertices(partial_page(buffer, PARTIAL_REWRITTEN), 16.0f * PARTIAL_REWRITTEN, 136.0f, 12.0f,
                         RGBA(255, 0, 0, 255));
     partial_scene(buffer);
