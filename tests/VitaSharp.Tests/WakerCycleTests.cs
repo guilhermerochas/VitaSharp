@@ -139,6 +139,46 @@ public sealed class WakerCycleTests(GuestMemoryFixture fixture) : IDisposable
         _h.Join(third);
     }
 
+    /// <summary>Every wait that ends at the limit writes its own line, with the chain of threads, the object and what the
+    /// last thread was doing (the log had one line a session, and no chain).</summary>
+    [Fact]
+    public void EveryWaitThatHitsTheLimitLogsItsChain()
+    {
+        uint toHeld = 0;
+        _h.OnGuest(thread => toHeld = Sema(thread, _h, "to-held"));
+        List<string> lines = LogCapture.Warnings(() =>
+        {
+            for (int round = 0; round < 2; round++)
+            {
+                Reach(0);
+                GuestRun running = StartWithoutLimit(thread =>
+                {
+                    Signal(thread, toHeld);
+                    Reach(1);
+                    StoppedUntil(2);
+                }, "limit-running");
+                GuestRun held = _h.Start(thread =>
+                {
+                    thread.WakerWaitLimitTicks = System.Diagnostics.Stopwatch.Frequency / 1000;
+                    StoppedUntil(1);
+                    Take(thread, toHeld);
+                    WorkThenCall(thread, 20_000);
+                    Reach(2);
+                }, "limit-held");
+                _h.Join(held);
+                _h.Join(running);
+            }
+        }).FindAll(line => line.Contains("'limit-held' waited", StringComparison.Ordinal));
+        Assert.Equal(2, lines.Count);
+        Assert.All(lines, line =>
+        {
+            Assert.Contains("'limit-held' (prio ", line, StringComparison.Ordinal);
+            Assert.Contains("before sceKernelGetThreadId waits for 'limit-running' (semaphore to-held, ", line, StringComparison.Ordinal);
+            Assert.Contains("-> 'limit-running' (prio ", line, StringComparison.Ordinal);
+            Assert.Contains("Running core=held", line, StringComparison.Ordinal);
+        });
+    }
+
     /// <summary>
     /// The neighbour that must not change: a chain that ends in a thread still running (stopped by the host) is no
     /// cycle. Both threads behind it stay held, and go on once it blocks.

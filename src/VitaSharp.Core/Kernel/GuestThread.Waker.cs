@@ -141,6 +141,7 @@ public sealed unsafe partial class GuestThread
         _wokenBase = OwnCycles;
         _wakerReleases = signalled.SignallerCoreReleases;
         _wakerSignalTicks = signalled.SignalHostTicks;
+        _wakerObject = signalled;
         _waker = waker;
     }
 
@@ -178,6 +179,7 @@ public sealed unsafe partial class GuestThread
         _wokenBase = OwnCycles - StartupCycles;
         _wakerReleases = starter.CoreReleases;
         _wakerSignalTicks = Util.GuestClock.HostNow();
+        _wakerObject = null;
         _waker = starter;
         _heldByStarter = true;
     }
@@ -250,7 +252,7 @@ public sealed unsafe partial class GuestThread
             else if (Stopwatch.GetTimestamp() - start > limitTicks)
             {
                 Interlocked.Increment(ref WakerWaitTimeouts);
-                Util.Log.WarnOnce("waker-wait-limit", $"'{Name}' waited {limitTicks * 1000 / Stopwatch.Frequency} ms for its waker '{waker.Name}' to make progress; going on");
+                LogWakerLimit(waker, limitTicks);
                 break;
             }
 

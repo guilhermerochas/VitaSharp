@@ -1,3 +1,7 @@
+using System.Diagnostics;
+using System.Text;
+using VitaSharp.Core.Cpu;
+
 namespace VitaSharp.Core.Kernel;
 
 /// <summary>
@@ -91,4 +95,80 @@ public sealed unsafe partial class GuestThread
         long otherTicks = Volatile.Read(ref other._wakerSignalTicks);
         return ticks < otherTicks || (ticks == otherTicks && Uid < other.Uid);
     }
+
+    /// <summary>The object whose signal made the current waker one (null: the waker started this thread), for the log.</summary>
+    private KernelObject? _wakerObject;
+
+    /// <summary>The most lines a second the limit writes; the next line says how many were left out.</summary>
+    private const int WakerLimitLinesPerSecond = 5;
+
+    private static readonly object s_wakerLimitLogLock = new();
+    private static long s_wakerLimitLogSecond;
+    private static int s_wakerLimitLinesThisSecond, s_wakerLimitLinesLeftOut;
+
+    /// <summary>Every wait that ends at the limit is a frame frozen that long: a line each, with who waited for whom and
+    /// what the thread at the end of the chain was doing.</summary>
+    private void LogWakerLimit(GuestThread waker, long limitTicks)
+    {
+        int leftOut;
+        lock (s_wakerLimitLogLock)
+        {
+            long second = Stopwatch.GetTimestamp() / Stopwatch.Frequency;
+            if (second != s_wakerLimitLogSecond)
+            {
+                s_wakerLimitLogSecond = second;
+                s_wakerLimitLinesThisSecond = 0;
+            }
+
+            if (s_wakerLimitLinesThisSecond == WakerLimitLinesPerSecond)
+            {
+                s_wakerLimitLinesLeftOut++;
+                return;
+            }
+
+            s_wakerLimitLinesThisSecond++;
+            leftOut = s_wakerLimitLinesLeftOut;
+            s_wakerLimitLinesLeftOut = 0;
+        }
+
+        string more = leftOut > 0 ? $" ({leftOut} more like this left out before)" : "";
+        Util.Log.Warn($"'{Name}' waited {limitTicks * 1000 / Stopwatch.Frequency} ms for its waker '{waker.Name}' to make progress; going on{more}; chain: {DescribeWakerChain()}");
+    }
+
+    /// <summary>
+    /// "'A' (prio 160) before sceX waits for 'B' (semaphore s, signalled 101.2 ms ago; 31200 cycles past it, 'B' 400) ->
+    /// 'B' (prio 161) Running in sceY core=held, blocked in the host pc=0x... lr=0x...": from this thread, each held one
+    /// in turn, then the first that is not held, or "back to 'A'" for a ring. The others run meanwhile: a look, not a
+    /// snapshot.
+    /// </summary>
+    internal string DescribeWakerChain()
+    {
+        var text = new StringBuilder();
+        GuestThread thread = this;
+        for (int link = 0; link < MaxWakerRing; link++)
+        {
+            GuestThread? waker = Volatile.Read(ref thread._waker);
+            if (waker == null || !thread.IsWaitingForWaker)
+            {
+                break;
+            }
+
+            string signal = thread._wakerObject?.WaitDescription ?? "its start";
+            double signalAgoMs = (Util.GuestClock.HostNow() - Volatile.Read(ref thread._wakerSignalTicks)) * 1000.0 / Stopwatch.Frequency;
+            text.Append($"'{thread.Name}' (prio {thread.Priority}) before {thread.CallName()} waits for '{waker.Name}' ({signal}, {signalAgoMs:F1} ms ago; {Volatile.Read(ref thread._wakerWaitTarget)} cycles past it, '{waker.Name}' {waker.Progress - Volatile.Read(ref thread._wakerBase)}) -> ");
+            thread = waker;
+            if (thread == this)
+            {
+                return text.Append($"back to '{Name}'").ToString();
+            }
+        }
+
+        CpuState* state = thread.Core.State;
+        string core = thread.HasCore ? " core=held" : "";
+        string host = thread.BlockedInHost ? ", blocked in the host" : thread.Core.InThrottle ? ", sleeping off its pacing" : "";
+        return text.Append($"'{thread.Name}' (prio {thread.Priority}) {thread.ShortState()}{core}{host} pc=0x{state->R[15]:X8} lr=0x{state->R[14]:X8}{thread.DescribeHostActivity()}").ToString();
+    }
+
+    /// <summary>The system call the thread is at: the one it is about to make while it is held for its waker.</summary>
+    private string CallName() => _emu.Hle.GetFunction(Core.State->SvcImm).Name;
 }
