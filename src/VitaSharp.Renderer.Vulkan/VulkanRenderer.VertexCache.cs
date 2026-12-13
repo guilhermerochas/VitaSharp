@@ -37,13 +37,58 @@ public sealed unsafe partial class VulkanRenderer
     private readonly Dictionary<(uint Addr, uint Length, int Space), CachedRange> _rangeCache = new();
     private long _rangeCacheBytes, _statRangeVolatile, _statRangeVolatileBytes, _statRangeHits, _statRangeHitBytes, _statRangeMisses, _rangeSweepFrame;
 
+    /// <summary>VITASHARP_SNAPSHOT_SLOTS (Core/Gpu/GpuWorkerDefaults.cs): a held scene's copied ranges uploaded once per frame
+    /// slot (<see cref="SnapshotUploadSlots"/>).</summary>
+    private static readonly bool s_snapshotSlots = GpuWorkerDefaults.SnapshotSlots(Environment.GetEnvironmentVariable(Core.Util.EnvVars.SnapshotSlots), GpuWorkerDefaults.Phone);
+    /// <summary>Alignment of a range uploaded once: a draw's offset in it keeps the guest address modulo this.</summary>
+    private const ulong SnapshotSlotAlign = 256;
+    /// <summary>Larger ranges are uploaded per draw, as before (the ring's overflow chunks carve up to a quarter of 16 MB).</summary>
+    private const int SnapshotSlotMaxBytes = (4 << 20) - (int)SnapshotSlotAlign;
+    private readonly SnapshotUploadSlots _snapshotSlotTable = new();
+    /// <summary>PERF line: held-scene geometry bytes uploaded, and bytes a draw bound from a range uploaded earlier in the frame.</summary>
+    private long _statSnapshotUploadBytes, _statSnapshotReusedBytes;
+
+    /// <summary>Held-scene geometry bytes uploaded (tests, PERF line).</summary>
+    internal long SnapshotUploadBytes => _statSnapshotUploadBytes;
+
+    /// <summary>Held-scene geometry bytes bound from a range uploaded earlier in the frame (tests, PERF line).</summary>
+    internal long SnapshotReusedBytes => _statSnapshotReusedBytes;
+
+    /// <summary>A draw's range served by the held scene's snapshot: with <see cref="s_snapshotSlots"/>, the whole copied range
+    /// holding it is uploaded the first time a draw of the scene reads it in this frame slot and later draws bind it at
+    /// their offset; otherwise (or for an address not aligned to <paramref name="align"/>, or a range too large) the
+    /// draw's own bytes are uploaded, as before.</summary>
+    private (Buffer Buffer, ulong Offset) UploadSnapshotRange(uint addr, uint length, ulong align)
+    {
+        GeometrySnapshot? snapshot = GeometrySnapshot.Current;
+        if (s_snapshotSlots && snapshot != null && align <= SnapshotSlotAlign && addr % align == 0
+            && snapshot.TryGetRange(addr, length, out int index, out uint start, out ReadOnlySpan<byte> range) && range.Length <= SnapshotSlotMaxBytes)
+        {
+            if (_snapshotSlotTable.TryGet(snapshot, GeometrySnapshot.Taken, _frameSerial, index, out Buffer buffer, out ulong rangeOffset))
+            {
+                _statSnapshotReusedBytes += length;
+                return (buffer, rangeOffset + (addr - start));
+            }
+
+            (Buffer block, ulong blockOffset, nint pointer) = Upload((ulong)range.Length + SnapshotSlotAlign, SnapshotSlotAlign);
+            rangeOffset = SnapshotUploadSlots.RangeOffset(blockOffset, start, SnapshotSlotAlign);
+            Core.Util.FastCopy.Copy(range, new Span<byte>((void*)(pointer + (nint)(rangeOffset - blockOffset)), range.Length));
+            _snapshotSlotTable.Put(index, block, rangeOffset);
+            _statSnapshotUploadBytes += range.Length;
+            return (block, rangeOffset + (addr - start));
+        }
+
+        _statSnapshotUploadBytes += length;
+        return UploadSpan(GuestMemory.ReadSpan(addr, (int)length), align);
+    }
+
     /// <summary>The guest range as a vertex/index buffer: a cached copy when it is unchanged, else the upload ring.</summary>
     private (Buffer Buffer, ulong Offset) UploadRange(uint addr, uint length, ulong align = 4)
     {
         // geometry copied at its scene's kick (the worker was held): not what guest memory holds now, so not cached
         if (GeometrySnapshot.Serves(addr, length))
         {
-            return UploadSpan(GuestMemory.ReadSpan(addr, (int)length), align);
+            return UploadSnapshotRange(addr, length, align);
         }
 
         if (!s_vertexCacheOn || length < MinBytes)

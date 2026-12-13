@@ -46,9 +46,18 @@ public static class NativeThread
         return Environment.CurrentManagedThreadId;
     }
 
+    private static readonly ConcurrentDictionary<int, long> s_registrations = new();
+    private static long s_registrationCount;
+
+    /// <summary>Which registration thread id <paramref name="id"/> is at: another number once a new thread registers with
+    /// an ended thread's id, even under the same name. 0: never registered.</summary>
+    internal static long Registration(int id) => s_registrations.GetValueOrDefault(id);
+
     public static void Register(string name)
     {
-        Names[CurrentId()] = name;
+        int id = CurrentId();
+        Names[id] = name;
+        s_registrations[id] = Interlocked.Increment(ref s_registrationCount);
     }
 
     /// <summary>The calling thread ends: its name goes, unless another thread took the id meanwhile and named it. The OS
@@ -77,6 +86,7 @@ public static class NativeThread
     {
         int id = CurrentId();
         Names[id] = name;
+        s_registrations[id] = Interlocked.Increment(ref s_registrationCount);
         Roles[id] = role;
         try
         {

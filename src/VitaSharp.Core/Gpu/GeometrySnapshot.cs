@@ -54,7 +54,7 @@ public sealed class DisplayHold
 /// kick. While the worker executes one of those draws, <see cref="GuestMemory.ReadSpan(uint, int)"/> serves reads that
 /// lie inside a range from the copy (<see cref="Current"/>); other reads go to guest memory as usual.
 /// </summary>
-public sealed class GeometrySnapshot
+public sealed partial class GeometrySnapshot
 {
     /// <summary>Upper bound of the bytes one snapshot copies; a larger scene is left to read guest memory (logged once).</summary>
     public const int MaxBytes = 64 << 20;

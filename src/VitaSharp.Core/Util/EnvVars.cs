@@ -404,8 +404,8 @@ public static class EnvVars
     public const string ResScale = "VITASHARP_RES_SCALE";
     /// <summary>1: a stage binding the same texture descriptors as an earlier one in the frame reuses its descriptor set (VulkanRenderer.TexSetReuse.cs).</summary>
     public const string TexSetReuse = "VITASHARP_TEXSET_REUSE";
-    /// <summary>1: reused texture sets live in a pool of their own and survive the frame's pool resets (a stage bound in an
-    /// earlier submit reuses its set after a per-frame check of its memory textures; implies TexSetReuse).</summary>
+    /// <summary>1: texture descriptor sets are kept across submits and frames in a pool of their own; a draw binds one again
+    /// when its units still resolve to the views it was written with (VulkanRenderer.TexSetPersist.cs). Wins over TexSetReuse.</summary>
     public const string TexSetPersist = "VITASHARP_TEXSET_PERSIST";
     /// <summary>1: vkQueuePresentKHR runs on a thread of its own, off the GPU worker (VulkanRenderer.PresentThread.cs).</summary>
     public const string PresentThread = "VITASHARP_PRESENT_THREAD";
@@ -534,6 +534,10 @@ public static class EnvVars
     public const string VertexCache = "VITASHARP_VERTEX_CACHE";
     /// <summary>1: vertex/index ranges below 16 KB are cached too, sub-allocated from large buffers (VulkanRenderer.VertexCache.cs).</summary>
     public const string VertexCacheSmall = "VITASHARP_VERTEX_CACHE_SMALL";
+    /// <summary>1: the geometry of a held scene's snapshot (Core/Gpu/GeometrySnapshot.cs) is uploaded once per copied range
+    /// and frame, and its draws bind it at their offset; 0: every draw uploads its own copy (the old path). Unset: on on
+    /// Android and in the phone profile, off on the desktop (Gpu/GpuWorkerDefaults.cs).</summary>
+    public const string SnapshotSlots = "VITASHARP_SNAPSHOT_SLOTS";
     /// <summary>Smallest range VITASHARP_VERTEX_CACHE_SMALL caches, in bytes (default 512).</summary>
     public const string VertexCacheSmallMin = "VITASHARP_VERTEX_CACHE_SMALL_MIN";
     public const string TraceRt = "VITASHARP_TRACE_RT";
@@ -748,7 +752,7 @@ public static class EnvVars
     public const string At9ErrorSilence = "VITASHARP_AT9_ERROR_SILENCE";
     /// <summary>Vulkan command-buffer slots in flight (2-8, default 3, 8 on Android; each holds a host upload ring, see UploadRingMb).</summary>
     public const string FramesInFlight = "VITASHARP_FRAMES_IN_FLIGHT";
-    /// <summary>Size of each command-buffer slot's host upload ring in MB (8-64, default 64, 16 on Android; uploads past it go to
+    /// <summary>Size of each command-buffer slot's host upload ring in MB (8-64, default 64, 32 on Android; uploads past it go to
     /// overflow chunks).</summary>
     public const string UploadRingMb = "VITASHARP_UPLOAD_RING_MB";
     /// <summary>1: GXM notifications and display-queue sync points wait for visibility results only, not for render-target

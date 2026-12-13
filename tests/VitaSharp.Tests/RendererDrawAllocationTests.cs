@@ -229,6 +229,47 @@ public sealed class RendererDrawAllocationTests(GuestMemoryFixture fx)
         Assert.True(allocated == 0, $"{MeasuredFrames} frames uploading a new 8-bit plane allocated {allocated} bytes executing their draws");
     }
 
+    /// <summary>The five cases above with the texture sets kept across submits (VITASHARP_TEXSET_PERSIST): a texture that
+    /// changes replaces a view, so every kept set is written again. Its allocation from the kept pool made the closure
+    /// that destroys a full pool at the loop's entry, for every set: 80 bytes a frame here.</summary>
+    [SoftwareVulkanTheory]
+    [InlineData("rewritten")]
+    [InlineData("plane")]
+    [InlineData("inspected")]
+    [InlineData("deferred")]
+    [InlineData("held worker")]
+    public void ChangingTexturesWithKeptTextureSetsAllocateNothing(string textureCase)
+    {
+        using var hold = new ManualResetEventSlim(false);
+        bool inspect = textureCase is "inspected" or "deferred" or "held worker";
+        var options = new VulkanRendererOptions { VSync = false, AsyncShaders = false, AsyncPipelines = false, InspectTextures = inspect, TexSetPersist = true };
+        TextureUnderTest? plane = textureCase == "rewritten" ? null : new TextureUnderTest(0x00005000u, 16, true, ContentCacheBudget: 1);
+        int frames = textureCase == "held worker" ? 80 : MeasuredFrames;
+        long hits = 0;
+        long allocated = MeasureSteadyFrames(options, rewriteTexture: true,
+            (renderer, before) =>
+            {
+                hold.Set();
+                hits = renderer.KeptTexSetHits;
+                Assert.True(renderer.TexturesHashed - before.TexturesHashed >= frames, $"the texture was hashed {renderer.TexturesHashed - before.TexturesHashed} times in {frames} frames");
+            },
+            plane,
+            beforeWarmUp: renderer =>
+            {
+                if (textureCase is "deferred" or "held worker")
+                {
+                    renderer.InspectBudgetTicks = -1; // every frame is over the budget
+                }
+
+                if (textureCase == "held worker")
+                {
+                    renderer.HoldInspectWorkerForTests = hold;
+                }
+            },
+            measuredFrames: frames);
+        Assert.True(allocated == 0, $"{frames} frames ({textureCase}) with kept texture sets allocated {allocated} bytes executing their draws ({hits} kept sets bound)");
+    }
+
     /// <summary>Above native resolution the fragment shader lookup skips the memo and keys every draw: the keyed lookup
     /// allocates nothing on a cache hit (its render-target reinterpretation lambda captured its locals at the entry).</summary>
     [SoftwareVulkanFact]

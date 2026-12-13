@@ -113,6 +113,11 @@ public sealed class VulkanRendererOptions
     /// <summary>CPU transfers over a writeback in flight run when its frame retires instead of the worker waiting for it
     /// (VulkanRenderer.TransferDefer.cs): null = VITASHARP_TRANSFER_DEFER, else on on Android only.</summary>
     public bool? TransferDefer;
+    /// <summary>Texture descriptor sets kept across submits (VulkanRenderer.TexSetPersist.cs): null = VITASHARP_TEXSET_PERSIST,
+    /// else off.</summary>
+    public bool? TexSetPersist;
+    /// <summary>With <see cref="TexSetPersist"/>: sets in their pool; 0 = the default (tests of a full pool).</summary>
+    public int KeptTexSets;
     /// <summary>
     /// A renderer disposed to be replaced on the same surface (state load, LoadExec, a graphics option) hands its Vulkan
     /// instance, device, surface and swapchain to the next one instead of destroying them; the next one recreates the
@@ -161,12 +166,55 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
     /// <summary>Android: 8 slots of 16 MB (Killzone on a Mali phone: median 12-15 -> 20 fps, 5 of 5 runs; the slots
     /// with an early sync-point submission each held less than a frame of GPU work). Desktop: 3 of 64 MB.</summary>
     private static int DefaultFramesInFlight => OperatingSystem.IsAndroid() ? 8 : 3;
-    /// <summary>Host upload ring per slot (<see cref="EnvVars.UploadRingMb"/>, 8-64 MB, default 64, 16 on Android); past it uploads
-    /// use overflow chunks, so more slots can use smaller rings.</summary>
-    private static readonly ulong s_ringSize = (ulong)(int.TryParse(Environment.GetEnvironmentVariable(EnvVars.UploadRingMb), out int rmb) ? Math.Clamp(rmb, 8, 64) : OperatingSystem.IsAndroid() ? 16 : 64) << 20;
+    /// <summary>Host upload ring per slot (<see cref="EnvVars.UploadRingMb"/>, 8-64 MB, default 64, 32 on Android: with 16, FIFA
+    /// 13's GPU worker went 1.3-2.1 MB a frame past it and made a new 16 MB overflow chunk 0.16-0.47 times a frame); past it
+    /// uploads use overflow chunks, so more slots can use smaller rings.</summary>
+    private static readonly ulong s_ringSize = (ulong)GpuWorkerDefaults.UploadRingMb(Environment.GetEnvironmentVariable(EnvVars.UploadRingMb), OperatingSystem.IsAndroid()) << 20;
     /// <summary>Uploads past a full ring are carved from chunks of this size: a buffer per upload (Jak 1's title screen,
     /// ~27 MB of uniform blocks a frame past the uniform heap, thousands of draws) cost a vkAllocateMemory each.</summary>
     private const ulong OverflowChunkSize = 16ul << 20;
+
+    /// <summary>The size of an overflow chunk (tests).</summary>
+    internal const ulong OverflowChunkBytes = OverflowChunkSize;
+
+    /// <summary>Where <see cref="PlaceUpload"/> put an upload.</summary>
+    internal enum UploadPlace
+    {
+        Ring,
+        Chunk,
+        NewChunk,
+        OwnBuffer,
+    }
+
+    /// <summary>Where an upload of <paramref name="size"/> bytes goes: the frame slot's ring while it fits, then the current
+    /// overflow chunk, a new chunk when that one is full, or a buffer of its own above a quarter chunk. Advances the
+    /// ring or chunk offset; <paramref name="offset"/> is the upload's offset in the ring or chunk.</summary>
+    internal static UploadPlace PlaceUpload(ref ulong ringOffset, ref ulong overflowOffset, ulong size, ulong align, ulong ringSize, out ulong offset)
+    {
+        offset = (ringOffset + align - 1) & ~(align - 1);
+        if (offset + size <= ringSize)
+        {
+            ringOffset = offset + size;
+            return UploadPlace.Ring;
+        }
+
+        if (size > OverflowChunkSize / 4)
+        {
+            offset = 0;
+            return UploadPlace.OwnBuffer;
+        }
+
+        offset = (overflowOffset + align - 1) & ~(align - 1);
+        UploadPlace place = UploadPlace.Chunk;
+        if (offset + size > OverflowChunkSize)
+        {
+            offset = 0;
+            place = UploadPlace.NewChunk;
+        }
+
+        overflowOffset = offset + size;
+        return place;
+    }
 
     private readonly VkCore _core;
     private readonly Vk _vk;
@@ -268,6 +316,8 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
     public VulkanRenderer(VulkanRendererOptions options)
     {
         _options = options;
+        _texSetPersist = options.TexSetPersist ?? Environment.GetEnvironmentVariable(EnvVars.TexSetPersist) == "1";
+        _keptTexSetLimit = options.KeptTexSets > 0 ? options.KeptTexSets : KeptTexSetLimit;
         InitPassTime(options.PassTime, options.FirstPresent);
         _clipOption = options.ClipStats;
         _clipZwAll = options.ClipZwAllDraws;
@@ -713,27 +763,27 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
     {
         _uploadBytes += (long)size;
         Frame f = F;
-        ulong off = (f.RingOffset + align - 1) & ~(align - 1);
-        if (off + size <= s_ringSize)
+        UploadPlace place = PlaceUpload(ref f.RingOffset, ref f.OverflowOffset, size, align, s_ringSize, out ulong off);
+        if (place == UploadPlace.Ring)
         {
-            f.RingOffset = off + size;
             return (f.Ring, off, (nint)(f.RingPtr + off));
         }
+
         _statOverflowBytes += (long)size;
-        if (size <= OverflowChunkSize / 4)
+        if (place != UploadPlace.OwnBuffer)
         {
-            off = (f.OverflowOffset + align - 1) & ~(align - 1);
-            if (off + size > OverflowChunkSize)
+            if (place == UploadPlace.NewChunk)
             {
                 (Buffer cb, DeviceMemory cm, nint cp) = _core.CreateHostBuffer(OverflowChunkSize, BufferUsageFlags.VertexBufferBit | BufferUsageFlags.IndexBufferBit
                     | BufferUsageFlags.StorageBufferBit | BufferUsageFlags.TransferSrcBit, MemCat.UploadRing);
                 f.Overflow.Add((cb, cm));
-                (f.OverflowChunk, f.OverflowPtr, off) = (cb, cp, 0);
+                (f.OverflowChunk, f.OverflowPtr) = (cb, cp);
                 _statOverflowChunks++;
             }
-            f.OverflowOffset = off + size;
+
             return (f.OverflowChunk, off, f.OverflowPtr + (nint)off);
         }
+
         (Buffer b, DeviceMemory m, nint p) = _core.CreateHostBuffer(Math.Max(size, 1), BufferUsageFlags.VertexBufferBit | BufferUsageFlags.IndexBufferBit
             | BufferUsageFlags.StorageBufferBit | BufferUsageFlags.TransferSrcBit, MemCat.UploadRing);
         f.Overflow.Add((b, m));
@@ -3188,7 +3238,7 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
         DestroyRangeCache();
         DestroyPersistentSets();
         DestroySinglePasses();
-        DestroyTexSetPool();
+        DestroyKeptTexSets();
         DestroyMsaa();
         DestroyTileWord1();
         DestroyGpuTime();
