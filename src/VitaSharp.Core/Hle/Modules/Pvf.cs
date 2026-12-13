@@ -66,6 +66,9 @@ public sealed partial class Pvf : HleModule
     /// <summary>Test hooks: guest calls (allocFunc/freeFunc) and system font file contents.</summary>
     internal Func<uint, uint[], uint>? GuestCallOverride;
     internal Func<string, byte[]?>? SystemFontOverride;
+    /// <summary>Test hook: the device's fonts that stand in for missing system fonts (with
+    /// <see cref="SystemFontOverride"/> set there are none unless the test gives them).</summary>
+    internal HostFontCatalog? HostFontsOverride;
 
     uint CallGuest(uint fn, params uint[] args) =>
         GuestCallOverride != null ? GuestCallOverride(fn, args) : GuestThread.Current?.CallGuest(fn, args) ?? 0;

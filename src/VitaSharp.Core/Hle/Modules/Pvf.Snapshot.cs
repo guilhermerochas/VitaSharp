@@ -5,7 +5,7 @@ namespace VitaSharp.Core.Hle.Modules;
 
 /// <summary>Save states: font libraries and their open fonts with size and style: system fonts by index, fonts the
 /// game opened from its memory or files with their file contents.</summary>
-[GenerateSnapshot, SnapshotIgnoreFields("GuestCallOverride", "SystemFontOverride", "_fonts", "_libs")]
+[GenerateSnapshot, SnapshotIgnoreFields("GuestCallOverride", "SystemFontOverride", "HostFontsOverride", "_fonts", "_libs")]
 public sealed partial class Pvf
 {
     void SaveExtra(SnapshotWriter w)

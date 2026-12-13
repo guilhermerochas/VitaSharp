@@ -35,9 +35,10 @@ internal sealed unsafe class PvfFace : IDisposable
     readonly stbtt_fontinfo _info;
     byte* _data;
     readonly int _length;
+    readonly bool _ownsData;
     public int UnitsPerEm, Ascender, Descender, LineGap, AdvanceWidthMax, NumGlyphs;
     public int XMin, YMin, XMax, YMax;
-    int _vmtx, _numVMetrics, _vAdvanceMax;
+    int _vmtx, _numVMetrics, _vAdvanceMax, _fvar;
     Dictionary<int, int>? _vert;
     int _charCount = -1;
     readonly Dictionary<(int, PvfStyle, bool, bool), PvfGlyph> _cache = new();
@@ -46,8 +47,16 @@ internal sealed unsafe class PvfFace : IDisposable
     PvfFace(byte[] src)
     {
         _length = src.Length;
+        _ownsData = true;
         _data = (byte*)NativeMemory.Alloc((nuint)Math.Max(1, src.Length));
         src.CopyTo(new Span<byte>(_data, src.Length));
+        _info = new stbtt_fontinfo();
+    }
+
+    PvfFace(byte* data, int length)
+    {
+        _length = length;
+        _data = data;
         _info = new stbtt_fontinfo();
     }
 
@@ -56,9 +65,18 @@ internal sealed unsafe class PvfFace : IDisposable
     public static PvfFace? Open(byte[] data, int subIndex)
     {
         if (data.Length < 12) return null;
-        var f = new PvfFace(data) { SubIndex = subIndex };
-        int offset = stbtt_GetFontOffsetForIndex(f._data, subIndex);
-        if (offset < 0 || offset >= data.Length || stbtt_InitFont(f._info, f._data, offset) == 0 || !f.ReadTables(offset))
+        return Open(new PvfFace(data) { SubIndex = subIndex });
+    }
+
+    /// <summary>Loads a face over font data that the caller keeps in memory while the face is used: the faces of a
+    /// large collection share one copy of the file. Null as in <see cref="Open(byte[], int)"/>.</summary>
+    public static PvfFace? OpenShared(byte* data, int length, int subIndex) =>
+        length < 12 ? null : Open(new PvfFace(data, length) { SubIndex = subIndex });
+
+    static PvfFace? Open(PvfFace f)
+    {
+        int offset = stbtt_GetFontOffsetForIndex(f._data, f.SubIndex);
+        if (offset < 0 || offset >= f._length || stbtt_InitFont(f._info, f._data, offset) == 0 || !f.ReadTables(offset))
         {
             f.Dispose();
             return null;
@@ -73,7 +91,11 @@ internal sealed unsafe class PvfFace : IDisposable
     public void Dispose()
     {
         if (_data == null) return;
-        NativeMemory.Free(_data);
+        if (_ownsData)
+        {
+            NativeMemory.Free(_data);
+        }
+
         _data = null;
     }
 
@@ -112,7 +134,42 @@ internal sealed unsafe class PvfFace : IDisposable
         else _vmtx = 0;
         int gsub = Table(fontStart, "GSUB");
         if (gsub != 0) _vert = ReadVert(gsub);
+        _fvar = Table(fontStart, "fvar");
+        LineMetrics = (Ascender, Descender, LineGap);
         return true;
+    }
+
+    /// <summary>Ascender, descender and line gap that scePvfGetFontInfo reports, in font units: the font's own, or the
+    /// ones of the console font this one stands in for.</summary>
+    public (int Ascender, int Descender, int LineGap) LineMetrics { get; private set; }
+
+    /// <summary>Sets <see cref="LineMetrics"/> in ems.</summary>
+    public void SetLineMetrics(float ascender, float descender, float lineGap) =>
+        LineMetrics = ((int)MathF.Round(ascender * UnitsPerEm), (int)MathF.Round(descender * UnitsPerEm), (int)MathF.Round(lineGap * UnitsPerEm));
+
+    /// <summary>Font units every stroke grows by, half on each side, without changing the advance (a stand-in for the
+    /// weights of a variable font, of which only the default instance is read).</summary>
+    public float StrokeGrowth { get; set; }
+
+    /// <summary>The 'wght' axis of a variable font (default and largest weight); null for the other fonts.</summary>
+    public (int Default, int Max)? ReadWeightAxis()
+    {
+        if (_fvar == 0)
+        {
+            return null;
+        }
+
+        int axis = _fvar + U16(_fvar + 4);
+        int axisCount = U16(_fvar + 8), axisSize = U16(_fvar + 10);
+        for (int i = 0; i < axisCount; i++, axis += axisSize)
+        {
+            if (U32(axis) == 0x77676874) // 'wght'; the values are 16.16, so the high half is the whole weight
+            {
+                return (U16(axis + 8), U16(axis + 12));
+            }
+        }
+
+        return null;
     }
 
     public int GlyphIndex(int code) => stbtt_FindGlyphIndex(_info, code);
@@ -168,6 +225,17 @@ internal sealed unsafe class PvfFace : IDisposable
                 g.Y[i] = y + x * ty;
             }
         }
+        if (StrokeGrowth != 0)
+        {
+            float growth = StrokeGrowth * sy;
+            Embolden(g, growth);
+            for (int i = 0; i < g.X.Length; i++)
+            {
+                g.X[i] -= growth / 2;
+                g.Y[i] -= growth / 2;
+            }
+        }
+
         float strength = s.Embolden;
         if (strength != 0) Embolden(g, strength);
 

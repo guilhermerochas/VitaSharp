@@ -151,7 +151,11 @@ internal static class FontTestData
     /// <summary>Glyphs: 0 .notdef (empty), 1 'A' = square (100,0)-(500,700), 2 'V' = triangle, 3 U+3001 = box
     /// (100,100)-(300,300), 4 = vertical form of 3, box (600,600)-(800,800). Advance 600, vertical advance 1000 /
     /// top side bearing 100, kern ('A','V') = -50.</summary>
-    public static byte[] Ttf()
+    public static byte[] Ttf() => Ttf([0x41, 0x56, 0x3001]);
+
+    /// <summary>The same font with other characters (at most four, ascending), and as a variable font when
+    /// <paramref name="defaultWeight"/> is given: an 'fvar' with one 'wght' axis up to 900.</summary>
+    public static byte[] Ttf(ushort[] characters, int? defaultWeight = null)
     {
         var glyphs = new List<byte[]>
         {
@@ -210,8 +214,8 @@ internal static class FontTestData
         }
 
         // cmap: one (3, 1) format 4 subtable, segments 'A', 'V', U+3001 and the final 0xFFFF
-        ushort[] starts = [0x41, 0x56, 0x3001, 0xFFFF];
-        ushort[] gids = [1, 2, 3, 0];
+        ushort[] starts = [.. characters, 0xFFFF];
+        ushort[] gids = [.. characters.Select((_, i) => (ushort)(i + 1)), 0];
         int seg = starts.Length;
         var f4 = new List<byte>();
         f4.AddRange(BE16(4));
@@ -306,6 +310,12 @@ internal static class FontTestData
             ["vhea"] = vhea,
             ["vmtx"] = vmtx.ToArray(),
         };
+        if (defaultWeight is { } weight)
+        {
+            tables["fvar"] = [.. BE32(0x00010000), .. BE16(16), .. BE16(2), .. BE16(1), .. BE16(20), .. BE16(0), .. BE16(8),
+                .. "wght"u8, .. BE32(100 << 16), .. BE32(weight << 16), .. BE32(900 << 16), .. BE16(0), .. BE16(256)];
+        }
+
         var font = new List<byte>();
         font.AddRange(BE32(0x00010000));
         font.AddRange(BE16(tables.Count));
@@ -328,6 +338,34 @@ internal static class FontTestData
         }
         font.AddRange(data);
         return font.ToArray();
+    }
+
+    /// <summary>A collection (.ttc) of the given fonts, each with its own tables.</summary>
+    public static byte[] Collection(params byte[][] fonts)
+    {
+        var header = new List<byte>();
+        header.AddRange("ttcf"u8.ToArray());
+        header.AddRange(BE32(0x00010000));
+        header.AddRange(BE32(fonts.Length));
+        var body = new List<byte>();
+        int start = 12 + 4 * fonts.Length;
+        foreach (byte[] source in fonts)
+        {
+            int fontStart = start + body.Count;
+            header.AddRange(BE32(fontStart));
+            byte[] font = (byte[])source.Clone();
+            int tableCount = BinaryPrimitives.ReadUInt16BigEndian(font.AsSpan(4));
+            for (int i = 0; i < tableCount; i++)
+            {
+                // table offsets count from the start of the collection
+                Span<byte> offset = font.AsSpan(12 + 16 * i + 8, 4);
+                BinaryPrimitives.WriteInt32BigEndian(offset, BinaryPrimitives.ReadInt32BigEndian(offset) + fontStart);
+            }
+
+            body.AddRange(font);
+        }
+
+        return [.. header, .. body];
     }
 
     /// <summary>One closed contour of on-curve points, coordinates as 16-bit deltas.</summary>
