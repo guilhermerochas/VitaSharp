@@ -13,7 +13,7 @@ public readonly struct Ptr<T>(uint address) where T : unmanaged
     {
         get
         {
-            DirtyPages.MarkRange(Address, (uint)sizeof(T));
+            DirtyPages.MarkHandedOut(Address, (uint)sizeof(T));
             return ref Unsafe.AsRef<T>(GuestMemory.Ptr(Address));
         }
     }
@@ -22,13 +22,13 @@ public readonly struct Ptr<T>(uint address) where T : unmanaged
         get
         {
             uint a = Address + (uint)(i * sizeof(T));
-            DirtyPages.MarkRange(a, (uint)sizeof(T));
+            DirtyPages.MarkHandedOut(a, (uint)sizeof(T));
             return ref Unsafe.AsRef<T>(GuestMemory.Ptr(a));
         }
     }
     public unsafe Span<T> AsSpan(int count)
     {
-        DirtyPages.MarkRange(Address, (uint)((long)count * sizeof(T)));
+        DirtyPages.MarkHandedOut(Address, (uint)((long)count * sizeof(T)));
         return new(GuestMemory.Ptr(Address), count);
     }
     public unsafe Ptr<T> Offset(int elements) => new(Address + (uint)(elements * sizeof(T)));

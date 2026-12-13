@@ -40,7 +40,8 @@ public sealed partial class IoFileMgr
         int count = (int)Math.Clamp(window.Length - offset, 0, size);
         if (count > 0)
         {
-            window.Image.ReadAt(window.Start + offset, GuestMemory.Span(buffer, count));
+            using var landing = new DirtyPages.BulkWrite(buffer, count);
+            window.Image.ReadAt(window.Start + offset, landing.Span);
             DirtyPages.MarkRange(buffer, (uint)count);
         }
 

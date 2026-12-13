@@ -586,6 +586,10 @@ public static class EnvVars
     /// copy arrays above 8 MB dropped when their draws ran. Default: each free snapshot keeps its copy array and a kick
     /// takes the one that fits best (no new array once the pool holds the largest scenes in flight).</summary>
     public const string GxmPool = "VITASHARP_GXM_POOL";
+    /// <summary>=1: the geometry copy of a held scene (Gpu/GeometrySnapshot.Pages.cs) starts from the copy an earlier scene
+    /// left in the pool and copies only the pages written since. Default: every range is copied whole at each kick. With
+    /// VITASHARP_TEXDIRTY=verify the result is compared with guest memory, and with =0 every range is copied whole.</summary>
+    public const string GxmHeldPages = "VITASHARP_GXM_HELD_PAGES";
     /// <summary>Where an immediate context keeps the bindings the per-draw setters write (sceGxmSetVertexStream,
     /// sceGxmSet{Vertex,Fragment}UniformBuffer, sceGxmSetFragmentTexture; Gxm/GxmObjects.cs GxmContext.StreamsOffset): 1
     /// (or on) = in the context's guest memory, the setters run as guest code (Hle/HleGuestCode) and the draw reads the

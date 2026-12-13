@@ -232,8 +232,9 @@ public sealed partial class IoFileMgr : HleModule
             lock (f)
             {
                 pos = f.Stream.Position;
-                n = ReadFully(new StreamRead(f.Stream), GuestMemory.Span(buf, (int)size), pos, f.VitaPath);
-                Capture.CaptureHooks.Files?.Read(Emu, f.VitaPath, f.Stream.Length, pos, GuestMemory.Span(buf, Math.Max(n, 0)));
+                using var landing = new DirtyPages.BulkWrite(buf, (int)size);
+                n = ReadFully(new StreamRead(f.Stream), landing.Span, pos, f.VitaPath);
+                Capture.CaptureHooks.Files?.Read(Emu, f.VitaPath, f.Stream.Length, pos, landing.Span[..Math.Max(n, 0)]);
                 NoteFirstRead(f, "sceIoRead", pos, size, n, buf);
                 f.Reads?.Read(pos, size, n);
                 DirtyPages.MarkRange(buf, (uint)Math.Max(n, 0)); // again after the data landed: a long read can span a dirty-page sweep
@@ -431,8 +432,9 @@ int fd, long offset, int whence)
         long readStart = Stopwatch.GetTimestamp();
         using (FrameLedger.Time(FrameLedger.Cat.FileIo))
         {
-            n = ReadFully(new HandleRead(f.Stream.SafeFileHandle), GuestMemory.Span(buf, (int)size), offset, f.VitaPath);
-            Capture.CaptureHooks.Files?.Read(Emu, f.VitaPath, f.Stream.Length, offset, GuestMemory.Span(buf, Math.Max(n, 0)));
+            using var landing = new DirtyPages.BulkWrite(buf, (int)size);
+            n = ReadFully(new HandleRead(f.Stream.SafeFileHandle), landing.Span, offset, f.VitaPath);
+            Capture.CaptureHooks.Files?.Read(Emu, f.VitaPath, f.Stream.Length, offset, landing.Span[..Math.Max(n, 0)]);
             NoteFirstRead(f, "sceIoPread", offset, size, n, buf);
             f.Reads?.Read(offset, size, n);
             DirtyPages.MarkRange(buf, (uint)Math.Max(n, 0)); // again after the data landed: a long read can span a dirty-page sweep
