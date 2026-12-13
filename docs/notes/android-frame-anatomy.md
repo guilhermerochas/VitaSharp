@@ -400,7 +400,7 @@ variable set to `0` (or the ring to `16`) brings back the old path for an A/B se
 | Variable | Phone default | What it does |
 |---|---|---|
 | `VITASHARP_SNAPSHOT_SLOTS` | 1 (desktop 0) | a held scene's copied geometry is uploaded once per range and frame slot; its draws bind it at their offset (they uploaded it draw by draw) |
-| `VITASHARP_TEXSET_PERSIST` | still 0 (opt-in) | not a default yet: with it, a texture or video plane rewritten every frame allocates ~80 bytes a frame on the GPU worker (5 RendererDrawAllocationTests fail with it set) |
+| `VITASHARP_TEXSET_PERSIST` | still 0 (opt-in) until it is measured again on the phone | rewritten in perf/gw2 (VulkanRenderer.TexSetPersist.cs): a draw binds a kept set only while its units resolve to the views the set was written with. The earlier version compared a rewritten texture's view with itself and bound the old picture when the content cache had given the texture another image (1 frame of 672 in a Table Top Tanks dump), and made a 32-byte closure for every set it allocated (~80 bytes a frame with a texture rewritten every frame). Sets no draw uses any more are written again instead of filling the pool; the renderer's PERF line says how many exist, how many are bound again and how many are written per frame |
 | `VITASHARP_UPLOAD_RING_MB` | 32 on Android (desktop 64) | the 16 MB ring overflowed into new 16 MB chunks 0.16-0.47 times a frame (8 slots: 256 MB of host-visible memory instead of 128) |
 
 The PERF lines show the effect: the renderer line has the held-scene geometry uploaded and bound again per frame and the

@@ -3238,7 +3238,7 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
         DestroyRangeCache();
         DestroyPersistentSets();
         DestroySinglePasses();
-        DestroyTexSetPool();
+        DestroyKeptTexSets();
         DestroyMsaa();
         DestroyTileWord1();
         DestroyGpuTime();

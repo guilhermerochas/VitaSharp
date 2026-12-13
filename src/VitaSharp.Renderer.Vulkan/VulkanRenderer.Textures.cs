@@ -173,8 +173,8 @@ public sealed unsafe partial class VulkanRenderer
         public long Serial = -1;
         public int Units;
         public uint Mask;
-        /// <summary>The set came from the persistent texture-set pool (VITASHARP_TEXSET_PERSIST): it may be kept across submits.</summary>
-        public bool Kept;
+        /// <summary>The set as one kept across submits (VulkanRenderer.TexSetPersist.cs); null: from the frame's pool.</summary>
+        public KeptTexSet? Kept;
     }
     private readonly TexSetCache _texSetV = new(), _texSetF = new();
 
@@ -300,14 +300,20 @@ public sealed unsafe partial class VulkanRenderer
         uint mask = units >= 32 ? used : used & ((1u << units) - 1);
         // the draw ring and the draw trace record where each unit's texture came from: every unit is resolved
         bool recordSources = _drawRing != null || TracingThisFrame;
-        if ((s_texSetReuse || _texSetPersist) && !s_texLookupOld && !recordSources && ReusedTextureSet(vertexStage, textures, mask, cubeSamplers, units) is { } reused)
+        if (_texSetPersist && !s_texLookupOld && !recordSources && KeptTextureSet(vertexStage, textures, mask, cubeSamplers, units) is { } keptSet)
+        {
+            ProfMark(ProfPhase.TexHit);
+            return keptSet;
+        }
+
+        if (s_texSetReuse && !_texSetPersist && !s_texLookupOld && !recordSources && ReusedTextureSet(vertexStage, textures, mask, cubeSamplers, units) is { } reused)
         {
             ProfMark(ProfPhase.TexHit);
             return reused;
         }
         _reuseOk = (s_texSetReuse || _texSetPersist) && !s_texLookupOld && !recordSources;
         _reuseDeps = 0;
-        _reuseMem = 0;
+        _keptUnitCount = 0;
         if (s_texLookupOld)
         {
             FillTextureInfosOld(infos, textures, used, cubeSamplers, units, vertexStage);
@@ -386,7 +392,14 @@ public sealed unsafe partial class VulkanRenderer
 
                 if (_reuseOk)
                 {
-                    NoteReuseSource(i, v);
+                    if (_texSetPersist)
+                    {
+                        NoteKeptUnit(i, in info, v);
+                    }
+                    else
+                    {
+                        NoteReuseSource(v);
+                    }
                 }
 
                 ProfMark(ProfPhase.TexSampler);
@@ -410,18 +423,22 @@ public sealed unsafe partial class VulkanRenderer
             }
             if (same)
             {
-                if (_texSetPersist && !cache.Kept)
+                if (_texSetPersist)
                 {
-                    _reuseOk = false; // a frame-pool set: gone at the next pool reset
+                    // only while a stage still holds it: a set let go is written again for another one later
+                    KeepTextureSet(vertexStage, textures, mask, cubeSamplers, units, cache.Kept is { Users: > 0 } ? cache.Kept : null);
+                }
+                else
+                {
+                    StoreReusedSet(vertexStage, textures, mask, cubeSamplers, units, cache.Set, infos);
                 }
 
-                StoreReusedSet(vertexStage, textures, mask, cubeSamplers, units, cache.Set, infos);
                 return cache.Set;
             }
         }
-        // a set that will be kept across submits comes from the persistent texture-set pool (VulkanRenderer.TexSetReuse.cs)
-        bool kept = _texSetPersist && _reuseOk;
-        DescriptorSet set = kept ? AllocKeptTexSet(layout) : AllocSet(layout);
+        // a set that will be kept across submits comes from a pool that is never reset (VulkanRenderer.TexSetPersist.cs)
+        KeptTexSet? kept = _texSetPersist && _reuseOk ? TakeKeptTexSet(layout, vertexStage) : null;
+        DescriptorSet set = kept?.Set ?? AllocSet(layout);
         uint n = 0;
         for (int i = 0; i < units; i++)
         {
@@ -453,7 +470,15 @@ public sealed unsafe partial class VulkanRenderer
         cache.Kept = kept;
         cache.Serial = _frameSerial;
         cache.Units = units;
-        StoreReusedSet(vertexStage, textures, mask, cubeSamplers, units, set, infos);
+        if (_texSetPersist)
+        {
+            KeepTextureSet(vertexStage, textures, mask, cubeSamplers, units, kept);
+        }
+        else
+        {
+            StoreReusedSet(vertexStage, textures, mask, cubeSamplers, units, set, infos);
+        }
+
         return set;
     }
 

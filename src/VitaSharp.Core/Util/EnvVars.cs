@@ -397,8 +397,8 @@ public static class EnvVars
     public const string ResScale = "VITASHARP_RES_SCALE";
     /// <summary>1: a stage binding the same texture descriptors as an earlier one in the frame reuses its descriptor set (VulkanRenderer.TexSetReuse.cs).</summary>
     public const string TexSetReuse = "VITASHARP_TEXSET_REUSE";
-    /// <summary>1: reused texture sets live in a pool of their own and survive the frame's pool resets (a stage bound in an
-    /// earlier submit reuses its set after a per-frame check of its memory textures; implies TexSetReuse).</summary>
+    /// <summary>1: texture descriptor sets are kept across submits and frames in a pool of their own; a draw binds one again
+    /// when its units still resolve to the views it was written with (VulkanRenderer.TexSetPersist.cs). Wins over TexSetReuse.</summary>
     public const string TexSetPersist = "VITASHARP_TEXSET_PERSIST";
     /// <summary>1: vkQueuePresentKHR runs on a thread of its own, off the GPU worker (VulkanRenderer.PresentThread.cs).</summary>
     public const string PresentThread = "VITASHARP_PRESENT_THREAD";
