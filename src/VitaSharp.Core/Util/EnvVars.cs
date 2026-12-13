@@ -843,6 +843,9 @@ public static class EnvVars
     /// crosses the budget (a nice-10 precompile thread or a guest thread on a slow core; Util/GcPacer.cs). The PERF gc
     /// window line splits these collections' pauses from the others.</summary>
     public const string GcPace = "VITASHARP_GC_PACE";
+    /// <summary>A/B, with <see cref="GcPace"/>, Linux and Android: =&lt;nice&gt; (e.g. -10) asks for that nice value for the
+    /// pacer's thread, so the game's threads that share its core do not take turns with a collection. Default: not asked.</summary>
+    public const string GcPaceNice = "VITASHARP_GC_PACE_NICE";
     /// <summary>=&lt;uid&gt;[-&lt;last uid&gt;] (hex): GAPTRACE log lines of those guest threads' slow stretches of guest code
     /// and slow HLE calls, with the host costs in each (JIT, page faults, runtime pauses, lag clock, thread CPU time;
     /// Kernel/GuestThread.GapTrace.cs, docs/notes/debug-mode.md).</summary>

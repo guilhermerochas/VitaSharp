@@ -12,14 +12,18 @@ namespace VitaSharp.Tests;
 [Collection(GcPacerCollection.Name)]
 public sealed class GcPacerTests : IDisposable
 {
+    private readonly long _interval = GcPacer.MinIntervalMs;
+
     public GcPacerTests()
     {
         GcPacer.Configure(0);
+        GcPacer.MinIntervalMs = 0;
     }
 
     public void Dispose()
     {
         GcPacer.Configure(0);
+        GcPacer.MinIntervalMs = _interval;
     }
 
     [Fact]
@@ -47,6 +51,38 @@ public sealed class GcPacerTests : IDisposable
         // the pacer's thread says what it is: a phone's placement puts the GC role on the fast cores (0big-gc-f1)
         Assert.Contains(NativeThread.Roles, entry => entry.Value == NativeThread.Role.Gc
             && NativeThread.Names.TryGetValue(entry.Key, out string? name) && name == GcPacer.ThreadName);
+    }
+
+    /// <summary>A title that loads allocates hundreds of MB of large objects, counted but not part of the gen0 budget:
+    /// on the phone 408 MB in 10 s would ask for a collection at nearly every present.</summary>
+    [Fact]
+    public void ABurstOfLargeObjectsDoesNotCollectAtEveryPresent()
+    {
+        GcPacer.MinIntervalMs = 3_600_000;
+        GcPacer.Configure(256);
+        int before = GcPacer.PacedCollections;
+        for (int round = 0; round < 100; round++)
+        {
+            GcPacer.OnPresent();
+            GC.KeepAlive(new byte[512 * 1024]);
+            GcPacer.OnPresent();
+            Thread.Sleep(1); // the pacer's thread gets its turn
+        }
+
+        Assert.InRange(GcPacer.PacedCollections - before, 0, 1);
+
+        // the interval over, the next request goes through
+        GcPacer.MinIntervalMs = 0;
+        int held = GcPacer.PacedCollections;
+        for (int round = 0; round < 50 && GcPacer.PacedCollections == held; round++)
+        {
+            GcPacer.OnPresent();
+            Churn(512 * 1024);
+            GcPacer.OnPresent();
+            SpinWait.SpinUntil(() => GcPacer.PacedCollections > held, TimeSpan.FromSeconds(2));
+        }
+
+        Assert.True(GcPacer.PacedCollections > held, "no collection after the interval");
     }
 
     [Fact]

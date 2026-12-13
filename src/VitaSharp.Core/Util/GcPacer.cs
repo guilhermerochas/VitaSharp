@@ -17,6 +17,8 @@ namespace VitaSharp.Core.Util;
 /// the .NET docs advise <c>GC.Collect</c> at points where a pause is least visible).
 /// The value is in KB and stays below the gen0 budget (Android: GCgen0size 4 MB, cap 6 MB; VitaSharp.Android.csproj),
 /// e.g. 3072. The PERF gc window line splits the pauses of these collections from the others.
+/// The count includes large objects, which do not use up the gen0 budget: while a title loads, hundreds of MB of them
+/// would ask for a collection at every present, so two requests are at least <see cref="MinIntervalMs"/> apart.
 /// </summary>
 public static class GcPacer
 {
@@ -33,6 +35,10 @@ public static class GcPacer
     private static int s_pacedCollections;
     private static long s_pacedPauseTicks;
     private static int s_lastPacedThreadId;
+    private static long s_lastRequestMs = long.MinValue / 2;
+
+    /// <summary>The shortest time between two requests (tests change it).</summary>
+    internal static long MinIntervalMs { get; set; } = 500;
 
     /// <summary>Collections this pacer ran since the process started.</summary>
     public static int PacedCollections => Volatile.Read(ref s_pacedCollections);
@@ -51,6 +57,7 @@ public static class GcPacer
     {
         Interlocked.Exchange(ref s_thresholdBytes, Math.Max(0, thresholdKb) * 1024);
         Volatile.Write(ref s_lastGen0, -1);
+        Interlocked.Exchange(ref s_lastRequestMs, long.MinValue / 2);
     }
 
     /// <summary>The policy (pure): collect once at least the threshold was allocated since the last gen0 collection.</summary>
@@ -82,11 +89,18 @@ public static class GcPacer
             return;
         }
 
+        long now = Environment.TickCount64;
+        if (now - Interlocked.Read(ref s_lastRequestMs) < MinIntervalMs)
+        {
+            return; // too soon: the gen0 budget decides until then
+        }
+
         if (Interlocked.CompareExchange(ref s_pending, 1, 0) != 0)
         {
             return; // the previous request is still running
         }
 
+        Interlocked.Exchange(ref s_lastRequestMs, now);
         EnsureThread().Set();
     }
 
@@ -132,6 +146,11 @@ public static class GcPacer
         // sleeps (Mobile.Core ThreadPlacementPlanner): the collection runs on this thread, at this thread's core speed
         HostThreads.Apply(HostThreads.Role.Gpu);
         NativeThread.Register(ThreadName, NativeThread.Role.Gc);
+        if (int.TryParse(Environment.GetEnvironmentVariable(EnvVars.GcPaceNice), out int nice))
+        {
+            Log.Info($"{ThreadName}: nice {HostThreads.SetCurrentNice(nice)} ({EnvVars.GcPaceNice}={nice})");
+        }
+
         AutoResetEvent wake = Volatile.Read(ref s_wake)!;
         while (true)
         {
