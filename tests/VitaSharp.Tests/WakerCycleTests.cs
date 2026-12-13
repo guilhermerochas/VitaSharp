@@ -200,7 +200,7 @@ public sealed class WakerCycleTests(GuestMemoryFixture fixture) : IDisposable
             Signal(thread, toSecond);
             Reach(1);
             StoppedUntil(3);
-            Until(() => second!.Thread.IsWaitingForWaker && third!.Thread.IsWaitingForWaker, "the chain");
+            Until(() => second is { Thread.IsWaitingForWaker: true } && third is { Thread.IsWaitingForWaker: true }, "the chain");
             for (int look = 0; look < 20; look++)
             {
                 Thread.Sleep(1);
