@@ -1110,6 +1110,9 @@
   <data name="FontsMissing" xml:space="preserve">
     <value>Sem o pacote de fontes: os textos do sistema e de vários jogos não aparecem</value>
   </data>
+  <data name="FontsMissingDevice" xml:space="preserve">
+    <value>Sem o pacote de fontes: o sistema usa uma fonte deste aparelho, e os textos de alguns jogos não aparecem</value>
+  </data>
   <data name="ForceStop" xml:space="preserve">
     <value>Forçar parada</value>
   </data>
@@ -3768,6 +3771,9 @@
   <data name="FwFontsNeeded" xml:space="preserve">
     <value>Faltam as fontes do sistema (sa0:data/font). A atualização do sistema (PSVUPDAT.PUP) não as traz: no PS Vita elas vêm de fábrica, aqui vêm do pacote de fontes do firmware (outro arquivo .PUP). Sem elas os textos do Sistema do Vita e de vários jogos não aparecem. Instale o pacote de fontes.</value>
   </data>
+  <data name="FwFontsNeededDevice" xml:space="preserve">
+    <value>Faltam as fontes do sistema (sa0:data/font). A atualização do sistema (PSVUPDAT.PUP) não as traz: no PS Vita elas vêm de fábrica, aqui vêm do pacote de fontes do firmware (outro arquivo .PUP). Até lá o Sistema do Vita usa uma fonte deste aparelho, então os textos podem ficar diferentes, e os de alguns jogos não aparecem. Instale o pacote de fontes.</value>
+  </data>
   <data name="FwInstallFonts" xml:space="preserve">
     <value>Instalar pacote de fontes (.PUP)...</value>
   </data>
@@ -3777,8 +3783,14 @@
   <data name="MShellFontsMissing" xml:space="preserve">
     <value>Faltam as fontes do sistema: os textos não aparecem. Toque para instalar o pacote de fontes</value>
   </data>
+  <data name="MShellFontsDevice" xml:space="preserve">
+    <value>Faltam as fontes do sistema: usando uma fonte deste aparelho. Toque para instalar o pacote de fontes</value>
+  </data>
   <data name="FontsNeededShort" xml:space="preserve">
     <value>Faltam as fontes do sistema: sem texto</value>
+  </data>
+  <data name="FontsNeededShortDevice" xml:space="preserve">
+    <value>Faltam as fontes do sistema: usando uma deste aparelho</value>
   </data>
   <data name="OpenAnyway" xml:space="preserve">
     <value>Abrir assim mesmo</value>
@@ -3788,6 +3800,9 @@
   </data>
   <data name="MFontsMissingToast" xml:space="preserve">
     <value>Faltam as fontes do firmware: o Sistema do Vita fica sem texto. Instale o pacote de fontes (.PUP) em Ajustes > Firmware.</value>
+  </data>
+  <data name="MFontsDeviceToast" xml:space="preserve">
+    <value>Faltam as fontes do firmware: o Sistema do Vita usa uma fonte deste aparelho. Instale o pacote de fontes (.PUP) em Ajustes > Firmware.</value>
   </data>
   <data name="DataFolderChange" xml:space="preserve">
     <value>Trocar a pasta de dados</value>

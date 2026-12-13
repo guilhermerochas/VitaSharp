@@ -1,4 +1,4 @@
-<!-- pair: README.pt-BR.md sha256=d9484c4e09dab5c880448650ced512ce6bb43ece550d0960b95b5fce7526d22b -->
+<!-- pair: README.pt-BR.md sha256=28c77798e3778522ad299237c48af71a813d3f1368fcfcda7c01c63d334182bf -->
 <div align="center">
 
 **English** | [Português](README.pt-BR.md)
@@ -241,7 +241,8 @@ The desktop packages look for a new version when they open (**Settings > General
 - the **Vita System** (the real lock screen, home screen and LiveArea);
 - the system libraries VitaSharp does not reimplement (`libSceXml`, `libSceSqlite`, `libSceJson`...), which some games
   need;
-- the system fonts (from the font package, below), without which the Vita System and many games show no text.
+- the system fonts (from the font package, below), without which the Vita System uses a font of
+  this device (its text may look different) and some games show no text.
 
 **How to install.**
 

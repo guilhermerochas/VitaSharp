@@ -30,7 +30,6 @@ public static class Strings
     public static string OpenVitaSystemTip => T();
     public static string ShortcutAnywhere => T();
     public static string InstallFirmwareFirst => T();
-    public static string FontsNeededShort => T();
     public static string OpenAnyway => T();
     public static string GameRunningShort => T();
     public static string FirmwareInstalledShort(string version) => F(T(), version);
@@ -352,7 +351,6 @@ public static class Strings
     public static string Pd0Detail => T();
     public static string SystemFonts => T();
     public static string FontsInstalled => T();
-    public static string FontsMissing => T();
     public static string HleModulesTitle => T();
     public static string HleModules => T();
     public static string HleModulesDetail => T();

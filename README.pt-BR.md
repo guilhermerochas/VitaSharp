@@ -1,4 +1,4 @@
-<!-- pair: README.md sha256=f582f49f031865521ae8255cd552b51b880b1c948ff2938fed2c569707f8bb96 -->
+<!-- pair: README.md sha256=b54875529740a4d264c38b4617abb23d834f818658e5d3f1f0ef075d50f23c23 -->
 <div align="center">
 
 [English](README.md) | **Português**
@@ -241,7 +241,8 @@ do sistema, o `PSVUPDAT.PUP`, no site da PlayStation. O VitaSharp nunca o distri
 - o **Sistema do Vita** (a tela de bloqueio, a tela inicial e a LiveArea de verdade);
 - as bibliotecas do sistema que o VitaSharp não reimplementa (`libSceXml`, `libSceSqlite`, `libSceJson`...), que
   alguns jogos usam;
-- as fontes do sistema (do pacote de fontes, abaixo), sem as quais o Sistema do Vita e vários jogos ficam sem texto.
+- as fontes do sistema (do pacote de fontes, abaixo), sem as quais o Sistema do Vita usa uma
+  fonte deste aparelho (os textos podem ficar diferentes) e alguns jogos ficam sem texto.
 
 **Como instalar.**
 

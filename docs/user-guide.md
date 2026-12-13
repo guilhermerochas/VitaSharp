@@ -1,4 +1,4 @@
-<!-- pair: user-guide.pt-BR.md sha256=7a2534f9e1301e6cd7f942c1870d33a0c4212a81d445ded9332441e275257a00 -->
+<!-- pair: user-guide.pt-BR.md sha256=cf644278c66800d872fd6a94714899af1edcf56232671468385b9745f4b2086f -->
 # User guide
 
 **English** | [Português](user-guide.pt-BR.md)
@@ -63,8 +63,9 @@ stay, and a partition linked to another folder loses only the link.
 fonts (`sa0:data/font/pgf` and `pvf`) come from the factory, here from the firmware font package (a separate .PUP,
 installed with the same **Install firmware (.PUP)...** / **Install font package (.PUP)...** buttons, or
 `install-firmware <font package .PUP>`) or from Vita3K's `sa0` (copied by itself after a system-update install when
-Vita3K has it). Without them the Vita System and many games draw no text, so the launcher (desktop and Android) does not
-start the Vita System until they are installed and says what is missing; `firmware.json`'s `font_package` and the
+Vita3K has it). Without the PVF fonts VitaSharp uses the fonts of the device for the Vita System and for the games that
+ask for them (nothing is copied; the log names the file used), and games that use the older PGF fonts draw no text. The
+launcher (desktop and Android) says what is missing and offers the package before opening the Vita System; `firmware.json`'s `font_package` and the
 firmware page show whether both font folders are there.
 
 **PSP compat core (in progress).** The PSP emulator of the firmware boots a MIPS core from `os0:kd/pcbc.skprx`, whose

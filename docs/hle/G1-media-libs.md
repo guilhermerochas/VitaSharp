@@ -819,7 +819,8 @@ ferramenta de scratch). Isto corrige vários "a confirmar" das seções abaixo; 
 lista:
 
 - Fontes: lidas de `sa0:data/font/pgf|pvf/` pelo VFS. O VitaSharp não traz fontes; sem os arquivos do firmware,
-  `sceFontOpen` falha com `HANDLER_OPEN_FAILED` (0x80460005) e `scePvfOpen` com `FILEOPEN` (0x80460005).
+  `sceFontOpen` falha com `HANDLER_OPEN_FAILED` (0x80460005) e `scePvfOpen` usa uma fonte do aparelho no lugar
+  (`Hle/Font/HostFontCatalog.cs`, com a altura de linha da fonte do console); sem nenhuma, `FILEOPEN` (0x80460005).
 - `sceFontNewLib`: `errorCode == NULL` ⇒ retorna 0 sem escrever; exige `allocFunc` e `freeFunc`; `numFonts` 1..9
   (fora ⇒ 0x80460003); aloca 0x4C (lib), `numFonts`×0x4C (tabela de fontes = handles) e `numFonts`×0x234 pelo
   `allocFunc`. Defaults: 128 dpi, alt char 0x5F.

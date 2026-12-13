@@ -84,7 +84,7 @@ public static class FirmwareCli
             // PUP, pd0 is factory data written at the factory (Welcome Park, the home screen BGM) and no update has it
             if (FirmwareInfo.MissingSystemFonts(Program.FsRoot) is { Count: > 0 } missingFonts)
             {
-                Console.WriteLine($"Warning: no system fonts in sa0:data/font ({string.Join(", ", missingFonts)} missing). The text of the Vita system and of many games is not shown without them: install the font package PUP (install-firmware <font package .PUP>), or copy sa0 from Vita3K (install-firmware --vita3k).");
+                Console.WriteLine($"Warning: no system fonts in sa0:data/font ({string.Join(", ", missingFonts)} missing). {(FontNotices.DeviceFontInUse(Program.FsRoot) ? "The Vita system uses a font of this device meanwhile, and the text of some games is not shown" : "The text of the Vita system and of many games is not shown without them")}: install the font package PUP (install-firmware <font package .PUP>), or copy sa0 from Vita3K (install-firmware --vita3k).");
             }
 
             if (!Directory.Exists(Path.Combine(Program.FsRoot, "pd0", "data")))

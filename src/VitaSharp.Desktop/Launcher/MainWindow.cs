@@ -331,7 +331,7 @@ public sealed partial class MainWindow : Window
             Child = new Border { Margin = new Thickness(2, 0, 0, 0), Child = _k.Icon("play", 13, fg, fill: true) },
         });
         var texts = _k.VStack(0, _k.Text(S.OpenVitaSystem, 14, FontWeight.SemiBold, fg),
-            enabled ? _k.Text(shellRunning ? S.GoToGame : SystemReady ? S.ShortcutAnywhere : S.FontsNeededShort, 11, FontWeight.Medium, static p => p.OnAccent).Also(x => x.Opacity = 0.75)
+            enabled ? _k.Text(shellRunning ? S.GoToGame : SystemReady ? S.ShortcutAnywhere : VitaSharp.Core.Firmware.FontNotices.Short(Program.FsRoot), 11, FontWeight.Medium, static p => p.OnAccent).Also(x => x.Opacity = 0.75)
                 : _k.Text(!ShellInstalled ? S.InstallFirmwareFirst : S.GameRunningShort, 11, color: static p => p.Faint));
         texts.VerticalAlignment = VerticalAlignment.Center;
         g.Children.Add(Kit.At(texts, col: 1));
@@ -608,12 +608,12 @@ public sealed partial class MainWindow : Window
         }
         if (!SystemReady)
         {
-            AppendLog("Vita system: the system fonts (sa0:data/font) are missing, its text is not drawn");
+            AppendLog("Vita system: the system fonts (sa0:data/font) are missing");
             if (!ask)
             {
-                SetStatus(S.FontsMissing);
+                SetStatus(VitaSharp.Core.Firmware.FontNotices.Missing(Program.FsRoot));
             }
-            else if (await Confirm(VitaSharp.Core.Localization.Loc.Get("FwFontsNeeded"), VitaSharp.Core.Localization.Loc.Get("FwInstallFonts"), noText: S.OpenAnyway))
+            else if (await Confirm(VitaSharp.Core.Firmware.FontNotices.Needed(Program.FsRoot), VitaSharp.Core.Localization.Loc.Get("FwInstallFonts"), noText: S.OpenAnyway))
             {
                 Navigate(PageSystem);
                 _firmwarePanel?.PickFontPackage();

@@ -45,7 +45,7 @@ public sealed partial class MainWindow
                 fw != null ? _k.Badge(S.InstalledBadge, static p => p.Ok) : _k.Badge(S.MissingBadge, static p => p.Warn)),
             _k.Row("vita", "shell.self", S.ShellDetail, ShellInstalled ? _k.Badge(S.OkBadge, static p => p.Ok) : _k.Badge(S.MissingBadge, static p => p.Warn)),
             _k.Row("volume", "pd0", S.Pd0Detail, pd0 ? _k.Badge(S.InstalledBadge, static p => p.Ok) : _k.Badge(S.MissingBadge, static p => p.Warn)),
-            _k.Row("layers", S.SystemFonts, fonts ? S.FontsInstalled : S.FontsMissing, fonts ? _k.Badge(S.InstalledBadge, static p => p.Ok) : _k.Badge(S.MissingBadge, static p => p.Warn))));
+            _k.Row("layers", S.SystemFonts, fonts ? S.FontsInstalled : VitaSharp.Core.Firmware.FontNotices.Missing(Program.FsRoot), fonts ? _k.Badge(S.InstalledBadge, static p => p.Ok) : _k.Badge(S.MissingBadge, static p => p.Warn))));
         left.Children.Add(_k.GroupTitle(S.MusicLibraryTitle));
         left.Children.Add(_k.Group(MusicLibraryRow(), VideoLibraryRow()));
         left.Children.Add(_k.GroupTitle(S.HleModulesTitle));
