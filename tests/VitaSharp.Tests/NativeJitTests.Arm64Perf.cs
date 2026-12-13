@@ -1252,8 +1252,12 @@ public sealed unsafe partial class NativeJitTests
 
     /// <summary>The count <see cref="Arm64BlockCost"/> makes without running the code agrees with the instructions the
     /// sandbox executes. The sandbox takes 11 more per iteration, whatever the block: the exit through the link slot
-    /// instead of the patched branch (8), the block and instruction counts (2) and its share of the trampoline (1). Its
-    /// counting layout adds up to 3 more to stores and callouts; a conditional instruction not taken is one less.</summary>
+    /// instead of the patched branch (8), the block and instruction counts (2) and a share of the trampoline (1). Its
+    /// counting layout adds up to 3 more to stores and callouts; a conditional instruction not taken is one less.
+    /// The trampoline runs once per measure and its length depends on the options (static registers and native flags load
+    /// and store the state there), so it is left out: what a block executes is the difference between a run of 400
+    /// iterations and one of 40, divided by the 360 between them, and the trampoline's share is the fixed 1. A count wrong
+    /// by 3 either way must be found.</summary>
     [Arm64SandboxFact]
     public void Arm64BlockCostAgreesWithTheExecutedInstructions()
     {
@@ -1266,20 +1270,26 @@ public sealed unsafe partial class NativeJitTests
         using var arena = new ArenaScope();
         using var sb = new Arm64Sandbox(countInstructions: true);
         var problems = new List<string>();
+        int foundWithLess = 0, foundWithMore = 0;
+        long Total(bool thumb, string words, int iterations) => (long)Math.Round(MeasureLoop(sb, thumb, words, iterations).PerIter * (iterations - 1));
         // ldrex r3,[r0]; subs r2,r2,#1; bne loop: its wait for a store in flight does not run
         foreach ((string name, bool thumb, string words) in s_perfBlocks.Append(("arm ldrex", false, "E1903F9F,E2522001,1AFFFFFC")))
         {
-            double executed = MeasureLoop(sb, thumb, words, 40).PerIter;
+            double executed = (Total(thumb, words, 400) - Total(thumb, words, 40)) / 360.0 + 1;
             Block b = BlockBuilder.Build(CodeBase, thumb);
             Arm64BlockCost cost = Arm64BlockCost.Of(b, (pc, t) => pc == b.Start && t == thumb ? b : null)!.Value;
-            output.WriteLine($"{name,-16} executed {executed:F1}, counted {cost}");
+            output.WriteLine($"{name,-16} executed {executed:F2}, {executed - cost.Instructions:F2} more than counted {cost}");
+            foundWithLess += executed - (cost.Instructions - 3) is < 10 or > 15 ? 1 : 0;
+            foundWithMore += executed - (cost.Instructions + 3) is < 10 or > 15 ? 1 : 0;
             if (executed - cost.Instructions is < 10 or > 15)
             {
                 problems.Add($"{name}: {executed:F1} executed, {cost.Instructions} counted");
             }
         }
 
+        output.WriteLine($"a count 3 too low is found in {foundWithLess} blocks, 3 too high in {foundWithMore}");
         Assert.True(problems.Count == 0, string.Join("\n", problems));
+        Assert.True(foundWithLess > 0 && foundWithMore > 0, "a count wrong by 3 instructions passes");
     }
 
     [Arm64SandboxFact]
