@@ -1684,6 +1684,7 @@ public static class CaptureAnalyzer
         var stalls = new List<string>();
         string? allocators = null;
         string? gcWindow = null;
+        string? gcPhases = null;
         string? exceptions = null;
         foreach (string l in File.ReadLines(log))
         {
@@ -1708,6 +1709,13 @@ public static class CaptureAnalyzer
                 continue;
             }
 
+            int phases = l.IndexOf("PERF gc phases (", StringComparison.Ordinal);
+            if (phases >= 0)
+            {
+                gcPhases = l[(phases + "PERF gc phases ".Length)..];
+                continue;
+            }
+
             int stall = l.IndexOf("[shadercache] present ", StringComparison.Ordinal);
             if (stall >= 0 && l.Contains(" by shader/pipeline work", StringComparison.Ordinal))
             {
@@ -1728,7 +1736,7 @@ public static class CaptureAnalyzer
             hitches.Add((ms, text));
         }
 
-        if (hitches.Count == 0 && stalls.Count == 0 && allocators == null && gcWindow == null && exceptions == null)
+        if (hitches.Count == 0 && stalls.Count == 0 && allocators == null && gcWindow == null && gcPhases == null && exceptions == null)
         {
             return lines;
         }
@@ -1759,6 +1767,12 @@ public static class CaptureAnalyzer
         {
             // since the previous report, boot excluded: the PERF allocated line counts from the start of the process
             lines.Add("  GC over the last report's stretch (the last PERF gc window line): " + gcWindow);
+        }
+
+        if (gcPhases != null)
+        {
+            // VITASHARP_GC_TRACE=1: suspension, marking by root kind and promotion of each generation's GCs
+            lines.Add("  GC phases over the last report's stretch (the last PERF gc phases line): " + gcPhases);
         }
 
         if (exceptions != null)

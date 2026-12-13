@@ -303,6 +303,7 @@ public sealed partial class Display : HleModule
         }
 
         VitaSharp.Core.Util.GcWindow.OnPresent();
+        VitaSharp.Core.Util.GcPacer.OnPresent();
         FramesPresented++;
         Presented?.Invoke();
     }

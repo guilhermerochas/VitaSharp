@@ -248,6 +248,8 @@ public sealed class AndroidPerformanceTests : IDisposable
     [InlineData(NativeThread.Role.Other, "Shader worker", ThreadKind.ShaderWorker)]
     [InlineData(NativeThread.Role.Other, "JIT worker", ThreadKind.JitWorker)]
     [InlineData(NativeThread.Role.Other, "VBlank notifier", ThreadKind.Other)]
+    [InlineData(NativeThread.Role.Gc, "GC pacer", ThreadKind.Gc)]
+    [InlineData(NativeThread.Role.Other, "GC pacer", ThreadKind.Other)] // the role decides, never the name
     public void ThreadsAreClassifiedByRoleThenName(NativeThread.Role role, string name, ThreadKind expected) =>
         Assert.Equal(expected, ThreadPlacementPlanner.Classify(role, name));
 

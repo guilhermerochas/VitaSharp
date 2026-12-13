@@ -225,11 +225,12 @@ public sealed partial class GamePerformance : IDisposable
         string Where(int tid) => plan.Placements.TryGetValue(tid, out var p) ? CpuTopology.Ranges(planner.MaskOf(p)) : "?";
         string main = samples.FirstOrDefault(s => s.Tid == plan.MainTid).Name ?? "?";
         string gpu = plan.GpuTid != 0 ? $" + gpu to {Where(plan.GpuTid)}" : " (no GPU worker yet)";
-        int extra = plan.HotTids.Length - 1 - (plan.GpuTid != 0 ? 1 : 0);
+        int extra = plan.HotTids.Length - 1 - (plan.GpuTid != 0 ? 1 : 0) - (plan.GcTid != 0 ? 1 : 0);
         return $"CPU clusters: {topo.Describe()}; pinned guest main '{main}' to {Where(plan.MainTid)}{gpu}"
             + (extra > 0 ? $" + {extra} more busy guest thread(s) to {CpuTopology.Ranges(topo.Big!.Mask)}" : "")
             + $"; other guest threads{(planner.SpareFastCoresForGuests ? $" to {CpuTopology.Ranges(topo.NotBigMask)} (all cores while the fast ones are idle, {EnvVars.AndroidHelpers}=spare)" : "")} and JIT workers to {CpuTopology.Ranges(topo.NotBigMask)}; shader workers to "
             + $"{CpuTopology.Ranges(topo.NotBigMask)} (all cores while the fast ones are idle); "
+            + (plan.GcTid != 0 ? $"GC pacer to {Where(plan.GcTid)}; " : "")
             + (_hints != null ? $"ADPF session on (target {_rate.TargetNanos / 1e6:F2} ms)" : $"ADPF session off ({HintSession.Unavailable})");
     }
 
@@ -245,7 +246,7 @@ public sealed partial class GamePerformance : IDisposable
             lines.Add(VitaSharp.Core.Capture.CpuPlacementReport.PlanLine(clusters, planner.Policy.ToString().ToLowerInvariant() + (planner.PromoteMisfits ? " + misfit rule" : ""), planner.MainChanges));
             foreach (ThreadSample s in _lastSamples)
             {
-                if (s.Kind is not (ThreadKind.Guest or ThreadKind.Gpu) || !_lastPlan.Placements.TryGetValue(s.Tid, out Placement p))
+                if (s.Kind is not (ThreadKind.Guest or ThreadKind.Gpu or ThreadKind.Gc) || !_lastPlan.Placements.TryGetValue(s.Tid, out Placement p))
                 {
                     continue;
                 }

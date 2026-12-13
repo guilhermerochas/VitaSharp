@@ -99,6 +99,12 @@ public sealed partial class EmulationSession : IDisposable
 
         foreach (var line in RuntimeReport.Lines())
             Log.Info(line);
+        // the GC's configuration, and VITASHARP_GC_TRACE=1 (config/env.txt) starts the PERF gc phases trace
+        foreach (string line in VitaSharp.Core.Util.GcPhaseTrace.StartupLines())
+        {
+            Log.Info(line);
+        }
+
         Log.Info($"Game {game.TitleId} '{game.Title}' {game.Version}: CPU {(_settings.CpuBackend.Length > 0 ? _settings.CpuBackend : "auto")}, " +
                  $"{_settings.ClockHz / 1_000_000} MHz, GPU profile {(_settings.GpuProfile.Length > 0 ? _settings.GpuProfile : "native")}, VSync {_settings.VSync}" + (_settings.ResScale.Length > 0 ? $", resolution scale {_settings.ResScale}" : "") + (_settings.FastLoading ? ", fast loading" : ""));
         VitaSharp.Core.Hle.Modules.FrameRate.Mode = _settings.StartFrameRate(Environment.GetEnvironmentVariable(VitaSharp.Core.Util.EnvVars.FrameRate));

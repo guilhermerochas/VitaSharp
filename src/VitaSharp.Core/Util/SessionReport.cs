@@ -564,6 +564,12 @@ public static class SessionReport
             yield return gcWindow;
         }
 
+        // VITASHARP_GC_TRACE=1: where each GC's pause went (suspension, marking by root kind, promotion, who set it off)
+        if (GcPhaseTrace.Line() is { } gcPhases)
+        {
+            yield return gcPhases;
+        }
+
         yield return VitaSharp.Core.Cpu.BlockCache.HeapLine();
         yield return ManagedHeapGrowth.Line();
         yield return FirstChanceExceptions.Line(frames);
