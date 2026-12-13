@@ -442,6 +442,27 @@ comparison. Tests: `CodeRevalidateTests` (unchanged blocks are the same objects 
 changed ARM and Thumb-32 code and a dependent block are dropped; a compiled x64 loop keeps its entry and runs again,
 and after a load with another loop body the new code runs, not the old translation).
 
+## perf/jitvfp64 (2026-12-13): doubleword VFP accesses (`VITASHARP_JIT_VFP64=1`)
+
+Off by default, ARM64 only (read in `NativeArm64Compiler.Lower`); without it the code does not change
+(`Arm64DefaultCodeIsUnchanged`).
+
+**Why.** Each D register of VLDM/VSTM/VLDR/VSTR was two 32-bit accesses through general registers and two S entries of the
+SIMD register cache, which the NEON op after it stored and loaded back as a Q register.
+
+**The change.** The frontend emits `LoadD`/`StoreD`, as VLD1/VST1 already do (`ldr d`/`str d` between guest memory and the
+cache).
+
+**What stays the same.** Word alignment is enough (a D access at 4 mod 8 is an ordinary unaligned access in normal
+memory). A D register crossing into an unmapped page aborts at that page's start: where guards replace host faults, the
+last guard of the instruction is the one of its second word (`IrBuilder.LoadWordPair`). The dirty mark covers the page after
+the marked one. After an abort in the middle of the instruction, what its own loads left in D registers and its stores in
+memory is UNKNOWN in the ARM ARM and the instruction runs again. `VITASHARP_NATIVE_VERIFY=1` does not log `StoreD`: it
+skips blocks with VSTM/VSTR of D registers while the key is on.
+
+Tests: `Arm64VfpDoublesUseOneAccessEach`, `Arm64WideVfpMatchesInterpreter`, `Arm64WideVfpDataAbortsMatchTheInterpreter`.
+Not measured on a device yet.
+
 ## perf/bigjit-nflags (2026-12-13): guest flags in the host's NZCV (`VITASHARP_JIT_NFLAGS=1`)
 
 On by default on Android only (with `VITASHARP_JIT_SRA`, from which it is independent; `=0` turns it off); without it the code is the one described below, word by word
@@ -1112,6 +1133,8 @@ callouts in lock loops plus NEON callouts); IL 24.6. That regression is what the
   "perf/bigjit-sra"); default: on on Android, off elsewhere.
 - `VITASHARP_JIT_NFLAGS=1`: ARM64 guest flags kept in the host's NZCV between linked blocks (see "perf/bigjit-nflags");
   default: on on Android, off elsewhere.
+- `VITASHARP_JIT_VFP64=1`: ARM64 one 64-bit guest access per D register of VLDM/VSTM/VLDR/VSTR (see
+  "perf/jitvfp64"); off by default.
 - `VITASHARP_NATIVE_VALIDATE=1`: validate IR of every block.
 - `VITASHARP_NATIVE_COUNTERS=1`: x64 blocks count executed VFP/NEON ops and conditional branches (PERF cycles lines).
 - `VITASHARP_NATIVE_CORPUS=file`: append every compiled block (for `CompileCostBenchmark`, read via `VITASHARP_BENCH_CORPUS`).

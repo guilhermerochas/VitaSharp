@@ -11,6 +11,10 @@
  * cmp and subs, calls a function or jumps, and only then reads them (hi, mi, vs, the carry of adc). It must give the
  * values of the same arithmetic written in C, with an HLE call every few iterations and with a thread that sleeps next
  * to it.
+ * Doubleword VFP loads and stores too (VITASHARP_JIT_VFP64=1 makes one access per D register): a 4x4 matrix product with
+ * VLDM, NEON multiplications by a scalar and VSTM on matrices aligned to 4 bytes only, against the same product in C on
+ * small integers (exact in single precision), and copies of 32 bytes with VLDM/VSTM at every word offset around a page
+ * boundary, with the bytes next to the copy untouched.
  */
 #include <psp2/kernel/threadmgr.h>
 
@@ -158,6 +162,117 @@ static int check_flags(unsigned int seed)
     return 0;
 }
 
+#define COPY_PAGE 4096
+#define COPY_WORDS 8
+#define MATRIX_VALUES 16
+
+/* one float more than three matrices and an offset of one word: every matrix is aligned to 4 bytes and not to 8 */
+static float g_matrixMemory[3 * MATRIX_VALUES + 2] __attribute__((aligned(16)));
+static unsigned int g_copyMemory[2 * COPY_PAGE / 4] __attribute__((aligned(4096)));
+
+/* out = left * right (columns of four floats), as games' math libraries write it. */
+static void __attribute__((noinline)) multiply_matrix_vfp(float *out, const float *left, const float *right)
+{
+    __asm__ volatile(
+        "vldmia %[left], {d16-d23}\n\t"
+        "vldmia %[right], {d8-d15}\n\t"
+        "vmul.f32 q0, q8, d8[0]\n\t"
+        "vmul.f32 q1, q8, d10[0]\n\t"
+        "vmul.f32 q2, q8, d12[0]\n\t"
+        "vmul.f32 q3, q8, d14[0]\n\t"
+        "vmla.f32 q0, q9, d8[1]\n\t"
+        "vmla.f32 q1, q9, d10[1]\n\t"
+        "vmla.f32 q2, q9, d12[1]\n\t"
+        "vmla.f32 q3, q9, d14[1]\n\t"
+        "vmla.f32 q0, q10, d9[0]\n\t"
+        "vmla.f32 q1, q10, d11[0]\n\t"
+        "vmla.f32 q2, q10, d13[0]\n\t"
+        "vmla.f32 q3, q10, d15[0]\n\t"
+        "vmla.f32 q0, q11, d9[1]\n\t"
+        "vmla.f32 q1, q11, d11[1]\n\t"
+        "vmla.f32 q2, q11, d13[1]\n\t"
+        "vmla.f32 q3, q11, d15[1]\n\t"
+        "vstmia %[out], {d0-d7}\n\t"
+        :
+        : [out] "r"(out), [left] "r"(left), [right] "r"(right)
+        : "d0", "d1", "d2", "d3", "d4", "d5", "d6", "d7", "d8", "d9", "d10", "d11", "d12", "d13", "d14", "d15", "d16",
+          "d17", "d18", "d19", "d20", "d21", "d22", "d23", "memory");
+}
+
+/* The first wrong value of 300 products (1-based), 0: none. */
+static int check_matrix_products(void)
+{
+    float *left = g_matrixMemory + 1;
+    float *right = left + MATRIX_VALUES;
+    float *out = right + MATRIX_VALUES;
+    for (int round = 0; round < 300; round++)
+    {
+        for (int i = 0; i < MATRIX_VALUES; i++)
+        {
+            left[i] = (float)((round * 7 + i * 5) % 41 - 20);
+            right[i] = (float)((round * 3 + i * 11) % 37 - 18);
+        }
+
+        multiply_matrix_vfp(out, left, right);
+        for (int i = 0; i < MATRIX_VALUES; i++)
+        {
+            const float *column = right + (i & ~3);
+            float expected = 0;
+            for (int k = 0; k < 4; k++)
+            {
+                expected += left[k * 4 + (i & 3)] * column[k];
+            }
+
+            if (out[i] != expected)
+            {
+                return round * MATRIX_VALUES + i + 1;
+            }
+        }
+    }
+
+    return 0;
+}
+
+static void __attribute__((noinline)) copy_32_bytes_vfp(unsigned int *to, const unsigned int *from)
+{
+    __asm__ volatile("vldmia %[from], {d0-d3}\n\t"
+                     "vstmia %[to], {d0-d3}\n\t"
+                     :
+                     : [to] "r"(to), [from] "r"(from)
+                     : "d0", "d1", "d2", "d3", "memory");
+}
+
+/* Copies of 32 bytes to every word offset from 32 bytes before a page boundary to the boundary: the checksum of both
+ * pages after each one. */
+static unsigned int copy_across_pages(void)
+{
+    unsigned int checksum = 0;
+    unsigned int from[COPY_WORDS + 1];
+    for (int round = 0; round < 40; round++)
+    {
+        for (int offset = 0; offset <= COPY_WORDS; offset++)
+        {
+            for (int i = 0; i < COPY_PAGE / 2; i++)
+            {
+                g_copyMemory[i] = 0xC0DE0000u + (unsigned int)i;
+            }
+
+            for (int i = 0; i <= COPY_WORDS; i++)
+            {
+                from[i] = (unsigned int)(round * 1000003 + offset * 8191 + i) * 0x01000193u;
+            }
+
+            copy_32_bytes_vfp(g_copyMemory + COPY_PAGE / 4 - COPY_WORDS + offset, from + (round & 1));
+            for (int i = COPY_PAGE / 4 - 2 * COPY_WORDS; i < COPY_PAGE / 4 + 2 * COPY_WORDS; i++)
+            {
+                checksum = rotate_left(checksum, 5) ^ (g_copyMemory[i] + (unsigned int)i);
+            }
+        }
+    }
+
+    return checksum;
+}
+
 static volatile unsigned int g_jitStateResults[2];
 static volatile int g_jitStateFlagResults[2];
 
@@ -211,4 +326,8 @@ void test_jit_state_run(void)
     result_check(AREA, "jit_state_flags_across_branches", wrongStep == 0, "first wrong step %d (0: none)", wrongStep);
     result_check(AREA, "jit_state_flags_across_thread_switches", g_jitStateFlagResults[0] == 0 && g_jitStateFlagResults[1] == 0,
                  "first wrong step %d and %d (0: none)", g_jitStateFlagResults[0], g_jitStateFlagResults[1]);
+
+    int wrongValue = check_matrix_products();
+    result_check(AREA, "jit_state_vfp_matrix_word_aligned", wrongValue == 0, "first wrong value %d (0: none)", wrongValue);
+    check_mix("jit_state_vfp_copy_across_pages", copy_across_pages(), 0x953029D8u);
 }
