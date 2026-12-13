@@ -377,6 +377,14 @@ public static class EnvVars
     /// pin, backedge, fuse, pair, vcache, fpcr, fpcheck, dirty, lit, patch, cond, stub, succ, count, fence, group, fpentry,
     /// packed, chain, vlazy, assoc, scache, guard, rsb, sdirect, abase; see Arm64Emitter.A64Opt and docs/notes/native-jit.md).</summary>
     public const string NativeA64NoOpt = "VITASHARP_NATIVE_A64_NOOPT";
+    /// <summary>=1 (A/B, off by default): ARM64 backend keeps the guest's R0-R7 and R12-R14 in fixed host registers between blocks
+    /// (static register allocation, Arm64Emitter.StaticRegs): linked blocks neither load nor store them; the state in
+    /// memory is written at every way out of generated code (epilogue, callouts, host fault exits).</summary>
+    public const string JitSra = "VITASHARP_JIT_SRA";
+    /// <summary>=1 (A/B, off by default): ARM64 backend keeps the guest's N Z C V in the host's NZCV between blocks
+    /// (Arm64Emitter.NativeFlags): linked blocks neither compute nor store a word per flag; the state in memory is written at
+    /// every way out of generated code (epilogue, callouts, host fault exits). Independent of VITASHARP_JIT_SRA.</summary>
+    public const string JitNativeFlags = "VITASHARP_JIT_NFLAGS";
     public const string NativeNoinline = "VITASHARP_NATIVE_NOINLINE";
     public const string NativeNolink = "VITASHARP_NATIVE_NOLINK";
     public const string NativeTierup = "VITASHARP_NATIVE_TIERUP";

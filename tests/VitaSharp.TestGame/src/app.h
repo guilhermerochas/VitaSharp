@@ -71,6 +71,8 @@ void test_files_run(void);
 void test_dlc_run(void);
 void test_threads_run(void);
 void test_vfp_nan_run(void);
+/* Guest registers kept across blocks, HLE calls and thread switches (test_jit_state.c), run by test_threads_run. */
+void test_jit_state_run(void);
 void test_system_run(bool withDialogs);
 void test_perf_run(int seconds, bool interactive);
 void test_bench_run(void);

@@ -34,10 +34,24 @@ public sealed unsafe class Arm64BlockCostTests(GuestMemoryFixture fixture)
     public void AKnownBlockHasTheExpectedCount()
     {
         MapCode(s_copyWord);
-        Arm64BlockCost cost = Arm64BlockCost.Of(BlockBuilder.Build(CodeBase, false))!.Value;
-        // ldr r0, ldr, str r3, ldr r1, str; the store's dirty-page mark: lsr, ldrb, cbz; the exit: adds, b.ge, b
-        Assert.Equal(new Arm64BlockCost(3, cost.GuestCycles, GuestMemory: 2, State: 3, Bookkeeping: 2, Branches: 3, Simd: 0, Other: 1, Callouts: 0), cost);
-        Assert.Equal(11, cost.Instructions);
+        bool was = Arm64Emitter.StaticRegs;
+        try
+        {
+            Arm64Emitter.StaticRegs = false; // the default code, whatever VITASHARP_JIT_SRA says
+            Arm64BlockCost cost = Arm64BlockCost.Of(BlockBuilder.Build(CodeBase, false))!.Value;
+            // ldr r0, ldr, str r3, ldr r1, str; the store's dirty-page mark: lsr, ldrb, cbz; the exit: adds, b.ge, b
+            Assert.Equal(new Arm64BlockCost(3, cost.GuestCycles, GuestMemory: 2, State: 3, Bookkeeping: 2, Branches: 3, Simd: 0, Other: 1, Callouts: 0), cost);
+            Assert.Equal(11, cost.Instructions);
+
+            // with static registers (the device's code under the key) r0, r1 and r3 are host registers: no state access
+            Arm64Emitter.StaticRegs = true;
+            Arm64BlockCost fixedRegs = Arm64BlockCost.Of(BlockBuilder.Build(CodeBase, false))!.Value;
+            Assert.Equal(cost with { State = 0 }, fixedRegs);
+        }
+        finally
+        {
+            Arm64Emitter.StaticRegs = was;
+        }
     }
 
     [Fact]

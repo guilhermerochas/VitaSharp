@@ -29,9 +29,11 @@ public static class LinearScan
     /// Returns the location of every temp (&gt;= 0 host register, &lt;= -2 spill slot -(loc+2), -1 none), or null when
     /// the block needs more than <paramref name="spillSlots"/> slots. With <paramref name="reuse"/> the returned array
     /// is a per-thread buffer (valid until the thread's next allocation; it may be longer than the temp count).
+    /// <paramref name="precolored"/>: temps with a register there (&gt;= 0) get it, outside the pools (the caller makes
+    /// sure their live ranges never overlap a different value in it).
     /// </summary>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveOptimization)]
-    public static int[]? Allocate(IrBlock ir, int[] callerSaved, int[] calleeSaved, int spillSlots, int maxTempRegisters, bool verify, bool reuse = false)
+    public static int[]? Allocate(IrBlock ir, int[] callerSaved, int[] calleeSaved, int spillSlots, int maxTempRegisters, bool verify, bool reuse = false, int[]? precolored = null)
     {
         Scratch scratch = reuse ? t_scratch ??= new Scratch() : new Scratch();
         int n = ir.TempCount;
@@ -168,6 +170,12 @@ public static class LinearScan
                     continue;
                 }
 
+                if (precolored != null && precolored[t] >= 0)
+                {
+                    loc[t] = precolored[t]; // a fixed register no other temp gets (ARM64 static registers)
+                    continue;
+                }
+
                 if (last[t] < 0)
                 {
                     last[t] = i;
@@ -248,7 +256,8 @@ public static class LinearScan
 
                 for (int y = x + 1; y < n; y++)
                 {
-                    if (loc[y] != -1 && loc[x] == loc[y] && def[x] <= last[y] && def[y] <= last[x])
+                    if (loc[y] != -1 && loc[x] == loc[y] && def[x] <= last[y] && def[y] <= last[x]
+                        && !PrecoloredMeet(ir, precolored, def, last, x, y) && !PrecoloredMeet(ir, precolored, def, last, y, x))
                     {
                         throw new InvalidOperationException($"allocation: t{x} [{def[x]},{last[x]}] and t{y} [{def[y]},{last[y]}] share {loc[x]}\n{ir}");
                     }
@@ -256,6 +265,23 @@ public static class LinearScan
             }
         }
         return loc;
+    }
+
+    /// <summary>
+    /// The one sharing the allocation check accepts (ARM64 static registers, Arm64Emitter.PlanStaticRegs):
+    /// precolored temp <paramref name="result"/> is the result of the instruction where precolored temp
+    /// <paramref name="operand"/> dies, <paramref name="operand"/> is one of its operands, and the instruction reads its
+    /// operands before it writes the result (<see cref="Arm64Emitter.ReadsBeforeWrite"/>): add x5, x5, x6 for R0 = R0 + R1.
+    /// </summary>
+    private static bool PrecoloredMeet(IrBlock ir, int[]? precolored, int[] def, int[] last, int operand, int result)
+    {
+        if (precolored == null || precolored[operand] < 0 || precolored[result] < 0 || def[result] != last[operand] || def[result] < 0)
+        {
+            return false;
+        }
+
+        IrInst at = ir.Insts[def[result]];
+        return at.D == result && (at.A == operand || at.B == operand || at.C == operand) && Arm64Emitter.ReadsBeforeWrite(at.Op);
     }
 
     /// <summary>FpOp / slow-path VecOp may call the interpreter handler, like a callout.</summary>

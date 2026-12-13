@@ -38,6 +38,20 @@ public sealed unsafe partial class Arm64Emitter
     /// (the window is full once it is &gt;= 0). Loaded by the trampoline, stored back by the epilogue.</summary>
     private const int PinBlocks = 26, PinInstr = 27, PinBudget = 28;
 
+    /// <summary><see cref="StaticRegs"/>: the host register of each guest register R0-R14, -1 for the ones that stay in the
+    /// state. R0-R7 are in x5-x12 and R12-R14 (IP, SP, LR) in x13-x15: the registers hot code uses most (arguments,
+    /// locals, the stack and return addresses). R8-R11 are loaded and stored per block as without the key, so the
+    /// temps keep x21-x25 and x27: with all fifteen fixed, one temp was left and the spills made the loops longer
+    /// than without the key (arm sum 38.6 against 33.2 host instructions per iteration). x0-x4, x16, x17 stay scratch.</summary>
+    private static readonly int[] s_guestHost = [5, 6, 7, 8, 9, 10, 11, 12, -1, -1, -1, -1, 13, 14, 15];
+
+    /// <summary>The host register that holds guest register <paramref name="r"/> (0-14) under <see cref="StaticRegs"/>, -1
+    /// when it stays in the state.</summary>
+    public static int GuestHostRegister(int r) => s_guestHost[r];
+
+    /// <summary>Guest register <paramref name="r"/> lives in a host register under <see cref="StaticRegs"/>.</summary>
+    private static bool IsFixed(uint r) => r < 15 && s_guestHost[r] >= 0;
+
     public const int SpillSlots = 64;
     private const int FrameHostFpcr = 0, FrameGuestFpcr = 8, SpillBase = 16;
     private const int FrameSize = SpillBase + 8 * SpillSlots; // 528, 16-byte aligned
@@ -170,6 +184,14 @@ public sealed unsafe partial class Arm64Emitter
     /// <summary>Enabled optimisations (tests may change it; the trampoline's pinned-counter mode is fixed per runtime).</summary>
     public static A64Opt Opts = ParseOpts(Environment.GetEnvironmentVariable(Util.EnvVars.NativeA64NoOpt));
 
+    /// <summary>
+    /// Static register allocation (<see cref="Util.EnvVars.JitSra"/>=1, off by default): the guest's R0-R7 and R12-R14 live in
+    /// fixed host registers (<see cref="GuestHostRegister"/>) for the whole native run, like Box64's and FEX's mapping of
+    /// the x86 registers. Runtimes built with it (<see cref="Runtime.StaticRegs"/>, pinned counters only) load them in the
+    /// trampoline and store them in the epilogue; tests may change it before building a runtime.
+    /// </summary>
+    public static bool StaticRegs = Environment.GetEnvironmentVariable(Util.EnvVars.JitSra) == "1";
+
     public static A64Opt ParseOpts(string? noOpt)
     {
         if (string.IsNullOrWhiteSpace(noOpt))
@@ -233,6 +255,12 @@ public sealed unsafe partial class Arm64Emitter
         public ulong CodeBase;
         /// <summary>The dispatch table is two-way set associative (<see cref="A64Opt.AssocDispatch"/>, packed entries only).</summary>
         public bool TwoWayDispatch;
+        /// <summary>With <see cref="PinnedCounters"/>: the trampoline keeps the guest's R0-R7 and R12-R14 in fixed host registers
+        /// (<see cref="Arm64Emitter.StaticRegs"/>); blocks compiled for this runtime read and write them there.</summary>
+        public bool StaticRegs;
+        /// <summary>With <see cref="PinnedCounters"/>: the trampoline keeps the guest's N Z C V in the host's NZCV
+        /// (<see cref="Arm64Emitter.NativeFlags"/>); blocks compiled for this runtime find and leave them there.</summary>
+        public bool NativeFlags;
     }
 
     /// <summary>Byte offsets in the last prepared block of each static exit's patch site (<see cref="Runtime.PatchLinks"/>),
@@ -281,6 +309,17 @@ public sealed unsafe partial class Arm64Emitter
         On(A64Opt.ReturnStack) && On(A64Opt.ExitStubs) && rt.PinnedCounters && rt.PatchLinks && !NativeVerifier.Enabled;
 
     private bool _count = true;
+
+    /// <summary><see cref="Runtime.StaticRegs"/> for the block being compiled: R0-R7 and R12-R14 are in <see cref="s_guestHost"/>.</summary>
+    private bool _sra;
+
+    /// <summary>Scratch registers the lowerings below used from x5-x10, which hold guest registers under
+    /// <see cref="StaticRegs"/>: each is one that is free at its use (the old ones otherwise, so that code is unchanged).</summary>
+    private int _scratchExit = X8, _scratchConst = X8, _scratchMark = X8, _scratchA = X5, _scratchB = X6, _scratchRsb0 = X8, _scratchRsb1 = X9, _scratchRsb2 = X10;
+
+    /// <summary>The temps' registers under <see cref="StaticRegs"/>: none caller-saved; x25 and x27, or only x25 when
+    /// x26/x27 hold the block counts.</summary>
+    private static readonly int[] s_noRegisters = [], s_calleeSavedSra = [21, 22, 23, 24, 25, 27], s_calleeSavedSraCounting = [21, 22, 23, 24, 25];
     private bool _pin, _backEdge, _fuse, _pair, _vcache, _lazyFpcr, _fastFpCheck, _dirtyReg, _storeLit;
 
     private nint* _slotBase;
@@ -307,6 +346,24 @@ public sealed unsafe partial class Arm64Emitter
 
     public bool Prepare(IrBlock ir, Runtime rt, Func<int, nint> slotFor, nint tierUpCounter = 0)
     {
+        _farExits = false;
+        if (!PrepareOnce(ir, rt, slotFor, tierUpCounter))
+        {
+            return false;
+        }
+
+        if (!_nativeFlags || _assembler.Count <= MaxShortBranchWords)
+        {
+            return true;
+        }
+
+        // no label of the block may be out of a TBZ's reach: the same IR again, with the long form of its exits
+        _farExits = true;
+        return PrepareOnce(ir, rt, slotFor, tierUpCounter);
+    }
+
+    private bool PrepareOnce(IrBlock ir, Runtime rt, Func<int, nint> slotFor, nint tierUpCounter)
+    {
         _ir = ir;
         _rt = rt;
         _assembler.Reset();
@@ -324,7 +381,19 @@ public sealed unsafe partial class Arm64Emitter
         _storeLit = (opts & A64Opt.StoreLiteral) != 0;
         _stub = (opts & A64Opt.ExitStubs) != 0;
         _rsb = UsesReturnStack(rt);
+        _sra = rt.StaticRegs && rt.PinnedCounters;
+        _nativeFlags = rt.NativeFlags && rt.PinnedCounters;
+        _scratchExit = _sra ? X0 : X8;
+        _scratchConst = _sra ? X17 : X8;
+        _scratchMark = _sra ? X4 : X8;
+        _scratchA = _sra ? X16 : X5;
+        _scratchB = _sra ? X17 : X6;
+        _scratchRsb0 = _sra ? X2 : X8;
+        _scratchRsb1 = _sra ? X3 : X9;
+        _scratchRsb2 = _sra ? X4 : X10;
         _abortUsed = _slotPathUsed = _tailZeroUsed = false;
+        _abortReloadUsed = _abortReloadInStateUsed = false;
+        EnterWithGuestRegisters();
         bool fpEntry = false, calls = false, faultExits = false;
         {
             Span<IrInst> all = System.Runtime.InteropServices.CollectionsMarshal.AsSpan(ir.Insts);
@@ -360,8 +429,9 @@ public sealed unsafe partial class Arm64Emitter
         _vlazy = _vcache && (opts & A64Opt.LazyVec) != 0;
         _scache = _vcache && (opts & A64Opt.SingleCache) != 0;
         _sdirect = _scache && (opts & A64Opt.SingleDirect) != 0;
-        if ((opts & A64Opt.BaseOffset) != 0 && !LogStores && Memory.GuestMemory.TopWraps)
+        if ((opts & A64Opt.BaseOffset) != 0 && !LogStores && Memory.GuestMemory.TopWraps && !_farExits)
         {
+            // (_farExits: the first pass over this IR did it)
             // a store marking its own page needs its guest address: with a pointer that is one more add (no gain)
             FoldAddressOffsets(ir, foldStores: !Memory.DirtyPages.Enabled || ((opts & A64Opt.GroupMarks) != 0 && !faultExits));
         }
@@ -371,7 +441,9 @@ public sealed unsafe partial class Arm64Emitter
             CountUses(ir);
         }
         long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
-        int[]? loc = LinearScan.Allocate(ir, s_callerSaved, _pin ? _count ? s_calleeSavedPinned : s_calleeSavedBudgetOnly : s_calleeSaved, SpillSlots, MaxTempRegisters, VerifyAllocation, reuse: true);
+        int[]? loc = _sra
+            ? LinearScan.Allocate(ir, s_noRegisters, _nativeFlags ? FlagsCalleeSaved() : _count ? s_calleeSavedSraCounting : s_calleeSavedSra, SpillSlots, MaxTempRegisters, VerifyAllocation, reuse: true, PlanStaticRegs(ir, abortExits: faultExits || HasGuards(ir)))
+            : LinearScan.Allocate(ir, s_callerSaved, _nativeFlags ? FlagsCalleeSaved() : _pin ? _count ? s_calleeSavedPinned : s_calleeSavedBudgetOnly : s_calleeSaved, SpillSlots, MaxTempRegisters, VerifyAllocation, reuse: true);
         AllocTicks = System.Diagnostics.Stopwatch.GetTimestamp() - t0;
         if (loc == null)
         {
@@ -387,7 +459,16 @@ public sealed unsafe partial class Arm64Emitter
             _labels[i] = _assembler.NewLabel();
         }
 
+        if (_nativeFlags)
+        {
+            PlanNativeFlags(ir);
+            _abortFlagsSaved = _assembler.NewLabel();
+            _abortFlagsInState = _assembler.NewLabel();
+            _abortReloadInState = _assembler.NewLabel();
+        }
+
         _abort = _assembler.NewLabel();
+        _abortReload = _assembler.NewLabel();
         _tail = _assembler.NewLabel();
         _tailZero = _assembler.NewLabel();
         _slotPath = _assembler.NewLabel();
@@ -397,17 +478,34 @@ public sealed unsafe partial class Arm64Emitter
         {
             _assembler.LdrLit(X16, (ulong)tierUpCounter);
             _assembler.Ldr(X17, X16, 0);
-            _assembler.SubsImm(X17, X17, 1);
-            _assembler.Str(X17, X16, 0);
-            _assembler.BCond(Cond.EQ, tierUp);
+            if (_nativeFlags)
+            {
+                _assembler.SubImm(X17, X17, 1);
+                _assembler.Str(X17, X16, 0);
+                _assembler.Cbz(X17, tierUp);
+            }
+            else
+            {
+                _assembler.SubsImm(X17, X17, 1);
+                _assembler.Str(X17, X16, 0);
+                _assembler.BCond(Cond.EQ, tierUp);
+            }
         }
         if (fpEntry)
         {
             // FPSCR[25:16] == DN FZ, RMode 0, STRIDE 0, LEN 0, bit 19 clear (see FpOp)
             LdState(X16, s_offFpscr);
             _assembler.Ubfx(X16, X16, 16, 10);
-            _assembler.CmpImm(X16, 0x300);
-            _assembler.BCond(Cond.NE, fpMode);
+            if (_nativeFlags)
+            {
+                _assembler.SubImm(X16, X16, 0x300);
+                _assembler.Cbnz(X16, fpMode);
+            }
+            else
+            {
+                _assembler.CmpImm(X16, 0x300);
+                _assembler.BCond(Cond.NE, fpMode);
+            }
         }
         int exitIndex = 0;
         Span<IrInst> insts = System.Runtime.InteropServices.CollectionsMarshal.AsSpan(ir.Insts);
@@ -415,6 +513,7 @@ public sealed unsafe partial class Arm64Emitter
         FaultSites.Clear();
         int faultMark = -1;
         bool fpcrAtMark = false;
+        FlagPlaces flagsAtMark = default;
         for (int i = 0; i < insts.Length; i++)
         {
             if (insts[i].Op == IrOp.Nop && insts[i].Imm == IrBuilder.FaultMark)
@@ -424,6 +523,13 @@ public sealed unsafe partial class Arm64Emitter
                 if (_vcAnyDirty)
                 {
                     VcFlushAll();
+                }
+
+                ReloadGuestRegisters(); // the fault's exit stores the host registers (StaticRegs)
+                if (_nativeFlags)
+                {
+                    _cur = i;
+                    flagsAtMark = FaultFlags(i);
                 }
 
                 faultMark = _assembler.Count;
@@ -442,7 +548,7 @@ public sealed unsafe partial class Arm64Emitter
 
                 if (faultMark >= 0 && faultMark < _assembler.Count)
                 {
-                    _faultRegions.Add((faultMark, _assembler.Count, i + 1, end, fpcrAtMark));
+                    _faultRegions.Add((faultMark, _assembler.Count, i + 1, end, fpcrAtMark, flagsAtMark));
                 }
 
                 faultMark = -1;
@@ -471,6 +577,25 @@ public sealed unsafe partial class Arm64Emitter
             Lower(insts[i], slotFor, ref exitIndex);
         }
         _exitCost = 0; // the abort path charges the whole block
+        if (_abortReloadUsed)
+        {
+            // a callout stopped the block: the guest registers are in the state (the call destroyed the host ones), and
+            // the epilogue stores the host registers
+            if (_abortReloadInStateUsed)
+            {
+                _assembler.Bind(_abortReloadInState);
+                StateFlagsTo(_assembler, SavedFlags);
+            }
+
+            _assembler.Bind(_abortReload);
+            LoadGuestRegisters(_assembler);
+        }
+
+        if (_nativeFlags && _abortUsed)
+        {
+            EmitAbortFlags();
+        }
+
         if (_abortUsed || !_stub)
         {
             _assembler.Bind(_abort);
@@ -521,13 +646,19 @@ public sealed unsafe partial class Arm64Emitter
         // the data abort exits entered by host faults (HostFaultAborts): each starts with no SIMD register cached (the
         // fault mark wrote them back; what the instruction loaded into the cache since is UNKNOWN for an aborted
         // instruction), the host flags unknown and the FPCR as it was at the mark
-        foreach ((int start, int end, int irFrom, int irTo, bool fpcrHost) in _faultRegions)
+        foreach ((int start, int end, int irFrom, int irTo, bool fpcrHost, FlagPlaces flags) in _faultRegions)
         {
             Array.Fill(_vcOff, -1);
             Array.Clear(_vcDirty);
             _vcAny = _vcAnyDirty = false;
             ForgetHostFlags();
+            EnterWithGuestRegisters();
             _fpcrHost = fpcrHost;
+            if (_nativeFlags)
+            {
+                SetPlaces(flags);
+            }
+
             int stub = _assembler.Count;
             for (int k = irFrom; k < irTo; k++)
             {
@@ -538,7 +669,7 @@ public sealed unsafe partial class Arm64Emitter
             FaultSites.Add(((uint)start * 4, (uint)end * 4, (uint)stub * 4));
         }
 
-        foreach ((int label, int irFrom, int irTo, int hfN, int hfZ, int hfC, int hfV) in _guardRegions)
+        foreach ((int label, int irFrom, int irTo, int hfN, int hfZ, int hfC, int hfV, FlagPlaces flags) in _guardRegions)
         {
             // a guard's abort exit, entered by the cbz with the state of the guard's branch: the SIMD cache written back
             // (its registers are not relied on), the guest FPCR and the host flags of that point
@@ -550,6 +681,12 @@ public sealed unsafe partial class Arm64Emitter
             _hfZ = hfZ;
             _hfC = hfC;
             _hfV = hfV;
+            EnterWithGuestRegisters();
+            if (_nativeFlags)
+            {
+                SetPlaces(flags);
+            }
+
             _fpcrHost = false;
             for (int k = irFrom; k < irTo; k++)
             {
@@ -562,10 +699,15 @@ public sealed unsafe partial class Arm64Emitter
         {
             // the first store to a clean page: set its byte (x16 = page index, kept from the check)
             _assembler.Bind(cold);
-            _assembler.MovImm(X8, 1);
-            _assembler.LdStReg(LsKind.Strb, X8, PinDirty, X16, xIndex: true);
+            _assembler.MovImm(_scratchMark, 1);
+            _assembler.LdStReg(LsKind.Strb, _scratchMark, PinDirty, X16, xIndex: true);
             _assembler.B(back);
         }
+        if (_nativeFlags)
+        {
+            AuditHostFlags(default);
+        }
+
         if (_stub)
         {
             EmitSharedTails();
@@ -588,7 +730,7 @@ public sealed unsafe partial class Arm64Emitter
 
     // data abort guards laid out of line (A64Opt.ColdGuards): the exit's label, its IR range and the host flags at the
     // guard's branch
-    private readonly List<(int Label, int IrFrom, int IrTo, int HfN, int HfZ, int HfC, int HfV)> _guardRegions = new();
+    private readonly List<(int Label, int IrFrom, int IrTo, int HfN, int HfZ, int HfC, int HfV, FlagPlaces Flags)> _guardRegions = new();
 
     /// <summary>
     /// The guard branch at <paramref name="i"/> (<see cref="IrBuilder.GuardBranch"/>): the branch's own preamble (SIMD
@@ -603,6 +745,7 @@ public sealed unsafe partial class Arm64Emitter
             VcFlushAll();
         }
 
+        ReloadGuestRegisters(); // the guard's exit stores the host registers (StaticRegs)
         if (_fpcrHost)
         {
             EnsureGuestFpcr();
@@ -617,7 +760,7 @@ public sealed unsafe partial class Arm64Emitter
             end++;
         }
 
-        _guardRegions.Add((exit, i + 1, end, _hfN, _hfZ, _hfC, _hfV));
+        _guardRegions.Add((exit, i + 1, end, _hfN, _hfZ, _hfC, _hfV, CurrentPlaces()));
         return end - 1;
     }
 
@@ -712,7 +855,7 @@ public sealed unsafe partial class Arm64Emitter
 
     // data abort exits entered by host faults (IrBuilder.FaultExits): the word range of the instruction's accesses, the
     // IR of the exit and the FPCR state at the fault mark
-    private readonly List<(int Start, int End, int IrFrom, int IrTo, bool FpcrHost)> _faultRegions = new();
+    private readonly List<(int Start, int End, int IrFrom, int IrTo, bool FpcrHost, FlagPlaces Flags)> _faultRegions = new();
 
     /// <summary>
     /// After <see cref="Prepare"/>: the block's data abort fault sites as byte offsets from the code's start (a host fault
@@ -829,6 +972,16 @@ public sealed unsafe partial class Arm64Emitter
     private bool TryPair(in IrInst x, in IrInst y)
     {
         Arm64Assembler assembler = _assembler;
+        if (_sra && (IsGuestRegisterAccess(x) || IsGuestRegisterAccess(y)))
+        {
+            return false; // the fixed guest registers are host registers (StaticRegs): no state access to pair
+        }
+
+        if (_nativeFlags && (x.Op is IrOp.GetFlag or IrOp.SetFlag || y.Op is IrOp.GetFlag or IrOp.SetFlag))
+        {
+            return false; // the guest flags are in NZCV (NativeFlags)
+        }
+
         if (_sdirect)
         {
             // A64Opt.SingleDirect: words of the register file go through the SIMD register cache, never as a pair;
@@ -851,6 +1004,12 @@ public sealed unsafe partial class Arm64Emitter
         int o1 = StateOffset(x, true), o2 = StateOffset(y, true);
         if (o1 >= 0 && o2 == o1 + 4 && FitsPairW(o1))
         {
+            if (_nativeFlags)
+            {
+                NeedFlagTemp(x.A);
+                NeedFlagTemp(y.A);
+            }
+
             int r1 = UseStored(x.A, X0), r2 = UseStored(y.A, X1);
             assembler.StpW(r1, r2, State, o1);
             StateWritten(o1, 8);
@@ -957,6 +1116,305 @@ public sealed unsafe partial class Arm64Emitter
     /// <summary>A plain store wrote state bytes [off, off + len): cached copies of SIMD registers there are stale.</summary>
     private void StateWritten(int off, int len) => VcInvalidate(off - s_offD, len);
 
+    // ------------------------------------------------------------------ static registers (StaticRegs)
+
+    /// <summary>GetReg/SetReg of the fixed guest registers (host registers under <see cref="StaticRegs"/>).</summary>
+    private static bool IsGuestRegisterAccess(in IrInst x) => x.Op is IrOp.GetReg or IrOp.SetReg && IsFixed(x.Imm);
+
+    /// <summary>Under <see cref="StaticRegs"/> the fixed guest registers in the state are stale while generated code runs: no IR may
+    /// address them as plain state words (the frontend reads and writes them with GetReg/SetReg only).</summary>
+    private void CheckNotGuestRegister(int offset)
+    {
+        if (_sra && offset >= s_offR && offset < s_offR + 60 && (offset - s_offR) % 4 == 0 && IsFixed((uint)(offset - s_offR) / 4))
+        {
+            throw new InvalidOperationException($"state access at offset {offset} (a fixed guest register) with static registers");
+        }
+    }
+
+    private static bool HasGuards(IrBlock ir)
+    {
+        foreach (ref readonly IrInst x in System.Runtime.InteropServices.CollectionsMarshal.AsSpan(ir.Insts))
+        {
+            if (x.Op == IrOp.BranchIf && x.Imm == IrBuilder.GuardBranch)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>Stores the fixed guest registers (R0-R7, R12-R14) from their host registers to the state (5 STP + 1 STR).</summary>
+    private static void StoreGuestRegisters(Arm64Assembler assembler)
+    {
+        for (int r = 0; r < 8; r += 2)
+        {
+            assembler.StpW(s_guestHost[r], s_guestHost[r + 1], State, s_offR + 4 * r);
+        }
+
+        assembler.StpW(s_guestHost[12], s_guestHost[13], State, s_offR + 48);
+        assembler.Str(s_guestHost[14], State, s_offR + 56);
+    }
+
+    /// <summary>Loads the fixed guest registers (R0-R7, R12-R14) from the state into their host registers.</summary>
+    private static void LoadGuestRegisters(Arm64Assembler assembler)
+    {
+        for (int r = 0; r < 8; r += 2)
+        {
+            assembler.LdpW(s_guestHost[r], s_guestHost[r + 1], State, s_offR + 4 * r);
+        }
+
+        assembler.LdpW(s_guestHost[12], s_guestHost[13], State, s_offR + 48);
+        assembler.Ldr(s_guestHost[14], State, s_offR + 56);
+    }
+
+    /// <summary>The fixed guest registers (R0-R7, R12-R14) as a mask of bits 1 &lt;&lt; r.</summary>
+    private const uint FixedMask = 0x70FF;
+
+    /// <summary>Under <see cref="StaticRegs"/>, at this point of the straight-line code: the fixed guest registers whose
+    /// value is only in the state (a call destroyed x5-x15 and nothing has needed them since). No branch, label, exit,
+    /// guard or fault mark is lowered with one of these left (<see cref="ReloadGuestRegisters"/>).</summary>
+    private uint _onlyInState;
+
+    /// <summary>The fixed guest registers the state may hold an old value of: written since they were last stored, or not
+    /// stored since the last entry or label (what the code before left in them is not known). Never one of
+    /// <see cref="_onlyInState"/>.</summary>
+    private uint _newerThanState;
+
+    /// <summary>The state of every way into a piece of code (block entry, label, out-of-line exit): every fixed guest
+    /// register is in its host register, and the state may be old.</summary>
+    private void EnterWithGuestRegisters()
+    {
+        _onlyInState = 0;
+        _newerThanState = _sra ? FixedMask : 0;
+    }
+
+    /// <summary>Stores the fixed guest registers the state has an old value of, adjacent ones as pairs.</summary>
+    private void StoreChangedGuestRegisters()
+    {
+        for (int r = 0; r < 15; r += 2)
+        {
+            uint pair = (_newerThanState >> r) & 3;
+            if (pair == 3)
+            {
+                _assembler.StpW(s_guestHost[r], s_guestHost[r + 1], State, s_offR + 4 * r);
+            }
+            else if (pair != 0)
+            {
+                int single = pair == 1 ? r : r + 1;
+                StState(s_guestHost[single], s_offR + 4 * single);
+            }
+        }
+    }
+
+    /// <summary>Loads the fixed guest registers that are only in the state among R<paramref name="even"/> and the next one
+    /// (the pair costs the same one instruction).</summary>
+    private void ReloadGuestPair(int even)
+    {
+        uint pair = (_onlyInState >> even) & 3;
+        if (pair == 3)
+        {
+            _assembler.LdpW(s_guestHost[even], s_guestHost[even + 1], State, s_offR + 4 * even);
+        }
+        else if (pair != 0)
+        {
+            int single = pair == 1 ? even : even + 1;
+            LdState(s_guestHost[single], s_offR + 4 * single);
+        }
+
+        _onlyInState &= ~(3u << even);
+    }
+
+    /// <summary>Loads every fixed guest register that is only in the state (LDR and LDP: NZCV and the scratch registers
+    /// stay as they are).</summary>
+    private void ReloadGuestRegisters()
+    {
+        for (int r = 0; r < 15 && _onlyInState != 0; r += 2)
+        {
+            ReloadGuestPair(r);
+        }
+    }
+
+    /// <summary>The guest register whose host register <paramref name="host"/> is, as a mask (0: none).</summary>
+    private static uint GuestMaskOfHost(int host)
+    {
+        int guest = Array.IndexOf(s_guestHost, host);
+        return guest >= 0 ? 1u << guest : 0;
+    }
+
+    /// <summary>
+    /// Ops that can be lowered with guest registers only in the state: straight-line code that neither leaves the block nor
+    /// uses x5-x15 other than as the guest registers its temps were planned in (<see cref="PlanStaticRegs"/>; GetReg and
+    /// SetReg keep <see cref="_onlyInState"/> themselves). Everything else (labels, branches, exits, the exclusives'
+    /// scratch registers, ops with a handler path of their own) finds all of them in their host registers.
+    /// </summary>
+    private static bool KeepsRegistersInState(in IrInst x) => x.Op is IrOp.GetReg or IrOp.SetReg or IrOp.Callout
+        || (!LinearScan.IsCallSite(x) && x.Op is not (IrOp.Label or IrOp.CondBranch or IrOp.BranchIf or IrOp.ExitStatic
+            or IrOp.ExitDynamic or IrOp.LdrEx or IrOp.StrEx));
+
+    private int[] _planned = new int[256], _planDef = new int[256], _planLast = new int[256], _planUses = new int[256];
+
+    /// <summary>
+    /// <see cref="StaticRegs"/>: the temps that live in a guest register's host register instead of a register of their
+    /// own (the location of each temp, -1 for the others; <see cref="LinearScan.Allocate"/> keeps them there).
+    /// <list type="bullet">
+    /// <item>The value of GetReg Rn (no code at all) while nothing writes Rn and no call site (callout, handler path)
+    /// comes before its last use: the call stores and reloads every guest register, and a handler may change it.</item>
+    /// <item>An ALU or load result whose first SetReg is Rn's, computed straight into
+    /// Rn's host register (no move), when no value of the old Rn is used from the definition on, nothing reads or writes
+    /// Rn and no branch, label, exit, call site or fault mark lies between the definition and that SetReg (a path that
+    /// skipped the SetReg would see the new value), and no call site or other write of Rn comes before the result's last
+    /// use. In blocks with data abort exits or guards (<paramref name="abortExits"/>) also no guest memory access between
+    /// the definition and that SetReg: their exits store the registers an instruction started with, which an early write
+    /// would have replaced (the defining load itself may fault: a faulting load writes nothing).</item>
+    /// </list>
+    /// Operands of LDREX/STREX stay out: those lowerings use x5-x8 as scratch around a store and reload of R0-R3.
+    /// </summary>
+    private int[] PlanStaticRegs(IrBlock ir, bool abortExits)
+    {
+        int n = ir.TempCount;
+        if (_planned.Length < n)
+        {
+            int size = Math.Max(n, _planned.Length * 2);
+            _planned = new int[size];
+            _planDef = new int[size];
+            _planLast = new int[size];
+            _planUses = new int[size];
+        }
+
+        int[] planned = _planned, def = _planDef, last = _planLast, uses = _planUses;
+        Array.Fill(planned, -1, 0, n);
+        Array.Fill(def, -1, 0, n);
+        Array.Fill(last, -1, 0, n);
+        Array.Clear(uses, 0, n);
+        Span<IrInst> insts = System.Runtime.InteropServices.CollectionsMarshal.AsSpan(ir.Insts);
+        for (int i = 0; i < insts.Length; i++)
+        {
+            ref readonly IrInst x = ref insts[i];
+            foreach (int t in (ReadOnlySpan<int>)[x.D, x.D2, x.Fn, x.Fz, x.Fc, x.Fv])
+            {
+                if (t >= 0)
+                {
+                    def[t] = i;
+                }
+            }
+
+            foreach (int t in (ReadOnlySpan<int>)[x.A, x.B, x.C, x.E])
+            {
+                if (t >= 0)
+                {
+                    last[t] = i;
+                    uses[t]++;
+                    if (x.Op is IrOp.LdrEx or IrOp.StrEx)
+                    {
+                        uses[t] = int.MinValue / 2; // never planned
+                    }
+                }
+            }
+        }
+
+        // the values of GetReg
+        for (int i = 0; i < insts.Length; i++)
+        {
+            ref readonly IrInst x = ref insts[i];
+            if (x.Op != IrOp.GetReg || !IsFixed(x.Imm) || x.D < 0 || ir.IsConst[x.D] || uses[x.D] < 0)
+            {
+                continue;
+            }
+
+            int t = x.D, end = Math.Max(last[t], i);
+            bool ok = true;
+            for (int j = i + 1; j <= end && ok; j++)
+            {
+                ref readonly IrInst y = ref insts[j];
+                ok = !LinearScan.IsCallSite(y) && !(y.Op == IrOp.SetReg && y.Imm == x.Imm && y.A != t);
+            }
+
+            if (ok)
+            {
+                planned[t] = s_guestHost[x.Imm];
+            }
+        }
+
+        // results computed in place
+        for (int i = 0; i < insts.Length; i++)
+        {
+            ref readonly IrInst x = ref insts[i];
+            int u = x.D;
+            if (u < 0 || ir.IsConst[u] || planned[u] >= 0 || uses[u] <= 0 || !ComputesInPlace(x.Op))
+            {
+                continue;
+            }
+
+            int k = i + 1;
+            while (k < insts.Length && !(insts[k].Op == IrOp.SetReg && insts[k].A == u))
+            {
+                k++;
+            }
+
+            if (k >= insts.Length || !IsFixed(insts[k].Imm))
+            {
+                continue;
+            }
+
+            uint reg = insts[k].Imm;
+            int host = s_guestHost[reg];
+            int end = Math.Max(last[u], k);
+            bool ok = true;
+            // every value already in the host register dies before the definition, or at it when the op is one
+            // instruction that reads its operands before it writes (add x5, x5, x6 for R0 = R0 + R1)
+            int lastAllowed = ReadsBeforeWrite(x.Op) ? i : i - 1;
+            for (int t = 0; t < n && ok; t++)
+            {
+                ok = planned[t] != host || def[t] >= i || Math.Max(last[t], def[t]) <= lastAllowed;
+            }
+
+            for (int j = i + 1; j < k && ok; j++)
+            {
+                ref readonly IrInst y = ref insts[j];
+                ok = !LinearScan.IsCallSite(y) && !(y.Op is IrOp.Label or IrOp.CondBranch or IrOp.BranchIf or IrOp.ExitStatic or IrOp.ExitDynamic)
+                    && !(y.Op == IrOp.Nop && y.Imm == IrBuilder.FaultMark) && !(y.Op is IrOp.GetReg or IrOp.SetReg && y.Imm == reg)
+                    && !(abortExits && AccessesGuestMemory(y.Op));
+            }
+
+            for (int j = k + 1; j <= end && ok; j++)
+            {
+                ref readonly IrInst y = ref insts[j];
+                ok = !LinearScan.IsCallSite(y) && !(y.Op == IrOp.SetReg && y.Imm == reg && y.A != u);
+            }
+
+            if (ok)
+            {
+                planned[u] = host;
+            }
+        }
+
+        return planned;
+    }
+
+    /// <summary>Ops whose lowering writes their single result register once, from operands in other registers (the
+    /// results <see cref="PlanStaticRegs"/> may compute in a guest register's host register).</summary>
+    /// <summary>Ops lowered to one instruction (<see cref="Bin"/> and the unary ones) whose operands are read before the
+    /// result is written, so the result may take the register of an operand that dies there.</summary>
+    /// <remarks>AddC/SubC (<see cref="ArithFlags"/>): one ADDS/SUBS/ADCS/SBCS writes the result, after the operands and
+    /// the carry-in compare have been read; the CSETs of the flag outputs come after and write other temps. The loads
+    /// (<see cref="GuestAccess"/>): one LDR whose address register is read before the result is written, and a load
+    /// stopped by a host fault writes nothing (the old value is still there for the data abort exit).</remarks>
+    internal static bool ReadsBeforeWrite(IrOp op) => op is IrOp.Add or IrOp.Sub or IrOp.And or IrOp.Or or IrOp.Xor
+        or IrOp.AndNot or IrOp.OrNot or IrOp.Mul or IrOp.Not or IrOp.Neg or IrOp.Clz or IrOp.Bswap or IrOp.Rev16
+        or IrOp.AddC or IrOp.SubC or IrOp.Load8 or IrOp.Load8S or IrOp.Load16 or IrOp.Load16S or IrOp.Load32;
+
+    /// <summary>Ops that read or write guest memory: in a block with data abort exits or guards, a host fault or guard at
+    /// one of them leaves through an exit that stores the registers its instruction started with, so no result planned
+    /// in a guest register's host register may be written before one of them and stored to the guest register after.</summary>
+    private static bool AccessesGuestMemory(IrOp op) => IsFoldableAccess(op) || op is IrOp.VecLdSt or IrOp.VecOp
+        or IrOp.LdrEx or IrOp.StrEx or IrOp.FpOp or IrOp.Fence;
+
+    private static bool ComputesInPlace(IrOp op) => op is IrOp.Add or IrOp.Sub or IrOp.And or IrOp.Or or IrOp.Xor or IrOp.AndNot
+        or IrOp.OrNot or IrOp.Mul or IrOp.Not or IrOp.Neg or IrOp.Shl or IrOp.Shr or IrOp.Sar or IrOp.Ror or IrOp.Clz
+        or IrOp.Bswap or IrOp.Rev16 or IrOp.RevSh or IrOp.Rbit or IrOp.SExt8 or IrOp.SExt16 or IrOp.ZExt8 or IrOp.ZExt16
+        or IrOp.Bit or IrOp.AddC or IrOp.SubC or IrOp.Load8 or IrOp.Load8S or IrOp.Load16 or IrOp.Load16S or IrOp.Load32;
+
     // ------------------------------------------------------------------ lowering
 
     /// <summary>
@@ -978,14 +1436,18 @@ public sealed unsafe partial class Arm64Emitter
                 AddConst64(PinInstr, (ulong)_ir.GuestInstructions);
             }
             ulong c = (ulong)Math.Min(ExitCycles, int.MaxValue);
-            if (c < 4096 || (IsAddImm((uint)c) && c < 1u << 24))
+            if (_nativeFlags)
+            {
+                AddConst64(PinBudget, c); // BranchIfBudgetSpent tests the sign: NZCV are the guest's
+            }
+            else if (c < 4096 || (IsAddImm((uint)c) && c < 1u << 24))
             {
                 assembler.AddsImm(PinBudget, PinBudget, (uint)c, true);
             }
             else
             {
-                assembler.MovImm64(X8, c);
-                assembler.Adds(PinBudget, PinBudget, X8, x: true);
+                assembler.MovImm64(_scratchConst, c);
+                assembler.Adds(PinBudget, PinBudget, _scratchConst, x: true);
             }
             return;
         }
@@ -1013,8 +1475,9 @@ public sealed unsafe partial class Arm64Emitter
         }
         else
         {
-            _assembler.MovImm64(X8, v);
-            _assembler.Add(r, r, X8, x: true);
+            int scratch = r == X17 ? X8 : _scratchConst; // the unpinned accounting adds to x16/x17
+            _assembler.MovImm64(scratch, v);
+            _assembler.Add(r, r, scratch, x: true);
         }
     }
 
@@ -1041,12 +1504,13 @@ public sealed unsafe partial class Arm64Emitter
     /// <summary>Records that the host NZCV now equal these flag temps (call right after the flag-setting instruction).</summary>
     private void HostFlagsAre(int n, int z, int c, int v)
     {
-        if (_fuse)
+        if (_fuse || _nativeFlags)
         {
             _hfN = n;
             _hfZ = z;
             _hfC = c;
             _hfV = v;
+            _places.InRegister = 0;
         }
     }
 
@@ -1063,7 +1527,11 @@ public sealed unsafe partial class Arm64Emitter
     private void Lower(IrInst x, Func<int, nint> slotFor, ref int exitIndex)
     {
         Arm64Assembler assembler = _assembler;
-        if (_hfN >= 0 || _hfZ >= 0 || _hfC >= 0 || _hfV >= 0)
+        if (_nativeFlags)
+        {
+            PrepareFlags(x);
+        }
+        else if (_hfN >= 0 || _hfZ >= 0 || _hfC >= 0 || _hfV >= 0)
         {
             if (!KeepsHostFlags(x.Op))
             {
@@ -1081,6 +1549,20 @@ public sealed unsafe partial class Arm64Emitter
             VcForget();
         }
 
+        if (_onlyInState != 0)
+        {
+            if (!KeepsRegistersInState(x))
+            {
+                ReloadGuestRegisters();
+            }
+            else if (x.Op != IrOp.GetReg && x.D >= 0 && InReg(x.D, out int result))
+            {
+                // a result computed in a guest register's host register (PlanStaticRegs), before its SetReg: a load of
+                // that register from the state may not come after it
+                _onlyInState &= ~GuestMaskOfHost(result);
+            }
+        }
+
         if (_fpcrHost && NeedsGuestFpcr(x.Op))
         {
             EnsureGuestFpcr(); // MSR FPCR leaves NZCV alone (branch fusion)
@@ -1094,6 +1576,26 @@ public sealed unsafe partial class Arm64Emitter
             // ---------------- state
             case IrOp.GetReg:
             {
+                if (_sra && IsFixed(x.Imm))
+                {
+                    // the guest register is in its host register: a temp planned there (PlanStaticRegs) needs nothing
+                    int host = s_guestHost[x.Imm];
+                    if ((_onlyInState & (1u << (int)x.Imm)) != 0)
+                    {
+                        ReloadGuestPair((int)x.Imm & ~1);
+                    }
+
+                    if (x.D < 0 || (InReg(x.D, out int own) && own == host))
+                    {
+                        return;
+                    }
+
+                    int copy = Def(x.D, X0);
+                    assembler.Mov(copy, host);
+                    Commit(x.D, copy);
+                    return;
+                }
+
                 int d = Def(x.D, X0);
                 LdState(d, s_offR + 4 * (int)x.Imm);
                 Commit(x.D, d);
@@ -1101,6 +1603,12 @@ public sealed unsafe partial class Arm64Emitter
             }
             case IrOp.GetFlag:
             {
+                if (_nativeFlags)
+                {
+                    LowerGetFlag(x);
+                    return;
+                }
+
                 int d = Def(x.D, X0);
                 LdState(d, s_offN + 4 * (int)x.Imm);
                 Commit(x.D, d);
@@ -1108,6 +1616,7 @@ public sealed unsafe partial class Arm64Emitter
             }
             case IrOp.LoadState:
             {
+                CheckNotGuestRegister((int)x.Imm);
                 int d = Def(x.D, X0);
                 if (_scache && InRegisterFile((int)x.Imm))
                 {
@@ -1122,12 +1631,27 @@ public sealed unsafe partial class Arm64Emitter
                 return;
             }
             case IrOp.SetReg:
+                if (_sra && IsFixed(x.Imm))
+                {
+                    LoadTo(s_guestHost[x.Imm], x.A); // nothing when the value was computed in place (PlanStaticRegs)
+                    _onlyInState &= ~(1u << (int)x.Imm);
+                    _newerThanState |= 1u << (int)x.Imm;
+                    return;
+                }
+
                 StState(UseStored(x.A, X0), s_offR + 4 * (int)x.Imm);
                 return;
             case IrOp.SetFlag:
+                if (_nativeFlags)
+                {
+                    LowerSetFlag(x);
+                    return;
+                }
+
                 StState(UseStored(x.A, X0), s_offN + 4 * (int)x.Imm);
                 return;
             case IrOp.StoreState:
+                CheckNotGuestRegister((int)x.Imm);
                 if (_scache && InRegisterFile((int)x.Imm))
                 {
                     StoreRegisterFileWord(UseZ(x.A, X0), (int)x.Imm);
@@ -1284,6 +1808,11 @@ public sealed unsafe partial class Arm64Emitter
                 int s = UseZ(x.A, X0);
                 assembler.Tst(s, s);
                 HostFlagsAre(x.Fn, x.Fz, -1, -1);
+                if (_nativeFlags)
+                {
+                    return; // each flag temp gets its register when something needs it there (NeedFlagTemp)
+                }
+
                 SetFlagOut(x.Fn, Cond.MI);
                 SetFlagOut(x.Fz, Cond.EQ);
                 return;
@@ -1324,7 +1853,7 @@ public sealed unsafe partial class Arm64Emitter
             {
                 int lo1 = UseZ(x.A, X0), hi1 = UseZ(x.B, X1), lo2 = UseZ(x.C, X2), hi2 = UseZ(x.E, X3);
                 assembler.Adds(X4, lo1, lo2);
-                assembler.Adc(X5, hi1, hi2);
+                assembler.Adc(_scratchA, hi1, hi2);
                 if (x.D >= 0)
                 {
                     Commit(x.D, X4);
@@ -1332,7 +1861,7 @@ public sealed unsafe partial class Arm64Emitter
 
                 if (x.D2 >= 0)
                 {
-                    Commit(x.D2, X5);
+                    Commit(x.D2, _scratchA);
                 }
 
                 return;
@@ -1447,15 +1976,20 @@ public sealed unsafe partial class Arm64Emitter
                 return;
             }
             case IrOp.LdrEx:
+                ExclusiveScratch(save: true);
                 LoadExclusive(x);
+                ExclusiveScratch(save: false);
                 return;
             case IrOp.StrEx:
+                ExclusiveScratch(save: true);
                 StoreExclusive(x);
+                ExclusiveScratch(save: false);
                 return;
 
             // ---------------- control
             case IrOp.Label:
                 assembler.Bind(_labels[x.Imm]);
+                EnterWithGuestRegisters();
                 return;
             case IrOp.BranchIf:
             {
@@ -1491,16 +2025,16 @@ public sealed unsafe partial class Arm64Emitter
                     // falls into the slot path, which also serves a link whose target is out of B range
                     int ret2 = assembler.NewLabel();
                     EmitAccounting();
-                    assembler.BCond(Cond.GE, ret);                     // CycleAcc >= CheckWindow
+                    BranchIfBudgetSpent(ret);                          // CycleAcc >= CheckWindow
                     if (linkBreak)
                     {
-                        LdState(X8, s_offLinkBreak);
-                        assembler.Cbnz(X8, ret);
+                        LdState(_scratchExit, s_offLinkBreak);
+                        assembler.Cbnz(_scratchExit, ret);
                     }
                     if (_checkExit)
                     {
-                        LdState(X8, s_offExit);
-                        assembler.Cbnz(X8, ret);
+                        LdState(_scratchExit, s_offExit);
+                        assembler.Cbnz(_scratchExit, ret);
                     }
                     while (PatchSites.Count < exitIndex - 1)
                     {
@@ -1508,7 +2042,7 @@ public sealed unsafe partial class Arm64Emitter
                     }
 
                     // StateLiveness.ColdPc: the IR left R15 to this exit, which stores it on the paths to the dispatcher only
-                    bool coldPc = _stub && x.Imm3 == StateLiveness.ColdPc;
+                    bool coldPc = _stub && (x.Imm3 & StateLiveness.ColdPc) != 0;
                     if (_rsb && x.Imm5 != 0)
                     {
                         CallExit(x.Imm5, slot, slotFor(exitIndex++), ret, coldPc ? x.Imm : null);
@@ -1539,7 +2073,7 @@ public sealed unsafe partial class Arm64Emitter
                     JumpTo(_rt.Epilogue);
                     return;
                 }
-                if (x.Imm3 == StateLiveness.ColdPc)
+                if ((x.Imm3 & StateLiveness.ColdPc) != 0)
                 {
                     StorePc(x.Imm); // no patched exit here: R15 on every path
                 }
@@ -1555,16 +2089,16 @@ public sealed unsafe partial class Arm64Emitter
                         ret = _tail;                   // x16 is the slot: every return path is the shared tail
                     }
 
-                    assembler.BCond(Cond.GE, ret);                     // CycleAcc >= CheckWindow
+                    BranchIfBudgetSpent(ret);                          // CycleAcc >= CheckWindow
                     if (linkBreak)
                     {
-                        LdState(X8, s_offLinkBreak);
-                        assembler.Cbnz(X8, ret);
+                        LdState(_scratchExit, s_offLinkBreak);
+                        assembler.Cbnz(_scratchExit, ret);
                     }
                     if (_checkExit)
                     {
-                        LdState(X8, s_offExit);
-                        assembler.Cbnz(X8, ret);
+                        LdState(_scratchExit, s_offExit);
+                        assembler.Cbnz(_scratchExit, ret);
                     }
                     assembler.Cbz(X17, ret, true);
                     assembler.Br(X17);
@@ -1648,31 +2182,27 @@ public sealed unsafe partial class Arm64Emitter
                         // {key, arena offset} in one single-copy-atomic load: a republished entry is read whole
                         int hit = assembler.NewLabel();
                         assembler.LdrX(X4, X3, 0);
-                        assembler.Cmp(X4, X1);                                   // 32-bit compare: the key half
                         if (_rt.TwoWayDispatch)
                         {
-                            assembler.BCond(Cond.EQ, hit);
+                            BranchCompare(assembler, _nativeFlags, X4, X1, ifEqual: true, hit, X2); // 32-bit compare: the key half
                             assembler.LdrX(X4, X3, 16);                          // the set's second way
-                            assembler.Cmp(X4, X1);
                         }
-                        assembler.BCond(Cond.NE, ret);
+                        BranchCompare(assembler, _nativeFlags, X4, X1, ifEqual: false, ret, X2);
                         assembler.Bind(hit);
-                        assembler.LdrLit(X5, _rt.CodeBase);
-                        assembler.Add(X5, X5, X4, Shift.Lsr, 32, x: true);
-                        assembler.Br(X5);
+                        assembler.LdrLit(_scratchA, _rt.CodeBase);
+                        assembler.Add(_scratchA, _scratchA, X4, Shift.Lsr, 32, x: true);
+                        assembler.Br(_scratchA);
                         assembler.Bind(ret);
                         ExitZero();
                         return;
                     }
                     assembler.Ldar(X4, X3);
-                    assembler.Cmp(X4, X1);
-                    assembler.BCond(Cond.NE, ret);
-                    assembler.AddImm(X5, X3, 8, true);
-                    assembler.Ldar(X6, X5, true);
+                    BranchCompare(assembler, _nativeFlags, X4, X1, ifEqual: false, ret, X2);
+                    assembler.AddImm(_scratchA, X3, 8, true);
+                    assembler.Ldar(_scratchB, _scratchA, true);
                     assembler.Ldr(X4, X3, 0);
-                    assembler.Cmp(X4, X1);
-                    assembler.BCond(Cond.NE, ret);
-                    assembler.Br(X6);
+                    BranchCompare(assembler, _nativeFlags, X4, X1, ifEqual: false, ret, X2);
+                    assembler.Br(_scratchB);
                 }
                 assembler.Bind(ret);
                 ExitZero();
@@ -1696,15 +2226,16 @@ public sealed unsafe partial class Arm64Emitter
         int landing = assembler.NewLabel();
         int unlinked = assembler.NewLabel();
         int landingUnlinked = assembler.NewLabel();
-        assembler.Ldr(X8, State, s_offRsbTop);
-        assembler.AddImm(X8, X8, 1);
-        assembler.AndImm(X8, X8, CpuState.RsbEntries - 1);
-        assembler.Str(X8, State, s_offRsbTop);
-        assembler.Add(X9, State, X8, Shift.Lsl, 4, x: true);
-        assembler.MovImm(X10, returnKey);
-        assembler.Str(X10, X9, s_offRsb);
+        int top = _scratchRsb0, entry = _scratchRsb1, key = _scratchRsb2;
+        assembler.Ldr(top, State, s_offRsbTop);
+        assembler.AddImm(top, top, 1);
+        assembler.AndImm(top, top, CpuState.RsbEntries - 1);
+        assembler.Str(top, State, s_offRsbTop);
+        assembler.Add(entry, State, top, Shift.Lsl, 4, x: true);
+        assembler.MovImm(key, returnKey);
+        assembler.Str(key, entry, s_offRsb);
         assembler.Adr(X17, landing);
-        assembler.StrX(X17, X9, s_offRsb + 8);
+        assembler.StrX(X17, entry, s_offRsb + 8);
         PatchSites.Add(assembler.Count * 4 | SiteCall);
         assembler.Emit(UnlinkedPairSiteWord);
         assembler.Bind(landing);
@@ -1727,15 +2258,15 @@ public sealed unsafe partial class Arm64Emitter
     {
         Arm64Assembler assembler = _assembler;
         int miss = assembler.NewLabel();
-        assembler.Ldr(X8, State, s_offRsbTop);
-        assembler.Add(X9, State, X8, Shift.Lsl, 4, x: true);
-        assembler.SubImm(X8, X8, 1);
-        assembler.AndImm(X8, X8, CpuState.RsbEntries - 1);
-        assembler.Str(X8, State, s_offRsbTop);
-        assembler.Ldr(X10, X9, s_offRsb);
-        assembler.Cmp(X10, X1);
-        assembler.BCond(Cond.NE, miss);
-        assembler.LdrX(LR, X9, s_offRsb + 8);
+        int top = _scratchRsb0, entry = _scratchRsb1, key = _scratchRsb2;
+        assembler.Ldr(top, State, s_offRsbTop);
+        assembler.Add(entry, State, top, Shift.Lsl, 4, x: true);
+        assembler.SubImm(top, top, 1);
+        assembler.AndImm(top, top, CpuState.RsbEntries - 1);
+        assembler.Str(top, State, s_offRsbTop);
+        assembler.Ldr(key, entry, s_offRsb);
+        BranchCompare(assembler, _nativeFlags, key, X1, ifEqual: false, miss, key);
+        assembler.LdrX(LR, entry, s_offRsb + 8);
         assembler.Ret(LR);
         assembler.Bind(miss);
     }
@@ -1752,7 +2283,7 @@ public sealed unsafe partial class Arm64Emitter
             assembler.LdrX(X17, State, s_offCheckWindow);
             assembler.Cmp(X16, X17, true);
         }
-        assembler.BCond(Cond.GE, ret);
+        BranchIfBudgetSpent(ret);
         if (linkBreak)
         {
             LdState(X17, s_offLinkBreak);
@@ -1791,6 +2322,10 @@ public sealed unsafe partial class Arm64Emitter
     /// Calls the interpreter handler of <paramref name="op"/> with FPCR in the host mode. The guest mode is restored
     /// right after the call, or with <see cref="A64Opt.LazyFpcr"/> (unless <paramref name="restore"/>) only before the
     /// next op that needs it, so a run of callouts separated by integer code switches FPCR twice instead of twice per call.
+    /// Under <see cref="StaticRegs"/> the call destroys x5-x15 and its handler may read and write the guest registers in
+    /// the state: the ones the state has an old value of are stored before it, and after it all of them are only in the
+    /// state, loaded when something needs them (<see cref="ReloadGuestRegisters"/>). A handler path that merges with code
+    /// that made no call (<paramref name="restore"/>) loads them at once, and what it stored is not known after the merge.
     /// </summary>
     private void CallHandler(uint op, uint ins, uint pc, bool restore = false)
     {
@@ -1800,12 +2335,30 @@ public sealed unsafe partial class Arm64Emitter
             assembler.LdrX(X16, SP, FrameHostFpcr);
             assembler.Msr(SysReg.Fpcr, X16);
         }
+        if (_sra)
+        {
+            StoreChangedGuestRegisters();
+        }
+
         assembler.MovSp(X0, State); // mov x0, x19 (ADD #0 is fine for non-SP registers too)
         assembler.MovImm(X1, op);
         assembler.MovImm(X2, ins);
         assembler.MovImm(X3, pc);
         assembler.LdrLit(X16, _rt.Callout);
         assembler.Blr(X16);
+        if (_sra)
+        {
+            if (restore)
+            {
+                LoadGuestRegisters(assembler); // x0 (the result) is not one of them
+            }
+            else
+            {
+                _onlyInState = FixedMask;
+                _newerThanState = 0;
+            }
+        }
+
         if (_lazyFpcr && !restore)
         {
             _fpcrHost = true;
@@ -1817,8 +2370,25 @@ public sealed unsafe partial class Arm64Emitter
             _fpcrHost = false;
         }
         _abortUsed = true;
-        assembler.Cbnz(X0, _abort); // the abort path ends in the epilogue, which sets the host mode anyway
+        if (_onlyInState != 0)
+        {
+            _abortReloadUsed = true;
+            assembler.Cbnz(X0, _nativeFlags ? AbortReloadLabel() : _abortReload); // reloads the guest registers, then the abort path
+        }
+        else if (_nativeFlags)
+        {
+            assembler.Cbnz(X0, AbortFlagsLabel());
+        }
+        else
+        {
+            assembler.Cbnz(X0, _abort); // the abort path ends in the epilogue, which sets the host mode anyway
+        }
     }
+
+    /// <summary>The abort exit of a callout that left the guest registers in the state: it loads them, then goes on as the
+    /// abort path.</summary>
+    private int _abortReload;
+    private bool _abortReloadUsed;
 
     private void SetFlagOut(int t, Cond c)
     {
@@ -2058,7 +2628,7 @@ public sealed unsafe partial class Arm64Emitter
             {
                 assembler.Adds(ZR, ZR, ZR);          // C = 0
             }
-            else
+            else if (!CarryOnHost(x))
             {
                 assembler.CmpImm(Use(x.C, X1), 1);                      // C = (carry temp == 1)
             }
@@ -2074,10 +2644,14 @@ public sealed unsafe partial class Arm64Emitter
         }
     flags:
         HostFlagsAre(x.Fn, x.Fz, x.Fc, x.Fv);
-        SetFlagOut(x.Fn, Cond.MI);
-        SetFlagOut(x.Fz, Cond.EQ);
-        SetFlagOut(x.Fc, Cond.HS);
-        SetFlagOut(x.Fv, Cond.VS);
+        if (!_nativeFlags)
+        {
+            SetFlagOut(x.Fn, Cond.MI);
+            SetFlagOut(x.Fz, Cond.EQ);
+            SetFlagOut(x.Fc, Cond.HS);
+            SetFlagOut(x.Fv, Cond.VS);
+        }
+
         if (x.D >= 0)
         {
             Commit(x.D, d);
@@ -2129,11 +2703,11 @@ public sealed unsafe partial class Arm64Emitter
                 assembler.MovImm(X4, 63);
                 assembler.CmpImm(X0, 63);
                 assembler.Csel(X4, X0, X4, Cond.LO);
-                assembler.Sxtw(X5, v);
-                assembler.Asrv(X2, X5, X4, true);
+                assembler.Sxtw(_scratchA, v);
+                assembler.Asrv(X2, _scratchA, X4, true);
                 if (wantC)
                 {
-                    assembler.LslImm(X3, X5, 1, true);
+                    assembler.LslImm(X3, _scratchA, 1, true);
                     assembler.Asrv(X3, X3, X4, true);
                     assembler.AndImm(X3, X3, 1);
                 }
@@ -2163,7 +2737,7 @@ public sealed unsafe partial class Arm64Emitter
         Arm64Assembler assembler = _assembler;
         int skip = _labels[x.Imm2];
         uint cond = x.Imm;
-        if (_fuse && HostFlagsMatch(x))
+        if ((_fuse || _nativeFlags) && HostFlagsMatch(x))
         {
             // the host NZCV are the guest flags these temps hold (0/1 values from the same ADDS/SUBS/TST): skip on the
             // inverse condition (ARM32 and ARM64 condition codes are the same)
@@ -2180,6 +2754,17 @@ public sealed unsafe partial class Arm64Emitter
             else
             {
                 assembler.Cbz(r, skip);
+            }
+        }
+        void If0(bool clear)
+        {
+            if (clear)
+            {
+                assembler.Cbz(X0, skip);
+            }
+            else
+            {
+                assembler.Cbnz(X0, skip);
             }
         }
         switch (cond)
@@ -2208,6 +2793,23 @@ public sealed unsafe partial class Arm64Emitter
             case 7:
                 If(x.E, true);
                 break;   // VC
+            // with the guest flags in NZCV no condition may write it, and every flag is 0 or 1
+            case 8 when _nativeFlags:
+            case 9 when _nativeFlags: // HI: C && !Z ; LS: the opposite
+                assembler.Bic(X0, UseZ(x.C, X1), UseZ(x.B, X2));
+                If0(cond == 8);
+                break;
+            case 10 when _nativeFlags:
+            case 11 when _nativeFlags: // GE: N == V ; LT: N != V
+                assembler.Eor(X0, UseZ(x.A, X1), UseZ(x.E, X2));
+                If0(cond == 11);
+                break;
+            case 12 when _nativeFlags:
+            case 13 when _nativeFlags: // GT: Z == 0 && N == V ; LE: the opposite
+                assembler.Eor(X0, UseZ(x.A, X1), UseZ(x.E, X2));
+                assembler.Orr(X0, X0, UseZ(x.B, X1));
+                If0(cond == 13);
+                break;
             // compound conditions on the full flag values, exactly like Arm.CondPassed (a flag field can hold more than
             // 0/1 after an UNPREDICTABLE encoding wrote past R15)
             case 8:
@@ -2266,6 +2868,28 @@ public sealed unsafe partial class Arm64Emitter
         _assembler.Ubfx(X2, addr, 3, 12); // (addr >> 3) & (ExclusiveStripes - 1)
         _assembler.LdrLit(X3, s_gensBase);
         _assembler.Add(X3, X3, X2, Shift.Lsl, 2, x: true);
+    }
+
+    /// <summary><see cref="StaticRegs"/>: the exclusive lowerings use x5-x8 (R0-R3) as scratch, so R0-R3 go to the state
+    /// before and come back after (their operands and results are never in those registers, see PlanStaticRegs).</summary>
+    private void ExclusiveScratch(bool save)
+    {
+        if (!_sra)
+        {
+            return;
+        }
+
+        for (int r = 0; r < 4; r += 2)
+        {
+            if (save)
+            {
+                _assembler.StpW(s_guestHost[r], s_guestHost[r + 1], State, s_offR + 4 * r);
+            }
+            else
+            {
+                _assembler.LdpW(s_guestHost[r], s_guestHost[r + 1], State, s_offR + 4 * r);
+            }
+        }
     }
 
     /// <summary>LDREX / LDREXD: Arm.ReserveExclusive + read + SetExclusive.</summary>
@@ -2860,18 +3484,18 @@ public sealed unsafe partial class Arm64Emitter
             // table base pinned in x26; the store of the mark (first write to a page since the last sweep) is out of line
             int cold = assembler.NewLabel();
             assembler.LsrImm(X16, addr, Memory.DirtyPages.PageShift);
-            assembler.LdStReg(LsKind.Ldrb, X8, PinDirty, X16, xIndex: true);
-            assembler.Cbz(X8, cold);
+            assembler.LdStReg(LsKind.Ldrb, _scratchMark, PinDirty, X16, xIndex: true);
+            assembler.Cbz(_scratchMark, cold);
             assembler.Bind(done);
             _coldMarks.Add((cold, done));
             return;
         }
         assembler.LsrImm(X16, addr, Memory.DirtyPages.PageShift);
         assembler.SubImm(X17, MemBase, (uint)Memory.DirtyPages.TableBytes, true);
-        assembler.LdStReg(LsKind.Ldrb, X8, X17, X16, xIndex: true);
-        assembler.Cbnz(X8, done);
-        assembler.MovImm(X8, 1);
-        assembler.LdStReg(LsKind.Strb, X8, X17, X16, xIndex: true);
+        assembler.LdStReg(LsKind.Ldrb, _scratchMark, X17, X16, xIndex: true);
+        assembler.Cbnz(_scratchMark, done);
+        assembler.MovImm(_scratchMark, 1);
+        assembler.LdStReg(LsKind.Strb, _scratchMark, X17, X16, xIndex: true);
         assembler.Bind(done);
     }
 
@@ -3281,7 +3905,7 @@ public sealed unsafe partial class Arm64Emitter
     /// spill slots), loads x19/x20, switches FPCR to the guest mode and jumps to the block. Blocks leave through the
     /// epilogue (returned in <paramref name="epilogueOffset"/>), which restores the host FPCR.
     /// </summary>
-    public static byte[] EmitTrampoline(out int epilogueOffset, bool pinnedCounters = false, bool blockCounts = true)
+    public static byte[] EmitTrampoline(out int epilogueOffset, bool pinnedCounters = false, bool blockCounts = true, bool staticRegs = false, bool nativeFlags = false)
     {
         var a = new Arm64Assembler();
         a.Stp(FP, LR, SP, -SavedRegs, PairMode.Pre);
@@ -3294,6 +3918,11 @@ public sealed unsafe partial class Arm64Emitter
         a.SubImm(SP, SP, FrameSize, true);
         a.MovSp(State, X0);
         a.LdrX(MemBase, State, s_offMemBase); // the state's guest memory base: its process's address space
+        if (staticRegs)
+        {
+            LoadGuestRegisters(a); // x1 (the entry) is not one of them
+        }
+
         // the return stack starts empty at every entry (A64Opt.ReturnStack): the host addresses it holds never outlive
         // the native run that pushed them
         a.MovImm(X16, NativeRuntime.NoKey);
@@ -3325,8 +3954,23 @@ public sealed unsafe partial class Arm64Emitter
         a.OrrImm(X16, X16, FpcrGuestBits, true);
         a.StrX(X16, SP, FrameGuestFpcr);
         a.Msr(SysReg.Fpcr, X16);
+        if (nativeFlags)
+        {
+            LoadGuestFlags(a); // last: nothing between here and the block's end may write NZCV but guest flags
+        }
+
         a.Br(X1);
         epilogueOffset = a.Count * 4;
+        if (nativeFlags)
+        {
+            StoreGuestFlags(a);
+        }
+
+        if (staticRegs)
+        {
+            StoreGuestRegisters(a); // every return to the dispatcher leaves the whole state in memory
+        }
+
         if (pinnedCounters)
         {
             a.LdrX(X17, State, s_offCheckWindow);
@@ -3358,9 +4002,10 @@ public sealed unsafe partial class Arm64Emitter
     /// </summary>
     /// <param name="twoWayCodeBase">Nonzero: the table is two-way with packed entries (<see cref="A64Opt.AssocDispatch"/>)
     /// and this is the code arena's start.</param>
-    public static byte[] EmitDispatchEntry(ulong epilogue, ulong twoWayCodeBase = 0)
+    public static byte[] EmitDispatchEntry(ulong epilogue, ulong twoWayCodeBase = 0, bool staticRegs = false, bool nativeFlags = false)
     {
         var a = new Arm64Assembler();
+        int target = staticRegs ? X16 : X5, entry = staticRegs ? X17 : X6; // x5-x15 hold guest registers (StaticRegs)
         int miss = a.NewLabel();
         a.Ldr(X0, State, s_offR + 60);
         a.Ldr(X1, State, s_offThumb);
@@ -3372,15 +4017,13 @@ public sealed unsafe partial class Arm64Emitter
             a.LdrX(X3, State, s_offDispatchTable);
             a.Add(X3, X3, X2, Shift.Lsl, 5, x: true);
             a.LdrX(X4, X3, 0);
-            a.Cmp(X4, X1);
-            a.BCond(Cond.EQ, hit);
+            BranchCompare(a, nativeFlags, X4, X1, ifEqual: true, hit, X2);
             a.LdrX(X4, X3, 16);
-            a.Cmp(X4, X1);
-            a.BCond(Cond.NE, miss);
+            BranchCompare(a, nativeFlags, X4, X1, ifEqual: false, miss, X2);
             a.Bind(hit);
-            a.LdrLit(X5, twoWayCodeBase);
-            a.Add(X5, X5, X4, Shift.Lsr, 32, x: true);
-            a.Br(X5);
+            a.LdrLit(target, twoWayCodeBase);
+            a.Add(target, target, X4, Shift.Lsr, 32, x: true);
+            a.Br(target);
             a.Bind(miss);
             a.StrX(ZR, State, s_offLastExitSlot);
             a.LdrLit(X16, epilogue);
@@ -3391,14 +4034,12 @@ public sealed unsafe partial class Arm64Emitter
         a.LdrX(X3, State, s_offDispatchTable);
         a.Add(X3, X3, X2, Shift.Lsl, 4, x: true);            // 16-byte entries
         a.Ldar(X4, X3);
-        a.Cmp(X4, X1);
-        a.BCond(Cond.NE, miss);
-        a.AddImm(X5, X3, 8, true);
-        a.Ldar(X6, X5, true);
+        BranchCompare(a, nativeFlags, X4, X1, ifEqual: false, miss, X2);
+        a.AddImm(target, X3, 8, true);
+        a.Ldar(entry, target, true);
         a.Ldr(X4, X3, 0);
-        a.Cmp(X4, X1);
-        a.BCond(Cond.NE, miss);
-        a.Br(X6);
+        BranchCompare(a, nativeFlags, X4, X1, ifEqual: false, miss, X2);
+        a.Br(entry);
         a.Bind(miss);
         a.StrX(ZR, State, s_offLastExitSlot);
         a.LdrLit(X16, epilogue);

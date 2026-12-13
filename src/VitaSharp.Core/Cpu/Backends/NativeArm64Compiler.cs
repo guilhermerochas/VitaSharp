@@ -163,6 +163,8 @@ public sealed unsafe class NativeArm64Compiler : IBlockCompiler
         ArmFrontend armFrontend = t_frontend ??= new ArmFrontend(Arm64Emitter.SupportsVec, tinyCheck: false, reuseIr: true);
         armFrontend.HleCallouts = hleCallouts;
         armFrontend.DeferRegions = (Arm64Emitter.Opts & Arm64Emitter.A64Opt.DeferRegions) != 0;
+        armFrontend.StaticRegs = stubs.StaticRegs && stubs.PinnedCounters; // as Arm64Emitter.Prepare decides it
+        armFrontend.NativeFlags = stubs.NativeFlags && stubs.PinnedCounters;
         armFrontend.DynamicExitOperands = true;
         armFrontend.HostFaultExits = HostFaultAborts.Arm64FaultExits; // data aborts through host faults where supported
         List<uint> deps = t_deps ??= new();
@@ -173,7 +175,7 @@ public sealed unsafe class NativeArm64Compiler : IBlockCompiler
         translated = Stopwatch.GetTimestamp();
         if (cross && (Arm64Emitter.Opts & Arm64Emitter.A64Opt.Successors) != 0)
         {
-            DropDeadStores(b, ir, armFrontend, successors!, coldPc: stubs.PinnedCounters && stubs.PatchLinks && (Arm64Emitter.Opts & Arm64Emitter.A64Opt.ExitStubs) != 0, deps);
+            DropDeadStores(b, ir, armFrontend, successors!, coldPc: stubs.PinnedCounters && stubs.PatchLinks && (Arm64Emitter.Opts & Arm64Emitter.A64Opt.ExitStubs) != 0, nativeFlags: stubs.NativeFlags && stubs.PinnedCounters, deps);
         }
 
         b.SetDependencies(deps.Count > 0 ? deps.ToArray() : null);
@@ -241,7 +243,7 @@ public sealed unsafe class NativeArm64Compiler : IBlockCompiler
     /// code ranges become dependencies of the block (rewriting them drops it, <see cref="Block._deps"/>), published
     /// before the code exists, so an invalidation racing with this compile drops the block too.
     /// </summary>
-    private static void DropDeadStores(Block b, IrBlock ir, ArmFrontend armFrontend, Func<uint, bool, Block?> successors, bool coldPc, List<uint> deps)
+    private static void DropDeadStores(Block b, IrBlock ir, ArmFrontend armFrontend, Func<uint, bool, Block?> successors, bool coldPc, bool nativeFlags, List<uint> deps)
     {
         Span<IrInst> insts = System.Runtime.InteropServices.CollectionsMarshal.AsSpan(ir.Insts);
         foreach (ref readonly IrInst x in insts)
@@ -284,6 +286,11 @@ public sealed unsafe class NativeArm64Compiler : IBlockCompiler
             }
 
             targets.Add((x.Imm, thumb, dead));
+            if (nativeFlags)
+            {
+                x.Imm3 |= (uint)(dead >> IrBuilder.SlotFlag0 & 0xF) << StateLiveness.DeadFlagsShift;
+            }
+
             if (t!.Start < b.Start || t.End > b.End)
             {
                 deps.Add(t.Start);

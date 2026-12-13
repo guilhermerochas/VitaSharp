@@ -317,7 +317,7 @@ public static class SessionReport
     {
         double fr = Math.Max(1, d.Frames);
         double msPerTick = 1000.0 / System.Diagnostics.Stopwatch.Frequency;
-        var line = new System.Text.StringBuilder($"PERF cycles {name}: {span} ({d.Frames} frames), guest code {d.BlockCycles / 1e6 / fr:F2} M/frame ({d.BlocksExecuted / 1e3 / fr:F0} K blocks), charged HLE {d.ChargedCycles / 1e6 / fr:F2} M/frame");
+        var line = new System.Text.StringBuilder($"PERF cycles {name}: {span} ({d.Frames} frames), guest code {d.BlockCycles / 1e6 / fr:F2} M/frame ({d.BlocksExecuted / 1e3 / fr:F0} K blocks, {d.InstructionsExecuted / 1e3 / fr:F0} K instructions), charged HLE {d.ChargedCycles / 1e6 / fr:F2} M/frame");
         if (d.NativeTicks > 0)
         {
             string returns = framesNow >= 0 ? core.NativeReturnReport(framesNow) : core.NativeReturnTotals((long)fr);
@@ -327,6 +327,10 @@ public static class SessionReport
             }
 
             line.Append($"; host time in native code {d.NativeTicks * msPerTick / fr:F2} ms/frame (generated code {(d.NativeTicks - d.NativeHleTicks) * msPerTick / fr:F2}, HLE calls from it {d.NativeHleTicks * msPerTick / fr:F2}, waits included), {d.NativeReturnsUnlinked / fr:F0} returns/frame through an exit with no link or table entry; per frame: {returns}");
+            if (VitaSharp.Core.Cpu.Native.NativeRuntime.Arm64ModeText() is { Length: > 0 } mode)
+            {
+                line.Append("; ").Append(mode);
+            }
         }
 
         if (d.SimdOps + d.CondBranches > 0)

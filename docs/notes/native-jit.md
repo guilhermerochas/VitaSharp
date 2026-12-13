@@ -442,6 +442,99 @@ comparison. Tests: `CodeRevalidateTests` (unchanged blocks are the same objects 
 changed ARM and Thumb-32 code and a dependent block are dropped; a compiled x64 loop keeps its entry and runs again,
 and after a load with another loop body the new code runs, not the old translation).
 
+## perf/bigjit-nflags (2026-12-13): guest flags in the host's NZCV (`VITASHARP_JIT_NFLAGS=1`)
+
+Off by default and independent of `VITASHARP_JIT_SRA`; without it the code is the one described below, word by word
+(`Arm64DefaultCodeIsUnchanged` hashes 1522 blocks against the code of 69f0b92d6). Pinned counters only.
+
+**Why.** A guest compare at the end of a block cost a `cset` per flag and two `stp`, and the next block loaded the words
+back, only because the cycle budget (`adds x28` + `b.ge`) and other compares of the emitter overwrite NZCV.
+
+**The change.** NZCV holds the guest's N Z C V at every block entry and every way out (linked exit, shared tails,
+epilogue). The trampoline loads them from the state last and the epilogue stores them first, so the dispatcher, the HLE,
+save states, thread switches and the native verifier find them in `CpuState`. The budget is `add x28` + `tbz x28, #63`
+(TBZ reaches 32 KB: a block of more than 8191 words is lowered again with a `tbnz` over a `b`), and the dispatch table and return
+stack compare with `eor` + `cbz`/`cbnz`. Inside a block each flag's places are tracked (`FlagPlaces`): NZCV, a copy in
+x25 (made with one `mrs` only before an instruction that overwrites flags still needed), the state (after a handler that
+uses them), or a known 0 or 1; a flag temp becomes a register only when it is needed as a value. Two paths that meet
+after a region that sets flags both bring them in x25. An instruction that can host-fault saves them first if it writes
+NZCV itself, and the fault exit takes them from there. An exit does not bring flags its target overwrites first.
+Deferred regions (`A64Opt.DeferRegions`) store the guest flags before their branch, as they do the static registers:
+there the store is free, after the region it needs a register per flag (seed 3301, 600 blocks: 43 longer -> 5 with this
+key alone, 50 -> 0 with the static registers too). A setter that keeps a flag (TST, TEQ, MOVS) before an exit that
+brings all four costs up to four instructions to put the kept ones back into NZCV.
+
+**Instructions that write NZCV and are not guest flags** (`Arm64Emitter.ClobbersHostFlags`): carry-ins of ADC/SBC, TST,
+CmpEq, Select, register shifts, 64-bit adds, STREX, 16-bit VCVT to fixed point, VCMP and every handler call. The tests
+check the words emitted for every other IR instruction (`AuditHostFlags`): a new lowering with a compare must be listed.
+
+Device's mode (budget only), host instructions per iteration, default -> nflags | sra -> both: arm sum 31.1 -> 25.7 |
+26.4 -> 21.0, arm cmp 26.1 -> 20.7 | 23.4 -> 18.0, arm max 34.2 -> 25.8 | 30.5 -> 22.1, thumb memcpy 44.1 -> 38.7 |
+39.4 -> 34.0, vfp mat4 98.1 -> 92.7 | 93.4 -> 88.0, arm 2 callouts 54.1 -> 49.6 | 64.4 -> 59.9
+(`Arm64NativeFlagsCostTable`). Not measured on a device yet.
+
+**References.** FEX keeps the x86 flags in NZCV between blocks; Box64's NATIVEFLAGS does it inside a block.
+
+## perf/bigjit-sra (2026-12-11): guest registers in host registers (`VITASHARP_JIT_SRA=1`)
+
+Off by default; without the key (or with `=0`) every block is the code described below. Only with pinned counters
+(the device's mode).
+
+**Why.** The code-quality table (`Arm64CodeQualityTable`) showed that a linked loop spends most of its host instructions
+loading guest registers from the state at block entry and storing them at exit (`GetReg`/`SetReg` lowered to
+`ldr`/`str` through x19): the "arm sum" loop took ~32 host instructions per iteration for 3 guest instructions.
+
+**The change.** R0-R7 live in x5-x12 and R12-R14 (IP, SP, LR) in x13-x15 for the whole time the thread is in
+generated code; R8-R11 stay in the state and are loaded and stored per block as without the key. With all fifteen
+fixed (first version) one temp register was left with block counts and the spills made the loops longer than without
+the key (arm sum 38.6 against 33.2 host instructions per iteration), so the eleven registers hot code uses most are
+fixed and the temps keep x21-x25 and x27. The trampoline loads them after the memory base, the epilogue stores them
+first, and the handler call (`CallHandler`, the only `blr` in blocks: interpreter, HLE, FP and vector slow paths)
+stores the changed ones before the call and loads what is needed after (Callouts below),
+so every reader of `CpuState.R` (callouts, the dispatcher, save states, thread switches, the debugger, interrupts, the
+native verifier) sees them in the state. Linked blocks neither store nor load them. Host faults: the fault handler
+only changes the pc to the block's fault stub, which ends in the epilogue (store), so the abort sees the registers of
+the faulting instruction. Exclusives (`LDREX`/`STREX` handler calls) store and reload R0-R3. Under the key the
+allocator has no caller-saved temps (x9-x15 are guest registers) and keeps x21-x25 (and x27 without block counts); a
+`GetReg` value lives in the guest's register when nothing writes that register before its last use (no temp), and a
+result whose first use is `SetReg(Rn)` is computed straight into Rn's register: ALU ops, ADDS/SUBS/ADCS/SBCS (one
+instruction that reads its operands first) and loads (a load stopped by a host fault writes nothing). In blocks with
+fault exits or guards no guest memory access may lie between such a result and its `SetReg`, since the exit stores the
+registers its instruction started with. Scratch registers move to x0-x4/x16/x17.
+
+Device's mode (budget only), host instructions per iteration without -> with the key: arm sum 31.1 -> 26.4, arm cmp
+26.1 -> 23.4, arm max 34.2 -> 31.5, thumb memcpy 44.1 -> 39.4, thumb push pop 48.1 -> 38.4, arm struct 39.1 -> 34.4,
+vfp mat4 98.1 -> 93.4. A loop with two callouts gets longer (54.1 -> 76.4, ~11 host instructions per handler call:
+the eleven fixed registers are stored before and loaded after every `blr`).
+
+Callouts (2026-12-13). x5-x15 are caller-saved, so any C# call destroys them. `Arm64Emitter` keeps two masks of the
+fixed registers while it lowers straight-line code: `_newerThanState` (written since they were last stored; all of them
+at a block's entry and at a label, where what the code before left in them is not known) and `_onlyInState` (a call
+destroyed the host register and nothing has needed it since). A callout stores the first set and leaves all eleven in
+the second; a register is loaded when a `GetReg` reads it (with the other half of its pair, the same one instruction),
+not at all when it is written first, and all that are left are loaded before a label, branch, exit, guard, fault mark
+or exclusive, so code that can leave the block always finds every register in its host register. That holds for every
+handler: after one that writes guest registers the state is the truth and the loads read it. The abort exit of a
+callout loads all eleven from the state before the abort path, whose epilogue stores them. A handler path that merges
+with inline code (an FP op without `fpentry`) still loads everything at once. Per iteration of a loop (registers stored
++ loaded, `Arm64StaticRegsCalloutKeepsOnlyWhatIsNeeded`): one callout 11 + 11 as before; two with an add between them
+22 + 22 -> 11 + 13 (83.5 -> 73.5 host instructions); two with two constants set between them 22 + 22 -> 11 + 9 (80.5 ->
+67.5); one SIMD callout and two MRS 33 + 33 -> 12 + 15 (163 -> 142, 120 without the key).
+The floor is one store and one load of all eleven per run of callouts (12 instructions): the registers the block does
+not touch still hold guest values that the call destroys, so "arm 2 callouts" stays at 64.4 host instructions per
+iteration in the device's mode (54.1 without the key). Going below needs guest registers in callee-saved host
+registers, or one call for a whole run. Deferred regions (`A64Opt.DeferRegions`) store the fixed registers before
+their branch (a move) instead of on both paths, which made 162 of 1200 fuzzed blocks longer with the key (now 34
+shorter, 7 longer). `Arm64BlockCost` compiles with the key like the device. Device's mode with the key: arm 2 callouts
+77.4 -> 64.4 (54.1 without the key: one store and one reload per run remain), arm max 31.5 -> 30.5; the rest unchanged.
+
+**References.** Box64 and FEX map guest registers to fixed host registers in the same way (static register
+allocation): state traffic only at the boundaries to the emulator. They map all of them because AArch64 has room for
+x86's 16 GPRs next to their own pinned registers; here four pinned registers (state, memory base, budget, dirty table
+or counters) and seven scratch registers leave too few temps for all fifteen ARM registers. Dynarmic's A32 backend allocates per block and
+loads/stores at block edges (as VitaSharp's default path does); its register cache is local to a block.
+
+
 ## perf/android-jit (2026-11-09): hot-code size on the phone
 
 Branch `perf/android-jit` (from main 9f21653). Not merged, not pushed. x64 output unchanged (ARM64 compiler only).
@@ -1014,6 +1107,10 @@ callouts in lock loops plus NEON callouts); IL 24.6. That regression is what the
 - `VITASHARP_NATIVE_TIERUP=0`: no IL tier-up.
 - `VITASHARP_NATIVE_A64_NOOPT=all|pin,backedge,fuse,pair,vcache,fpcr,fpcheck,dirty,lit`: ARM64 backend optimisations off
   (bisection on a device, see "perf/arm64-jit").
+- `VITASHARP_JIT_SRA=1`: ARM64 static registers, guest R0-R7 and R12-R14 kept in host registers between linked blocks (see
+  "perf/bigjit-sra"); off by default.
+- `VITASHARP_JIT_NFLAGS=1`: ARM64 guest flags kept in the host's NZCV between linked blocks (see "perf/bigjit-nflags");
+  off by default.
 - `VITASHARP_NATIVE_VALIDATE=1`: validate IR of every block.
 - `VITASHARP_NATIVE_COUNTERS=1`: x64 blocks count executed VFP/NEON ops and conditional branches (PERF cycles lines).
 - `VITASHARP_NATIVE_CORPUS=file`: append every compiled block (for `CompileCostBenchmark`, read via `VITASHARP_BENCH_CORPUS`).

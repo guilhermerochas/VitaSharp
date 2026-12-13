@@ -39,6 +39,9 @@ public sealed unsafe partial class Arm64Sandbox : IArm64Runner
     public readonly NativeRuntime.DispatchEntry* Dispatch;
     public long Callouts => _hits;
     private long _hits;
+    /// <summary>The callout with this number (counted from 0 by <see cref="Callouts"/>) does not run its handler and
+    /// returns 1, as one that took a data abort does: the block stops there; -1 = none.</summary>
+    public long FailCalloutAt = -1;
     private string? _fault;
 
     [SuppressMessage("Style", "IDE1006", Justification = "[ThreadStatic]: t_camelCase; .editorconfig cannot select the attribute")]
@@ -80,7 +83,8 @@ public sealed unsafe partial class Arm64Sandbox : IArm64Runner
         int epi = 0;
         bool pinned = (Arm64Emitter.Opts & Arm64Emitter.A64Opt.PinnedCounters) != 0;
         noBlockCounts &= pinned;
-        _tramp = (ulong)code.Place(_ => Arm64Emitter.EmitTrampoline(out epi, pinned, blockCounts: !noBlockCounts));
+        bool staticRegs = pinned && Arm64Emitter.StaticRegs, nativeFlags = pinned && Arm64Emitter.NativeFlags;
+        _tramp = (ulong)code.Place(_ => Arm64Emitter.EmitTrampoline(out epi, pinned, blockCounts: !noBlockCounts, staticRegs: staticRegs, nativeFlags: nativeFlags));
         Stubs = new Arm64Emitter.Runtime
         {
             Epilogue = _tramp + (ulong)epi,
@@ -91,7 +95,9 @@ public sealed unsafe partial class Arm64Sandbox : IArm64Runner
             TwoWayDispatch = (Arm64Emitter.Opts & (Arm64Emitter.A64Opt.AssocDispatch | Arm64Emitter.A64Opt.PackedDispatch)) == (Arm64Emitter.A64Opt.AssocDispatch | Arm64Emitter.A64Opt.PackedDispatch),
             NoBlockCounts = noBlockCounts,
             // the device's exit layout (patch sites; tests link through the slots, so the sites stay unlinked)
-            PatchLinks = pinned && (Arm64Emitter.Opts & Arm64Emitter.A64Opt.PatchLinks) != 0
+            PatchLinks = pinned && (Arm64Emitter.Opts & Arm64Emitter.A64Opt.PatchLinks) != 0,
+            StaticRegs = staticRegs,
+            NativeFlags = nativeFlags,
         };
         Check(uc_hook_add(_unicorn, out _, UC_HOOK_CODE, (void*)(delegate* unmanaged<nint, ulong, uint, void*, void>)&OnCallout, null, CalloutStub, CalloutStub), "hook callout");
         Check(uc_hook_add(_unicorn, out _, UC_HOOK_CODE, (void*)(delegate* unmanaged<nint, ulong, uint, void*, void>)&OnFake, null, FakeStub, FakeStub), "hook fake");
@@ -101,6 +107,30 @@ public sealed unsafe partial class Arm64Sandbox : IArm64Runner
         if (countInstructions)
         {
             HookCount();
+            // loads and stores of the guest registers R0-R14 in the state of the run (Arm64Emitter.StaticRegs)
+            Check(uc_hook_add(_unicorn, out _, UC_HOOK_MEM_READ | UC_HOOK_MEM_WRITE, (void*)(delegate* unmanaged<nint, int, ulong, int, long, void*, void>)&OnStateAccess, null, 1, 0), "hook state");
+        }
+    }
+
+    private const int UC_HOOK_MEM_READ = 1024, UC_HOOK_MEM_WRITE = 2048, UC_MEM_WRITE = 17;
+
+    /// <summary>Accesses to the run's <see cref="CpuState.R"/>[0..14] made while <see cref="Counting"/> (sandboxes
+    /// created with instruction counting only).</summary>
+    public long GuestRegisterAccesses;
+    /// <summary>The stores among <see cref="GuestRegisterAccesses"/>.</summary>
+    public long GuestRegisterStores;
+    private ulong _state;
+
+    [UnmanagedCallersOnly]
+    private static void OnStateAccess(nint uc, int type, ulong address, int size, long value, void* user)
+    {
+        if (t_current is { Counting: true } sb && address + (ulong)size > sb._state && address < sb._state + 15 * 4)
+        {
+            sb.GuestRegisterAccesses++;
+            if (type == UC_MEM_WRITE)
+            {
+                sb.GuestRegisterStores++;
+            }
         }
     }
 
@@ -150,6 +180,7 @@ public sealed unsafe partial class Arm64Sandbox : IArm64Runner
     {
         t_current = this;
         _fault = null;
+        _state = (ulong)s;
         // the trampoline loads the guest base and generated code the indirect-exit table from the state
         s->DispatchTable = (nint)Dispatch;
         if (s->MemBase == null)
@@ -275,7 +306,7 @@ public sealed unsafe partial class Arm64Sandbox : IArm64Runner
         uc_reg_read(uc, RegX0 + 2, &x2);
         uc_reg_read(uc, RegX0 + 3, &x3);
         var bridge = (delegate* unmanaged<CpuState*, int, uint, uint, int>)NativeRuntime.CalloutAddress;
-        ulong r = (uint)bridge((CpuState*)x0, (int)x1, (uint)x2, (uint)x3);
+        ulong r = t_current != null && t_current._hits == t_current.FailCalloutAt ? 1 : (uint)bridge((CpuState*)x0, (int)x1, (uint)x2, (uint)x3);
         uc_reg_write(uc, RegX0, &r);
         ClobberCallerSaved(uc);
         if (t_current != null)
@@ -284,7 +315,7 @@ public sealed unsafe partial class Arm64Sandbox : IArm64Runner
         }
     }
 
-    private const int RegQ0 = 104;
+    private const int RegQ0 = 104, RegNzcv = 3;
 
     /// <summary>
     /// What a real AAPCS64 callee may do: the handler ran on the host, so without this the emulated caller-saved
@@ -298,6 +329,11 @@ public sealed unsafe partial class Arm64Sandbox : IArm64Runner
             ulong junk = 0xDEAD_0000_0000_0000UL | (uint)n << 8;
             uc_reg_write(uc, RegX0 + n, &junk);
         }
+
+        ulong flags = 0;
+        uc_reg_read(uc, RegNzcv, &flags);
+        flags ^= 0xF000_0000; // NZCV does not survive a call either: every flag changes
+        uc_reg_write(uc, RegNzcv, &flags);
         ulong* q = stackalloc ulong[2];
         for (int n = 0; n < 32; n++)
         {
