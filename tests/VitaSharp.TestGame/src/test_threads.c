@@ -1073,6 +1073,109 @@ static void check_start_then_set_flag(void)
                  START_FLAG_ROUNDS, failedStart);
 }
 
+/*
+ * Signals that go round a ring of three threads, each on its own core, as a game's job threads pass work on: the first
+ * signals the second, makes a slow call (a thread with a large stack made and deleted) and only then takes the signal
+ * that came back to it through the second and the third, usually without blocking. Every thread then runs on for some
+ * tens of microseconds and makes one more call. On the console no one waits for anyone there. VitaSharp keeps a woken
+ * thread in step with the one that signalled it, and the three could end up each waiting for the next one's progress
+ * until a 100 ms limit (FIFA's frozen frames). The neighbour, the order right after a signal, is start_then_set_flag.
+ * Contract: every signal is taken once and every round ends; how long the slowest round took depends on the host.
+ */
+#define RING_ROUNDS 200
+#define RING_ROUND_LIMIT_US 80000
+#define RING_STACK_SIZE (4 * 1024 * 1024)
+
+static SceUID g_ringSema[3];
+static volatile int g_ringTaken[3];
+
+static void ring_work(int iterations)
+{
+    for (volatile int i = 0; i < iterations; i++)
+    {
+    }
+}
+
+static int ring_thread(SceSize argumentSize, void *argument)
+{
+    (void)argumentSize;
+    int place = *(int *)argument;
+    int next = (place + 1) % 3;
+    for (int round = 0; round < RING_ROUNDS; round++)
+    {
+        if (sceKernelWaitSema(g_ringSema[place], 1, NULL) < 0)
+        {
+            return -1;
+        }
+        g_ringTaken[place]++;
+        if (place == 1)
+        {
+            sceKernelSignalSema(g_ringSema[next], 1);
+            ring_work(4000);
+        }
+        else
+        {
+            ring_work(1500);
+            sceKernelSignalSema(g_ringSema[next], 1);
+            ring_work(3500);
+        }
+        sceKernelGetThreadId();
+    }
+    return 0;
+}
+
+static void check_signal_ring(void)
+{
+    static const int cores[3] = {SCE_KERNEL_CPU_MASK_USER_0, SCE_KERNEL_CPU_MASK_USER_1, SCE_KERNEL_CPU_MASK_USER_2};
+    int oldAffinity = sceKernelGetThreadCpuAffinityMask(sceKernelGetThreadId());
+    sceKernelChangeThreadCpuAffinityMask(sceKernelGetThreadId(), cores[0]);
+    SceUID threads[3] = {-1, -1, -1};
+    for (int place = 0; place < 3; place++)
+    {
+        g_ringTaken[place] = 0;
+        g_ringSema[place] = sceKernelCreateSema("vstest_ring", 0, 0, RING_ROUNDS, NULL);
+    }
+    for (int place = 1; place < 3; place++)
+    {
+        threads[place] = sceKernelCreateThread("vstest_ring", ring_thread, DEFAULT_PRIORITY, STACK_SIZE, 0, cores[place],
+                                               NULL);
+        sceKernelStartThread(threads[place], sizeof(place), &place);
+    }
+
+    SceUInt64 slowest = 0;
+    int slowRounds = 0;
+    SceUInt timeout = 5000000;
+    for (int round = 0; round < RING_ROUNDS; round++)
+    {
+        SceUInt64 start = sceKernelGetProcessTimeWide();
+        sceKernelSignalSema(g_ringSema[1], 1);
+        SceUID slowCall = sceKernelCreateThread("vstest_ring_slow", exit_status_thread, DEFAULT_PRIORITY, RING_STACK_SIZE,
+                                                0, 0, NULL);
+        sceKernelDeleteThread(slowCall);
+        if (sceKernelWaitSema(g_ringSema[0], 1, &timeout) < 0)
+        {
+            break;
+        }
+        g_ringTaken[0]++;
+        ring_work(3800);
+        sceKernelGetThreadId();
+        SceUInt64 elapsed = sceKernelGetProcessTimeWide() - start;
+        slowest = elapsed > slowest ? elapsed : slowest;
+        slowRounds += elapsed > RING_ROUND_LIMIT_US;
+    }
+    int ends = wait_and_delete(threads[1]) | wait_and_delete(threads[2]);
+    for (int place = 0; place < 3; place++)
+    {
+        sceKernelDeleteSema(g_ringSema[place]);
+    }
+    sceKernelChangeThreadCpuAffinityMask(sceKernelGetThreadId(), oldAffinity);
+    result_timing(AREA, "signal_ring",
+                  ends == 0 && g_ringTaken[0] == RING_ROUNDS && g_ringTaken[1] == RING_ROUNDS && g_ringTaken[2] == RING_ROUNDS,
+                  slowRounds == 0, "signals taken %d %d %d (want %d each), %d rounds over %d us, slowest %llu us",
+                  g_ringTaken[0], g_ringTaken[1], g_ringTaken[2], RING_ROUNDS, slowRounds, RING_ROUND_LIMIT_US,
+                  (unsigned long long)slowest);
+}
+
 /* ---- game scenario (The Deer God, Unity/Mono; .claude catalogue and the suite's GameScenarios.UnityMonoAbortRedirectTests):
  * the process's exception thread waits in sceKernelWaitExceptionForMono, as Mono's does. (1) A Thumb copy's preload
  * (PLD / PLI [r1, #0xC0]) past its block into unmapped memory never aborts: the copy goes on, the runtime gets nothing.
@@ -1441,6 +1544,7 @@ void test_threads_run(void)
     check_condition_variable();
     check_service_call_start_race();
     check_start_then_set_flag();
+    check_signal_ring();
     check_timing();
     app_show_progress("Threads and sync", "mixer round deadline (VFP vector jobs) ...");
     check_mixer_deadline("mixer_round_deadline", false);

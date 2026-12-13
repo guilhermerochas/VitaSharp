@@ -22,6 +22,7 @@ threads	*_create	uid	kernel object IDs
 threads	delay_*	any	measured time
 threads	wake_latency_*	any	measured time
 threads	mixer_round_deadline*	any	measured time
+threads	signal_ring	any	measured time
 threads	sema_wait_timeout	any	measured time
 threads	rtc_vs_process_clock	any	measured time
 threads	system_time_wide	any	the moment of the run
