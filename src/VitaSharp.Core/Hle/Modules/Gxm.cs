@@ -1439,15 +1439,7 @@ public sealed partial class Gxm : HleModule
                 if (!hold.Passed(gate.HoldGeneration))
                 {
                     Interlocked.Increment(ref DrawCopyStats.HeldKicks);
-                    foreach (DrawCommand draw in draws)
-                    {
-                        if (draw.UniformsLate)
-                        {
-                            CopyLateUniforms(draw, DrawCopyStats.HeldKick);
-                            draw.UniformsLate = false;
-                        }
-                    }
-
+                    CopyHeldUniforms(draws);
                     Interlocked.Add(ref DrawCopyStats.UniformTicks[DrawCopyStats.HeldKick], System.Diagnostics.Stopwatch.GetTimestamp() - start);
                     GeometrySnapshot.Take(draws);
                 }
@@ -2117,15 +2109,24 @@ public sealed partial class Gxm : HleModule
     {
         if (!d.UniformsLate) return;
         long start = DrawCopyStats.BeginWorker();
-        CopyLateUniforms(d, DrawCopyStats.Worker);
+        CopyLateUniforms(d, UbReuse ? WorkerBlocks(d) : null, DrawCopyStats.Worker);
         DrawCopyStats.EndWorker(start);
     }
 
-    /// <summary><paramref name="path"/>: the thread that copies, for the report (<see cref="DrawCopyStats"/>).</summary>
-    static void CopyLateUniforms(DrawCommand d, int path)
+    /// <summary>The draw's bound uniform buffers, each stage from <paramref name="blocks"/> when the stage's last block
+    /// there has the same bytes (null: always a copy of its own).</summary>
+    static void CopyLateUniforms(DrawCommand d, UniformBlockCache? blocks, int path)
     {
-        CopySlots(d.VertexProgram.Info, d.VertexUniformAddrs, d.VertexUniformSpan, d.UniformChunk, d.VertexUniformsOffset, d, 0, path);
-        if (d.FragmentProgram.Info is { } fi) CopySlots(fi, d.FragmentUniformAddrs, d.FragmentUniformSpan, d.UniformChunk, d.FragmentUniformsOffset, d, 2, path);
+        GxmProgramInfo vertexInfo = d.VertexProgram.Info;
+        if (blocks == null || !blocks.Vertex.Reuse(d, vertexInfo, path))
+        {
+            CopySlots(vertexInfo, d.VertexUniformAddrs, d.VertexUniformSpan, d.UniformChunk, d.VertexUniformsOffset, d, 0, path);
+        }
+
+        if (d.FragmentProgram.Info is { } fragmentInfo && (blocks == null || !blocks.Fragment.Reuse(d, fragmentInfo, path)))
+        {
+            CopySlots(fragmentInfo, d.FragmentUniformAddrs, d.FragmentUniformSpan, d.UniformChunk, d.FragmentUniformsOffset, d, 2, path);
+        }
     }
 
     /// <summary>Copies the bound buffers' slots (index 0-13) of a draw whose CopyUniforms deferred them (every byte of
@@ -2392,6 +2393,12 @@ public sealed partial class Gxm : HleModule
             if (UbAudit) AuditDraw(vp, vUbs, cmd.VertexUniformsLength);
             if (BtDrawIndexCount != 0 && indexCount == BtDrawIndexCount) LogDrawUniforms(vp, uniforms.Slice(cmd.VertexUniformsOffset, vBytes));
         }
+        if (UbReuse && cmd.UniformsLate)
+        {
+            cmd.VertexDefaultContent = DefaultContent(vp.Info, vUbs, ref t_vertexDefault);
+            cmd.FragmentDefaultContent = fp.Info != null ? DefaultContent(fp.Info, fUbs, ref t_fragmentDefault) : 0;
+        }
+
         vUbs.AsSpan(0, Math.Min(vUbs.Length, 15)).CopyTo(cmd.VertexUniformAddrs);
         fUbs.AsSpan(0, Math.Min(fUbs.Length, 15)).CopyTo(cmd.FragmentUniformAddrs);
         cmd.PrimitiveType = (byte)(primType >> 26);

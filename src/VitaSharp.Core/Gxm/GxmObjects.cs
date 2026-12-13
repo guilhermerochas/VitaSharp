@@ -18,6 +18,38 @@ public sealed class GxmProgramInfo
     public int DataBytes => !ShaderGenerator.SplitUniformSlots ? UniformBytes : _dataBytes >= 0 ? _dataBytes : _dataBytes = ShaderGenerator.DataBytes(UniformSlots);
     /// <summary>The program has slots read from split bindings.</summary>
     public bool HasSplit => ShaderGenerator.SplitUniformSlots && UniformSlots.Exists(s => s.Split >= 0);
+    private int _reuseBytes = -1;
+    private bool _reuseBytesForSplit;
+
+    /// <summary>The per-draw data of the stage may be read again by another draw: no slot's header is written into it per
+    /// draw by the renderer (mapped slots), and its bound buffers (0-13, not split) take <paramref name="minBytes"/>
+    /// or more.</summary>
+    public bool ReusableBlock(int minBytes)
+    {
+        if (_reuseBytes < 0 || _reuseBytesForSplit != ShaderGenerator.SplitUniformSlots)
+        {
+            int bytes = 0;
+            foreach (UniformBufferSlot slot in UniformSlots)
+            {
+                if (slot.Mapped)
+                {
+                    bytes = 0;
+                    break;
+                }
+
+                if (slot.GuestIndex < 14 && !slot.IsSplit)
+                {
+                    bytes += slot.ByteSize;
+                }
+            }
+
+            _reuseBytesForSplit = ShaderGenerator.SplitUniformSlots;
+            _reuseBytes = bytes;
+        }
+
+        return _reuseBytes >= minBytes;
+    }
+
     private int[]? _readableSlotBytes;
     private bool _readableSlotBytesKnown;
     /// <summary>The bytes the program can read of each slot of <see cref="UniformSlots"/>, null when it can read them

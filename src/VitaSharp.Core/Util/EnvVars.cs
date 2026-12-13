@@ -564,6 +564,10 @@ public static class EnvVars
     /// are read from bindings of their own (split slots) and the draws of an ended scene that bind the same buffer
     /// share one copy (Hle/Modules/Gxm.CopySplit).</summary>
     public const string UbShare = "VITASHARP_UB_SHARE";
+    /// <summary>=1: a draw whose uniform block has the same bytes as the block of its stage's previous draw in the scene
+    /// (same program, same bound buffers, same default buffer contents) reads that block instead of a copy of its own,
+    /// also where slots are not split (Hle/Modules/Gxm.UniformReuse). Default: off.</summary>
+    public const string UbReuse = "VITASHARP_UB_REUSE";
     /// <summary>=vector: the kick of a held scene finds the lowest and highest index of its draws with vector
     /// instructions (Gpu/GeometrySnapshot). Default: one index at a time. The ranges copied are the same.</summary>
     public const string GxmIndexScan = "VITASHARP_GXM_INDEX_SCAN";

@@ -65,6 +65,13 @@ public sealed unsafe partial class VulkanRenderer
             SplitInfos(d, infos + 4);
         }
 
+        if (d.ReusedVertexBlock != null || d.ReusedFragmentBlock != null)
+        {
+            infos[0] = BlockInfo(d.ReusedVertexBlock ?? d.UniformChunk, d.ReusedVertexBlock != null, d.VertexUniformsOffset, d.VertexUniformsLength, ref _lastVertexBlock);
+            infos[1] = BlockInfo(d.ReusedFragmentBlock ?? d.UniformChunk, d.ReusedFragmentBlock != null, d.FragmentUniformsOffset, d.FragmentUniformsLength, ref _lastFragmentBlock);
+            return;
+        }
+
         if (d.UniformChunk is { } c && _uniformHeap is { } h && ReferenceEquals(c.Heap, h))
         {
             HoldForFrame(c);
@@ -81,6 +88,42 @@ public sealed unsafe partial class VulkanRenderer
 
         infos[0] = UniformInfo(d.VertexUniformSpan);
         infos[1] = UniformInfo(d.FragmentUniformSpan);
+        if (d.UniformChunk is { } managed)
+        {
+            _lastVertexBlock = new UploadedBlock(managed, managed.Generation, d.VertexUniformsOffset, _frameSerial, infos[0]);
+            _lastFragmentBlock = new UploadedBlock(managed, managed.Generation, d.FragmentUniformsOffset, _frameSerial, infos[1]);
+        }
+    }
+
+    /// <summary>A stage's block outside the heap that was copied into the upload ring, and where it is there.</summary>
+    private readonly record struct UploadedBlock(UniformChunk Chunk, int Generation, int Offset, long Frame, DescriptorBufferInfo Info);
+
+    private UploadedBlock _lastVertexBlock, _lastFragmentBlock;
+
+    /// <summary>One stage's block of a draw that reads a block of an earlier draw (<see cref="DrawCommand.ReusedVertexBlock"/>):
+    /// in place in the heap; outside it, the copy in the upload ring the stage's last block has already when it is the
+    /// same one (<paramref name="reused"/>), else a new copy.</summary>
+    private DescriptorBufferInfo BlockInfo(UniformChunk? chunk, bool reused, int offset, int length, ref UploadedBlock last)
+    {
+        if (chunk == null || length == 0)
+        {
+            return new DescriptorBufferInfo(_dummyBuffer, 0, 256);
+        }
+
+        if (_uniformHeap is { } heap && ReferenceEquals(chunk.Heap, heap))
+        {
+            HoldForFrame(chunk);
+            return new DescriptorBufferInfo(heap.Buffer, (ulong)chunk.HeapId * UniformArena.ChunkSize + (ulong)offset, (ulong)length);
+        }
+
+        if (reused && ReferenceEquals(last.Chunk, chunk) && last.Generation == chunk.Generation && last.Offset == offset && last.Frame == _frameSerial)
+        {
+            return last.Info;
+        }
+
+        DescriptorBufferInfo info = UniformInfo(chunk.Span.Slice(offset, length));
+        last = new UploadedBlock(chunk, chunk.Generation, offset, _frameSerial, info);
+        return info;
     }
 
     /// <summary>The frame reads the heap chunk until its fence retires (Deferred runs then).</summary>

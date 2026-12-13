@@ -342,8 +342,36 @@ public sealed class DrawCommand : GpuCommand
     public int VertexUniformsOffset, FragmentUniformsOffset;
     public int VertexUniformsLength, FragmentUniformsLength;
     public UniformChunk? UniformChunk;
-    public Span<byte> VertexUniformSpan => UniformChunk is { } c ? c.Span.Slice(VertexUniformsOffset, VertexUniformsLength) : VertexUniforms.AsSpan(VertexUniformsOffset, VertexUniformsLength);
-    public Span<byte> FragmentUniformSpan => UniformChunk is { } c ? c.Span.Slice(FragmentUniformsOffset, FragmentUniformsLength) : FragmentUniforms.AsSpan(FragmentUniformsOffset, FragmentUniformsLength);
+    public Span<byte> VertexUniformSpan => (ReusedVertexBlock ?? UniformChunk) is { } c ? c.Span.Slice(VertexUniformsOffset, VertexUniformsLength) : VertexUniforms.AsSpan(VertexUniformsOffset, VertexUniformsLength);
+    public Span<byte> FragmentUniformSpan => (ReusedFragmentBlock ?? UniformChunk) is { } c ? c.Span.Slice(FragmentUniformsOffset, FragmentUniformsLength) : FragmentUniforms.AsSpan(FragmentUniformsOffset, FragmentUniformsLength);
+
+    /// <summary>The stage's uniform block is the one an earlier draw of the scene copied (the same bytes: Gxm's
+    /// VITASHARP_UB_REUSE), in this chunk at the stage's offset; the draw holds a reference on it and its own slice of
+    /// <see cref="UniformChunk"/> stays unwritten. Null: the block is in <see cref="UniformChunk"/>.</summary>
+    public UniformChunk? ReusedVertexBlock { get; private set; }
+
+    /// <inheritdoc cref="ReusedVertexBlock"/>
+    public UniformChunk? ReusedFragmentBlock { get; private set; }
+
+    /// <summary>What the stage's default uniform buffer held when the draw was submitted: two draws with the same id
+    /// and program have the same bytes there (0: not known, the block is never reused).</summary>
+    public long VertexDefaultContent, FragmentDefaultContent;
+
+    /// <summary>Reads the vertex stage's uniform block at <paramref name="offset"/> of <paramref name="chunk"/>.</summary>
+    public void ReuseVertexBlock(UniformChunk chunk, int offset)
+    {
+        UniformArena.AddRef(chunk);
+        ReusedVertexBlock = chunk;
+        VertexUniformsOffset = offset;
+    }
+
+    /// <summary>Reads the fragment stage's uniform block at <paramref name="offset"/> of <paramref name="chunk"/>.</summary>
+    public void ReuseFragmentBlock(UniformChunk chunk, int offset)
+    {
+        UniformArena.AddRef(chunk);
+        ReusedFragmentBlock = chunk;
+        FragmentUniformsOffset = offset;
+    }
 
     /// <summary>The bytes of the split uniform slots (UniformBufferSlot.Split): vertex 0/1,
     /// fragment 0/1. Each is a slot-sized arena slice the draw holds a reference on, often shared by the draws of a scene
@@ -374,6 +402,16 @@ public sealed class DrawCommand : GpuCommand
         {
             UniformChunk = null;
             UniformArena.Release(c);
+        }
+        if (ReusedVertexBlock is { } vertexBlock)
+        {
+            ReusedVertexBlock = null;
+            UniformArena.Release(vertexBlock);
+        }
+        if (ReusedFragmentBlock is { } fragmentBlock)
+        {
+            ReusedFragmentBlock = null;
+            UniformArena.Release(fragmentBlock);
         }
         for (int i = 0; i < 4; i++)
         {
@@ -411,6 +449,7 @@ public sealed class DrawCommand : GpuCommand
     public void Reset()
     {
         VertexUniformsLength = FragmentUniformsLength = 0;
+        VertexDefaultContent = FragmentDefaultContent = 0;
         UniformsLate = false;
         Gate = null;
         Scene = null;
