@@ -165,6 +165,7 @@ public static class SessionReport
                 lines.Add($"PERF periodic summary: {e.GetType().Name} ({e.Message})");
             }
         }
+        Add(() => [MeasureKeys.Line()]);
         Add(CpuBackendLines);
         Add(() => [VitaSharp.Core.Cpu.Native.NativeRuntime.CalloutWindowLine(VitaSharp.Core.Hle.Modules.Display.FramesPresented)]);
         Add(() => CycleLines(emu, window: true));
