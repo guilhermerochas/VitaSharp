@@ -814,6 +814,37 @@ public sealed unsafe class IrBuilder
         Accessed(addr, write: true);
     }
 
+    /// <summary>
+    /// <see cref="LoadD"/> of a doubleword that is only word aligned (VLDR/VLDM): its second word can be the first of the
+    /// next page, so the instruction's last guard is the one of that word, as when the words are loaded one by one.
+    /// </summary>
+    public void LoadWordPair(int addr, uint stateOff)
+    {
+        int second = SecondWord(addr);
+        LoadD(addr, stateOff);
+        GuardSecondWord(second);
+    }
+
+    /// <summary><see cref="StoreD"/> of a doubleword that is only word aligned (see <see cref="LoadWordPair"/>).</summary>
+    public void StoreWordPair(int addr, uint stateOff)
+    {
+        int second = SecondWord(addr);
+        StoreD(addr, stateOff);
+        GuardSecondWord(second);
+    }
+
+    /// <summary>The address of a doubleword's second word where <see cref="FinishInstruction"/> guards it, else -1.</summary>
+    private int SecondWord(int addr) => AbortGuards && !FaultExits ? AddK(addr, 4) : -1;
+
+    private void GuardSecondWord(int second)
+    {
+        if (second >= 0)
+        {
+            _instAccesses++;
+            _instLastAddr = second;
+        }
+    }
+
     public int LoadExclusive(int addr)
     {
         Guard(addr, write: false);

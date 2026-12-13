@@ -2003,6 +2003,12 @@ public sealed unsafe partial class ArmFrontend
 
     private void LoadPair(int addr, uint off)
     {
+        if (WideVfp)
+        {
+            B.LoadWordPair(addr, off);
+            return;
+        }
+
         int lo = B.Load(IrOp.Load32, addr), hi = B.Load(IrOp.Load32, B.AddK(addr, 4));
         B.StoreState(off, lo);
         B.StoreState(off + 4, hi);
@@ -2010,6 +2016,12 @@ public sealed unsafe partial class ArmFrontend
 
     private void StorePair(int addr, uint off)
     {
+        if (WideVfp)
+        {
+            B.StoreWordPair(addr, off);
+            return;
+        }
+
         int lo = B.LoadState(off), hi = B.LoadState(off + 4);
         B.Store(IrOp.Store32, addr, lo);
         B.Store(IrOp.Store32, B.AddK(addr, 4), hi);
