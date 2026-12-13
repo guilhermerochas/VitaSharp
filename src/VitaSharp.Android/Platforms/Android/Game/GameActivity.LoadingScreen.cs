@@ -226,6 +226,7 @@ public sealed partial class GameActivity
         }
 
         _loadingView.Visibility = screen.IsDone ? ViewStates.Gone : ViewStates.Visible;
+        UpdatePointerCapture(); // the game takes the controller's touch pad once the screen is gone
         _loadingStep.Text = screen.FailureLogText is { } log ? screen.StepText + "\n" + log : screen.StepText;
         _loadingBar.Visibility = screen.IsFailed ? ViewStates.Gone : ViewStates.Visible;
         _loadingBar.Indeterminate = screen.Fraction == null;

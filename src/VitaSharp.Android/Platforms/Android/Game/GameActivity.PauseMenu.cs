@@ -82,6 +82,8 @@ public sealed partial class GameActivity
         if (_menuOpen || _root == null)
             return; // a fatal dialog
         _menuOpen = true;
+        Touchpads.Release();
+        UpdatePointerCapture(); // the menu's buttons take the focus, and the touch pad's cursor can press them
         _session?.CaptureMenuThumbnail(); // the picture of a state saved from this menu (taken before the pause)
         _session?.Pause();
         _pad.Reset();
@@ -111,6 +113,7 @@ public sealed partial class GameActivity
         _menuCard = null;
         _menuBack = null;
         _menuOpen = false;
+        UpdatePointerCapture();
         _controls?.Invalidate();
         if (resume && !IsFinishing)
             _session?.Resume();
