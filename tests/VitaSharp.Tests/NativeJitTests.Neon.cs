@@ -19,11 +19,19 @@ public sealed unsafe partial class NativeJitTests
 {
     /// <summary>
     /// Gives the code arena back after a fuzz test: the full suite compiles hundreds of thousands of throwaway blocks in
-    /// one process and would otherwise fill the 256 MiB arena. Only for tests whose blocks are dead when they end.
+    /// one process and would otherwise fill the 256 MiB arena. Only for tests whose blocks are dead when they end. The host
+    /// fault handler, placed in the arena when data aborts are first armed, stays for the process: it is placed before.
     /// </summary>
     private sealed class ArenaScope : IDisposable
     {
-        private readonly int _used = NativeRuntime.Instance.Code.Used;
+        private readonly int _used;
+
+        public ArenaScope()
+        {
+            HostFaultAborts.EnsureInstalled();
+            _used = NativeRuntime.Instance.Code.Used;
+        }
+
         public void Dispose() => NativeRuntime.Instance.Code.Reset(_used);
     }
 

@@ -280,6 +280,22 @@ public sealed unsafe partial class NativeJitTests
         Assert.True(diffs.Count == 0, string.Join('\n', diffs));
     }
 
+    /// <summary>
+    /// The host fault handler lives in the code arena for the whole process: a test whose arena scope gives its code back
+    /// must not give back the handler too, when it is the first one to arm data aborts. The next test's blocks would
+    /// overwrite it and the next fault run them as the handler (the test host died of a SIGSEGV on Linux ARM64 in the
+    /// second such test of a process). Run alone, this test is the first.
+    /// </summary>
+    [Fact]
+    public void AnArenaScopeDoesNotGiveBackTheHostFaultHandler()
+    {
+        EnsureGuestPages();
+        using var arena = new ArenaScope();
+        int used = NativeRuntime.Instance.Code.Used;
+        new BlockCache().ArmDataAborts();
+        Assert.Equal(used, NativeRuntime.Instance.Code.Used);
+    }
+
     /// <summary>x64: nanoseconds per iteration of a perf loop linked to itself (best of 200 runs of 2,000 iterations: the
     /// loops walk their data, which must stay inside the mapped test pages).</summary>
     private static double TimeX64Loop(bool thumb, string words, bool guards)
