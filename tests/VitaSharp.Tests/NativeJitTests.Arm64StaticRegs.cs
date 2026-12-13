@@ -268,6 +268,66 @@ public sealed unsafe partial class NativeJitTests
         }
     }
 
+    /// <summary>
+    /// A STREX whose page went away after its LDREX (the monitor is armed for it, so the store is made and faults) leaves
+    /// the registers it started with: its code uses the host registers of R0-R3 as scratch, and the fault comes when they
+    /// hold something else.
+    /// </summary>
+    [Arm64SandboxTheory]
+    [InlineData("E1884F95,EAFFFFFE", false)]          // strex r4, r5, [r8]
+    [InlineData("E1A84F96,EAFFFFFE", false)]          // strexd r4, r6, r7, [r8]
+    [InlineData("E2811001,E1884F95,EAFFFFFE", true)]  // add r1, r1, #1; strex r4, r5, [r8]
+    public void Arm64StaticRegsOfAnExclusiveStoreThatFaults(string words, bool addsOne)
+    {
+        if (!HostFaultAborts.Supported || (Arm64Runner.Native && !HostFaultAborts.Arm64FaultExits))
+        {
+            return; // this host takes no data aborts from host faults
+        }
+
+        EnsureGuestPages();
+        uint[] program = words.Split(',').Select(w => Convert.ToUInt32(w, 16)).ToArray();
+        ref uint generation = ref Arm.s_exclusiveGens[(AbortTestAddress >> 3) & (Arm.ExclusiveStripes - 1)];
+        uint generationBefore = generation;
+        CpuState* s = CpuState.Allocate();
+        try
+        {
+            foreach ((bool flags, bool fixedRegs) in FlagModes())
+            {
+                using var modes = new Arm64Modes(flags, fixedRegs);
+                HostFaultAborts.Arm64FaultExits = true;
+                using var arena = new ArenaScope();
+                PlaceProgram(program);
+                var cache = new BlockCache();
+                cache.ArmDataAborts();
+                using IArm64Runner sb = Arm64Runner.Create();
+                (sb as Arm64Sandbox)?.ProtectGuestPage(AbortTestAddress);
+                var start = new RandomState(new Random(5));
+                start.Regs[8] = AbortTestAddress;
+                start.Apply(s, false);
+                s->AbortGuard = 1;
+                s->ExclusiveValid = 1;
+                s->ExclusiveAddr = AbortTestAddress;
+                s->ExclusiveGen = generationBefore;
+                RunArm64(sb, s, NativeArm64Compiler.Instance.Compile(cache.Get(CodeBase, false), sb.Stubs)!.NativeEntry);
+                generation = generationBefore; // the store that faulted held its granule
+                string label = $"flags {flags} static {fixedRegs}";
+                Assert.True(s->Exit == ExitReason.DataAbort, $"{label}: {s->Exit}");
+                for (int r = 0; r < 15; r++)
+                {
+                    uint expected = start.Regs[r] + (addsOne && r == 1 ? 1u : 0u);
+                    Assert.True(expected == s->R[r], $"{label}: R{r} {s->R[r]:X8}, expected {expected:X8}");
+                }
+
+                Assert.Equal(start.Flags >> 28, s->N << 3 | s->Z << 2 | s->C << 1 | s->V);
+            }
+        }
+        finally
+        {
+            generation = generationBefore;
+            CpuState.Free(s);
+        }
+    }
+
     /// <summary>32-bit LDR/STR (unsigned offset) and LDP/STP (signed offset) with base x19 at offsets 0-59 (R0-R14) in a
     /// compiled block's words.</summary>
     private static int CountGuestRegisterAccesses(CompiledBlock cb)

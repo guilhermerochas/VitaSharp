@@ -494,7 +494,8 @@ stores the changed ones before the call and loads what is needed after (Callouts
 so every reader of `CpuState.R` (callouts, the dispatcher, save states, thread switches, the debugger, interrupts, the
 native verifier) sees them in the state. Linked blocks neither store nor load them. Host faults: the fault handler
 only changes the pc to the block's fault stub, which ends in the epilogue (store), so the abort sees the registers of
-the faulting instruction. Exclusives (`LDREX`/`STREX` handler calls) store and reload R0-R3. Under the key the
+the faulting instruction. Exclusives (`LDREX`/`STREX` handler calls) store and reload R0-R3. A host fault inside
+one finds x5-x8 used as scratch, so its abort exit loads R0-R3 back from the state first. Under the key the
 allocator has no caller-saved temps (x9-x15 are guest registers) and keeps x21-x25 (and x27 without block counts); a
 `GetReg` value lives in the guest's register when nothing writes that register before its last use (no temp), and a
 result whose first use is `SetReg(Rn)` is computed straight into Rn's register: ALU ops, ADDS/SUBS/ADCS/SBCS (one

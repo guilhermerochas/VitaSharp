@@ -512,6 +512,7 @@ public sealed unsafe partial class Arm64Emitter
         _faultRegions.Clear();
         FaultSites.Clear();
         int faultMark = -1;
+        bool exclusiveSinceMark = false;
         bool fpcrAtMark = false;
         FlagPlaces flagsAtMark = default;
         for (int i = 0; i < insts.Length; i++)
@@ -533,6 +534,7 @@ public sealed unsafe partial class Arm64Emitter
                 }
 
                 faultMark = _assembler.Count;
+                exclusiveSinceMark = false;
                 fpcrAtMark = _fpcrHost;
                 continue;
             }
@@ -548,7 +550,7 @@ public sealed unsafe partial class Arm64Emitter
 
                 if (faultMark >= 0 && faultMark < _assembler.Count)
                 {
-                    _faultRegions.Add((faultMark, _assembler.Count, i + 1, end, fpcrAtMark, flagsAtMark));
+                    _faultRegions.Add((faultMark, _assembler.Count, i + 1, end, fpcrAtMark, exclusiveSinceMark, flagsAtMark));
                 }
 
                 faultMark = -1;
@@ -574,6 +576,7 @@ public sealed unsafe partial class Arm64Emitter
                 continue;
             }
             _cur = i;
+            exclusiveSinceMark |= insts[i].Op is IrOp.LdrEx or IrOp.StrEx;
             Lower(insts[i], slotFor, ref exitIndex);
         }
         _exitCost = 0; // the abort path charges the whole block
@@ -646,7 +649,7 @@ public sealed unsafe partial class Arm64Emitter
         // the data abort exits entered by host faults (HostFaultAborts): each starts with no SIMD register cached (the
         // fault mark wrote them back; what the instruction loaded into the cache since is UNKNOWN for an aborted
         // instruction), the host flags unknown and the FPCR as it was at the mark
-        foreach ((int start, int end, int irFrom, int irTo, bool fpcrHost, FlagPlaces flags) in _faultRegions)
+        foreach ((int start, int end, int irFrom, int irTo, bool fpcrHost, bool exclusive, FlagPlaces flags) in _faultRegions)
         {
             Array.Fill(_vcOff, -1);
             Array.Clear(_vcDirty);
@@ -660,6 +663,11 @@ public sealed unsafe partial class Arm64Emitter
             }
 
             int stub = _assembler.Count;
+            if (exclusive)
+            {
+                ExclusiveScratch(save: false); // the fault came while x5-x8 were scratch: R0-R3 are in the state
+            }
+
             for (int k = irFrom; k < irTo; k++)
             {
                 _cur = k;
@@ -855,7 +863,7 @@ public sealed unsafe partial class Arm64Emitter
 
     // data abort exits entered by host faults (IrBuilder.FaultExits): the word range of the instruction's accesses, the
     // IR of the exit and the FPCR state at the fault mark
-    private readonly List<(int Start, int End, int IrFrom, int IrTo, bool FpcrHost, FlagPlaces Flags)> _faultRegions = new();
+    private readonly List<(int Start, int End, int IrFrom, int IrTo, bool FpcrHost, bool Exclusive, FlagPlaces Flags)> _faultRegions = new();
 
     /// <summary>
     /// After <see cref="Prepare"/>: the block's data abort fault sites as byte offsets from the code's start (a host fault
