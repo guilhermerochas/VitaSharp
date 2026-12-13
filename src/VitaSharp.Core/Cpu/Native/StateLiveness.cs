@@ -36,6 +36,10 @@ public static class StateLiveness
     /// paths that return to the dispatcher (<see cref="Arm64Emitter"/>'s patched exits): a linked exit never needs it.</summary>
     public const uint ColdPc = 1;
 
+    /// <summary>Bits of the same Imm3 from here on (N Z C V): flags the exit's target overwrites before reading them, which the
+    /// ARM64 code with the guest flags in NZCV need not bring there (<see cref="Arm64Emitter.NativeFlags"/> only).</summary>
+    public const int DeadFlagsShift = 8;
+
     private static int Bit(in IrInst x) => x.Op switch
     {
         IrOp.GetReg or IrOp.SetReg => 1 << (int)x.Imm,
@@ -60,6 +64,8 @@ public static class StateLiveness
         {
             armFrontend.HleCallouts = like.HleCallouts;
             armFrontend.DeferRegions = like.DeferRegions;
+            armFrontend.StaticRegs = like.StaticRegs;
+            armFrontend.NativeFlags = like.NativeFlags;
         }
         IrBlock ir = armFrontend.Translate(b);
         int written = 0, readFirst = 0, depth = 0;
@@ -135,7 +141,7 @@ public static class StateLiveness
             switch (x.Op)
             {
                 case IrOp.ExitStatic:
-                    live = All & ~(deadAt(x.Imm, x.Imm2 != 0) & Trackable | (x.Imm3 == ColdPc ? Pc : 0));
+                    live = All & ~(deadAt(x.Imm, x.Imm2 != 0) & Trackable | ((x.Imm3 & ColdPc) != 0 ? Pc : 0));
                     break;
                 case IrOp.ExitDynamic:
                     live = All;

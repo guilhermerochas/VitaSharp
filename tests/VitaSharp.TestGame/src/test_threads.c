@@ -1568,4 +1568,6 @@ void test_threads_run(void)
     check_prefetch_abort_to_runtime();
     app_show_progress("Threads and sync", "VFP NaN results (sign and order) ...");
     test_vfp_nan_run();
+    app_show_progress("Threads and sync", "guest registers across blocks, HLE calls and threads ...");
+    test_jit_state_run();
 }

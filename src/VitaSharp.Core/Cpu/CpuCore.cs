@@ -225,14 +225,15 @@ public sealed unsafe partial class CpuCore : IDisposable
     /// <summary>The profiling counters of the PERF cycles line at one moment (<see cref="TakePerfWindow"/>).</summary>
     public readonly record struct PerfSample(long Frames, long BlockCycles, long BlocksExecuted, long ChargedCycles, long NativeTicks,
         long NativeHleTicks, long NativeEntries, long NativeReturnsUnlinked, long SimdOps, long CondBranches, long HostJitTicks = 0,
-        long VectorInterpBlocks = 0, long VectorInterpCycles = 0, long VectorCodeBlocks = 0, long VectorCodeCycles = 0)
+        long VectorInterpBlocks = 0, long VectorInterpCycles = 0, long VectorCodeBlocks = 0, long VectorCodeCycles = 0,
+        long InstructionsExecuted = 0)
     {
         public static PerfSample operator -(PerfSample a, PerfSample b) => new(a.Frames - b.Frames, a.BlockCycles - b.BlockCycles,
             a.BlocksExecuted - b.BlocksExecuted, a.ChargedCycles - b.ChargedCycles, a.NativeTicks - b.NativeTicks,
             a.NativeHleTicks - b.NativeHleTicks, a.NativeEntries - b.NativeEntries, a.NativeReturnsUnlinked - b.NativeReturnsUnlinked,
             a.SimdOps - b.SimdOps, a.CondBranches - b.CondBranches, a.HostJitTicks - b.HostJitTicks,
             a.VectorInterpBlocks - b.VectorInterpBlocks, a.VectorInterpCycles - b.VectorInterpCycles,
-            a.VectorCodeBlocks - b.VectorCodeBlocks, a.VectorCodeCycles - b.VectorCodeCycles);
+            a.VectorCodeBlocks - b.VectorCodeBlocks, a.VectorCodeCycles - b.VectorCodeCycles, a.InstructionsExecuted - b.InstructionsExecuted);
     }
 
     private PerfSample _perfAtReport;
@@ -240,7 +241,7 @@ public sealed unsafe partial class CpuCore : IDisposable
     /// <summary>The counters now, totals since the thread started (<paramref name="frames"/>: frames presented so far).</summary>
     public PerfSample PerfTotals(long frames) => new(frames, BlockCycles, BlocksExecuted, ChargedCycles, NativeTicks, NativeHleTicks,
         NativeEntries, NativeReturnsUnlinked, SimdOps, CondBranches, Volatile.Read(ref HostJitTicks),
-        VectorInterpBlocks, VectorInterpCycles, VectorCodeBlocks, VectorCodeCycles);
+        VectorInterpBlocks, VectorInterpCycles, VectorCodeBlocks, VectorCodeCycles, InstructionsExecuted);
 
     /// <summary>
     /// The counters since the previous call (the first call: since the thread started). The periodic PERF cycles lines
