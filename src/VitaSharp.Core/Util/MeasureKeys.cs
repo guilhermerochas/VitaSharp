@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using VitaSharp.Core.Cpu.Backends;
 using VitaSharp.Core.Cpu.Native;
 using VitaSharp.Core.Gpu;
 
@@ -18,7 +19,7 @@ internal static class MeasureKeys
             : null;
         return Format(stubs?.StaticRegs, stubs?.NativeFlags, GeometrySnapshot.VectorIndexScan, Hle.Modules.Gxm.UbReuse,
             GpuQueue.s_prefetchOnWorkerKey, Hle.HleGuestCode.ContextBindings,
-            GeometrySnapshot.PageCopies, stubs == null ? null : Cpu.Native.Backends.NativeArm64Compiler.WideVfp);
+            GeometrySnapshot.PageCopies, stubs == null ? null : NativeArm64Compiler.WideVfp);
     }
 
     /// <summary>The text of <see cref="Line"/>; null: the ARM64 code is not running (another host, or not yet).</summary>
