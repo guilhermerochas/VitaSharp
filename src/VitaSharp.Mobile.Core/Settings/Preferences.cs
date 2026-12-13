@@ -350,6 +350,29 @@ public static class SettingsChoices
         return modes[(index + 1) % modes.Count].Value;
     }
 
+    /// <summary>The pause menu's "Resolucao interna": the choice after <paramref name="value"/> ("" = native), wrapping
+    /// around; a value the option does not offer (VITASHARP_RES_SCALE in env.txt) starts over at native.</summary>
+    public static string NextResScale(string? value)
+    {
+        IReadOnlyList<Choice> scales = ResScales;
+        int index = -1;
+        for (int i = 0; i < scales.Count; i++)
+        {
+            if (scales[i].Value == (value ?? ""))
+            {
+                index = i;
+            }
+        }
+
+        return scales[(index + 1) % scales.Count].Value;
+    }
+
+    /// <summary>The choice of a renderer's scale: "" for native (1, or 0 = not set), else the factor.</summary>
+    public static string ResScaleOf(float scale)
+    {
+        return scale is 0 or 1 ? "" : scale.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture);
+    }
+
     /// <summary>The label of <paramref name="value"/> in <paramref name="choices"/>, or the value itself.</summary>
     public static string LabelOf(IReadOnlyList<Choice> choices, string value) => choices.FirstOrDefault(c => c.Value == value)?.Label ?? value;
 

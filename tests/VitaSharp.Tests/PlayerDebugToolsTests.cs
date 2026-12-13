@@ -146,7 +146,7 @@ public sealed class PlayerDebugToolsTests(GuestMemoryFixture fixture) : IDisposa
         string[] allowed =
         [
             "MSaveState", "MLoadState", "MSettings", "MRecenter", "MRecordAll", "MStopRecording", "MMarkBug",
-            "MRearTouch", "MOnScreenControls", "MMsaa", "FrameRate", "MPreRoll", "MRecenterMotion",
+            "MRearTouch", "MOnScreenControls", "MInternalResolution", "MMsaa", "FrameRate", "MPreRoll", "MRecenterMotion",
         ];
         Assert.NotEmpty(items);
         Assert.All(items, item => Assert.Contains(item, allowed));
