@@ -40,7 +40,7 @@ public sealed unsafe class NativeArm64Compiler : IBlockCompiler
     };
 
     public CompiledBlock? Compile(Block b) => Compile(b, NativeRuntime.Instance.Arm64Stubs, hleCallouts: HleCallouts,
-        successors: b.Owner is { } cache && b.VectorFpscr == 0 ? cache.GetFromAnyThread : null); // a vector-mode expansion: its successors are scalar blocks
+        successors: b.Owner is { } cache && b.VectorFpscr == 0 ? cache.Successors : null); // a vector-mode expansion: its successors are scalar blocks
 
     /// <summary>Statistics: state stores dropped because the exit's target overwrites the slot first (<see cref="StateLiveness"/>).</summary>
     public static long DeadStoresDropped;
@@ -295,21 +295,25 @@ public sealed unsafe class NativeArm64Compiler : IBlockCompiler
             return;
         }
 
-        int n = StateLiveness.DropDeadStores(ir, (pc, thumb) =>
-        {
-            foreach ((uint p, bool th, int d) in targets)
-            {
-                if (p == pc && th == thumb)
-                {
-                    return d;
-                }
-            }
-
-            return 0;
-        });
+        int n = StateLiveness.DropDeadStores(ir, static (pc, thumb) => DeadAtTarget(pc, thumb)); // static: no closure per block
         if (n > 0)
         {
             Interlocked.Add(ref DeadStoresDropped, n);
         }
+    }
+
+    /// <summary>The slots dead at an exit's target, from the targets <see cref="DropDeadStores"/> found on this thread
+    /// for the block being compiled.</summary>
+    private static int DeadAtTarget(uint pc, bool thumb)
+    {
+        foreach ((uint targetPc, bool targetThumb, int dead) in t_targets!)
+        {
+            if (targetPc == pc && targetThumb == thumb)
+            {
+                return dead;
+            }
+        }
+
+        return 0;
     }
 }

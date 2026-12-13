@@ -44,12 +44,39 @@ public sealed unsafe class Block
     {
         if (Owner != null && VectorFpscr == 0 && _instructionCount > 0)
         {
+            if (_insts is { } insts)
+            {
+                RememberReleased(insts);
+            }
+
             _insts = null;
         }
     }
 
+    /// <summary>The instructions this thread released or decoded again last, and what they were decoded from: the
+    /// precompilation reads a block several times right after it translated it (the exits it follows, the function it is
+    /// in), and each of those reads decoded the guest code into a new array. Only the content is kept, not the block (it
+    /// would keep its cache alive): the fingerprint covers every address and encoding.</summary>
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Style", "IDE1006", Justification = "[ThreadStatic]: t_camelCase; .editorconfig cannot select the attribute")]
+    [ThreadStatic] private static DecodedInst[]? t_released;
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Style", "IDE1006", Justification = "[ThreadStatic]: t_camelCase; .editorconfig cannot select the attribute")]
+    [ThreadStatic] private static (ulong Fingerprint, uint Start, bool Thumb) t_releasedFrom;
+
+    private void RememberReleased(DecodedInst[] insts)
+    {
+        t_released = insts;
+        t_releasedFrom = (_encodingFingerprint, Start, Thumb);
+    }
+
     private DecodedInst[] DecodeAgain()
     {
+        bool pending = JitState == Jit.AheadPending;
+        if (pending && t_released is { } released && released.Length == _instructionCount
+            && t_releasedFrom == (_encodingFingerprint, Start, Thumb))
+        {
+            return released;
+        }
+
         DecodedInst[] insts;
         if (Owner?.Space is { } space)
         {
@@ -65,9 +92,14 @@ public sealed unsafe class Block
         {
             _insts = insts; // it ran (or left the precompilation): it is read again, as any block is
         }
+        else if (insts.Length == _instructionCount && BlockBuilder.FingerprintOf(insts) == _encodingFingerprint)
+        {
+            RememberReleased(insts);
+        }
 
         return insts;
     }
+
     /// <summary>Approximate hardware cost of the block (see <see cref="BlockBuilder.CycleCost"/>).</summary>
     public long Cycles;
     public int ExecCount;
@@ -296,6 +328,18 @@ public static unsafe class BlockBuilder
     {
         fingerprint = (fingerprint ^ (((ulong)d.Address << 32) | d.Raw)) * 0x100000001B3UL;
         return (fingerprint ^ (fingerprint >> 29)) * 0x100000001B3UL;
+    }
+
+    /// <summary>The fingerprint of a whole block's instructions (<see cref="Block._encodingFingerprint"/>).</summary>
+    internal static ulong FingerprintOf(ReadOnlySpan<DecodedInst> insts)
+    {
+        ulong fingerprint = FingerprintSeed;
+        foreach (ref readonly DecodedInst d in insts)
+        {
+            fingerprint = Fingerprint(fingerprint, in d);
+        }
+
+        return fingerprint;
     }
 
     /// <summary>The instructions <see cref="Build"/> decodes at <paramref name="pc"/> (the calling thread's space).</summary>
@@ -547,11 +591,11 @@ public sealed unsafe class BlockCache
     /// <summary>What the code caches of every process keep on the managed heap now (the "PERF heap blocks" line).</summary>
     public readonly record struct HeapCensus(int Caches, long Blocks, long Pending, long Released, long Compiled, long InstructionBytes)
     {
-        /// <summary>Managed bytes of one block apart from its instruction array, 64-bit layout (measured with
-        /// dotnet-gcdump, Devious Dungeon 28/11/2026: 152 B before the code record moved in; its 24 B of fields make
-        /// 168 B), its slot in the cache's table (8 B, the table at most half full: 16 B), the crash map entry of its
+        /// <summary>Managed bytes of one block apart from its instruction array, 64-bit layout (13/12/2026, the
+        /// runtime's base size): the block with the code record in it (184 B), its
+        /// slot in the cache's table (8 B, the table between a quarter and half full: ~24 B), the crash map entry of its
         /// native code (32 B).</summary>
-        public const int BlockBytes = 168 + 16 + 32;
+        public const int BlockBytes = 184 + 24 + 32;
 
         /// <summary>The compiled code record of a translated block: kept in the block itself (<see cref="Block.SetCode"/>).</summary>
         public const int CompiledBytes = 0;
@@ -921,6 +965,12 @@ public sealed unsafe class BlockCache
             Native.NativeRuntime.FreeDispatchTable(_dispatch);
         }
     }
+
+    /// <summary><see cref="GetFromAnyThread"/> as the one delegate the ARM64 backend looks successors up with (a method
+    /// group made a new delegate per compiled block).</summary>
+    internal Func<uint, bool, Block?> Successors => _successors ??= GetFromAnyThread;
+
+    private Func<uint, bool, Block?>? _successors;
 
     public bool TryGet(uint pc, bool thumb, out Block? block) => _blocks.TryGetValue(pc, thumb, out block);
 

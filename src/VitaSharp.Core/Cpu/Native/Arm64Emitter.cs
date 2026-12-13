@@ -206,7 +206,7 @@ public sealed unsafe partial class Arm64Emitter
     private readonly Arm64Assembler _assembler = new();
     private IrBlock _ir = null!;
     private int[] _loc = null!;
-    private int[] _labels = null!;
+    private int[] _labels = new int[16]; // grows, never per block
     private int _abort;
     private bool _checkExit;
     private Runtime _rt;
@@ -381,7 +381,11 @@ public sealed unsafe partial class Arm64Emitter
         _loc = loc;
         // a host fault can stop an instruction between two of its stores: every store marks its own page then
         PlanMarks(ir, (opts & A64Opt.GroupMarks) != 0 && !faultExits);
-        _labels = new int[ir.Labels];
+        if (_labels.Length < ir.Labels)
+        {
+            _labels = new int[Math.Max(ir.Labels, _labels.Length * 2)];
+        }
+
         for (int i = 0; i < ir.Labels; i++)
         {
             _labels[i] = _assembler.NewLabel();
