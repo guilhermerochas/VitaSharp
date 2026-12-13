@@ -134,7 +134,7 @@ public sealed class GeometryIndexScanTests(GuestMemoryFixture fx)
         const uint Count = 301, Stride = 32, Lowest = 40, Highest = 900;
         for (uint i = 0; i < Count; i++)
         {
-            uint index = i == 300 ? Highest : i == 7 ? Lowest : 41 + (i * 37 % 800);
+            uint index = i == 100 ? Highest : i == 7 ? Lowest : 41 + (i * 37 % 800); // both extremes among the whole vectors
             if (index32)
             {
                 GuestMemory.W32(indices + i * 4, index);
