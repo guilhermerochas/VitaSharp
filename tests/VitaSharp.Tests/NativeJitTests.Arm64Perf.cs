@@ -1363,6 +1363,245 @@ public sealed unsafe partial class NativeJitTests
         Assert.True(foundWithLess > 0 && foundWithMore > 0, "a count wrong by 3 instructions passes");
     }
 
+    /// <summary>
+    /// <see cref="NativeArm64Compiler.WideVfp"/>: each D register of VLDM/VSTM is one access to guest memory (two before), with
+    /// and without the data abort fault exits a device uses, and the loops leave the interpreter's registers and memory.
+    /// A matrix row loop (VLDM of eight D, four multiplications by a scalar, VSTM of eight D) and a 32-byte copy loop.
+    /// </summary>
+    [Arm64SandboxFact]
+    public void Arm64VfpDoublesUseOneAccessEach()
+    {
+        if (Arm64Runner.Native)
+        {
+            return; // counts instructions with a Unicorn hook; Arm64WideVfpMatchesInterpreter runs the code there
+        }
+
+        EnsureGuestPages();
+        using var arena = new ArenaScope();
+        using var sb = new Arm64Sandbox(countInstructions: true);
+        (string Name, int Doubles, string Words)[] loops =
+        [
+            // vldmia r1!, {d8-d15}; vmul.f32 q0, q8, d8[0]; q1, q8, d10[1]; q2, q9, d13[0]; q3, q9, d15[1]; vstmia r0!, {d0-d7}
+            ("matrix rows", 16, "ECB18B10,F3A009C8,F3A029EA,F3A249CD,F3A269EF,ECA00B10,E2522001,1AFFFFF7"),
+            ("copy of 32 bytes", 8, "ECB10B08,ECA00B08,E2522001,1AFFFFFB"), // vldmia r1!, {d0-d3}; vstmia r0!, {d0-d3}
+        ];
+        bool wasWide = NativeArm64Compiler.WideVfp, wasFaults = HostFaultAborts.Arm64FaultExits;
+        var problems = new List<string>();
+        try
+        {
+            foreach ((string name, int doubles, string words) in loops)
+            {
+                foreach (bool faultExits in new[] { false, true })
+                {
+                    HostFaultAborts.Arm64FaultExits = faultExits;
+                    double[] executed = new double[2];
+                    foreach (bool wide in new[] { false, true })
+                    {
+                        NativeArm64Compiler.WideVfp = wide;
+                        (executed[wide ? 1 : 0], int size, string diff) = MeasureLoop(sb, thumb: false, words, 40, guards: faultExits);
+                        var cache = new BlockCache();
+                        if (faultExits)
+                        {
+                            cache.ArmDataAborts();
+                        }
+
+                        Block b = cache.Get(CodeBase, false);
+                        Arm64BlockCost cost = Arm64BlockCost.Of(b, (pc, t) => pc == b.Start && !t ? b : null)!.Value;
+                        output.WriteLine($"{name}, fault exits {faultExits}, wide {wide}: {executed[wide ? 1 : 0]:F1} executed, {size} words, {cost}");
+                        int expected = wide ? doubles : 2 * doubles;
+                        if (cost.GuestMemory != expected)
+                        {
+                            problems.Add($"{name}, fault exits {faultExits}, wide {wide}: {cost.GuestMemory} guest accesses, expected {expected}");
+                        }
+
+                        if (diff.Length > 0)
+                        {
+                            problems.Add($"{name}, fault exits {faultExits}, wide {wide}:{diff}");
+                        }
+                    }
+
+                    if (executed[1] > executed[0] - doubles)
+                    {
+                        problems.Add($"{name}, fault exits {faultExits}: {executed[1]:F1} instructions executed, {executed[0]:F1} before");
+                    }
+                }
+            }
+        }
+        finally
+        {
+            NativeArm64Compiler.WideVfp = wasWide;
+            HostFaultAborts.Arm64FaultExits = wasFaults;
+        }
+
+        Assert.True(problems.Count == 0, string.Join("\n", problems));
+    }
+
+    /// <summary>
+    /// Random ARM blocks of VLDM/VSTM/VLDR/VSTR of D registers (some S ones, some conditional, with and without write-back)
+    /// at bases that are only word aligned and often cross a page, mixed with NEON multiplications by a scalar, other NEON
+    /// ops and VMOV S on the same registers, against the interpreter: <see cref="NativeArm64Compiler.WideVfp"/> off and on,
+    /// with no data abort handler, the guards and the fault exits, and with the SIMD register cache off. Every page a store
+    /// wrote must be marked dirty or follow a marked one (<see cref="DirtyPages"/>).
+    /// </summary>
+    [Arm64SandboxTheory]
+    [InlineData(500, 8201)]
+    public void Arm64WideVfpMatchesInterpreter(int iterations, int seed)
+    {
+        EnsureGuestPages();
+        using var arena = new ArenaScope();
+        using IArm64Runner sb = Arm64Runner.Create();
+        if (int.TryParse(Environment.GetEnvironmentVariable(EnvVars.FuzzIter), out int itOverride))
+        {
+            iterations = itOverride;
+        }
+
+        var rng = new Random(seed);
+        Arm64Emitter.A64Opt old = Arm64Emitter.Opts;
+        bool wasWide = NativeArm64Compiler.WideVfp, wasFaults = HostFaultAborts.Arm64FaultExits;
+        CpuState* s = CpuState.Allocate();
+        var failures = new List<string>();
+        int compared = 0, crossing = 0;
+        try
+        {
+            for (int it = 0; it < iterations && failures.Count < 4; it++)
+            {
+                uint[] words = RandomDoublesBlock(rng);
+                words.SelectMany(BitConverter.GetBytes).ToArray().CopyTo(GuestMemory.Span(CodeBase, 0x1000));
+                var st = new RandomState(rng);
+                NeonState(rng, st);
+                st.Regs[0] = DataBase + 0x2000 - (uint)rng.Next(0x20) * 4;
+                st.Regs[8] = DataBase + 0x5000 - (uint)rng.Next(0x20) * 4;
+                st.Fpscr = 0x0300_0000;
+                crossing += (st.Regs[0] & 7) == 4 ? 1 : 0;
+                Block reference = new BlockCache().Get(CodeBase, false);
+                st.Apply(s, false);
+                byte[] before = GuestMemory.Span(DataBase, (int)DataSize).ToArray();
+                Snapshot interp = Take(s, Guard(() => CpuCore.Interpret(s, reference)));
+                for (int mode = 0; mode < 8; mode++)
+                {
+                    // aborts: 0 = no handler, 1 = guards, 2 = fault exits, 3 = no handler and no SIMD register cache
+                    int aborts = mode >> 1;
+                    NativeArm64Compiler.WideVfp = (mode & 1) != 0;
+                    HostFaultAborts.Arm64FaultExits = aborts == 2;
+                    Arm64Emitter.Opts = aborts == 3 ? old & ~Arm64Emitter.A64Opt.VecCache : old;
+                    var cache = new BlockCache();
+                    if (aborts is 1 or 2)
+                    {
+                        cache.ArmDataAborts();
+                    }
+
+                    Block b = cache.Get(CodeBase, false);
+                    CompiledBlock cb = NativeArm64Compiler.Instance.Compile(b, sb.Stubs)!;
+                    st.Apply(s, false);
+                    uint firstPage = DataBase >> DirtyPages.PageShift, pages = DataSize >> DirtyPages.PageShift;
+                    new Span<byte>(DirtyPages.Table + firstPage - 1, (int)pages + 2).Clear();
+
+                    string? error = Guard(() => RunArm64(sb, s, cb.NativeEntry));
+                    // the marks of the code alone, before the snapshot: a writable span of guest memory marks its pages
+                    byte[] marks = new ReadOnlySpan<byte>(DirtyPages.Table + firstPage - 1, (int)pages + 2).ToArray();
+                    Snapshot native = Take(s, error);
+                    compared++;
+                    string diff = Diff(interp, native);
+                    for (int i = 0; i < before.Length && diff.Length == 0 && interp.Error == null && DirtyPages.Enabled; i++)
+                    {
+                        uint page = (DataBase + (uint)i) >> DirtyPages.PageShift;
+                        if (interp.Mem[i] != before[i] && marks[page - firstPage + 1] == 0 && marks[page - firstPage] == 0)
+                        {
+                            diff = $" page {page:X} written, not marked";
+                        }
+                    }
+
+                    if (diff.Length > 0)
+                    {
+                        failures.Add($"wide {NativeArm64Compiler.WideVfp} aborts {aborts}:{diff}\n{DescribeArm64(b, cb)}");
+                    }
+                }
+            }
+        }
+        finally
+        {
+            Arm64Emitter.Opts = old;
+            NativeArm64Compiler.WideVfp = wasWide;
+            HostFaultAborts.Arm64FaultExits = wasFaults;
+            CpuState.Free(s);
+        }
+
+        output.WriteLine($"compared {compared} runs, {crossing} blocks with a base that is only word aligned");
+        Assert.True(failures.Count == 0, failures.FirstOrDefault());
+        Assert.True(crossing * 4 > iterations, $"only {crossing} word-aligned bases");
+    }
+
+    /// <summary>4-14 instructions of <see cref="Arm64WideVfpMatchesInterpreter"/> through r0 and r8, then <c>b .</c>.</summary>
+    private static uint[] RandomDoublesBlock(Random rng)
+    {
+        const uint LowRegs = ~(0x00400000u | 0x00088000u | 0x000000A8u); // D0-D7, S0-S15
+        var words = new List<uint>();
+        int count = rng.Next(4, 15);
+        while (words.Count < count)
+        {
+            uint baseRegister = rng.Next(2) == 0 ? 0u : 8u;
+            uint doubles = (uint)rng.Next(1, 9), first = (uint)rng.Next(0, rng.Next(3) == 0 ? (int)(33 - doubles) : 8);
+            uint register = (first & 15) << 12 | first >> 4 << 22;
+            uint load = (uint)rng.Next(2) << 20, up = (uint)rng.Next(2) << 23, writeBack = (uint)rng.Next(2) << 21;
+            uint condition = rng.Next(8) == 0 ? (uint)rng.Next(14) << 28 : 0xE0000000u;
+            uint word = rng.Next(12) switch
+            {
+                < 3 => condition | 0x0C800B00u | writeBack | load | baseRegister << 16 | register | doubles * 2,  // VLDMIA/VSTMIA
+                3 => condition | 0x0D200B00u | load | baseRegister << 16 | register | doubles * 2,                // VLDMDB/VSTMDB rn!
+                4 or 5 => condition | 0x0D000B00u | up | load | baseRegister << 16 | register | (uint)rng.Next(32), // VLDR/VSTR D
+                6 => condition | 0x0D000A00u | up | load | baseRegister << 16 | register | (uint)rng.Next(32),     // VLDR/VSTR S
+                7 => 0xEE000A10u | ((uint)rng.NextInt64() & 0x00176080) | 0x1000,                                  // VMOV Sn <-> r1/r3/r5/r7
+                < 11 => RandomNeon(rng, NeonClass.Scalar) & (rng.Next(3) == 0 ? ~0u : LowRegs),
+                _ => RandomNeon(rng, s_neonNoMemory[rng.Next(s_neonNoMemory.Length)]) & LowRegs,
+            };
+            DecodedInst d = Decoder.DecodeArm(word, CodeBase);
+            if (d.EndsBlock || CpuFuzzTests.IsUnpredictable(d, false) || (d.Op.ToString().StartsWith("Neon_") && !SimdDefined(word, false)))
+            {
+                continue;
+            }
+
+            words.Add(word);
+        }
+
+        words.Add(0xEAFFFFFE);
+        return [.. words];
+    }
+
+    /// <summary>
+    /// The data abort cases of VFP loads and stores (<see cref="AbortMatrixCases"/>) with <see cref="NativeArm64Compiler.WideVfp"/>:
+    /// a D register crossing into an unmapped page aborts at that page's start with the base restored, through the guards and
+    /// through the fault exits.
+    /// </summary>
+    [Arm64SandboxFact]
+    public void Arm64WideVfpDataAbortsMatchTheInterpreter()
+    {
+        bool wasWide = NativeArm64Compiler.WideVfp;
+        NativeArm64Compiler.WideVfp = true;
+        try
+        {
+            int cases = 0;
+            foreach (object?[] c in AbortMatrixCases)
+            {
+                string words = (string)c[1]!;
+                if (!words.StartsWith("ED") && !words.StartsWith("EC") && !words.StartsWith("F4"))
+                {
+                    continue;
+                }
+
+                cases++;
+                output.WriteLine($"{words} r0 {c[2]} {c[3]}");
+                NativeArm64DataAbortsMatchTheInterpreter((bool)c[0]!, words, (AbortBase)c[2]!, (int)c[3]!, (AbortBase)c[4]!, (int)c[5]!, (int)c[6]!);
+                NativeArm64HostFaultDataAbortsMatchTheInterpreter((bool)c[0]!, words, (AbortBase)c[2]!, (int)c[3]!, (AbortBase)c[4]!, (int)c[5]!, (int)c[6]!);
+            }
+
+            Assert.True(cases >= 9, $"only {cases} cases");
+        }
+        finally
+        {
+            NativeArm64Compiler.WideVfp = wasWide;
+        }
+    }
+
     [Arm64SandboxFact]
     public void Arm64CodeQualityTable()
     {

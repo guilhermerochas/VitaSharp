@@ -46,6 +46,13 @@ public sealed unsafe partial class NativeJitTests
         { false, "ED900B00,EAFFFFFE", AbortBase.Unmapped, 0, AbortBase.Mapped, 0x100, 0 },     // vldr d0, [r0]
         { false, "ECB00B08,EAFFFFFE", AbortBase.DataEnd, -16, AbortBase.Mapped, 0x100, 0 },    // vldmia r0!, {d0-d3}
         { false, "F420070F,EAFFFFFE", AbortBase.Unmapped, 0, AbortBase.Mapped, 0x100, 0 },     // vld1.8 {d0}, [r0]
+        // a D register with its first word at the end of the mapped page and its second one in the unmapped page
+        { false, "ED900B00,EAFFFFFE", AbortBase.DataEnd, -4, AbortBase.Mapped, 0x100, 0 },     // vldr d0, [r0]
+        { false, "ED800B00,EAFFFFFE", AbortBase.DataEnd, -4, AbortBase.Mapped, 0x100, 0 },     // vstr d0, [r0]
+        { false, "ECB00B08,EAFFFFFE", AbortBase.DataEnd, -12, AbortBase.Mapped, 0x100, 0 },    // vldmia r0!, {d0-d3}
+        { false, "ECA00B08,EAFFFFFE", AbortBase.DataEnd, -12, AbortBase.Mapped, 0x100, 0 },    // vstmia r0!, {d0-d3}
+        { false, "ECA00B08,EAFFFFFE", AbortBase.DataEnd, -28, AbortBase.Mapped, 0x100, 0 },    // the last D is the one that crosses
+        { false, "ED800B00,EAFFFFFE", AbortBase.DataEnd, -8, AbortBase.Mapped, 0x100, -1 },    // the last D of the page: no abort
         { false, "E5901000,EAFFFFFE", AbortBase.Mapped, 0x100, AbortBase.Mapped, 0x200, -1 },  // mapped: no abort
         { true, "6801,E7FE", AbortBase.Unmapped, 0, AbortBase.Mapped, 0x100, 0 },              // ldr r1, [r0]
         { true, "3001,6802,E7FE", AbortBase.Unmapped, -1, AbortBase.Mapped, 0x100, 2 },        // adds r0, #1; ldr r2, [r0]

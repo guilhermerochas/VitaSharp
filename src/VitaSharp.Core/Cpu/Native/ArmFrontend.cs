@@ -50,6 +50,11 @@ public sealed unsafe partial class ArmFrontend
     /// stores those before its branch too, for the same reason.</summary>
     public bool NativeFlags;
 
+    /// <summary>The ARM64 code moves a D register between guest memory and the register file with one 64-bit access
+    /// (<see cref="Backends.NativeArm64Compiler.WideVfp"/>).
+    /// The console's VFP and NEON loads and stores need word alignment only, as these accesses do.</summary>
+    public bool WideVfp;
+
     /// <summary>Indirect exits carry the target pc and Thumb temps (<see cref="IrBuilder.DynamicExitOperands"/>; ARM64).</summary>
     public bool DynamicExitOperands;
 

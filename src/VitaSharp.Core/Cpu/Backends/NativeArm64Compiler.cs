@@ -156,6 +156,12 @@ public sealed unsafe class NativeArm64Compiler : IBlockCompiler
         return new CompiledBlock(this, (nint)code, new NativeCodeInfo(size, exits, unlogged, Arm64: true));
     }
 
+    /// <summary>
+    /// Doubleword VFP code (<see cref="Util.EnvVars.JitVfp64"/>=1, off by default; tests may change it): each D register of
+    /// VLDM/VSTM/VLDR/VSTR is one guest access into or from the SIMD register cache (<see cref="ArmFrontend.WideVfp"/>).
+    /// </summary>
+    public static bool WideVfp = Environment.GetEnvironmentVariable(Util.EnvVars.JitVfp64) == "1";
+
     /// <summary>The block's optimised IR, as <see cref="Arm64Emitter"/> takes it (also what <see cref="Arm64BlockCost"/>
     /// measures). <paramref name="translated"/>: when the frontend was done (compile-phase statistics).</summary>
     internal static IrBlock Lower(Block b, Arm64Emitter.Runtime stubs, bool hleCallouts, Func<uint, bool, Block?>? successors, out long translated)
@@ -166,6 +172,7 @@ public sealed unsafe class NativeArm64Compiler : IBlockCompiler
         armFrontend.StaticRegs = stubs.StaticRegs && stubs.PinnedCounters; // as Arm64Emitter.Prepare decides it
         armFrontend.NativeFlags = stubs.NativeFlags && stubs.PinnedCounters;
         armFrontend.DynamicExitOperands = true;
+        armFrontend.WideVfp = WideVfp;
         armFrontend.HostFaultExits = HostFaultAborts.Arm64FaultExits; // data aborts through host faults where supported
         List<uint> deps = t_deps ??= new();
         deps.Clear();

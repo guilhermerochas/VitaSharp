@@ -399,6 +399,35 @@ public sealed unsafe partial class Arm64Sandbox : IArm64Runner
 
     private (ulong Address, bool Write)? _protectedAccess;
 
+    /// <summary>The address of the load or store at <paramref name="pc"/> in the backend's two forms, [Xn, Wm, uxtw] and
+    /// [Xn, #offset]; all ones for any other instruction.</summary>
+    private ulong AccessStart(ulong pc)
+    {
+        uint word = *(uint*)pc;
+        int baseRegister = (int)(word >> 5) & 31, indexRegister = (int)(word >> 16) & 31;
+        if (baseRegister > 28)
+        {
+            return ulong.MaxValue;
+        }
+
+        ulong start;
+        uc_reg_read(_unicorn, RegX0 + baseRegister, &start);
+        if ((word & 0x3B20FC00) == 0x38204800 && indexRegister <= 28)
+        {
+            ulong index;
+            uc_reg_read(_unicorn, RegX0 + indexRegister, &index);
+            return start + (uint)index;
+        }
+
+        if ((word & 0x3B000000) == 0x39000000)
+        {
+            int scale = (word & 0x04800000) == 0x04800000 ? 4 : (int)(word >> 30);
+            return start + ((ulong)((word >> 10) & 0xFFF) << scale);
+        }
+
+        return ulong.MaxValue;
+    }
+
     /// <summary>The emulated signal handler on the access <see cref="OnProtected"/> stopped at: the exit to resume at.</summary>
     private ulong TakeProtectedAccess()
     {
@@ -411,7 +440,13 @@ public sealed unsafe partial class Arm64Sandbox : IArm64Runner
         ulong pc = _lastPc, x19;
         uc_reg_read(_unicorn, RegX0 + 19, &x19);
         var s = (CpuState*)x19;
-        ulong exit = HostFaultAborts.Classify(pc, s->MemBase, access.Address, access.Write, out uint faultAddress, out uint status);
+        ulong address = access.Address, page = address & ~0xFFFUL;
+        if (access.Write && address != page && AccessStart(pc) is var start && start < page && start + 16 > address)
+        {
+            address = page; // Unicorn stores a doubleword that crosses a page from its last byte; a core reports the first faulting one
+        }
+
+        ulong exit = HostFaultAborts.Classify(pc, s->MemBase, address, access.Write, out uint faultAddress, out uint status);
         if (exit == 0)
         {
             _fault = $"access to a protected page {access.Address:X} at pc {pc:X} outside a fault site ({HostFaultAborts.SitesNear(pc)})";
