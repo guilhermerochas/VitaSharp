@@ -524,6 +524,8 @@ public static class SessionReport
         // registered shader programs: a parse copies the program and builds its descriptors (managed garbage); one found
         // already parsed at another address costs only its record
         yield return $"PERF gxm programs: {VitaSharp.Core.Gxm.GxmProgramInfo.ParsedCount} parsed, {VitaSharp.Core.Gxm.GxmProgramInfo.ReusedCount} registered again at another address (parse shared)";
+        yield return VitaSharp.Core.Gpu.DrawCopyStats.Line(frames);
+
         // scenes into a buffer still displayed: the worker waits for its release, and draws kicked meanwhile read a copy
         // of their geometry; both reuse their objects (a count that keeps growing means something allocates per scene)
         yield return $"PERF held scenes: {VitaSharp.Core.Gpu.GeometrySnapshot.Taken / (double)frames:F2} geometry snapshots/frame ({VitaSharp.Core.Gpu.GeometrySnapshot.CopiedBytes / 1024.0 / frames:F0} KB/frame copied), {VitaSharp.Core.Gpu.GeometrySnapshot.Made} snapshot objects and {VitaSharp.Core.Hle.Modules.Gxm.DisplayWaitsMade} display waits made in all (reused once passed); {VitaSharp.Core.Gpu.GeometrySnapshot.PoolText()}";

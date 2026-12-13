@@ -1431,19 +1431,16 @@ public sealed partial class Gxm : HleModule
         gate.HeldDraws = null;
         if (gate.Hold is { } hold)
         {
+            long asked = System.Diagnostics.Stopwatch.GetTimestamp();
             lock (hold.Lock)
             {
+                long start = System.Diagnostics.Stopwatch.GetTimestamp();
+                Interlocked.Add(ref DrawCopyStats.LockTicks, start - asked);
                 if (!hold.Passed(gate.HoldGeneration))
                 {
-                    foreach (DrawCommand draw in draws)
-                    {
-                        if (draw.UniformsLate)
-                        {
-                            CopyLateUniforms(draw);
-                            draw.UniformsLate = false;
-                        }
-                    }
-
+                    Interlocked.Increment(ref DrawCopyStats.HeldKicks);
+                    CopyHeldUniforms(draws);
+                    Interlocked.Add(ref DrawCopyStats.UniformTicks[DrawCopyStats.HeldKick], System.Diagnostics.Stopwatch.GetTimestamp() - start);
                     GeometrySnapshot.Take(draws);
                 }
             }
@@ -1912,8 +1909,14 @@ public sealed partial class Gxm : HleModule
     /// <summary>The guest ended or flushed a scene: opens its gate, or in frame mode keeps it closed until the flip.</summary>
     void EndSceneGate(SceneGate gate)
     {
+        long start = System.Diagnostics.Stopwatch.GetTimestamp();
         SnapshotHeldDraws(gate);
+        long sweep = System.Diagnostics.Stopwatch.GetTimestamp();
         gate.TakeSweep();
+        long done = System.Diagnostics.Stopwatch.GetTimestamp();
+        Interlocked.Increment(ref DrawCopyStats.SceneEnds);
+        Interlocked.Add(ref DrawCopyStats.SweepTicks, done - sweep);
+        Interlocked.Add(ref DrawCopyStats.SceneEndTicks, done - start);
         if (UbAudit) AuditSceneEnd();
         if (!UbGateFrame) { gate.End(); return; }
         gate.MarkSceneEnded();
@@ -2102,17 +2105,34 @@ public sealed partial class Gxm : HleModule
     }
 
     /// <summary>GPU worker, before the draw executes: copies the draw's bound (non-default) uniform buffers.</summary>
-    static void CopyLateUniforms(DrawCommand d)
+    internal static void CopyLateUniforms(DrawCommand d)
     {
         if (!d.UniformsLate) return;
-        CopySlots(d.VertexProgram.Info, d.VertexUniformAddrs, d.VertexUniformSpan, d.UniformChunk, d.VertexUniformsOffset, d, 0);
-        if (d.FragmentProgram.Info is { } fi) CopySlots(fi, d.FragmentUniformAddrs, d.FragmentUniformSpan, d.UniformChunk, d.FragmentUniformsOffset, d, 2);
+        long start = DrawCopyStats.BeginWorker();
+        CopyLateUniforms(d, UbReuse ? WorkerBlocks(d) : null, DrawCopyStats.Worker);
+        DrawCopyStats.EndWorker(start);
+    }
+
+    /// <summary>The draw's bound uniform buffers, each stage from <paramref name="blocks"/> when the stage's last block
+    /// there has the same bytes (null: always a copy of its own).</summary>
+    static void CopyLateUniforms(DrawCommand d, UniformBlockCache? blocks, int path)
+    {
+        GxmProgramInfo vertexInfo = d.VertexProgram.Info;
+        if (blocks == null || !blocks.Vertex.Reuse(d, vertexInfo, path))
+        {
+            CopySlots(vertexInfo, d.VertexUniformAddrs, d.VertexUniformSpan, d.UniformChunk, d.VertexUniformsOffset, d, 0, path);
+        }
+
+        if (d.FragmentProgram.Info is { } fragmentInfo && (blocks == null || !blocks.Fragment.Reuse(d, fragmentInfo, path)))
+        {
+            CopySlots(fragmentInfo, d.FragmentUniformAddrs, d.FragmentUniformSpan, d.UniformChunk, d.FragmentUniformsOffset, d, 2, path);
+        }
     }
 
     /// <summary>Copies the bound buffers' slots (index 0-13) of a draw whose CopyUniforms deferred them (every byte of
     /// the slot is written, as there). The split slots of a draw whose scene the guest ended share one copy per buffer
     /// with the scene's other draws (<see cref="CopySplit"/>).</summary>
-    static void CopySlots(GxmProgramInfo info, uint[] buffers, Span<byte> data, UniformChunk? chunk, int chunkOffset, DrawCommand d, int stage)
+    static void CopySlots(GxmProgramInfo info, uint[] buffers, Span<byte> data, UniformChunk? chunk, int chunkOffset, DrawCommand d, int stage, int path)
     {
         if (info.UniformBytes == 0) return;
         bool share = UbShare && d.Scene is { SceneEnded: true };
@@ -2123,12 +2143,12 @@ public sealed partial class Gxm : HleModule
             if (slot.IsSplit)
             {
                 int n = addr == 0 ? 0 : SlotCopySize(info, slot, addr, buffers);
-                CopySplit(d, stage + slot.Split, slot, addr, n, share);
+                CopySplit(d, stage + slot.Split, slot, addr, n, share, path);
                 if (UbStats && n > 0) UbStat(addr, n, slot.ByteSize);
                 continue;
             }
             int size = addr == 0 ? 0 : Math.Min(SlotCopySize(info, slot, addr, buffers), data.Length - slot.DataOffset);
-            WriteSlot(slot.DataOffset, slot.ByteSize, addr, size, data, chunk, chunkOffset);
+            WriteSlot(slot.DataOffset, slot.ByteSize, addr, size, data, chunk, chunkOffset, path);
             if (UbStats && size > 0) UbStat(addr, size, slot.ByteSize);
         }
         if (UbZeroCheck && data.Length > 0) CheckPoison(info, data);
@@ -2150,7 +2170,7 @@ public sealed partial class Gxm : HleModule
     /// <summary>Split slot <paramref name="i"/> of the draw: a slot-sized arena slice holding the buffer's bytes (zeros
     /// after <paramref name="size"/>), shared within the scene with <paramref name="share"/>. GPU worker or guest thread
     /// (the guest only without sharing).</summary>
-    static void CopySplit(DrawCommand d, int i, UniformBufferSlot slot, uint addr, int size, bool share)
+    static void CopySplit(DrawCommand d, int i, UniformBufferSlot slot, uint addr, int size, bool share, int path = -1)
     {
         size = Math.Max(0, Math.Min(size, slot.ByteSize));
         var key = (addr, size, slot.ByteSize);
@@ -2161,11 +2181,16 @@ public sealed partial class Gxm : HleModule
             {
                 d.SetSplit(i, e.Chunk, e.Offset, slot.ByteSize);
                 UniformBytesShared += size;
+                if (path >= 0)
+                {
+                    DrawCopyStats.Reused[path] += slot.ByteSize;
+                }
+
                 return;
             }
         }
         var c = UniformArena.Rent(slot.ByteSize, out int off, clear: false);
-        WriteSlot(0, slot.ByteSize, addr, size, c.Span.Slice(off, slot.ByteSize), c, off);
+        WriteSlot(0, slot.ByteSize, addr, size, c.Span.Slice(off, slot.ByteSize), c, off, path);
         d.SetSplit(i, c, off, slot.ByteSize);
         if (share) _shared[key] = (c, off); // keeps the rent's reference until the scene changes
         else UniformArena.Release(c);
@@ -2182,7 +2207,7 @@ public sealed partial class Gxm : HleModule
     /// <paramref name="slotBytes"/> bytes at <paramref name="at"/> and zeroes the rest of it. The arena's chunks are not
     /// cleared when recycled (UniformArena.ZeroOnRecycle): zeroing only what a slot does not copy is far less than
     /// clearing every copied byte again (Killzone: ~13 MB of bone palettes copied a frame, all but ~0.3 MB of the slots).</summary>
-    internal static void WriteSlot(int at, int slotBytes, uint addr, int size, Span<byte> data, UniformChunk? chunk, int chunkOffset)
+    internal static void WriteSlot(int at, int slotBytes, uint addr, int size, Span<byte> data, UniformChunk? chunk, int chunkOffset, int path = -1)
     {
         slotBytes = Math.Min(slotBytes, data.Length - at);
         if (slotBytes <= 0) return;
@@ -2191,12 +2216,20 @@ public sealed partial class Gxm : HleModule
         {
             FastCopy.Copy(GuestMemory.ReadSpan(addr, size), data.Slice(at, size));
             UniformBytesCopied += size;
+            if (path >= 0)
+            {
+                DrawCopyStats.Copied[path] += size;
+            }
         }
         if (UniformArena.ZeroOnRecycle) { if (size > 0) chunk?.MarkWritten(chunkOffset + at, size); }
         else if (size < slotBytes)
         {
             data.Slice(at + size, slotBytes - size).Clear();
             UniformTailBytesZeroed += slotBytes - size;
+            if (path >= 0)
+            {
+                DrawCopyStats.Zeroed[path] += slotBytes - size;
+            }
         }
     }
 
@@ -2360,6 +2393,12 @@ public sealed partial class Gxm : HleModule
             if (UbAudit) AuditDraw(vp, vUbs, cmd.VertexUniformsLength);
             if (BtDrawIndexCount != 0 && indexCount == BtDrawIndexCount) LogDrawUniforms(vp, uniforms.Slice(cmd.VertexUniformsOffset, vBytes));
         }
+        if (UbReuse && cmd.UniformsLate)
+        {
+            cmd.VertexDefaultContent = DefaultContent(vp.Info, vUbs, ref t_vertexDefault);
+            cmd.FragmentDefaultContent = fp.Info != null ? DefaultContent(fp.Info, fUbs, ref t_fragmentDefault) : 0;
+        }
+
         vUbs.AsSpan(0, Math.Min(vUbs.Length, 15)).CopyTo(cmd.VertexUniformAddrs);
         fUbs.AsSpan(0, Math.Min(fUbs.Length, 15)).CopyTo(cmd.FragmentUniformAddrs);
         cmd.PrimitiveType = (byte)(primType >> 26);

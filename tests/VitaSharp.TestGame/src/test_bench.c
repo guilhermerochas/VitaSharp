@@ -16,7 +16,9 @@
  * not meant to be looked at there.
  *
  * ux0:data/VSTEST/bench.txt (optional, "key=value" words): frames, warmup, precomputed, immediate, palette_draws
- * (immediate draws reading a palette), textures, skin (vertices of the float loop), present (one frame in this many
+ * (immediate draws reading a palette), share (consecutive draws reading the same palette: 1 = none share), queued (1 =
+ * presented frames do not wait for the GPU, so scenes start while their buffer is still displayed), textures, skin
+ * (vertices of the float loop), present (one frame in this many
  * is presented; the others draw off-screen without waiting, default 16; 1 = every frame, paced by the display as a
  * game). Without it (the regular automatic run) the bench draws 10 frames, every other one presented, so the area
  * stays a quick check that the path works: every GXM call returns 0.
@@ -52,6 +54,8 @@ typedef struct BenchConfig
     int precomputed;
     int immediate;
     int paletteDraws;
+    int share;
+    int queued;
     int textures;
     int skin;
     int present;
@@ -67,6 +71,7 @@ typedef struct BenchVertex
 } BenchVertex;
 
 static BenchConfig g_config;
+
 static Offscreen g_offscreen;
 static bool g_offscreenMade;
 static int g_gxmErrors;
@@ -154,6 +159,12 @@ static void read_config(void)
     g_config.precomputed = config_value(text, "precomputed", 287);
     g_config.immediate = config_value(text, "immediate", 273);
     g_config.paletteDraws = config_value(text, "palette_draws", 64);
+    g_config.share = config_value(text, "share", 1);
+    g_config.queued = config_value(text, "queued", 0);
+    if (g_config.share < 1)
+    {
+        g_config.share = 1;
+    }
     g_config.textures = config_value(text, "textures", 8);
     g_config.skin = config_value(text, "skin", 34000);
     g_config.present = config_value(text, "present", configured ? 16 : 2);
@@ -173,10 +184,11 @@ static void read_config(void)
     {
         g_config.paletteDraws = g_config.immediate;
     }
-    log_line("VSTEST bench config%s: frames=%d warmup=%d precomputed=%d immediate=%d palette_draws=%d textures=%d "
-             "skin=%d present=%d",
+    log_line("VSTEST bench config%s: frames=%d warmup=%d precomputed=%d immediate=%d palette_draws=%d share=%d "
+             "queued=%d textures=%d skin=%d present=%d",
              configured ? " (" BENCH_CONFIG_PATH ")" : " (defaults)", g_config.frames, g_config.warmup,
-             g_config.precomputed, g_config.immediate, g_config.paletteDraws, g_config.textures, g_config.skin, g_config.present);
+             g_config.precomputed, g_config.immediate, g_config.paletteDraws, g_config.share, g_config.queued,
+             g_config.textures, g_config.skin, g_config.present);
 }
 
 /* The texture vertex program with its matrix parameter (wvp) and the matching container moved from the default
@@ -521,7 +533,7 @@ static void draw_frame(int frame)
             sceGxmSetPrecomputedVertexState(context, &g_vertexStates[state]);
             sceGxmSetPrecomputedFragmentState(context, &g_fragmentStates[state]);
         }
-        buffers[0] = g_palettes + (size_t)palette * PALETTE_BYTES;
+        buffers[0] = g_palettes + (size_t)(palette / g_config.share) * PALETTE_BYTES;
         palette++;
         gxm_result("sceGxmPrecomputedVertexStateSetAllUniformBuffers",
                    sceGxmPrecomputedVertexStateSetAllUniformBuffers(&g_vertexStates[state], buffers));
@@ -568,7 +580,7 @@ static void draw_frame(int frame)
         }
         if (draw % 5 < 4)
         {
-            const void *buffer = g_palettes + (size_t)(readsPalette ? palette : 0) * PALETTE_BYTES;
+            const void *buffer = g_palettes + (size_t)(readsPalette ? palette / g_config.share : 0) * PALETTE_BYTES;
             gxm_result("sceGxmSetVertexUniformBuffer", sceGxmSetVertexUniformBuffer(context, 0, buffer));
         }
         if (readsPalette)
@@ -586,7 +598,11 @@ static void draw_frame(int frame)
         gxm_result("sceGxmDraw", sceGxmDraw(context, SCE_GXM_PRIMITIVE_TRIANGLES, SCE_GXM_INDEX_FORMAT_U16,
                                             &g_meshIndices[quad * 6], 6));
     }
-    if (present)
+    if (present && g_config.queued)
+    {
+        gfx_frame_end_queued();
+    }
+    else if (present)
     {
         gfx_frame_end();
     }
@@ -594,6 +610,113 @@ static void draw_frame(int frame)
     {
         sceGxmEndScene(context, NULL, NULL);
     }
+}
+
+/* ---- uniform blocks read by several draws: what each draw shows when the next one binds the same buffer, another
+ * one, or the same one rewritten */
+
+#define BLOCK_CHECK_CLEAR 0xFFFF00FFu
+#define QUAD_PITCH 0.235f
+#define QUADS_PER_ROW 8
+#define SHIFT_COLUMNS 4
+#define BLOCK_TARGET_SIZE 128
+
+/* A target small enough for the emulator to copy its pixels back at the scene's end, as the other areas' targets. */
+static Offscreen g_blockTarget;
+
+/* The matrix at the start of a palette: identity, or a move of SHIFT_COLUMNS quads to the right (the program keeps
+ * the translation in elements 12-14). */
+static void set_palette_matrix(int palette, bool shifted)
+{
+    float *matrix = (float *)(g_palettes + (size_t)palette * PALETTE_BYTES);
+    memset(matrix, 0, 16 * sizeof(float));
+    matrix[0] = 1.0f;
+    matrix[5] = 1.0f;
+    matrix[10] = 1.0f;
+    matrix[15] = 1.0f;
+    matrix[12] = shifted ? QUAD_PITCH * SHIFT_COLUMNS : 0.0f;
+}
+
+static void block_scene_begin(void)
+{
+    SceGxmContext *context = gfx_context();
+    gfx_offscreen_begin(&g_blockTarget);
+    gfx_clear(BLOCK_CHECK_CLEAR);
+    gfx_set_blend(BLEND_NONE);
+    sceGxmSetVertexProgram(context, g_paletteVertex);
+    sceGxmSetFragmentProgram(context, g_paletteFragment);
+    gxm_result("sceGxmSetFragmentTexture", sceGxmSetFragmentTexture(context, 0, &g_textures[0]));
+    gxm_result("sceGxmSetVertexStream", sceGxmSetVertexStream(context, 0, g_mesh));
+}
+
+static void block_draw(int quad, int palette)
+{
+    SceGxmContext *context = gfx_context();
+    const void *buffer = g_palettes + (size_t)palette * PALETTE_BYTES;
+    gxm_result("sceGxmSetVertexUniformBuffer", sceGxmSetVertexUniformBuffer(context, 0, buffer));
+    gxm_result("sceGxmSetFragmentUniformBuffer", sceGxmSetFragmentUniformBuffer(context, 0, buffer));
+    gxm_result("sceGxmDraw", sceGxmDraw(context, SCE_GXM_PRIMITIVE_TRIANGLES, SCE_GXM_INDEX_FORMAT_U16,
+                                        &g_meshIndices[quad * 6], 6));
+}
+
+/* The columns of the mesh's first row a quad was drawn in (bit 0 = the leftmost). */
+static unsigned int block_columns(void)
+{
+    unsigned int columns = 0;
+    float y = -0.95f + 0.1f;
+    int pixelY = (int)((1.0f - y) * 0.5f * BLOCK_TARGET_SIZE);
+    for (int column = 0; column < QUADS_PER_ROW; column++)
+    {
+        float x = -0.95f + QUAD_PITCH * (float)column + 0.1f;
+        int pixelX = (int)((x + 1.0f) * 0.5f * BLOCK_TARGET_SIZE);
+        if (gfx_offscreen_pixel(&g_blockTarget, pixelX, pixelY) != BLOCK_CHECK_CLEAR)
+        {
+            columns |= 1u << column;
+        }
+    }
+    return columns;
+}
+
+static void uniform_block_checks(void)
+{
+    if (!gfx_offscreen_create(&g_blockTarget, BLOCK_TARGET_SIZE, BLOCK_TARGET_SIZE, false))
+    {
+        result_check(AREA, "uniform_blocks_target", false, "no target");
+        return;
+    }
+    /* two draws of one buffer, then two of another */
+    set_palette_matrix(0, false);
+    set_palette_matrix(1, true);
+    block_scene_begin();
+    block_draw(0, 0);
+    block_draw(1, 0);
+    block_draw(2, 1);
+    block_draw(3, 1);
+    gfx_offscreen_end(&g_blockTarget);
+    unsigned int columns = block_columns();
+    result_check(AREA, "uniform_blocks_same_then_other", columns == 0xC3, "columns 0x%02X, expected 0xC3", columns);
+
+    /* the buffer rewritten between two draws: the hardware reads it when the scene runs, so both draws move */
+    block_scene_begin();
+    block_draw(0, 0);
+    set_palette_matrix(0, true);
+    block_draw(1, 0);
+    gfx_offscreen_end(&g_blockTarget);
+    columns = block_columns();
+    result_check(AREA, "uniform_blocks_rewritten_in_scene", columns == 0x30, "columns 0x%02X, expected 0x30", columns);
+
+    /* the next scene binds the same buffer with other contents, and other buffers in turn */
+    set_palette_matrix(0, false);
+    block_scene_begin();
+    block_draw(0, 0);
+    block_draw(1, 1);
+    block_draw(2, 0);
+    block_draw(3, 1);
+    gfx_offscreen_end(&g_blockTarget);
+    columns = block_columns();
+    result_check(AREA, "uniform_blocks_next_scene", columns == 0xA5, "columns 0x%02X, expected 0xA5", columns);
+    set_palette_matrix(1, false);
+    gfx_offscreen_destroy(&g_blockTarget);
 }
 
 static void free_resources(void)
@@ -649,6 +772,8 @@ void test_bench_run(void)
     }
     uint64_t elapsed = time_now_us() - start;
     log_line("VSTEST bench measured %d frames in %llu us", g_config.frames, (unsigned long long)elapsed);
+    sceGxmFinish(gfx_context());
+    uniform_block_checks();
     release_lookups();
     int frames = g_config.frames > 0 ? g_config.frames : 1;
     result_add(AREA, "bench_frame_time", RESULT_SKIP, "measured: %.2f ms/frame (guest clock) over %d frames",

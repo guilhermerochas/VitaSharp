@@ -29,10 +29,13 @@ buffer (14) to buffer 0 and the header's default buffer size cleared. The emulat
 that ends with an array (`ProgramInput.MaxUbArrayInFloat`: 16 KB, a bone palette) and copies it whole into every
 draw that reads it, while the program still reads the matrix from the buffer's first 16 words (the container's
 preload), so the picture is right. Every draw gets its own 16 KB of memory (no two draws of a frame share a buffer,
-as in the game), so nothing is shared in the scene (`VITASHARP_UB_SHARE`).
+as in the game, unless `share=` says so), so nothing is shared in the scene (`VITASHARP_UB_SHARE`).
 
 `ux0:data/VSTEST/bench.txt` (written by the script) sets `frames`, `warmup`, `present`, `precomputed`, `immediate`,
-`palette_draws` (immediate draws that read a palette), `textures` and `skin`. Without the file (the regular TestGame
+`palette_draws` (immediate draws that read a palette), `share` (consecutive draws that read the same palette, default 1;
+3 is about the share of repeated uniform blocks of a football match, 63%), `queued` (1: presented frames do not wait
+for the GPU, so scenes start while their buffer is still displayed and the thread copies their data at
+`sceGxmEndScene`; use it with `--present=1`), `textures` and `skin`. Without the file (the regular TestGame
 run) the area draws 10 frames, every other one presented, and checks that every GXM call returned 0 (`bench_draws`).
 
 `present=N` (default 16): one frame in N is drawn to the display and presented (with the TestGame's
