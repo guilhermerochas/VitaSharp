@@ -426,9 +426,9 @@ public sealed class GeometrySnapshot
         }
     }
 
-    /// <summary>VITASHARP_GXM_INDEX_SCAN=vector (not readonly: tests switch it): <see cref="MinMax"/> instead of one
+    /// <summary>On unless VITASHARP_GXM_INDEX_SCAN=scalar (not readonly: tests switch it): <see cref="MinMax"/> instead of one
     /// index at a time. The scan was the largest part of a held scene's kick on a phone (about 3 ms of 6 per kick).</summary>
-    public static bool VectorIndexScan = Environment.GetEnvironmentVariable(EnvVars.GxmIndexScan) == "vector";
+    public static bool VectorIndexScan = Environment.GetEnvironmentVariable(EnvVars.GxmIndexScan) != "scalar";
 
     /// <summary>The lowest and highest of <paramref name="values"/> (not empty), a vector of them at a time.</summary>
     internal static (T Min, T Max) MinMax<T>(ReadOnlySpan<T> values)

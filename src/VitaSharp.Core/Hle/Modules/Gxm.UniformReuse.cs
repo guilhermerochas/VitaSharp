@@ -19,8 +19,8 @@ namespace VitaSharp.Core.Hle.Modules;
 /// </summary>
 public sealed partial class Gxm
 {
-    /// <summary>VITASHARP_UB_REUSE=1 (not readonly: tests switch it).</summary>
-    internal static bool UbReuse = Environment.GetEnvironmentVariable(EnvVars.UbReuse) == "1";
+    /// <summary>On unless VITASHARP_UB_REUSE=0 (not readonly: tests switch it).</summary>
+    internal static bool UbReuse = Environment.GetEnvironmentVariable(EnvVars.UbReuse) != "0";
 
     /// <summary>Stages whose bound buffers take fewer bytes are copied: the copy costs less than finding it again.</summary>
     internal const int ReuseMinBytes = 512;
