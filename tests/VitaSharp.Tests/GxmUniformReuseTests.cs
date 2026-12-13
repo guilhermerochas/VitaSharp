@@ -3,6 +3,7 @@ using VitaSharp.Core.Gxm;
 using VitaSharp.Core.Gxm.Shader;
 using VitaSharp.Core.Hle.Modules;
 using VitaSharp.Core.Memory;
+using VitaSharp.Core.Util;
 
 namespace VitaSharp.Tests;
 
@@ -435,5 +436,11 @@ public sealed class GxmUniformReuseTests(GuestMemoryFixture fx)
             Assert.Equal(PaletteBytes, DrawCopyStats.Copied[DrawCopyStats.Worker] - worker);
             Release(first, second, third);
         });
+    }
+
+    [Fact]
+    public void ReuseIsOnUnlessTheVariableIsZero()
+    {
+        Assert.Equal(Environment.GetEnvironmentVariable(EnvVars.UbReuse) != "0", Gxm.UbReuse);
     }
 }

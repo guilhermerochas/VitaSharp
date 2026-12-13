@@ -2,10 +2,11 @@ using VitaSharp.Core.Gpu;
 using VitaSharp.Core.Gxm;
 using VitaSharp.Core.Gxm.Shader;
 using VitaSharp.Core.Memory;
+using VitaSharp.Core.Util;
 
 namespace VitaSharp.Tests;
 
-/// <summary>VITASHARP_GXM_INDEX_SCAN=vector: a held scene's geometry ranges come from the lowest and highest index of
+/// <summary>The vector index scan (VITASHARP_GXM_INDEX_SCAN): a held scene's geometry ranges come from the lowest and highest index of
 /// each draw, found a vector at a time. They must be the ones the index-by-index scan finds, whatever the length, the
 /// alignment and the place of the extremes: a range too short leaves a draw reading rewritten memory.</summary>
 [Collection("guest")]
@@ -187,5 +188,11 @@ public sealed class GeometryIndexScanTests(GuestMemoryFixture fx)
         {
             GeometrySnapshot.VectorIndexScan = saved;
         }
+    }
+
+    [Fact]
+    public void TheVectorScanIsOnUnlessTheVariableIsScalar()
+    {
+        Assert.Equal(Environment.GetEnvironmentVariable(EnvVars.GxmIndexScan) != "scalar", GeometrySnapshot.VectorIndexScan);
     }
 }
