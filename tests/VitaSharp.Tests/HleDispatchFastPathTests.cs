@@ -155,6 +155,90 @@ public sealed unsafe class HleDispatchFastPathTests(GuestMemoryFixture fixture) 
         Assert.Equal(full.Saved, sampled.Saved);
     }
 
+    /// <summary>A worker's frame: it waits, works 10 ms in guest code, waits again and makes 1,000 short calls. Both ends
+    /// of the stretch between two waits are always timed, so it counts once; only the stretches a sample was drawn for
+    /// stand for the others (scaled like them, the 10 ms came out as ~550).</summary>
+    [Fact]
+    public void TheCodeBetweenTwoWaitsIsNotScaledAsASample()
+    {
+        const int Rounds = 8;
+        uint callIndex = _harness.Emu.Hle.RegisterHostFunction("sceTestShortCall", context => context.Return(0));
+        uint waitIndex = _harness.Emu.Hle.RegisterHostFunction("sceTestWaitCall", context => context.Return(0));
+        _harness.Emu.Hle.GetFunction(waitIndex).CostClass = HleCost.SchedulerWait;
+        GuestThread.HleDiagnosticPeriod = GuestThread.DefaultHleDiagnosticPeriod;
+        string text = "";
+        using var host = new VirtualHostTime(lagClock: false);
+        _harness.OnGuest(thread =>
+        {
+            CpuState* s = thread.Core.State;
+            uint r14 = s->R[14];
+            uint r15 = s->R[15];
+            void Call(uint index, long codeMicroseconds)
+            {
+                host.Advance(codeMicroseconds * VirtualHostTime.Us);
+                s->SvcImm = index;
+                s->R[14] = ReturnAddress;
+                Assert.True(((CpuCore.ISvcHandler)thread).TryHandleSvc(s));
+            }
+
+            Call(waitIndex, 0);
+            GuestThread.TimeSplit before = thread.TimeSplitSoFar;
+            for (int round = 0; round < Rounds; round++)
+            {
+                Call(waitIndex, 10_000);
+                for (int i = 0; i < Calls; i++)
+                {
+                    Call(callIndex, 1);
+                }
+
+                Call(waitIndex, 1);
+            }
+
+            text = thread.TimeSplitSoFar.Minus(before).Format();
+            s->R[14] = r14;
+            s->R[15] = r15;
+        });
+
+        // "code n host/guest/lag, ...": 8 x (10 ms + 1,001 x 1 us)
+        string code = text.Split(',')[0];
+        Assert.StartsWith($"code {Rounds * (Calls + 2)} ", code, StringComparison.Ordinal);
+        double milliseconds = double.Parse(code.Split(' ')[2].Split('/')[0], System.Globalization.CultureInfo.CurrentCulture);
+        Assert.InRange(milliseconds, 87.9, 88.2);
+    }
+
+    /// <summary>A game that starts a thread per task, each with two HLE calls that allocate: the allocations counted are
+    /// near the real ones (with a sample on every thread's first two calls, 64 times as many).</summary>
+    [Fact]
+    public void TheFirstCallsOfAThreadAreNotAllSamples()
+    {
+        const int Threads = 256;
+        const int Bytes = 1 << 14;
+        uint index = _harness.Emu.Hle.RegisterHostFunction("sceTestAllocates", context => context.Return(new byte[Bytes].Length & 0));
+        HleFunction function = _harness.Emu.Hle.GetFunction(index);
+        GuestThread.HleDiagnosticPeriod = GuestThread.DefaultHleDiagnosticPeriod;
+        for (int i = 0; i < Threads; i++)
+        {
+            _harness.OnGuest(thread =>
+            {
+                CpuState* s = thread.Core.State;
+                uint r14 = s->R[14];
+                uint r15 = s->R[15];
+                for (int call = 0; call < 2; call++)
+                {
+                    s->SvcImm = index;
+                    s->R[14] = ReturnAddress;
+                    Assert.True(((CpuCore.ISvcHandler)thread).TryHandleSvc(s));
+                }
+
+                s->R[14] = r14;
+                s->R[15] = r15;
+            });
+        }
+
+        Assert.Equal(2 * Threads, function.CallCount);
+        Assert.InRange(function.AllocatedBytes, Threads * Bytes / 2, 2L * Threads * Bytes * 3);
+    }
+
     [Fact]
     public void ThePerfWindowLineSaysHowTheDiagnosticsAreSampled()
     {
