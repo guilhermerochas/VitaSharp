@@ -53,6 +53,7 @@ public sealed partial class GamePerformance : IDisposable
     readonly NativeGameState _gameState;
     long _lastGpuBusy = -1, _lastFrameStart = -1;
     int _steps;
+    readonly HostClockCaps _clockCaps = new();
     List<ThreadSample> _lastSamples = [];
     PlacementPlan _lastPlan = PlacementPlan.None;
     readonly Dictionary<int, double> _fastCoreLoads = new();
@@ -70,6 +71,7 @@ public sealed partial class GamePerformance : IDisposable
         HostTuning.AvoidBusyWaits = true;
         _report = ParseReport(System.Environment.GetEnvironmentVariable(EnvVars.AndroidAdpf));
         _gameState = new NativeGameState(context);
+        HostClockCaps.Current = _clockCaps;
         _gameState.SetLoading(true); // the boot, until the first presented frame
         NativeThread.Registered = OnRegistered;
         Display.Presented = OnFrame;
@@ -131,7 +133,8 @@ public sealed partial class GamePerformance : IDisposable
     void Step()
     {
         // every 5 s: the Android game mode (the user or the OEM game service may switch it while the game runs);
-        // every 30 s: the thermal headroom, for the record (logs/last.log, next to the PERF lines)
+        // every 30 s: the thermal headroom, for the record (logs/last.log, next to the PERF lines);
+        // every 2 s: the clocks the system still allows, which a warm phone lowers in steps
         int step = _steps++;
         try
         {
@@ -139,7 +142,13 @@ public sealed partial class GamePerformance : IDisposable
                 lock (_lock)
                     _hints?.PreferPowerEfficiency(_gameState.PreferPowerEfficiency);
             if (step % 30 == 0)
+                _gameState.ReadHeadroom();
+            if (step % 30 == 15)
                 _gameState.LogThermal();
+            if (step % 2 == 0 && _clockCaps.Poll(DateTime.Now) is { } capLine)
+            {
+                Log.Info(capLine);
+            }
         }
         catch (Exception e)
         {

@@ -206,6 +206,11 @@ public static class CaptureContext
         sb.AppendLine(ModelLine(emu));
         sb.AppendLine(HdmiLine(emu));
         sb.AppendLine(Kernel.Scheduler.ModeLine());
+        if (HostClockCaps.Current?.Describe() is { Length: > 0 } clockCaps)
+        {
+            sb.AppendLine(clockCaps);
+        }
+
         // waiting for the player, loading or busy (Input/InputWaitMonitor.cs): report.txt's "Screen state"
         sb.AppendLine($"screen: {Input.InputWaitMonitor.Describe()}");
         // the keyboard a game opens itself (Hle/Modules/Ime.Capture.cs): report.txt's "Screen state"

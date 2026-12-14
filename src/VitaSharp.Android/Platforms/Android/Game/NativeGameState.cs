@@ -27,6 +27,7 @@ public sealed class NativeGameState
     readonly PowerManager? _power;
     int _mode = -1;
     int _loading = -1;
+    float _headroom = float.NaN;
     bool _failed;
     readonly bool _enabled = System.Environment.GetEnvironmentVariable(EnvVars.AndroidGameState)?.Trim() is "1" or "on" or "true" or "yes";
 
@@ -84,13 +85,24 @@ public sealed class NativeGameState
         }
     }
 
-    /// <summary>One line with the thermal status and the headroom now and in 10 s (forecast).</summary>
+    /// <summary>Keeps the headroom of now for the next <see cref="LogThermal"/>: the system answers one question every
+    /// 10 s and NaN to a second one right after, so asking for both values at once never gave either.</summary>
+    public void ReadHeadroom()
+    {
+        if (_power != null && OperatingSystem.IsAndroidVersionAtLeast(30))
+        {
+            _headroom = _power.GetThermalHeadroom(0);
+        }
+    }
+
+    /// <summary>One line with the thermal status, the last headroom read (<see cref="ReadHeadroom"/>, 15 s before) and
+    /// the one forecast for 10 s from now.</summary>
     public void LogThermal()
     {
         if (_power == null || !OperatingSystem.IsAndroidVersionAtLeast(30))
             return;
-        float now = _power.GetThermalHeadroom(0), soon = _power.GetThermalHeadroom(10);
-        Log.Info($"PERF thermal: status {_power.CurrentThermalStatus}, headroom {Fmt(now)} now, {Fmt(soon)} in 10 s (1.0 = severe throttling)");
+        float soon = _power.GetThermalHeadroom(10);
+        Log.Info($"PERF thermal: status {_power.CurrentThermalStatus}, headroom {Fmt(_headroom)} 15 s ago, {Fmt(soon)} in 10 s (1.0 = severe throttling)");
     }
 
     static string Fmt(float v) => float.IsNaN(v) ? "n/a" : v.ToString("F2", System.Globalization.CultureInfo.InvariantCulture);
