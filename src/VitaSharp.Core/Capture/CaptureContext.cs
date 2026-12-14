@@ -206,6 +206,7 @@ public static class CaptureContext
         sb.AppendLine(ModelLine(emu));
         sb.AppendLine(HdmiLine(emu));
         sb.AppendLine(Kernel.Scheduler.ModeLine());
+        sb.AppendLine(Kernel.Scheduler.StarvedLine());
         if (HostClockCaps.Current?.Describe() is { Length: > 0 } clockCaps)
         {
             sb.AppendLine(clockCaps);

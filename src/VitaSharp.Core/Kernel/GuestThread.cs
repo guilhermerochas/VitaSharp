@@ -98,6 +98,10 @@ public sealed unsafe partial class GuestThread : KernelObject, IDisposable, Cpu.
     [SnapshotMissing(false)]
     public bool StarvedTurn;
 
+    /// <summary>How many cores the thread got as a starved one (the F8 report's thread line).</summary>
+    [SnapshotMissing(0)]
+    public int StarvedTurns;
+
     /// <summary>The longest wait for an emulated core so far: host microseconds, and who held the cores when it ended
     /// (names, uids, priorities); shown in the thread description of the F8 report.</summary>
     public long LongestCoreWaitMicroseconds;
@@ -1609,6 +1613,17 @@ public sealed unsafe partial class GuestThread : KernelObject, IDisposable, Cpu.
         // its place in the ready queue (1 = the next one dispatched): priority first, then arrival within the priority
         int place = Scheduler.PlaceInLine(this);
         string line = place > 0 ? $" line={place}" : "";
+        long inLineSince = InLineSince;
+        if (place > 0 && inLineSince != 0)
+        {
+            line += $" for {(System.Diagnostics.Stopwatch.GetTimestamp() - inLineSince) * 1000.0 / System.Diagnostics.Stopwatch.Frequency:F1} ms";
+        }
+
+        if (StarvedTurns > 0)
+        {
+            line += $" starved-turns={StarvedTurns}" + (StarvedTurn ? " (now)" : "");
+        }
+
         int preemptions = Preemptions;
         string preempted = preemptions > 0 ? $" preempted={preemptions}" : "";
         int refusedDelays = RefusedDelays;

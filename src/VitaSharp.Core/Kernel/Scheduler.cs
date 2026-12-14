@@ -97,11 +97,12 @@ public static partial class Scheduler
     internal static bool PriorityTailFrom(string? value) => value == "1";
 
     /// <summary>"scheduler: equal-priority turn on (VITASHARP_SCHED_EQUAL_SLICE), affinity masks off
-    /// (VITASHARP_SCHED_AFFINITY), priority change to tail off (VITASHARP_SCHED_PRIORITY_TAIL)": the three switchable
+    /// (VITASHARP_SCHED_AFFINITY), priority change to tail off (VITASHARP_SCHED_PRIORITY_TAIL), starved threads' turn off
+    /// (VITASHARP_SCHED_STARVED_PICK)": the four switchable
     /// rules as this run has them, for the F8 capture's context.txt.</summary>
     public static string ModeLine()
     {
-        return $"scheduler: equal-priority turn {OnOff(EqualPrioritySlicing)} ({EnvVars.SchedEqualSlice}), affinity masks {OnOff(CoreAffinity)} ({EnvVars.SchedAffinity}), priority change to tail {OnOff(TailOnPriorityChange)} ({EnvVars.SchedPriorityTail})";
+        return $"scheduler: equal-priority turn {OnOff(EqualPrioritySlicing)} ({EnvVars.SchedEqualSlice}), affinity masks {OnOff(CoreAffinity)} ({EnvVars.SchedAffinity}), priority change to tail {OnOff(TailOnPriorityChange)} ({EnvVars.SchedPriorityTail}), starved threads' turn {OnOff(StarvedPick)} ({EnvVars.SchedStarvedPick})";
     }
 
     private static string OnOff(bool on) => on ? "on" : "off";
@@ -272,7 +273,9 @@ public static partial class Scheduler
     /// to run the one before it (Dead Space's mixer workers, up to 11.6 ms ready with every core free on two host
     /// cores). <paramref name="self"/> (the caller, in line itself) is not woken. The caller holds the pool's lock.
     /// </summary>
-    private static void GrantFreeCores(Pool pool, int cores, GuestThread? self = null)
+    /// <param name="starvedTurn">The core comes from a thread that had it by the starved threads' rule and gives its
+    /// turn away: the rule decides who is next, also with nobody in line for long.</param>
+    private static void GrantFreeCores(Pool pool, int cores, GuestThread? self = null, bool starvedTurn = false)
     {
         while (pool.Running < cores && pool.Waiting.Count > 0)
         {
@@ -285,16 +288,23 @@ public static partial class Scheduler
                 }
             }
 
+            if (free == 0)
+            {
+                return;
+            }
+
             int best = -1;
             int bestCores = 0;
-            if (StarvedRuleApplies(pool, cores))
+            if (starvedTurn || StarvedRuleApplies(pool, cores))
             {
-                ConsoleOwners(pool, cores, out best);
+                // the first thread the console would run, whatever its wait: the rule takes a core only for a starved
+                // one, but a core that is free goes by priority among them
+                ConsoleOwners(pool, cores, out best, out _);
                 bestCores = free;
             }
 
-            bool starved = best >= 0;
-            for (int i = 0; !starved && i < pool.Waiting.Count; i++)
+            bool byRule = best >= 0;
+            for (int i = 0; !byRule && i < pool.Waiting.Count; i++)
             {
                 GuestThread waiter = pool.Waiting[i];
                 if (best >= 0 && waiter.Priority >= pool.Waiting[best].Priority)
@@ -323,14 +333,16 @@ public static partial class Scheduler
             pool.Running++;
             pool.Holders.Add(next);
             next.CoreGranted = true;
-            next.InLineSince = 0;
-            next.StarvedTurn = starved;
-            if (starved)
+            long now = System.Diagnostics.Stopwatch.GetTimestamp();
+            if (byRule && IsStarved(next, now))
             {
                 StarvedPicks++;
+                next.StarvedTurns++;
             }
 
-            next.CoreHandedAt = System.Diagnostics.Stopwatch.GetTimestamp();
+            next.InLineSince = 0;
+            next.StarvedTurn = byRule;
+            next.CoreHandedAt = now;
             next.WorkMark.Granted();
             if (next != self && next.CoreWake.CurrentCount == 0)
             {
@@ -481,7 +493,7 @@ public static partial class Scheduler
         int preempted = 0;
         if (StarvedRuleApplies(pool, cores))
         {
-            int console = ConsoleOwners(pool, cores, out int starved);
+            int console = ConsoleOwners(pool, cores, out _, out int starved);
             for (int core = 0; core < cores; core++)
             {
                 if (((console >> core) & 1) != 0 && pool.Owners[core]!.StarvedTurn)
@@ -687,8 +699,9 @@ public static partial class Scheduler
 
             t.WorkMark.InCoreLine = true;
 
+            bool starvedTurn = t.StarvedTurn;
             LeaveCore(pool, t);
-            GrantFreeCores(pool, cores);
+            GrantFreeCores(pool, cores, starvedTurn: starvedTurn);
             PreemptForWaiters(pool, cores); // the preempted thread may outrank another runner
         }
         Thread.Yield();
@@ -708,7 +721,11 @@ public static partial class Scheduler
         t.CoreWaitTicks += ticks;
         t.CoreWaitCount++;
         long microseconds = ticks * 1_000_000 / System.Diagnostics.Stopwatch.Frequency;
-        CountLongWait(t, microseconds);
+        if (pool == s_app)
+        {
+            CountLongWait(t, microseconds);
+        }
+
         if (microseconds < LongCoreWaitMicroseconds || microseconds <= t.LongestCoreWaitMicroseconds)
         {
             return;

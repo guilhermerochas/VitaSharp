@@ -287,11 +287,11 @@ public sealed class SchedulerContractTests : IDisposable
         Assert.True(Scheduler.PriorityTailFrom("1"));
         SetMode(threadmgr: false);
         Assert.Equal(
-            "scheduler: equal-priority turn on (VITASHARP_SCHED_EQUAL_SLICE), affinity masks off (VITASHARP_SCHED_AFFINITY), priority change to tail off (VITASHARP_SCHED_PRIORITY_TAIL)",
+            "scheduler: equal-priority turn on (VITASHARP_SCHED_EQUAL_SLICE), affinity masks off (VITASHARP_SCHED_AFFINITY), priority change to tail off (VITASHARP_SCHED_PRIORITY_TAIL), starved threads' turn off (VITASHARP_SCHED_STARVED_PICK)",
             Scheduler.ModeLine());
         SetMode(threadmgr: true);
         Assert.Equal(
-            "scheduler: equal-priority turn off (VITASHARP_SCHED_EQUAL_SLICE), affinity masks on (VITASHARP_SCHED_AFFINITY), priority change to tail on (VITASHARP_SCHED_PRIORITY_TAIL)",
+            "scheduler: equal-priority turn off (VITASHARP_SCHED_EQUAL_SLICE), affinity masks on (VITASHARP_SCHED_AFFINITY), priority change to tail on (VITASHARP_SCHED_PRIORITY_TAIL), starved threads' turn off (VITASHARP_SCHED_STARVED_PICK)",
             Scheduler.ModeLine());
     }
 

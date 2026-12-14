@@ -18,6 +18,9 @@ namespace VitaSharp.Core.Kernel;
 /// </summary>
 public static partial class Scheduler
 {
+    /// <summary>The console's cores for a game, the ones its masks name: with another number the masks say nothing.</summary>
+    private const int ConsoleCores = 3;
+
     /// <summary>How long a thread is in line before the rule looks at it: shorter waits are ordinary hand-overs.</summary>
     internal const int StarvedMilliseconds = 2;
 
@@ -74,7 +77,7 @@ public static partial class Scheduler
     /// caller holds the pool's lock.</summary>
     private static bool StarvedRuleApplies(Pool pool, int cores)
     {
-        if (!StarvedPick || CoreAffinity || pool != s_app)
+        if (!StarvedPick || CoreAffinity || pool != s_app || cores != ConsoleCores)
         {
             return false;
         }
@@ -100,36 +103,25 @@ public static partial class Scheduler
     }
 
     /// <summary>
-    /// The runners the console would be running now too, one bit per emulated core they hold, and the first starved
-    /// thread in line it would run (its place in the line, -1: none). threadmgr's placement with the masks: by priority,
-    /// then runners before waiters, then arrival, each thread on a free core of its mask; one that may run on several
-    /// leaves the cores others are pinned to for last. The caller holds the pool's lock.
+    /// The runners the console would be running now too, one bit per emulated core they hold, and the threads in line it
+    /// would run: the first of them (<paramref name="first"/>) and the first starved one (<paramref name="starved"/>),
+    /// as places in the line (-1: none). By priority, then runners before waiters, then arrival, a thread is in the set
+    /// when it and all those before it fit on different cores of their masks: no lower priority ever takes the place of
+    /// a higher one that some placement has room for. The caller holds the pool's lock.
     /// </summary>
-    private static int ConsoleOwners(Pool pool, int cores, out int starved)
+    private static int ConsoleOwners(Pool pool, int cores, out int first, out int starved)
     {
+        first = -1;
         starved = -1;
         int count = pool.Waiting.Count;
         Span<bool> seen = count <= 256 ? stackalloc bool[256] : new bool[count];
         seen[..count].Clear();
         int seenOwners = 0;
-        int pinned = 0;
-        for (int core = 0; core < cores; core++)
-        {
-            if (pool.Owners[core] is { } owner)
-            {
-                pinned |= PinnedCore(owner.Affinity, cores);
-            }
-        }
-
-        foreach (GuestThread waiter in pool.Waiting)
-        {
-            pinned |= PinnedCore(waiter.Affinity, cores);
-        }
-
-        int free = (int)((1L << cores) - 1);
+        int placements = 1; // the sets of cores the threads taken so far can fill, one bit per set; now only the empty one
+        int taken = 0;
         int runs = 0;
         long now = Stopwatch.GetTimestamp();
-        while (free != 0)
+        while (taken < cores)
         {
             GuestThread? next = null;
             int nextCore = -1;
@@ -166,20 +158,26 @@ public static partial class Scheduler
                 seenOwners |= 1 << nextCore;
             }
 
-            int allowed = MaskCores(next.Affinity, cores) & free;
-            if (allowed == 0)
+            int with = AddToPlacements(placements, MaskCores(next.Affinity, cores), cores);
+            if (with == 0)
             {
-                continue; // its core is taken: it waits on the console
+                continue; // the cores of its mask are taken: it waits on the console
             }
 
-            int unpinned = allowed & ~pinned;
-            int candidates = unpinned != 0 ? unpinned : allowed;
-            free &= ~(candidates & -candidates);
+            placements = with;
+            taken++;
             if (nextWaiter < 0)
             {
                 runs |= 1 << nextCore;
+                continue;
             }
-            else if (starved < 0 && IsStarved(next, now))
+
+            if (first < 0)
+            {
+                first = nextWaiter;
+            }
+
+            if (starved < 0 && IsStarved(next, now))
             {
                 starved = nextWaiter;
             }
@@ -188,11 +186,29 @@ public static partial class Scheduler
         return runs;
     }
 
-    /// <summary>The core of a mask with a single one, as a bit (0: the thread may run on several).</summary>
-    private static int PinnedCore(int affinity, int cores)
+    /// <summary>The sets of cores that can be filled with one more thread of mask <paramref name="mask"/> (0: it fits
+    /// in none). Bit s of a value stands for the set of cores s, itself one bit per core.</summary>
+    private static int AddToPlacements(int placements, int mask, int cores)
     {
-        int mask = MaskCores(affinity, cores);
-        return (mask & (mask - 1)) == 0 ? mask : 0;
+        int with = 0;
+        for (int set = 0; set < 1 << cores; set++)
+        {
+            if (((placements >> set) & 1) == 0)
+            {
+                continue;
+            }
+
+            for (int core = 0; core < cores; core++)
+            {
+                int bit = 1 << core;
+                if ((mask & bit) != 0 && (set & bit) == 0)
+                {
+                    with |= 1 << (set | bit);
+                }
+            }
+        }
+
+        return with;
     }
 
     /// <summary>The core of the lowest-priority runner outside <paramref name="console"/> (-1: none, or a core is free

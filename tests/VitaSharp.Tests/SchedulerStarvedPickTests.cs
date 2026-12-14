@@ -24,6 +24,7 @@ public sealed class SchedulerStarvedPickTests : IDisposable
     private readonly ConcurrentQueue<string> _order = new();
     private readonly bool _starvedPick = Scheduler.StarvedPick;
     private readonly bool _affinity = Scheduler.CoreAffinity;
+    private readonly bool _equalSlicing = Scheduler.EqualPrioritySlicing;
 
     public SchedulerStarvedPickTests(GuestMemoryFixture fx)
     {
@@ -42,6 +43,7 @@ public sealed class SchedulerStarvedPickTests : IDisposable
         _h.Dispose();
         Scheduler.StarvedPick = _starvedPick;
         Scheduler.CoreAffinity = _affinity;
+        Scheduler.EqualPrioritySlicing = _equalSlicing;
         foreach (ManualResetEventSlim gate in _gates)
         {
             gate.Dispose();
@@ -197,6 +199,110 @@ public sealed class SchedulerStarvedPickTests : IDisposable
         Assert.Equal(expected, _order.Last());
         end.Set();
         JoinAll(render, job, main, secondJob, file);
+    }
+
+    /// <summary>Higher priorities whose masks fit on three cores together are all running on the console, wherever a
+    /// flexible one of them happens to be: a starved low priority takes the core of none, also when it is pinned to the
+    /// core left over or when masks of two cores overlap.</summary>
+    [Theory]
+    [InlineData(Core0, AnyCore, Core1, Core2)]
+    [InlineData(AnyCore, Core0 | Core1, Core0 | Core1, AnyCore)]
+    [InlineData(AnyCore, Core1 | Core2, Core2, AnyCore)]
+    public void RunnersWhoseMasksFitTogetherKeepTheirCores(int first, int second, int third, int low)
+    {
+        ManualResetEventSlim check = Gate(), end = Gate();
+        GuestRun[] runners =
+        [
+            Runner("first", 90, first, check, end),
+            Runner("second", 91, second, check, end),
+            Runner("third", 92, third, check, end),
+        ];
+        GuestRun file = InLine("file", 158, low, end);
+        SetWait(file, starved: true);
+        Assert.All(runners, runner => Assert.False(Scheduler.ShouldYield(runner.Thread)));
+        check.Set();
+        end.Set();
+        JoinAll([.. runners, file]);
+    }
+
+    /// <summary>A freed core goes to the highest priority in line the console would run, also when that thread only just
+    /// got in line and a lower one has been starved for long.</summary>
+    [Fact]
+    public void AFreedCoreGoesToAHigherPriorityThatJustArrivedBeforeTheStarvedOne()
+    {
+        ManualResetEventSlim check = Gate(), firstEnd = Gate(), end = Gate();
+        check.Set();
+        GuestRun first = Runner("first", 80, Core0, check, firstEnd);
+        GuestRun job = Runner("job", 85, Core2, check, end);
+        GuestRun secondJob = Runner("job2", 90, Core2, check, end);
+        Until(() => _order.Count == 3, "the three runners");
+        GuestRun main = InLine("main", 96, Core1, end);
+        GuestRun file = InLine("file", 158, AnyCore, end);
+        SetWait(main, starved: false);
+        SetWait(file, starved: true);
+        firstEnd.Set();
+        Until(() => _order.Count >= 4, "a thread to take the freed core");
+        Assert.Equal("main", _order.ElementAt(3));
+        end.Set();
+        JoinAll(first, job, secondJob, main, file);
+    }
+
+    /// <summary>A thread that has its core by the rule gives its turn to an equal (the equal-priority turn), not to the
+    /// higher priority the core was taken from, whether that one has been in line for long or not.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void TheTurnOfAnEqualStaysWithTheEqual(bool jobStarved)
+    {
+        Scheduler.EqualPrioritySlicing = true;
+        ManualResetEventSlim check = Gate(), jobCheck = Gate(), fileCheck = Gate(), end = Gate();
+        GuestRun render = Runner("render", 94, Core0, check, end);
+        GuestRun job = Runner("job", 96, Core2, check, end);
+        GuestRun secondJob = Runner("job2", 98, Core2, jobCheck, end);
+        GuestRun file = _h.Start(th =>
+        {
+            _order.Enqueue("file");
+            fileCheck.Wait();
+            Scheduler.Yield(th);
+            end.Wait();
+        }, "file", 158, AnyCore);
+        Until(() => Scheduler.IsWaitingForCore(file.Thread), "the file thread in line");
+        SetWait(file, starved: true);
+        jobCheck.Set();
+        Until(() => _order.Contains("file"), "the file thread to run");
+        Until(() => Scheduler.IsWaitingForCore(secondJob.Thread), "the second job thread in line");
+        GuestRun loader = InLine("loader", 158, AnyCore, end);
+        SetWait(loader, starved: false);
+        SetWait(secondJob, starved: jobStarved);
+        fileCheck.Set();
+        Until(() => _order.Count == 2, "a thread to take the file thread's turn");
+        Assert.Equal("loader", _order.Last());
+        check.Set();
+        end.Set();
+        JoinAll(render, job, secondJob, file, loader);
+    }
+
+    /// <summary>The rule looks at the cores at every check of every thread: it allocates nothing.</summary>
+    [Fact]
+    public void TheRuleAllocatesNothing()
+    {
+        ManualResetEventSlim check = Gate(), end = Gate();
+        GuestRun render = Runner("render", 94, Core0, check, end);
+        GuestRun job = Runner("job", 96, Core2, check, end);
+        GuestRun secondJob = Runner("job2", 98, Core2, check, end);
+        GuestRun file = InLine("file", 158, AnyCore, end);
+        SetWait(file, starved: true);
+        Assert.True(Scheduler.ShouldYield(secondJob.Thread));
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        for (int i = 0; i < 100; i++)
+        {
+            Scheduler.ShouldYield(render.Thread);
+        }
+
+        Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
+        check.Set();
+        end.Set();
+        JoinAll(render, job, secondJob, file);
     }
 
     /// <summary>The key is off unless it is 1, and off the rule never asks a runner for its core.</summary>
