@@ -122,7 +122,7 @@ public static class AppServices
                 return;
             }
 
-            string line = CacheMigration.Describe(CacheMigration.Run(data), data);
+            string line = CacheMigration.Run(data);
             if (line.Length > 0)
             {
                 Log.Info(line);

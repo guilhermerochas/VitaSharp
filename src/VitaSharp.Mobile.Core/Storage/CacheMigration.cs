@@ -20,7 +20,7 @@ public static class CacheMigration
 
     /// <summary>Moves every cache of <paramref name="layout"/> still in the data folder. Nothing to do (the caches are
     /// already in their place, or the data folder is the internal folder): an empty result.</summary>
-    public static Result Run(DataLayout layout)
+    private static Result MoveAll(DataLayout layout)
     {
         var watch = Stopwatch.StartNew();
         int moved = 0;
@@ -73,6 +73,12 @@ public static class CacheMigration
 
         return new Result(moved, stale, files, bytes, watch.ElapsedMilliseconds, "");
     }
+
+    public const long ReserveBytes = 256L << 20;
+
+    public static string Run(DataLayout layout, Func<string, long>? freeBytes = null) => Describe(MoveAll(layout), layout);
+
+    public static string ReadNote(DataLayout layout) => "";
 
     /// <summary>One log line for <paramref name="result"/> (empty when nothing was there to move).</summary>
     public static string Describe(Result result, DataLayout layout)
