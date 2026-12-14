@@ -71,6 +71,30 @@ public sealed class MotionSensorDemandTests(GuestMemoryFixture fixture) : IDispo
         Assert.True(Demand.Active);
     }
 
+    /// <summary>VITASHARP_IDLE_SAVINGS=0: on in the foreground though nobody asks, as before.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void WithoutTheSavingTheSensorsFollowTheForegroundOnly(bool savings)
+    {
+        bool before = VitaSharp.Core.Util.IdleSavings.Enabled;
+        (bool On, bool Magnetometer) applied = default;
+        try
+        {
+            VitaSharp.Core.Util.IdleSavings.Enabled = savings;
+            using var sensors = new MotionSensorSwitch((on, magnetometer) => applied = (on, magnetometer));
+            sensors.Attach(Demand);
+            sensors.SetForeground(true);
+            Assert.Equal((!savings, !savings), applied);
+            sensors.SetForeground(false);
+            Assert.Equal((false, false), applied);
+        }
+        finally
+        {
+            VitaSharp.Core.Util.IdleSavings.Enabled = before;
+        }
+    }
+
     [Fact]
     public void TheMagnetometerIsAskedForOnlyWhileItIsOn()
     {

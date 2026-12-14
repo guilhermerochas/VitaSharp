@@ -28,6 +28,7 @@ public static class MeasureKeys
             + MeasurementKeys(backend)
             + WorkerKeys()
             + CodeKeys()
+            + BatchKeys()
             + HostThreadKeys(backend?.PresentPath, GpuSubmitterThread.Changed != null, Kernel.Scheduler.StarvedPick, Kernel.Scheduler.CoreAffinity);
     }
 
@@ -65,6 +66,13 @@ public static class MeasureKeys
         return $", {EnvVars.JitHotCode} {(running ? State(NativeRuntime.HotCode) : "no ARM64 code")}"
             + $", {EnvVars.JitCodeStore} {(running ? State(Cpu.CodeStore.Enabled) : "no ARM64 code")}";
     }
+
+    /// <summary>The keys that turn off what is on by default on every system: the old behaviour next to the new one in a
+    /// build.</summary>
+    private static string BatchKeys() =>
+        $", {EnvVars.IdleSavings} {State(IdleSavings.Enabled)}"
+            + $", {EnvVars.JitGameFirst} {State(Cpu.CodeCache.GameFirst)}"
+            + $", {EnvVars.ThreadSpaces} {State(Memory.ThreadSpaces.Enabled)}";
 
     private static string State(bool on) => on ? "on" : "off";
 

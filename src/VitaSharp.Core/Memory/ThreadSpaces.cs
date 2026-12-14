@@ -19,6 +19,10 @@ internal static unsafe class ThreadSpaces
 {
     /// <summary>VITASHARP_THREAD_SPACES=0 (A/B): a lookup per access from the second address space on, as before.</summary>
     private static readonly bool s_enabled = Environment.GetEnvironmentVariable(EnvVars.ThreadSpaces) != "0";
+
+    /// <summary>Whether the lookup is skipped while no thread is away (the "PERF measure keys" line).</summary>
+    public static bool Enabled => s_enabled;
+
     private static readonly object s_lock = new();
     private static byte* s_primary;
     private static int s_away;

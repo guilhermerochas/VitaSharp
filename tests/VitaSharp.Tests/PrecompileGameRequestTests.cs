@@ -146,6 +146,28 @@ public sealed class PrecompileGameRequestTests(GuestMemoryFixture fixture)
         }, blocks => Assert.All(blocks, block => Assert.NotEqual(0, block.JitState))); // and is translated afterwards, as before
     }
 
+    /// <summary>VITASHARP_JIT_GAME_FIRST=0: the block waits with the guesses, as before.</summary>
+    [Fact]
+    public void WithTheSwitchOffTheGamesBlockWaitsInTheBackgroundsQueue()
+    {
+        const int Asked = 40;
+        bool before = CodeCache.GameFirst;
+        try
+        {
+            CodeCache.GameFirst = false;
+            WithTheBackgroundHeld((cache, blocks) =>
+            {
+                cache.CoveredDemand!(blocks[Asked]);
+                Assert.True(Jit.WaitIdle(s_limit), "the JIT workers did not end");
+                Assert.Equal(0, blocks[Asked].JitState);
+            }, blocks => Assert.NotEqual(0, blocks[Asked].JitState));
+        }
+        finally
+        {
+            CodeCache.GameFirst = before;
+        }
+    }
+
     [Fact]
     public void TwoThreadsOfTheGameAskingForTheSameBlocksGetOneTranslationEach()
     {

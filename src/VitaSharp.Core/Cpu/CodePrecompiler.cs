@@ -863,7 +863,7 @@ public sealed class CodePrecompiler
             bool background = Volatile.Read(ref _foreground) == 0;
             // the code translated ahead is at its limit and no guess is left to give up: work taken now would be looked at
             // and dropped (8.1 s of CPU in 10 s of FIFA 13 on a phone), so the thread sleeps and the work stays queued
-            if (background && !RoomAhead())
+            if (background && Util.IdleSavings.Enabled && !RoomAhead())
             {
                 SleepUntilRoom();
                 continue;

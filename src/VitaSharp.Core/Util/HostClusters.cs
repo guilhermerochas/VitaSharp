@@ -33,8 +33,11 @@ public static class HostClusters
     /// <summary>Sampling period of the timer.</summary>
     public const int SampleMs = 1000;
 
+    /// <summary>The time between samples in effect: 200 ms with <see cref="EnvVars.IdleSavings"/>=0.</summary>
+    private static int PeriodMs => IdleSavings.Enabled ? SampleMs : 200;
+
     private static readonly object s_lock = new();
-    private static readonly ClusterSampler s_sampler = new("/proc/self/task", "/sys/devices/system/cpu", keepOpen: true);
+    private static readonly ClusterSampler s_sampler = new("/proc/self/task", "/sys/devices/system/cpu", keepOpen: IdleSavings.Enabled);
     private static Timer? s_timer;
     private static long s_windowStart, s_captureStart;
 
@@ -59,7 +62,7 @@ public static class HostClusters
             s_sampler.Sample(NativeThread.Names);
             if (s_timer == null)
             {
-                s_timer = new Timer(static _ => Sample(), null, SampleMs, SampleMs);
+                s_timer = new Timer(static _ => Sample(), null, PeriodMs, PeriodMs);
                 s_windowStart = now;
                 s_captureStart = now;
                 return null;

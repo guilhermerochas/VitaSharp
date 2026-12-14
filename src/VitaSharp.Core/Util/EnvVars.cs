@@ -403,6 +403,14 @@ public static class EnvVars
     /// pin, backedge, fuse, pair, vcache, fpcr, fpcheck, dirty, lit, patch, cond, stub, succ, count, fence, group, fpentry,
     /// packed, chain, vlazy, assoc, scache, guard, rsb, sdirect, abase; see Arm64Emitter.A64Opt and docs/notes/native-jit.md).</summary>
     public const string NativeA64NoOpt = "VITASHARP_NATIVE_A64_NOOPT";
+    /// <summary>0 (A/B): a block the game runs again without code waits in the background translation's queue, behind the
+    /// guesses, as before; by default it goes straight to the JIT workers (Cpu/CodeCache.cs, Jit.Request). Only where
+    /// BlockCache.CoveredDemandRuns is set (the phone). The log's PERF jit requests line counts the requests.</summary>
+    public const string JitGameFirst = "VITASHARP_JIT_GAME_FIRST";
+    /// <summary>0 (A/B): the work without use comes back (Util/IdleSavings.cs): every background translation run gets every
+    /// block and looks at its queue also with the translated code at its limit, the phone's motion sensors stay on while
+    /// the game is in the foreground, and the core meter opens its files at each sample, five times a second.</summary>
+    public const string IdleSavings = "VITASHARP_IDLE_SAVINGS";
     /// <summary>1 (A/B; default: off): ARM64 backend puts each block's executed part next to those of the blocks the guest
     /// reached around the same time, and its cold paths (exits to the dispatcher, abort exits, literals) apart from them
     /// (NativeRuntime.HotCode): fewer instruction cache lines and pages for the same code.</summary>

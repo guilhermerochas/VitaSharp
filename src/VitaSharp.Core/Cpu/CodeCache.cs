@@ -267,6 +267,16 @@ public sealed class CodeCache
     /// </summary>
     private void HandToOneRun(Block block, bool interpreted)
     {
+        if (!Util.IdleSavings.Enabled)
+        {
+            foreach (CodePrecompiler every in Volatile.Read(ref _active))
+            {
+                every.Expand(block, interpreted);
+            }
+
+            return;
+        }
+
         CodePrecompiler? run = OwnerOf(block.Start);
         if (run == null)
         {
@@ -309,8 +319,18 @@ public sealed class CodeCache
             block.FirstRan = Jit.NextUse();
         }
 
-        Jit.Request(block);
+        if (GameFirst)
+        {
+            Jit.Request(block);
+        }
+        else
+        {
+            HandToOneRun(block, interpreted: true);
+        }
     }
+
+    /// <summary>Off with <see cref="Util.EnvVars.JitGameFirst"/>=0 (tests switch it).</summary>
+    internal static bool GameFirst { get; set; } = Environment.GetEnvironmentVariable(Util.EnvVars.JitGameFirst)?.Trim() != "0";
 
     /// <summary>A block's compiled code ran for the first time: its run widens its frontier around it.</summary>
     private void OnFirstUse(Block block)

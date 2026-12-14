@@ -1,5 +1,6 @@
 using VitaSharp.Core;
 using VitaSharp.Core.Host;
+using VitaSharp.Core.Util;
 
 namespace VitaSharp.Mobile.Core.Input;
 
@@ -89,8 +90,10 @@ public sealed class MotionSensorSwitch(Action<bool, bool> apply, Action<Action>?
             }
 
             // a save state's own short pause does not turn them off
-            bool on = _foreground && !EmulationPause.IsUserPaused && _demand is { Active: true };
-            bool magnetometer = on && _demand!.Magnetometer;
+            // (IdleSavings off: on in the foreground whoever asks, as before this switch existed)
+            bool always = !IdleSavings.Enabled;
+            bool on = _foreground && (always || (!EmulationPause.IsUserPaused && _demand is { Active: true }));
+            bool magnetometer = on && (always || _demand!.Magnetometer);
             if (on != _on || magnetometer != _magnetometer)
             {
                 _on = on;
