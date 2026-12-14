@@ -18,11 +18,41 @@ public sealed unsafe partial class VulkanRenderer
     /// swapchain would not change that, so SUBOPTIMAL is ignored (OUT_OF_DATE and resizes still recreate it).</summary>
     private bool _suboptimalExpected;
 
-    private void CreateSwapchain()
+    /// <summary>What the surface is now: the only place that asks the driver.</summary>
+    private Result ReadSurfaceCapabilities(out SurfaceCapabilitiesKHR capabilities)
+    {
+        Result result = _core.SurfaceExt!.GetPhysicalDeviceSurfaceCapabilities(_core.Physical, _core.Surface, out capabilities);
+        if (_options.SurfaceCapabilitiesForTests is { } change)
+        {
+            capabilities = change(capabilities);
+        }
+
+        return result;
+    }
+
+    /// <summary>A swapchain for the surface as it is now; false while there is none to make (0x0: minimized). A
+    /// <see cref="NotifyResized"/> from the window's thread meanwhile asks for the next one: the flag is cleared before
+    /// the surface is read, never after, or that resize would be lost. A swapchain that failed is still due.</summary>
+    private bool CreateSwapchain()
+    {
+        // a full fence: the surface is not read before the flag is seen cleared
+        Interlocked.Exchange(ref _swapchainDirty, false);
+        try
+        {
+            return CreateSwapchainCore();
+        }
+        catch
+        {
+            _swapchainDirty = true;
+            throw;
+        }
+    }
+
+    private bool CreateSwapchainCore()
     {
         KhrSurface khrSurface = _core.SurfaceExt!;
         KhrSwapchain khrSwapchain = _core.SwapchainExt!;
-        khrSurface.GetPhysicalDeviceSurfaceCapabilities(_core.Physical, _core.Surface, out SurfaceCapabilitiesKHR caps);
+        ReadSurfaceCapabilities(out SurfaceCapabilitiesKHR caps);
         uint fc = 0;
         khrSurface.GetPhysicalDeviceSurfaceFormats(_core.Physical, _core.Surface, ref fc, null);
         var formats = new SurfaceFormatKHR[fc];
@@ -68,7 +98,7 @@ public sealed unsafe partial class VulkanRenderer
             }
 
             _swapchainDirty = true;
-            return;
+            return false;
         }
 
         _swapchainZeroLogged = false;
@@ -129,13 +159,14 @@ public sealed unsafe partial class VulkanRenderer
         _swapRotation = orientation.Rotation;
         _swapSurfaceTransform = caps.CurrentTransform;
         _swapFormat = chosen.Format;
-        _swapchainDirty = false;
         string presentation = DescribePresentation(orientation, caps.CurrentTransform);
         Volatile.Write(ref _presentationLine, presentation);
         Log.Info($"Swapchain {extent.Width}x{extent.Height} {chosen.Format} {mode} ({ic} images): {presentation}");
+        return true;
     }
 
-    public void NotifyResized() => _swapchainDirty = true;
+    /// <summary>The window changed: a new swapchain before the next frame. Any thread.</summary>
+    public void NotifyResized() => Volatile.Write(ref _swapchainDirty, true);
 
     private readonly object _presentLock = new();
 
@@ -191,13 +222,18 @@ public sealed unsafe partial class VulkanRenderer
         {
             DrainPresent();
             _core.WaitIdle();
-            CreateSwapchain();
-            if (_swapchainDirty)
+            // resized again meanwhile: this frame is still shown, and the next one gets the new size
+            if (!CreateSwapchain())
             {
                 return false;
             }
         }
         Result r = _core.SwapchainExt!.AcquireNextImage(_dev, _swapchain, 1_000_000_000, F.Acquire, default, ref index);
+        if (_options.SwapchainResultForTests is { } change)
+        {
+            r = change(r);
+        }
+
         NoteSwapchainResult("vkAcquireNextImageKHR", r);
         if (r is Result.ErrorOutOfDateKhr)
         {
@@ -341,6 +377,11 @@ public sealed unsafe partial class VulkanRenderer
             }
 
             NotePresentCall(System.Diagnostics.Stopwatch.GetTimestamp() - t0);
+        }
+
+        if (_options.SwapchainResultForTests is { } change)
+        {
+            r = change(r);
         }
 
         NoteSwapchainResult("vkQueuePresentKHR", r);

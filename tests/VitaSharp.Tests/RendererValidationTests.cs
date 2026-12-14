@@ -180,6 +180,76 @@ public sealed class RendererValidationTests(GuestMemoryFixture fx)
     }
 
     /// <summary>
+    /// The window's image recorded upright (today's blit) and turned by the renderer (VulkanRenderer.PresentRotation.cs),
+    /// without overlays, with them, with others in their place and without them again: no validation error and no
+    /// synchronization hazard, in the pass, in the copies over it and at the change from one to the other.
+    /// </summary>
+    [ValidationFact]
+    [Trait("Category", "Slow")]
+    public void TheTurnedPresentRunsWithoutValidationErrors()
+    {
+        string[] errors = ErrorsUnderTheLayer(() =>
+        {
+            using var harness = new HleHarness(fx, "vkvalidpresentrotation");
+            using var renderer = new VulkanRenderer(new VulkanRendererOptions { VSync = false, AsyncShaders = false, AsyncPipelines = false, Validation = true });
+            byte[] game = new byte[64 * 32 * 4];
+            new Random(1).NextBytes(game);
+            var window = new Silk.NET.Vulkan.Extent2D(128, 48);
+            foreach (PresentRotation rotation in Enum.GetValues<PresentRotation>())
+            {
+                foreach (int seed in new[] { 0, 2, 3, 0 })
+                {
+                    byte[]? panel = null;
+                    if (seed != 0)
+                    {
+                        panel = new byte[300 * 17 * 4];
+                        new Random(seed).NextBytes(panel);
+                    }
+
+                    renderer.SetStatusOverlay(panel, 13, 5);
+                    renderer.SetCenterOverlay(panel, 300, 7);
+                    renderer.SetSideOverlay(panel, 11, 17);
+                    renderer.SetOverlay(panel, 9, 6);
+                    Assert.Equal(128 * 48 * 4, renderer.PresentForTest(game, 64, 32, window, rotation).Length);
+                }
+            }
+        });
+
+        Assert.True(errors.Length == 0, $"{errors.Length} validation errors:\n" + string.Join("\n", errors.Take(30)));
+    }
+
+    /// <summary>The lines of the layer's errors while <paramref name="work"/> runs on the software device with
+    /// synchronization validation, through the loader. The renderer logs each kind of message once per process
+    /// (VkCore.DebugCallback): one that an earlier test of the run already had is not here again. The layer's wording
+    /// changes with the SDK: a hazard or the identifier of a broken rule counts too, without the "Validation Error".</summary>
+    internal static string[] ErrorsUnderTheLayer(Action work)
+    {
+        using IDisposable driver = SoftwareVulkan.UseThroughLoader();
+        string? savedMode = Environment.GetEnvironmentVariable(EnvVars.VkValidation);
+        Environment.SetEnvironmentVariable(EnvVars.VkValidation, "sync");
+        var sink = new Collect();
+        ILogSink? savedSink = Log.Sink;
+        Log.Sink = sink;
+        try
+        {
+            work();
+        }
+        finally
+        {
+            Log.Sink = savedSink;
+            Environment.SetEnvironmentVariable(EnvVars.VkValidation, savedMode);
+        }
+
+        Assert.False(VulkanLoader.CustomDriverLoaded);
+        lock (sink.Lines)
+        {
+            Assert.DoesNotContain(sink.Lines, l => l.Contains("WITHOUT validation"));
+            return sink.Lines.Where(l => l.Contains("Validation Error", StringComparison.OrdinalIgnoreCase)
+                || l.Contains("hazard", StringComparison.OrdinalIgnoreCase) || l.Contains("VUID-")).ToArray();
+        }
+    }
+
+    /// <summary>
     /// The same contract without the layer: each frame read back records one barrier before its copy and one after it,
     /// at the guest size as well as scaled.
     /// </summary>

@@ -137,24 +137,23 @@ public sealed class RendererPresentRotationTests(GuestMemoryFixture fixture)
     /// device's sub-texel bits (8 bits: half a step of 255/256 per axis) and then the result to 8 bits.
     /// </summary>
     [SoftwareVulkanTheory]
-    [InlineData(90, 100, 40, false, 0)]
-    [InlineData(180, 100, 40, false, 0)]
-    [InlineData(270, 100, 40, false, 0)]
-    [InlineData(90, 100, 40, true, 0)]
-    [InlineData(180, 100, 40, true, 0)]
-    [InlineData(270, 100, 40, true, 0)]
-    [InlineData(90, 240, 108, false, 2)]
-    [InlineData(90, 240, 108, true, 2)]
-    [InlineData(270, 240, 108, true, 2)]
-    [InlineData(90, 60, 108, true, 2)] // split screen: bars above and below
-    public void TheTurnedImageIsTodaysImageTurned(int turn, uint windowWidth, uint windowHeight, bool overlays, int tolerance)
+    [InlineData(90, 32, 128, 32, false, 0)] // 1:1, powers of two: the normalised coordinates are exact
+    [InlineData(180, 32, 128, 32, false, 0)]
+    [InlineData(270, 32, 128, 32, false, 0)]
+    [InlineData(90, 32, 128, 32, true, 0)]
+    [InlineData(180, 32, 128, 32, true, 0)]
+    [InlineData(270, 32, 128, 32, true, 0)]
+    [InlineData(90, 40, 240, 108, false, 2)]
+    [InlineData(90, 40, 240, 108, true, 2)]
+    [InlineData(270, 40, 240, 108, true, 2)]
+    [InlineData(90, 40, 60, 108, true, 2)] // split screen: bars above and below
+    public void TheTurnedImageIsTodaysImageTurned(int turn, uint gameHeight, uint windowWidth, uint windowHeight, bool overlays, int tolerance)
     {
         using IDisposable driver = SoftwareVulkan.Use();
         using var harness = new HleHarness(fixture, "presentrotation");
         using var renderer = new VulkanRenderer(new VulkanRendererOptions { VSync = false, AsyncShaders = false, AsyncPipelines = false });
         const int GameWidth = 64;
-        const int GameHeight = 40;
-        byte[] game = Picture(GameWidth, GameHeight, 1);
+        byte[] game = Picture(GameWidth, (int)gameHeight, 1);
         var window = new Extent2D(windowWidth, windowHeight);
         var rotation = (PresentRotation)turn;
         if (overlays)
@@ -165,9 +164,9 @@ public sealed class RendererPresentRotationTests(GuestMemoryFixture fixture)
             renderer.SetOverlay(Picture(9, 6, 5), 9, 6);
         }
 
-        byte[] today = renderer.PresentForTest(game, GameWidth, GameHeight, window, PresentRotation.None);
-        byte[] turned = renderer.PresentForTest(game, GameWidth, GameHeight, window, rotation);
-        byte[] again = renderer.PresentForTest(game, GameWidth, GameHeight, window, rotation); // the turned overlays kept
+        byte[] today = renderer.PresentForTest(game, GameWidth, gameHeight, window, PresentRotation.None);
+        byte[] turned = renderer.PresentForTest(game, GameWidth, gameHeight, window, rotation);
+        byte[] again = renderer.PresentForTest(game, GameWidth, gameHeight, window, rotation); // the turned overlays kept
 
         byte[] expected = PresentRotationMath.RotatePixels(today, (int)windowWidth, (int)windowWidth, (int)windowHeight, rotation);
         Assert.InRange(LargestDifference(expected, turned), 0, tolerance);
@@ -176,5 +175,166 @@ public sealed class RendererPresentRotationTests(GuestMemoryFixture fixture)
         var opposite = (PresentRotation)((turn + 180) % 360);
         byte[] upsideDown = PresentRotationMath.RotatePixels(today, (int)windowWidth, (int)windowWidth, (int)windowHeight, opposite);
         Assert.True(LargestDifference(upsideDown, turned) > 50);
+    }
+
+    private static VulkanRenderer NewRenderer() =>
+        new(new VulkanRendererOptions { VSync = false, AsyncShaders = false, AsyncPipelines = false });
+
+    /// <summary>Random pixels with every alpha, not only 255 (a game's surface holds whatever it blended there).</summary>
+    private static byte[] Translucent(uint width, uint height, int seed)
+    {
+        byte[] pixels = new byte[width * height * 4];
+        new Random(seed).NextBytes(pixels);
+        return pixels;
+    }
+
+    private static void SetOverlays(VulkanRenderer renderer, int seed)
+    {
+        renderer.SetStatusOverlay(Picture(13, 5, seed), 13, 5);
+        renderer.SetCenterOverlay(Picture(300, 7, seed + 1), 300, 7);
+        renderer.SetSideOverlay(Picture(11, 17, seed + 2), 11, 17);
+        renderer.SetOverlay(Picture(9, 6, seed + 3), 9, 6);
+    }
+
+    private static byte[] Turned(byte[] today, Extent2D window, int turn) =>
+        PresentRotationMath.RotatePixels(today, (int)window.Width, (int)window.Width, (int)window.Height, (PresentRotation)turn);
+
+    private static void SwapRedAndBlue(byte[] pixels)
+    {
+        for (int i = 0; i < pixels.Length; i += 4)
+        {
+            (pixels[i], pixels[i + 2]) = (pixels[i + 2], pixels[i]);
+        }
+    }
+
+    /// <summary>
+    /// The targets a game presents that are not a plain one shown whole, with every alpha and the overlays: another
+    /// internal resolution (its image is scaled, the picture's place is not), a frame smaller than the surface it is in,
+    /// and either channel order on both sides. Tolerance 0 where a fragment falls on a texel's centre and the sizes are
+    /// powers of two; the scaled ones as in <see cref="TheTurnedImageIsTodaysImageTurned"/>.
+    /// </summary>
+    [SoftwareVulkanTheory]
+    [InlineData(90, 64, 32, 0.75f, 128, 32, false, false, 2)]
+    [InlineData(270, 64, 32, 0.75f, 128, 32, false, false, 2)]
+    [InlineData(90, 64, 32, 2f, 128, 64, false, false, 0)] // the 2x image pixel by pixel
+    [InlineData(180, 64, 32, 2f, 128, 64, false, false, 0)]
+    [InlineData(270, 64, 32, 2f, 128, 32, false, false, 2)] // the 2x image halved
+    [InlineData(90, 32, 16, 1f, 32, 32, false, false, 0)] // the target's top-left quarter, bars above and below
+    [InlineData(180, 32, 16, 1f, 128, 16, false, false, 0)]
+    [InlineData(270, 32, 16, 1f, 128, 16, false, false, 0)]
+    [InlineData(90, 64, 32, 1f, 128, 32, true, false, 0)]
+    [InlineData(90, 64, 32, 1f, 128, 32, false, true, 0)]
+    [InlineData(270, 64, 32, 1f, 128, 32, true, true, 0)]
+    public void EveryKindOfTargetIsTurned(int turn, uint shownWidth, uint shownHeight, float scale, uint windowWidth, uint windowHeight,
+        bool rgbaGame, bool rgbaWindow, int tolerance)
+    {
+        using IDisposable driver = SoftwareVulkan.Use();
+        using var harness = new HleHarness(fixture, "presenttargets");
+        using VulkanRenderer renderer = NewRenderer();
+        const uint TargetWidth = 64;
+        const uint TargetHeight = 32;
+        byte[] game = Translucent((uint)(TargetWidth * scale), (uint)(TargetHeight * scale), 11);
+        var window = new Extent2D(windowWidth, windowHeight);
+        var target = new PresentTestTarget(shownWidth, shownHeight, scale,
+            rgbaGame ? Format.R8G8B8A8Unorm : Format.B8G8R8A8Unorm, rgbaWindow ? Format.R8G8B8A8Unorm : Format.B8G8R8A8Unorm);
+        SetOverlays(renderer, 20);
+
+        byte[] today = renderer.PresentForTest(game, TargetWidth, TargetHeight, window, PresentRotation.None, target);
+        byte[] turned = renderer.PresentForTest(game, TargetWidth, TargetHeight, window, (PresentRotation)turn, target);
+
+        Assert.InRange(LargestDifference(Turned(today, window, turn), turned), 0, tolerance);
+        Assert.True(LargestDifference(Turned(today, window, (turn + 180) % 360), turned) > 50);
+    }
+
+    /// <summary>The colours are the same whatever the channel order of the target and of the window's images. Without the
+    /// side overlay, the only one that is blended and not copied.</summary>
+    [SoftwareVulkanTheory]
+    [InlineData(0)]
+    [InlineData(90)]
+    public void TheChannelOrdersChangeNoColour(int turn)
+    {
+        using IDisposable driver = SoftwareVulkan.Use();
+        using var harness = new HleHarness(fixture, "presentchannels");
+        using VulkanRenderer renderer = NewRenderer();
+        byte[] bgra = Translucent(64, 32, 12);
+        byte[] rgba = (byte[])bgra.Clone();
+        SwapRedAndBlue(rgba);
+        var window = new Extent2D(128, 32);
+        renderer.SetStatusOverlay(Picture(13, 5, 30), 13, 5);
+        renderer.SetOverlay(Picture(9, 6, 31), 9, 6);
+
+        byte[] plain = renderer.PresentForTest(bgra, 64, 32, window, (PresentRotation)turn);
+        byte[] rgbaGame = renderer.PresentForTest(rgba, 64, 32, window, (PresentRotation)turn, new PresentTestTarget(GameFormat: Format.R8G8B8A8Unorm));
+        byte[] rgbaWindow = renderer.PresentForTest(bgra, 64, 32, window, (PresentRotation)turn, new PresentTestTarget(WindowFormat: Format.R8G8B8A8Unorm));
+
+        Assert.Equal(plain, rgbaGame);
+        SwapRedAndBlue(rgbaWindow);
+        Assert.Equal(plain, rgbaWindow);
+    }
+
+    /// <summary>A frame smaller than its surface, enlarged: the rest of the surface never bleeds into the picture's edge
+    /// (there is red only in what is not shown). Today's blit may take those texels at the last half texel, so this case
+    /// is not compared with it.</summary>
+    [SoftwareVulkanTheory]
+    [InlineData(90)]
+    [InlineData(180)]
+    [InlineData(270)]
+    public void TheRestOfTheSurfaceDoesNotBleedIntoTheTurnedPicture(int turn)
+    {
+        using IDisposable driver = SoftwareVulkan.Use();
+        using var harness = new HleHarness(fixture, "presentbleed");
+        using VulkanRenderer renderer = NewRenderer();
+        byte[] game = new byte[64 * 32 * 4];
+        for (int y = 0; y < 32; y++)
+        {
+            for (int x = 0; x < 64; x++)
+            {
+                int offset = (y * 64 + x) * 4;
+                bool shown = x < 32 && y < 16;
+                game[offset] = shown ? (byte)255 : (byte)0;
+                game[offset + 2] = shown ? (byte)0 : (byte)255;
+                game[offset + 3] = 255;
+            }
+        }
+
+        byte[] turned = renderer.PresentForTest(game, 64, 32, new Extent2D(128, 64), (PresentRotation)turn, new PresentTestTarget(32, 16));
+
+        for (int i = 0; i < turned.Length; i += 4)
+        {
+            Assert.Equal((255, 0, 0), (turned[i], turned[i + 1], turned[i + 2]));
+        }
+    }
+
+    /// <summary>The turned pixels kept with an overlay are those of this overlay and of this turn: the same overlay on a
+    /// display turned from 90 to 270 degrees (the same size) and back, then others of the same sizes, then none.</summary>
+    [SoftwareVulkanFact]
+    public void TheKeptTurnedOverlaysFollowTheTurnAndTheOverlay()
+    {
+        using IDisposable driver = SoftwareVulkan.Use();
+        using var harness = new HleHarness(fixture, "presentkeptoverlays");
+        using VulkanRenderer renderer = NewRenderer();
+        byte[] game = Translucent(64, 32, 13);
+        var window = new Extent2D(128, 32);
+        SetOverlays(renderer, 40);
+        byte[] first = renderer.PresentForTest(game, 64, 32, window, PresentRotation.None);
+        foreach (int turn in new[] { 90, 270, 90, 180 })
+        {
+            Assert.Equal(Turned(first, window, turn), renderer.PresentForTest(game, 64, 32, window, (PresentRotation)turn));
+        }
+
+        byte[] before = renderer.PresentForTest(game, 64, 32, window, PresentRotation.Clockwise90);
+        SetOverlays(renderer, 50);
+        byte[] after = renderer.PresentForTest(game, 64, 32, window, PresentRotation.Clockwise90);
+        byte[] second = renderer.PresentForTest(game, 64, 32, window, PresentRotation.None);
+        Assert.Equal(Turned(second, window, 90), after);
+        Assert.NotEqual(before, after);
+
+        renderer.SetStatusOverlay(null, 0, 0);
+        renderer.SetCenterOverlay(null, 0, 0);
+        renderer.SetSideOverlay(null, 0, 0);
+        renderer.SetOverlay(null, 0, 0);
+        byte[] bare = renderer.PresentForTest(game, 64, 32, window, PresentRotation.Clockwise90);
+        Assert.Equal(Turned(renderer.PresentForTest(game, 64, 32, window, PresentRotation.None), window, 90), bare);
+        Assert.NotEqual(after, bare);
     }
 }

@@ -27,6 +27,16 @@ internal readonly record struct PresentMapping(
     float SourceYPerX, float SourceYPerY, float SourceYOffset, float SourceYMax,
     float TexelWidth, float TexelHeight);
 
+/// <summary>Tests (<see cref="VulkanRenderer.PresentForTest"/>): the presented target where it is not a plain B8G8R8A8 one
+/// shown whole; a zero means exactly that.</summary>
+/// <param name="ShownWidth">the frame's width, when smaller than the target's</param>
+/// <param name="ShownHeight">the frame's height, when smaller than the target's</param>
+/// <param name="Scale">the target's internal resolution (VulkanRenderer.ResScale.cs)</param>
+/// <param name="GameFormat">the target's format</param>
+/// <param name="WindowFormat">the swapchain's format</param>
+internal readonly record struct PresentTestTarget(uint ShownWidth = 0, uint ShownHeight = 0, float Scale = 0,
+    Format GameFormat = Format.Undefined, Format WindowFormat = Format.Undefined);
+
 /// <summary>The only place that knows how window coordinates become panel coordinates (pure functions).</summary>
 internal static class PresentRotationMath
 {
@@ -238,7 +248,7 @@ void main() {
             return true;
         }
 
-        Result result = _core.SurfaceExt!.GetPhysicalDeviceSurfaceCapabilities(_core.Physical, _core.Surface, out SurfaceCapabilitiesKHR capabilities);
+        Result result = ReadSurfaceCapabilities(out SurfaceCapabilitiesKHR capabilities);
         return result != Result.Success || capabilities.CurrentTransform != _swapSurfaceTransform;
     }
 
@@ -503,25 +513,34 @@ void main() {
     /// Tests: what the display's image holds after <paramref name="gameBgra"/> (<paramref name="gameWidth"/> x
     /// <paramref name="gameHeight"/>) and the overlays set are presented in a window of <paramref name="window"/>, turned
     /// by <paramref name="rotation"/>: B,G,R,A rows in the panel's orientation. The same recording as a swapchain's.
+    /// With <paramref name="target"/>, the pixels are the target's image at its internal resolution, and the rows in and
+    /// out have the byte order of their formats.
     /// </summary>
-    internal byte[] PresentForTest(byte[] gameBgra, uint gameWidth, uint gameHeight, Extent2D window, PresentRotation rotation)
+    internal byte[] PresentForTest(byte[] gameBgra, uint gameWidth, uint gameHeight, Extent2D window, PresentRotation rotation,
+        PresentTestTarget target = default)
     {
-        const Format TestFormat = Format.B8G8R8A8Unorm;
+        Format gameFormat = target.GameFormat == Format.Undefined ? Format.B8G8R8A8Unorm : target.GameFormat;
+        Format windowFormat = target.WindowFormat == Format.Undefined ? Format.B8G8R8A8Unorm : target.WindowFormat;
+        float scale = target.Scale == 0 ? 1f : target.Scale;
+        uint shownWidth = target.ShownWidth == 0 ? gameWidth : target.ShownWidth;
+        uint shownHeight = target.ShownHeight == 0 ? gameHeight : target.ShownHeight;
+        uint gameImageWidth = ScaleDim(gameWidth, scale);
+        uint gameImageHeight = ScaleDim(gameHeight, scale);
         bool sideways = rotation is PresentRotation.Clockwise90 or PresentRotation.Clockwise270;
         Extent2D imageExtent = sideways ? PresentRotationMath.Transposed(window) : window;
         _swapExtent = window;
         _swapImageExtent = imageExtent;
         _swapRotation = rotation;
-        _swapFormat = TestFormat;
-        (Image gameImage, ImageView gameView, ImageMemoryPool.Allocation gameMemory) = CreateImage(MemCat.Other, gameWidth, gameHeight, TestFormat,
+        _swapFormat = windowFormat;
+        (Image gameImage, ImageView gameView, ImageMemoryPool.Allocation gameMemory) = CreateImage(MemCat.Other, gameImageWidth, gameImageHeight, gameFormat,
             ImageUsageFlags.SampledBit | ImageUsageFlags.TransferDstBit | ImageUsageFlags.TransferSrcBit, ImageAspectFlags.ColorBit);
-        (Image image, ImageView view, ImageMemoryPool.Allocation memory) = CreateImage(MemCat.Other, imageExtent.Width, imageExtent.Height, TestFormat,
+        (Image image, ImageView view, ImageMemoryPool.Allocation memory) = CreateImage(MemCat.Other, imageExtent.Width, imageExtent.Height, windowFormat,
             ImageUsageFlags.ColorAttachmentBit | ImageUsageFlags.TransferDstBit | ImageUsageFlags.TransferSrcBit, ImageAspectFlags.ColorBit);
         ulong size = (ulong)imageExtent.Width * imageExtent.Height * 4;
         (Buffer readBuffer, DeviceMemory readMemory, nint readPointer) = _core.CreateReadbackBuffer(size, BufferUsageFlags.TransferDstBit, MemCat.Readback, out _);
         try
         {
-            ulong gameSize = (ulong)gameWidth * gameHeight * 4;
+            ulong gameSize = (ulong)gameImageWidth * gameImageHeight * 4;
             CommandBuffer cmd = Cmd;
             (Buffer buffer, ulong offset, nint pointer) = Upload(gameSize, 16);
             gameBgra.AsSpan(0, (int)gameSize).CopyTo(new Span<byte>((void*)pointer, (int)gameSize));
@@ -531,15 +550,15 @@ void main() {
             {
                 BufferOffset = offset,
                 ImageSubresource = new ImageSubresourceLayers(ImageAspectFlags.ColorBit, 0, 0, 1),
-                ImageExtent = new Extent3D(gameWidth, gameHeight, 1),
+                ImageExtent = new Extent3D(gameImageWidth, gameImageHeight, 1),
             };
             _vk.CmdCopyBufferToImage(cmd, buffer, gameImage, ImageLayout.TransferDstOptimal, 1, in region);
             Barrier(gameImage, ImageLayout.TransferDstOptimal, ImageLayout.General, ImageAspectFlags.ColorBit,
                 PipelineStageFlags.TransferBit, PipelineStageFlags.TransferBit | PipelineStageFlags.FragmentShaderBit,
                 AccessFlags.TransferWriteBit, AccessFlags.TransferReadBit | AccessFlags.ShaderReadBit);
 
-            var game = new RenderTarget { Width = gameWidth, Height = gameHeight, Stride = gameWidth, Image = gameImage, View = gameView, Mem = gameMemory, Format = TestFormat };
-            (ImageLayout layout, PipelineStageFlags stage, AccessFlags access) = RecordWindowImage(game, gameWidth, gameHeight, image, 0);
+            var game = new RenderTarget { Width = gameWidth, Height = gameHeight, Stride = gameWidth, Image = gameImage, View = gameView, Mem = gameMemory, Format = gameFormat, Scale = scale };
+            (ImageLayout layout, PipelineStageFlags stage, AccessFlags access) = RecordWindowImage(game, shownWidth, shownHeight, image, 0);
             Barrier(image, layout, ImageLayout.TransferSrcOptimal, ImageAspectFlags.ColorBit,
                 stage, PipelineStageFlags.TransferBit, access, AccessFlags.TransferReadBit);
             var back = new BufferImageCopy
