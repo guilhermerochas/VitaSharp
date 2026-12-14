@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Globalization;
 using VitaSharp.Core.Gpu;
 using VitaSharp.Core.Hle.Modules;
@@ -334,9 +335,28 @@ public sealed class RendererTexSetPersistTests(GuestMemoryFixture fx)
         AssertShows(Red, screen.Shown(texture), "the surface rendered after the CPU filled it, drawn again");
     }
 
-    /// <summary>Thousands of frames whose textures keep changing: the sets that exist and the managed heap stop growing after
-    /// the first frames, and the draws of unchanged textures still bind kept sets. Every set written for a changed
-    /// texture stayed in the pool until it was full (4096), then the whole pool was dropped for a new one.</summary>
+    /// <summary>The file the child test host writes the heap's growth to; set only for the child of
+    /// <see cref="ThousandsOfFramesOfChangingTexturesDoNotGrowTheManagedHeap"/>.</summary>
+    private const string HeapGrowthVariable = "VitaSharpTests_TexSetHeapGrowth";
+
+    /// <summary>The managed heap with nothing left to finalize: objects waiting for their finalizer keep what they point at
+    /// for one more collection, and <see cref="GC.GetTotalMemory"/> alone stops at the first collection that changes the
+    /// heap by less than 5%.</summary>
+    private static long SettledHeap()
+    {
+        for (int i = 0; i < 3; i++)
+        {
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+        }
+
+        return GC.GetTotalMemory(forceFullCollection: true);
+    }
+
+    /// <summary>Thousands of frames whose textures keep changing: the sets that exist stop growing after the first frames, and
+    /// the draws of unchanged textures still bind kept sets. Every set written for a changed texture stayed in the pool
+    /// until it was full (4096), then the whole pool was dropped for a new one. The managed heap is measured when this
+    /// test is alone in its process (<see cref="ThousandsOfFramesOfChangingTexturesDoNotGrowTheManagedHeap"/>).</summary>
     [SoftwareVulkanFact]
     public void ThousandsOfFramesOfChangingTexturesKeepTheSameNumberOfSets()
     {
@@ -350,6 +370,7 @@ public sealed class RendererTexSetPersistTests(GuestMemoryFixture fx)
             Fill(data[i], 16 * 16, Red);
         }
 
+        string? heapGrowthFile = Environment.GetEnvironmentVariable(HeapGrowthVariable);
         int setsAfterWarmUp = 0;
         long heapAfterWarmUp = 0;
         for (int frame = 0; frame < Frames; frame++)
@@ -357,7 +378,7 @@ public sealed class RendererTexSetPersistTests(GuestMemoryFixture fx)
             if (frame == WarmFrames)
             {
                 setsAfterWarmUp = screen.Renderer.KeptTexSetCount;
-                heapAfterWarmUp = GC.GetTotalMemory(forceFullCollection: true);
+                heapAfterWarmUp = heapGrowthFile != null ? SettledHeap() : 0;
             }
 
             // a texture changes in two frames of three (each change replaces a view: every kept set is written again)
@@ -369,15 +390,60 @@ public sealed class RendererTexSetPersistTests(GuestMemoryFixture fx)
             screen.Frame(textures);
         }
 
-        long heapGrowth = GC.GetTotalMemory(forceFullCollection: true) - heapAfterWarmUp;
+        if (heapGrowthFile != null)
+        {
+            File.WriteAllText(heapGrowthFile, (SettledHeap() - heapAfterWarmUp).ToString(CultureInfo.InvariantCulture));
+        }
+
         int sets = screen.Renderer.KeptTexSetCount;
         Assert.True(sets == setsAfterWarmUp && sets <= 8 * (Textures + 1), $"{setsAfterWarmUp} kept sets after {WarmFrames} frames, {sets} after {Frames}");
-        Assert.True(heapGrowth < 512 << 10, $"the managed heap grew {heapGrowth} bytes in {Frames - WarmFrames} frames");
         Assert.True(screen.Renderer.KeptTexSetHits >= Frames / 3 * Textures, $"{screen.Renderer.KeptTexSetHits} draws bound a kept set");
         // the F8 capture's renderer line has the same numbers
         string report = screen.Renderer.Report() ?? "";
         Assert.Contains("kept texture sets (VITASHARP_TEXSET_PERSIST)", report);
         Assert.Contains($"{sets} of {VulkanRenderer.KeptTexSetLimit} sets exist", report);
+    }
+
+    /// <summary>The managed heap does not grow with the frames of
+    /// <see cref="ThousandsOfFramesOfChangingTexturesKeepTheSameNumberOfSets"/>, run in a child test host with nothing else
+    /// in it: the heap is the whole process's, and in the suite it also holds the sessions, threads and finalizers of the
+    /// tests before (on the macOS runner 7 ended sessions, and 1.5 MB more after the frames than before them).</summary>
+    [SoftwareVulkanFact]
+    public void ThousandsOfFramesOfChangingTexturesDoNotGrowTheManagedHeap()
+    {
+        string folder = Path.Combine(Path.GetTempPath(), "vitasharp-texsetheap-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(folder);
+        try
+        {
+            string growthFile = Path.Combine(folder, "growth.txt");
+            string dotnet = Environment.ProcessPath is { } host && Path.GetFileNameWithoutExtension(host) == "dotnet"
+                ? host
+                : Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") ?? "dotnet";
+            var start = new ProcessStartInfo(dotnet)
+            {
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                UseShellExecute = false,
+                WorkingDirectory = folder,
+            };
+            start.ArgumentList.Add("test");
+            start.ArgumentList.Add(typeof(RendererTexSetPersistTests).Assembly.Location);
+            start.ArgumentList.Add("--filter");
+            start.ArgumentList.Add($"FullyQualifiedName={typeof(RendererTexSetPersistTests).FullName}.{nameof(ThousandsOfFramesOfChangingTexturesKeepTheSameNumberOfSets)}");
+            start.Environment[HeapGrowthVariable] = growthFile;
+            start.Environment["DOTNET_DbgEnableMiniDump"] = "0";
+            using Process child = Process.Start(start)!;
+            Task<string> errors = child.StandardError.ReadToEndAsync();
+            string output = child.StandardOutput.ReadToEnd() + errors.GetAwaiter().GetResult();
+            child.WaitForExit();
+            Assert.True(child.ExitCode == 0 && File.Exists(growthFile), $"the child test host ended with {child.ExitCode}:\n{output}");
+            long heapGrowth = long.Parse(File.ReadAllText(growthFile), CultureInfo.InvariantCulture);
+            Assert.True(heapGrowth < 512 << 10, $"the managed heap grew {heapGrowth} bytes in the frames after the warm-up");
+        }
+        finally
+        {
+            Directory.Delete(folder, true);
+        }
     }
 
     /// <summary>More textures than kept sets: the pool never grows past its size, every draw still shows its own texture, and
