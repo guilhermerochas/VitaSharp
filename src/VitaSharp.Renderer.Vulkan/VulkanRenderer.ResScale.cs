@@ -435,7 +435,7 @@ public sealed unsafe partial class VulkanRenderer
     private bool MirrorRenderTargetScaled(RenderTarget rt)
     {
         int guestBpp = Formats.ColorBytesPerPixel(rt.ColorFormat);
-        if (rt.Format == Format.B8G8R8A8Unorm || HostBytesPerPixel(rt.Format) != guestBpp || rt.ImgW > rt.Stride)
+        if (rt.Format == Format.B8G8R8A8Unorm || HostBytesPerPixel(rt.Format) != guestBpp || Formats.HoldsFiveBitReordered(rt.ColorFormat, rt.Format) || rt.ImgW > rt.Stride)
         {
             return false;
         }
@@ -510,7 +510,8 @@ public sealed unsafe partial class VulkanRenderer
 
     /// <summary>The target's image can be copied raw into packed scaled rows (<see cref="ScaledRowsOf"/>).</summary>
     private static bool ScaledRowsCopyable(RenderTarget rt) =>
-        rt.Format != Format.B8G8R8A8Unorm && HostBytesPerPixel(rt.Format) == Formats.ColorBytesPerPixel(rt.ColorFormat);
+        rt.Format != Format.B8G8R8A8Unorm && HostBytesPerPixel(rt.Format) == Formats.ColorBytesPerPixel(rt.ColorFormat)
+        && !Formats.HoldsFiveBitReordered(rt.ColorFormat, rt.Format);
 
     /// <summary>
     /// Above native: the <see cref="Core.Gxm.Shader.ShaderGenerator.RtReinterpretFlag"/> bits of each fragment texture

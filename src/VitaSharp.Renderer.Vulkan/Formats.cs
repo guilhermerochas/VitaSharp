@@ -244,11 +244,16 @@ public static class Formats
         0x00000000 => Format.R8G8B8A8Unorm,
         0xE0800000 => Format.R8G8B8A8SNorm,
         0x01000000 => Format.R16G16B16A16Sfloat,
-        0x30000000 => Format.R5G6B5UnormPack16,
+        0x30000000 => ((colorFormat >> 20) & 3) == 0 ? Format.B5G6R5UnormPack16 : Format.R5G6B5UnormPack16,
         0x21000000 => Format.B10G11R11UfloatPack32,
         0x31000000 => Format.E5B9G9R9UfloatPack32,
         0x10000000 => Format.R8G8B8A8Unorm,
-        0x40000000 => Format.A1R5G5B5UnormPack16,
+        0x40000000 => ((colorFormat >> 20) & 3) switch
+        {
+            2 => Format.R5G5B5A1UnormPack16,
+            3 => Format.B5G5R5A1UnormPack16,
+            _ => Format.A1R5G5B5UnormPack16, // ABGR too: A1B5G5R5 is an extension's format (VK_KHR_maintenance5); its fields are reordered
+        },
         0x50000000 => ((colorFormat >> 20) & 3) switch
         {
             0 => Format.A4B4G4R4UnormPack16,
@@ -316,6 +321,63 @@ public static class Formats
         2 => M(R, G, B, A),
         _ => M(B, G, R, A),
     };
+
+    /// <summary>Where the fields of a 16-bit pixel with 5-bit red and blue start, and the width of the other two
+    /// (<see cref="AlphaBits"/> 0: no alpha).</summary>
+    public readonly record struct FiveBitFields(int Red, int Green, int Blue, int Alpha, int GreenBits, int AlphaBits);
+
+    /// <summary>
+    /// A U5U6U5 or U1U5U5U5 colour surface in an order other than RGB and ARGB, the ones R5G6B5 and A1R5G5B5 hold (gxm.h
+    /// names the fields from the top bits down): U5U6U5_BGR, U1U5U5U5_ABGR, U5U5U5U1_RGBA and U5U5U5U1_BGRA.
+    /// </summary>
+    public static bool IsReorderedFiveBitSurface(uint colorFormat) => (colorFormat & 0xF1800000) switch
+    {
+        0x30000000 => ((colorFormat >> 20) & 3) == 0,
+        0x40000000 => ((colorFormat >> 20) & 3) != 1,
+        _ => false,
+    };
+
+    /// <summary>The fields of an <see cref="IsReorderedFiveBitSurface"/> surface's pixel.</summary>
+    public static FiveBitFields FiveBitFieldsOf(uint colorFormat) => (colorFormat & 0xF1800000) == 0x30000000
+        ? new(0, 5, 11, 0, 6, 0)
+        : ((colorFormat >> 20) & 3) switch
+        {
+            0 => new(0, 5, 10, 15, 5, 1),
+            2 => new(11, 6, 1, 0, 5, 1),
+            _ => new(1, 6, 11, 0, 5, 1),
+        };
+
+    /// <summary>Whether an image of <paramref name="hostFormat"/> holds an <see cref="IsReorderedFiveBitSurface"/> surface in
+    /// the RGB or ARGB order: its 16-bit pixels are the surface's with red and blue (and alpha) elsewhere.</summary>
+    public static bool HoldsFiveBitReordered(uint colorFormat, Format hostFormat) =>
+        hostFormat is Format.R5G6B5UnormPack16 or Format.A1R5G5B5UnormPack16 && IsReorderedFiveBitSurface(colorFormat);
+
+    /// <summary>The fields R5G6B5 (no alpha) and A1R5G5B5 have, for <see cref="HoldsFiveBitReordered"/> images.</summary>
+    public static FiveBitFields HostFiveBitFields(uint colorFormat) =>
+        (colorFormat & 0xF1800000) == 0x30000000 ? new(11, 5, 0, 0, 6, 0) : new(10, 5, 0, 15, 5, 1);
+
+    /// <summary>
+    /// The view mapping that shows an <see cref="IsReorderedFiveBitSurface"/> image (logical components, whatever its
+    /// host format) as the upload of the same memory as a texture of <paramref name="texFormat"/> does, for
+    /// <see cref="TextureSwizzle"/> to be applied on top. Null when the texture cuts the pixel into other fields (another
+    /// base format, or the 1-bit field at the other end).
+    /// </summary>
+    public static ComponentMapping? FiveBitMemoryOrder(uint colorFormat, uint texFormat)
+    {
+        TexBase texBase = GxmFormats.BaseOf(texFormat);
+        if ((colorFormat & 0xF1800000) == 0x30000000)
+        {
+            return texBase == TexBase.U5U6U5 ? M(B, G, R, O) : null;
+        }
+
+        uint order = (colorFormat >> 20) & 3;
+        if (texBase != TexBase.U1U5U5U5 || TextureDecoder.IsU5U5U5U1(texFormat) != order >= 2)
+        {
+            return null;
+        }
+
+        return order == 2 ? M(R, G, B, A) : M(B, G, R, A);
+    }
 
     /// <summary>The view mapping that applies <paramref name="outer"/> to the image as seen through <paramref name="inner"/>.</summary>
     public static ComponentMapping Compose(ComponentMapping inner, ComponentMapping outer)

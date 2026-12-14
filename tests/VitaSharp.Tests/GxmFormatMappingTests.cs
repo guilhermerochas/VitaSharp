@@ -151,8 +151,6 @@ public sealed class GxmFormatMappingTests
         [
             (0x00000000, Format.R8G8B8A8Unorm, 4), // U8U8U8U8
             (0x10000000, Format.R8G8B8A8Unorm, 3), // U8U8U8
-            (0x30000000, Format.R5G6B5UnormPack16, 2), // U5U6U5
-            (0x40000000, Format.A1R5G5B5UnormPack16, 2), // U1U5U5U5
             (0xF0000000, Format.R16Sfloat, 2), // F16
             (0x00800000, Format.R16G16Sfloat, 4), // F16F16
             (0x10800000, Format.R32Sfloat, 4), // F32
@@ -191,6 +189,20 @@ public sealed class GxmFormatMappingTests
             Assert.Equal(s, Formats.FourBitOrder(fourBit[s]));
             // a texture of the surface's own order reads back what the program wrote
             Same(M(R, G, B, A), VulkanRenderer.RtSwizzle(fourBit[s], 0x50000000 | s << 20, (uint)TexBase.U4U4U4U4 | s << 12), $"U4U4U4U4 order {s}");
+        }
+
+        // U5U6U5 BGR and RGB, U1U5U5U5 ABGR, ARGB, RGBA and BGRA: the host format with the same fields; ABGR has none in
+        // core Vulkan and keeps A1R5G5B5, its fields reordered in memory
+        (uint Surface, Format Format)[] fiveBit =
+        [
+            (0x30000000, Format.B5G6R5UnormPack16), (0x30100000, Format.R5G6B5UnormPack16), (0x40000000, Format.A1R5G5B5UnormPack16),
+            (0x40100000, Format.A1R5G5B5UnormPack16), (0x40200000, Format.R5G5B5A1UnormPack16), (0x40300000, Format.B5G5R5A1UnormPack16),
+        ];
+        foreach ((uint surface, Format format) in fiveBit)
+        {
+            Assert.Equal(format, Formats.ColorFormat(surface));
+            Assert.Equal(2, Formats.ColorBytesPerPixel(surface));
+            Assert.Equal(surface is not (0x30100000 or 0x40100000), Formats.IsReorderedFiveBitSurface(surface));
         }
 
         // U8U3U3U2 and S5S5U6 are 16-bit surfaces

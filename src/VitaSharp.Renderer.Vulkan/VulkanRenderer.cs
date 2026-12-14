@@ -1184,7 +1184,14 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
     private Format RenderableFormat(Format f) =>
         // A4R4G4B4 and A4B4G4R4 are core formats from Vulkan 1.3 on
         (f is not (Format.A4R4G4B4UnormPack16 or Format.A4B4G4R4UnormPack16) || _core.Properties.ApiVersion >= Vk.Version13)
-        && (BlendSupported(f) || _core.SupportsUnblendedColorAttachment(f)) ? f : Format.R8G8B8A8Unorm;
+        && (BlendSupported(f) || _core.SupportsUnblendedColorAttachment(f)) ? f : f switch
+        {
+            // U5U6U5_BGR, U5U5U5U1_RGBA and U5U5U5U1_BGRA on a GPU without their format: the same fields in the order
+            // every GPU has, reordered in memory (Formats.HoldsFiveBitReordered)
+            Format.B5G6R5UnormPack16 => RenderableFormat(Format.R5G6B5UnormPack16),
+            Format.R5G5B5A1UnormPack16 or Format.B5G5R5A1UnormPack16 => RenderableFormat(Format.A1R5G5B5UnormPack16),
+            _ => Format.R8G8B8A8Unorm,
+        };
 
     private readonly Dictionary<Format, bool> _blendOk = new();
 
@@ -1407,6 +1414,10 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
         LogicalOrder,
         /// <summary>U4U4U4U4 in an RGBA8 image (a GPU that cannot render its field order).</summary>
         FourBitWidened,
+        /// <summary>A <see cref="Formats.IsReorderedFiveBitSurface"/> surface in an RGBA8 image.</summary>
+        FiveBitWidened,
+        /// <summary>A <see cref="Formats.IsReorderedFiveBitSurface"/> surface in an R5G6B5 or A1R5G5B5 image.</summary>
+        FiveBitReordered,
         /// <summary>U2F10F10F10 in an RGBA16F image.</summary>
         TenBitFloat,
     }
@@ -1430,6 +1441,16 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
         if (hostFormat == Format.R8G8B8A8Unorm && Formats.IsFourBitSurface(colorFormat))
         {
             return SurfaceLoad.FourBitWidened;
+        }
+
+        if (hostFormat == Format.R8G8B8A8Unorm && Formats.IsReorderedFiveBitSurface(colorFormat))
+        {
+            return SurfaceLoad.FiveBitWidened;
+        }
+
+        if (Formats.HoldsFiveBitReordered(colorFormat, hostFormat))
+        {
+            return SurfaceLoad.FiveBitReordered;
         }
 
         // U2F10F10F10 is rendered in an RGBA16F image, twice the bytes: copied as they are, the copy read past the upload
@@ -1487,6 +1508,21 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
                 Span<byte> rgba8 = reordered.AsSpan(0, mem.Length * 2);
                 U4ToRgba8(System.Runtime.InteropServices.MemoryMarshal.Cast<byte, ushort>(mem), rgba8, (rt.ColorFormat >> 20) & 3);
                 mem = rgba8;
+            }
+            else if (load == SurfaceLoad.FiveBitWidened)
+            {
+                reordered = System.Buffers.ArrayPool<byte>.Shared.Rent(mem.Length * 2);
+                Span<byte> rgba8 = reordered.AsSpan(0, mem.Length * 2);
+                FiveBitToRgba8(System.Runtime.InteropServices.MemoryMarshal.Cast<byte, ushort>(mem), rgba8, Formats.FiveBitFieldsOf(rt.ColorFormat));
+                mem = rgba8;
+            }
+            else if (load == SurfaceLoad.FiveBitReordered)
+            {
+                reordered = System.Buffers.ArrayPool<byte>.Shared.Rent(mem.Length);
+                Span<byte> hostOrder = reordered.AsSpan(0, mem.Length);
+                ReorderFiveBit(System.Runtime.InteropServices.MemoryMarshal.Cast<byte, ushort>(mem), System.Runtime.InteropServices.MemoryMarshal.Cast<byte, ushort>(hostOrder),
+                    Formats.FiveBitFieldsOf(rt.ColorFormat), Formats.HostFiveBitFields(rt.ColorFormat));
+                mem = hostOrder;
             }
             else if (load == SurfaceLoad.TenBitFloat)
             {
@@ -3019,7 +3055,7 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
     internal static bool DecodedToHalf(Format format) => format is Format.R8SNorm or Format.R16SNorm or Format.R16Sfloat
         or Format.R8G8Unorm or Format.R8G8SNorm or Format.R16G16Unorm or Format.R16G16SNorm or Format.R16G16Sfloat
         or Format.R4G4B4A4UnormPack16 or Format.B4G4R4A4UnormPack16 or Format.A4R4G4B4UnormPack16 or Format.A4B4G4R4UnormPack16
-        or Format.A1R5G5B5UnormPack16;
+        or Format.A1R5G5B5UnormPack16 or Format.B5G6R5UnormPack16 or Format.R5G5B5A1UnormPack16 or Format.B5G5R5A1UnormPack16;
 
     /// <summary>
     /// Decodes <paramref name="count"/> pixels of a <see cref="DecodedToHalf"/> <paramref name="format"/>, packed at the
@@ -3089,6 +3125,18 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
                     value[1] = ((packed >> 5) & 31) / 31f;
                     value[2] = (packed & 31) / 31f;
                     value[3] = packed >> 15;
+                    break;
+                }
+                case Format.B5G6R5UnormPack16 or Format.R5G5B5A1UnormPack16 or Format.B5G5R5A1UnormPack16:
+                {
+                    // the surface order each of them holds: U5U6U5_BGR, U5U5U5U1_RGBA, U5U5U5U1_BGRA
+                    int packed = BitConverter.ToUInt16(buffer[(i * 2)..]);
+                    Formats.FiveBitFields fields = Formats.FiveBitFieldsOf(format == Format.B5G6R5UnormPack16 ? 0x30000000u : format == Format.R5G5B5A1UnormPack16 ? 0x40200000u : 0x40300000u);
+                    int greenMax = (1 << fields.GreenBits) - 1;
+                    value[0] = ((packed >> fields.Red) & 31) / 31f;
+                    value[1] = ((packed >> fields.Green) & greenMax) / (float)greenMax;
+                    value[2] = ((packed >> fields.Blue) & 31) / 31f;
+                    value[3] = fields.AlphaBits == 0 ? 1f : (packed >> fields.Alpha) & 1;
                     break;
                 }
             }

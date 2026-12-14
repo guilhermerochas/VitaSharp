@@ -23,7 +23,7 @@ public sealed unsafe partial class VulkanRenderer
     /// <see cref="Formats.LogicalOrderSwizzle"/>), stored in guest byte order (RGBA: A,B,G,R; BGRA: A,R,G,B).</summary>
     private enum WritebackConvert : byte
     {
-        None, Half4ToU2F10F10F10, Rgba8ToRgb8, ReverseBytes, LogicalToBgra, Rgba8ToU4
+        None, Half4ToU2F10F10F10, Rgba8ToRgb8, ReverseBytes, LogicalToBgra, Rgba8ToU4, Rgba8ToFiveBit, ReorderFiveBit
     }
 
     private sealed class RtWriteback
@@ -42,6 +42,9 @@ public sealed unsafe partial class VulkanRenderer
         /// (VulkanRenderer.FloatBlocks.cs).</summary>
         public readonly List<(uint X, uint Y, uint W, uint H)> FloatCells = new();
         public (uint Address, uint Width, uint Height, uint Stride) FloatTarget;
+        /// <summary><see cref="WritebackConvert.Rgba8ToFiveBit"/> and <see cref="WritebackConvert.ReorderFiveBit"/>: the
+        /// surface's fields, and the image's for the second.</summary>
+        public Formats.FiveBitFields FiveBit, HostFiveBit;
         /// <summary>Program stores (VulkanRenderer.StoreWriteback.cs): the dirty-page stamp of the store.</summary>
         public uint Stamp;
         /// <summary>The address space of the process whose scene rendered the target (the frame retires later, maybe
@@ -64,6 +67,11 @@ public sealed unsafe partial class VulkanRenderer
             return s == 2 ? WritebackConvert.ReverseBytes : WritebackConvert.LogicalToBgra;
         }
 
+        if (Formats.HoldsFiveBitReordered(colorFormat, hostFormat))
+        {
+            return WritebackConvert.ReorderFiveBit;
+        }
+
         if (hostBpp == guestBpp)
         {
             return WritebackConvert.None;
@@ -75,6 +83,8 @@ public sealed unsafe partial class VulkanRenderer
             0x10000000 when hostFormat == Format.R8G8B8A8Unorm => WritebackConvert.Rgba8ToRgb8,
             // U4U4U4U4 on a GPU that cannot render its field order (NVIDIA: none; Intel: ABGR): the image is RGBA8
             0x50000000 when hostFormat == Format.R8G8B8A8Unorm => WritebackConvert.Rgba8ToU4,
+            // the U5U6U5 and U1U5U5U5 orders on a GPU that renders neither their format nor R5G6B5 / A1R5G5B5
+            0x30000000 or 0x40000000 when hostFormat == Format.R8G8B8A8Unorm && Formats.IsReorderedFiveBitSurface(colorFormat) => WritebackConvert.Rgba8ToFiveBit,
             _ => null,
         };
     }
@@ -391,6 +401,12 @@ public sealed unsafe partial class VulkanRenderer
         rtWriteback.GuestBpp = (uint)guestBpp;
         rtWriteback.Convert = conv;
         rtWriteback.Swizzle = (rt.ColorFormat >> 20) & 3;
+        if (conv is WritebackConvert.Rgba8ToFiveBit or WritebackConvert.ReorderFiveBit)
+        {
+            rtWriteback.FiveBit = Formats.FiveBitFieldsOf(rt.ColorFormat);
+            rtWriteback.HostFiveBit = Formats.HostFiveBitFields(rt.ColorFormat);
+        }
+
         rtWriteback.Space = AddressSpace.Current;
         var region = new BufferImageCopy
         {
@@ -458,6 +474,46 @@ public sealed unsafe partial class VulkanRenderer
             dst[i * 4 + 1] = (byte)(((pixel >> green) & 15) * 17);
             dst[i * 4 + 2] = (byte)(((pixel >> blue) & 15) * 17);
             dst[i * 4 + 3] = (byte)(((pixel >> alpha) & 15) * 17);
+        }
+    }
+
+    /// <summary>16-bit pixels with the fields of <paramref name="from"/> to the same values in those of
+    /// <paramref name="to"/> (of the same widths).</summary>
+    internal static void ReorderFiveBit(ReadOnlySpan<ushort> src, Span<ushort> dst, in Formats.FiveBitFields from, in Formats.FiveBitFields to)
+    {
+        int greenMax = (1 << from.GreenBits) - 1, alphaMax = (1 << from.AlphaBits) - 1;
+        for (int i = 0; i < dst.Length; i++)
+        {
+            int pixel = src[i];
+            dst[i] = (ushort)(((pixel >> from.Red) & 31) << to.Red | ((pixel >> from.Green) & greenMax) << to.Green
+                | ((pixel >> from.Blue) & 31) << to.Blue | ((pixel >> from.Alpha) & alphaMax) << to.Alpha);
+        }
+    }
+
+    /// <summary>R,G,B,A bytes to the 16-bit pixels of a U5U6U5 or U1U5U5U5 surface (<see cref="Formats.FiveBitFieldsOf"/>).</summary>
+    internal static void Rgba8ToFiveBit(ReadOnlySpan<byte> src, Span<ushort> dst, in Formats.FiveBitFields fields)
+    {
+        int greenMax = (1 << fields.GreenBits) - 1, alphaMax = (1 << fields.AlphaBits) - 1;
+        for (int i = 0; i < dst.Length; i++)
+        {
+            int red = (src[i * 4] * 31 + 127) / 255, green = (src[i * 4 + 1] * greenMax + 127) / 255;
+            int blue = (src[i * 4 + 2] * 31 + 127) / 255, alpha = (src[i * 4 + 3] * alphaMax + 127) / 255;
+            dst[i] = (ushort)(red << fields.Red | green << fields.Green | blue << fields.Blue | alpha << fields.Alpha);
+        }
+    }
+
+    /// <summary>The inverse of <see cref="Rgba8ToFiveBit"/>: the pixels the surface starts with, as R,G,B,A bytes (alpha 255
+    /// without an alpha field).</summary>
+    internal static void FiveBitToRgba8(ReadOnlySpan<ushort> src, Span<byte> dst, in Formats.FiveBitFields fields)
+    {
+        int greenMax = (1 << fields.GreenBits) - 1;
+        for (int i = 0; i < src.Length; i++)
+        {
+            int pixel = src[i];
+            dst[i * 4] = (byte)((((pixel >> fields.Red) & 31) * 255 + 15) / 31);
+            dst[i * 4 + 1] = (byte)((((pixel >> fields.Green) & greenMax) * 255 + greenMax / 2) / greenMax);
+            dst[i * 4 + 2] = (byte)((((pixel >> fields.Blue) & 31) * 255 + 15) / 31);
+            dst[i * 4 + 3] = fields.AlphaBits == 0 || ((pixel >> fields.Alpha) & 1) != 0 ? (byte)255 : (byte)0;
         }
     }
 
@@ -596,6 +652,19 @@ public sealed unsafe partial class VulkanRenderer
                     {
                         Span<byte> dst = GuestMemory.Span(rtWriteback.Address + y * rtWriteback.GuestStride, (int)rtWriteback.Width * 2);
                         Rgba8ToU4(row, System.Runtime.InteropServices.MemoryMarshal.Cast<byte, ushort>(dst), rtWriteback.Swizzle);
+                        break;
+                    }
+                    case WritebackConvert.ReorderFiveBit:
+                    {
+                        Span<byte> dst = GuestMemory.Span(rtWriteback.Address + y * rtWriteback.GuestStride, (int)rtWriteback.Width * 2);
+                        ReorderFiveBit(System.Runtime.InteropServices.MemoryMarshal.Cast<byte, ushort>(row[..dst.Length]),
+                            System.Runtime.InteropServices.MemoryMarshal.Cast<byte, ushort>(dst), in rtWriteback.HostFiveBit, in rtWriteback.FiveBit);
+                        break;
+                    }
+                    case WritebackConvert.Rgba8ToFiveBit:
+                    {
+                        Span<byte> dst = GuestMemory.Span(rtWriteback.Address + y * rtWriteback.GuestStride, (int)rtWriteback.Width * 2);
+                        Rgba8ToFiveBit(row, System.Runtime.InteropServices.MemoryMarshal.Cast<byte, ushort>(dst), in rtWriteback.FiveBit);
                         break;
                     }
                     case WritebackConvert.Rgba8ToRgb8:

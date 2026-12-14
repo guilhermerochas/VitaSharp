@@ -858,7 +858,8 @@ public sealed unsafe partial class VulkanRenderer
         Format.R8Unorm or Format.R8SNorm => 1,
         Format.R8G8Unorm or Format.R8G8SNorm or Format.R16Unorm or Format.R16SNorm or Format.R16Sfloat
             or Format.R5G6B5UnormPack16 or Format.A1R5G5B5UnormPack16 or Format.R4G4B4A4UnormPack16
-            or Format.B4G4R4A4UnormPack16 or Format.A4R4G4B4UnormPack16 or Format.A4B4G4R4UnormPack16 => 2,
+            or Format.B4G4R4A4UnormPack16 or Format.A4R4G4B4UnormPack16 or Format.A4B4G4R4UnormPack16
+            or Format.B5G6R5UnormPack16 or Format.R5G5B5A1UnormPack16 or Format.B5G5R5A1UnormPack16 => 2,
         Format.R16G16B16A16Sfloat or Format.R32G32Sfloat => 8,
         _ => 4,
     };
@@ -867,7 +868,7 @@ public sealed unsafe partial class VulkanRenderer
     private bool MirrorRenderTarget(RenderTarget rt)
     {
         int guestBpp = Formats.ColorBytesPerPixel(rt.ColorFormat);
-        if (rt.Format == Format.B8G8R8A8Unorm || HostBytesPerPixel(rt.Format) != guestBpp)
+        if (rt.Format == Format.B8G8R8A8Unorm || HostBytesPerPixel(rt.Format) != guestBpp || Formats.HoldsFiveBitReordered(rt.ColorFormat, rt.Format))
         {
             Log.WarnOnce($"mirror-fmt-{rt.ColorFormat:X8}", $"[gpu] render target 0x{rt.Address:X8} ({rt.Format}) cannot be read as memory: its layout differs from guest format 0x{rt.ColorFormat:X8}");
             return false;

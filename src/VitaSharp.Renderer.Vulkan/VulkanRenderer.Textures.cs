@@ -1495,6 +1495,12 @@ public sealed unsafe partial class VulkanRenderer
             return Formats.Compose(Formats.FourBitMemoryOrder(colorFormat), Formats.TextureSwizzle(texFormat));
         }
 
+        // the same for the U5U6U5 and U1U5U5U5 orders R5G6B5 and A1R5G5B5 do not hold
+        if (Formats.IsReorderedFiveBitSurface(colorFormat) && Formats.FiveBitMemoryOrder(colorFormat, texFormat) is { } fiveBitOrder)
+        {
+            return Formats.Compose(fiveBitOrder, Formats.TextureSwizzle(texFormat));
+        }
+
         bool is8888 = hostFormat is Format.R8G8B8A8Unorm or Format.B8G8R8A8Unorm && (colorFormat & 0xF1800000) == 0;
         if (!is8888 || GxmFormats.BaseOf(texFormat) != TexBase.U8U8U8U8)
         {

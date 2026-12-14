@@ -75,6 +75,37 @@ public sealed class FiveBitSurfaceOrderTests(GuestMemoryFixture fixture, ITestOu
         Run();
     }
 
+    /// <summary>The images of a GPU that cannot render an order's own format (R5G6B5 or A1R5G5B5 with the fields
+    /// reordered, else RGBA8) store every pixel they load unchanged; checked without a device.</summary>
+    [Fact]
+    public void TheConvertedImagesStoreEveryPixelTheyLoad()
+    {
+        ushort[] pixels = Enumerable.Range(0, 0x10000).Select(value => (ushort)value).ToArray(), stored = new ushort[pixels.Length];
+        byte[] rgba8 = new byte[pixels.Length * 4];
+        foreach (Surface surface in s_surfaces.Where(surface => surface.Reordered))
+        {
+            Formats.FiveBitFields fields = Formats.FiveBitFieldsOf(surface.ColorFormat);
+            Assert.Equal((surface.Red, surface.Green, surface.Blue, surface.GreenBits, surface.AlphaBits), (fields.Red, fields.Green, fields.Blue, fields.GreenBits, fields.AlphaBits));
+            VulkanRenderer.FiveBitToRgba8(pixels, rgba8, in fields);
+            VulkanRenderer.Rgba8ToFiveBit(rgba8, stored, in fields);
+            Assert.Equal(pixels, stored);
+            Silk.NET.Vulkan.Format host = surface.IsU5U6U5 ? Silk.NET.Vulkan.Format.R5G6B5UnormPack16 : Silk.NET.Vulkan.Format.A1R5G5B5UnormPack16;
+            Formats.FiveBitFields hostFields = Formats.HostFiveBitFields(surface.ColorFormat);
+            ushort[] image = new ushort[pixels.Length];
+            VulkanRenderer.ReorderFiveBit(pixels, image, in fields, in hostFields);
+            VulkanRenderer.ReorderFiveBit(image, stored, in hostFields, in fields);
+            Assert.Equal(pixels, stored);
+            Surface hostSurface = s_surfaces.Single(other => !other.Reordered && other.IsU5U6U5 == surface.IsU5U6U5);
+            Assert.Equal(hostSurface.Store(Drawn), image[surface.Store(Drawn)]);
+            Assert.Equal("load FiveBitReordered store ReorderFiveBit", VulkanRenderer.SurfaceMemoryPath(surface.ColorFormat, host));
+            Assert.Equal("load FiveBitWidened store Rgba8ToFiveBit", VulkanRenderer.SurfaceMemoryPath(surface.ColorFormat, Silk.NET.Vulkan.Format.R8G8B8A8Unorm));
+        }
+
+        // the orders R5G6B5 and A1R5G5B5 hold are copied as they are, as before
+        Assert.Equal("load Raw store None", VulkanRenderer.SurfaceMemoryPath(0x30100000, Silk.NET.Vulkan.Format.R5G6B5UnormPack16));
+        Assert.Equal("load Raw store None", VulkanRenderer.SurfaceMemoryPath(0x40100000, Silk.NET.Vulkan.Format.A1R5G5B5UnormPack16));
+    }
+
     private void Run()
     {
         using var harness = new HleHarness(fixture, "fivebit");
