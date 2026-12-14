@@ -122,10 +122,13 @@ public sealed unsafe partial class GuestThread
         }
 
         HleGap gap = GapUntil(now, returned);
+        // the counters may have been read many calls ago (the previous sample): the gap has no more of either than its
+        // own length (a millisecond clock: one more)
+        long most = (gap.Milliseconds + 1) * 1000;
         _longestHleGap = gap with
         {
-            JitMicroseconds = Util.GuestClock.ToMicroseconds(jitTicks),
-            GcPauseMicroseconds = (long)(GC.GetTotalPauseDuration() - TimeSpan.FromTicks(_hleReturnedGcPause)).TotalMicroseconds,
+            JitMicroseconds = Math.Min(most, Util.GuestClock.ToMicroseconds(jitTicks)),
+            GcPauseMicroseconds = Math.Min(most, (long)(GC.GetTotalPauseDuration() - TimeSpan.FromTicks(_hleReturnedGcPause)).TotalMicroseconds),
         };
     }
 

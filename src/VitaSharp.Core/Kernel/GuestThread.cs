@@ -457,6 +457,7 @@ public sealed unsafe partial class GuestThread : KernelObject, IDisposable, Cpu.
         OnSystemCore = emu.RunsOnSystemCore;
         Core = new CpuCore(emu.Code, emu.Space.Base, inLagLedger: false); // in the ledger while its host thread runs
         Core.Phases.ThreadName = Name;
+        StartHleSamples();
         Hle = new HleContext { Cpu = Core.State, Thread = this, Emu = emu };
 
         StackSize = GuestMemory.AlignUp(Math.Max(stackSize, 0x4000u), 0x1000);
@@ -956,14 +957,30 @@ public sealed unsafe partial class GuestThread : KernelObject, IDisposable, Cpu.
     internal static int HleDiagnosticPeriod { get; set; } = ReadHleDiagnosticPeriod();
 
     /// <summary>The next HLE call of the thread is a diagnostic sample (<see cref="HleDiagnosticPeriod"/>).</summary>
-    private bool _hleSampleNext = true;
+    private bool _hleSampleNext;
 
     /// <summary>HLE calls left until the next sample.</summary>
     private int _hleSampleCountdown;
 
     /// <summary>The thread's xorshift state for the distance between samples (diagnostics only: the guest never sees
     /// it).</summary>
-    private uint _hleSampleRandom = 0x9E3779B9;
+    private uint _hleSampleRandom;
+
+    private static uint s_hleSampleSeed;
+
+    /// <summary>Draws the new thread's first sample among its first <see cref="HleDiagnosticPeriod"/> calls, another one in
+    /// each thread: a sample stands for that many calls, so a thread that only lives for a few must mostly have
+    /// none.</summary>
+    private void StartHleSamples()
+    {
+        uint random = (Interlocked.Increment(ref s_hleSampleSeed) * 0x9E3779B9) ^ 0x5BD1E995;
+        random ^= random >> 15;
+        random *= 0x85EBCA6B;
+        random ^= random >> 13;
+        _hleSampleRandom = random | 1; // xorshift never leaves zero
+        _hleSampleCountdown = (int)((random >> 1) % (uint)Math.Max(1, HleDiagnosticPeriod));
+        _hleSampleNext = _hleSampleCountdown == 0;
+    }
 
     private static int ReadHleDiagnosticPeriod()
     {
@@ -1083,7 +1100,7 @@ public sealed unsafe partial class GuestThread : KernelObject, IDisposable, Cpu.
         }
 
         NoteHleEntry(Environment.TickCount64, sample, full);
-        SplitAtHleEntry(sample || waits);
+        SplitAtHleEntry(sample, waits);
         WaitForWaker();
         Volatile.Write(ref _hleEntryCycles, OwnCycles);
         _hleSeq++; // odd while inside an HLE call (save states: a thread that returns meanwhile is seen)

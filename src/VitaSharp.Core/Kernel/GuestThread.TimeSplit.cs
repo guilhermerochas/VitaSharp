@@ -26,18 +26,35 @@ public sealed partial class GuestThread
         public long GuestTicks;
         public long LagTicks;
 
-        /// <summary>Of <see cref="Count"/>, the stretches whose times were measured: all of them with
-        /// VITASHARP_HLE_SPLIT=full, about one HLE call in <see cref="HleDiagnosticPeriod"/> by default (the times are
-        /// then those of the sample; <see cref="Format"/> scales them to the count).</summary>
+        /// <summary>The stretches that are always timed (a wait, the code between two waits) and their times, which are
+        /// in the totals too: they stand for themselves only.</summary>
+        public long Certain;
+        public long CertainHostTicks;
+        public long CertainGuestTicks;
+        public long CertainLagTicks;
+
+        /// <summary>Of the others, the stretches whose times were measured: all of them with VITASHARP_HLE_SPLIT=full,
+        /// about one HLE call in <see cref="HleDiagnosticPeriod"/> by default (<see cref="Format"/> scales their times to
+        /// the stretches they stand for).</summary>
         public long Sampled;
 
-        internal void Add(long hostTicks, long guestTicks, long lagTicks)
+        internal void Add(long hostTicks, long guestTicks, long lagTicks, bool certain)
         {
             Count++;
-            Sampled++;
             HostTicks += hostTicks;
             GuestTicks += guestTicks;
             LagTicks += lagTicks;
+            if (certain)
+            {
+                Certain++;
+                CertainHostTicks += hostTicks;
+                CertainGuestTicks += guestTicks;
+                CertainLagTicks += lagTicks;
+            }
+            else
+            {
+                Sampled++;
+            }
         }
 
         public readonly TimeSplitPart Minus(in TimeSplitPart earlier)
@@ -49,19 +66,23 @@ public sealed partial class GuestThread
                 GuestTicks = GuestTicks - earlier.GuestTicks,
                 LagTicks = LagTicks - earlier.LagTicks,
                 Sampled = Sampled - earlier.Sampled,
+                Certain = Certain - earlier.Certain,
+                CertainHostTicks = CertainHostTicks - earlier.CertainHostTicks,
+                CertainGuestTicks = CertainGuestTicks - earlier.CertainGuestTicks,
+                CertainLagTicks = CertainLagTicks - earlier.CertainLagTicks,
             };
         }
 
-        /// <summary>"n host/guest/lag ms" (sampled times scaled to the count).</summary>
+        /// <summary>"n host/guest/lag ms" (sampled times scaled to the stretches they stand for).</summary>
         public readonly string Format()
         {
-            double ms = 1000.0 / Stopwatch.Frequency;
-            if (Sampled > 0 && Sampled < Count)
-            {
-                ms *= (double)Count / Sampled;
-            }
+            return $"{Count} {Milliseconds(HostTicks, CertainHostTicks):F1}/{Milliseconds(GuestTicks, CertainGuestTicks):F1}/{Milliseconds(LagTicks, CertainLagTicks):F1}";
+        }
 
-            return $"{Count} {HostTicks * ms:F1}/{GuestTicks * ms:F1}/{LagTicks * ms:F1}";
+        private readonly double Milliseconds(long ticks, long certainTicks)
+        {
+            double scale = Sampled > 0 ? (double)(Count - Certain) / Sampled : 1;
+            return (certainTicks + ((ticks - certainTicks) * scale)) * 1000.0 / Stopwatch.Frequency;
         }
     }
 
@@ -125,15 +146,19 @@ public sealed partial class GuestThread
     /// <summary>A split point has passed (the first one starts the split without a stretch).</summary>
     private bool _splitStarted;
 
-    /// <summary>Ends the open stretch at "now" into <paramref name="part"/> and starts the next one.</summary>
-    private void SplitAt(ref TimeSplitPart part)
+    /// <summary>The last HLE call was a wait: its return was timed, sample or not.</summary>
+    private bool _splitAfterWait;
+
+    /// <summary>Ends the open stretch at "now" into <paramref name="part"/> and starts the next one
+    /// (<paramref name="certain"/>: a stretch of this kind is always timed).</summary>
+    private void SplitAt(ref TimeSplitPart part, bool certain)
     {
         long host = Util.GuestClock.HostNow();
         long guest = Util.GuestClock.Ticks;
         long lag = Util.GuestClock.LagTotalTicks;
         if (_splitMarkHost != 0)
         {
-            part.Add(host - _splitMarkHost, guest - _splitMarkGuest, lag - _splitMarkLag);
+            part.Add(host - _splitMarkHost, guest - _splitMarkGuest, lag - _splitMarkLag, certain);
         }
         else if (_splitStarted)
         {
@@ -162,16 +187,26 @@ public sealed partial class GuestThread
     /// <summary>At an HLE call's entry: the guest code stretch since the last return ends.</summary>
     internal void SplitAtHleEntry()
     {
-        SplitAtHleEntry(true);
+        SplitAtHleEntry(true, false);
     }
 
-    /// <summary>At an HLE call's entry: the guest code stretch since the last return ends; timed only when
-    /// <paramref name="timed"/> (the call is a diagnostic sample or a wait).</summary>
-    internal void SplitAtHleEntry(bool timed)
+    /// <summary>At an HLE call's entry: the guest code stretch since the last return ends. It is timed when the call is a
+    /// diagnostic sample (<paramref name="sample"/>), and always between two waits. Before another wait
+    /// (<paramref name="waits"/>) the clock is read for the wait alone: timed whenever the call before happened to be a
+    /// sample, that stretch would count as one more sample of the code.</summary>
+    internal void SplitAtHleEntry(bool sample, bool waits)
     {
-        if (timed)
+        bool betweenWaits = waits && _splitAfterWait;
+        if (sample || betweenWaits)
         {
-            SplitAt(ref _timeSplit.Code);
+            SplitAt(ref _timeSplit.Code, betweenWaits);
+        }
+        else if (waits)
+        {
+            SplitSkip(ref _timeSplit.Code);
+            _splitMarkHost = Util.GuestClock.HostNow();
+            _splitMarkGuest = Util.GuestClock.Ticks;
+            _splitMarkLag = Util.GuestClock.LagTotalTicks;
         }
         else
         {
@@ -194,7 +229,7 @@ public sealed partial class GuestThread
         {
             if (timed)
             {
-                SplitAt(ref _timeSplit.Waits);
+                SplitAt(ref _timeSplit.Waits, true);
             }
             else
             {
@@ -206,13 +241,15 @@ public sealed partial class GuestThread
                 _timeSplit.ServiceCalls++;
             }
 
+            _splitAfterWait = true;
             _callsAtLastBlock = _timeSplit.Calls.Count;
         }
         else
         {
+            _splitAfterWait = false;
             if (timed)
             {
-                SplitAt(ref _timeSplit.Calls);
+                SplitAt(ref _timeSplit.Calls, false);
             }
             else
             {
