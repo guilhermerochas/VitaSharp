@@ -67,11 +67,12 @@ public sealed unsafe partial class VulkanRenderer
     private readonly List<(uint Address, uint Size, Frame Frame)> _xferPendingDst = new();
     /// <summary>Destinations of deferred transfers that ran: their cached textures and surfaces are refreshed at the
     /// next command boundary (a retirement can happen in the middle of a draw).</summary>
-    private readonly List<(uint Address, uint Size)> _xferInvalidations = new();
+    private readonly List<(uint Address, uint Size, TransferRows Rows)> _xferInvalidations = new();
     private long _statXferDeferred, _statXferLateReads;
 
     public bool DeferCallback(CallbackCommand cb)
     {
+        NoteCpuWritesBeforeTransfer(cb); // VulkanRenderer.StencilMemory.cs: called for every transfer, before it runs
         if (!TransferDeferOn || DroppedAfterDeviceLost())
         {
             return false;
@@ -108,6 +109,7 @@ public sealed unsafe partial class VulkanRenderer
         {
             using (AddressSpace.Use(space))
             {
+                NoteCpuWritesBeforeTransfer(cb);
                 try
                 {
                     cb.Action();
@@ -119,7 +121,7 @@ public sealed unsafe partial class VulkanRenderer
             }
             if (cb.WriteSize > 0)
             {
-                _xferInvalidations.Add((cb.WriteAddress, cb.WriteSize));
+                _xferInvalidations.Add((cb.WriteAddress, cb.WriteSize, cb.WriteRows));
             }
 
             _xferPendingDst.RemoveAll(p => p.Frame == frame);
@@ -149,8 +151,13 @@ public sealed unsafe partial class VulkanRenderer
 
     private void DrainTransferInvalidations()
     {
-        foreach ((uint a, uint s) in _xferInvalidations)
+        foreach ((uint a, uint s, TransferRows rows) in _xferInvalidations)
         {
+            if (_stencilPlanes.Count > 0)
+            {
+                NoteStencilTransfer(a, s, rows);
+            }
+
             InvalidateTextures(a, s);
         }
 
@@ -198,7 +205,7 @@ public sealed unsafe partial class VulkanRenderer
             }
         }
         // only the texture cache now (a surface reload records commands: left to the command boundary)
-        foreach ((uint a, uint s) in _xferInvalidations)
+        foreach ((uint a, uint s, TransferRows _) in _xferInvalidations)
         {
             foreach (Texture t in _textures.Values)
             {

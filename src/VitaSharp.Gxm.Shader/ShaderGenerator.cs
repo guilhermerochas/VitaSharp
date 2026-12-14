@@ -276,6 +276,9 @@ public sealed class GeneratedShader
     /// <summary>An <see cref="InterlockColor"/> shader with <c>early_fragment_tests</c>: the depth/stencil tests run
     /// before it, so a fragment that fails them stores no colour (the program neither discards nor writes its depth).</summary>
     public bool InterlockEarlyTests { get; set; }
+    /// <summary>A fragment shader that stores to memory with <c>early_fragment_tests</c>: a fragment that fails the
+    /// depth/stencil tests stores nothing (the F8 draw lines: tests=).</summary>
+    public bool TestsEarly { get; set; }
     public HashSet<string> Warnings { get; set; } = new();
     /// <summary>The warnings that name an instruction the translator does not implement (a subset of <see cref="Warnings"/>).</summary>
     public HashSet<string> UnsupportedInstructions { get; } = new();
@@ -546,6 +549,20 @@ public static class ShaderGenerator
     }
 
     private static bool s_pixelPositionRegisters = Environment.GetEnvironmentVariable(ShaderEnvVars.GlobalPixel) != "0";
+
+    /// <summary>A fragment program that stores to memory runs after the depth and stencil tests, as on the Vita (default
+    /// on); VITASHARP_STORE_EARLY_TESTS=0 leaves the tests after it, as before (A/B).
+    /// Part of the cache key of the storing fragment shaders only.</summary>
+    public static bool EarlyTestsWithStores
+    {
+        get
+        {
+            ShaderOptions.NoteRead(ShaderOptions.EarlyTestsWithStores);
+            return s_earlyTestsWithStores;
+        }
+    }
+
+    private static readonly bool s_earlyTestsWithStores = Environment.GetEnvironmentVariable(ShaderEnvVars.StoreEarlyTests) != "0";
 
     /// <summary>How the GXM far plane (z &lt;= w after the depth transform) is clipped. The near plane is clipped by the
     /// hardware (the renderer no longer enables depth clamp: VkCore.DepthClamp), so the far clip here is redundant with
@@ -936,7 +953,8 @@ float packC10(vec3 c) {
         | (options.SplitUniformSlots ? ShaderOptions.SplitUniformSlots : 0)
         | (options.VectorLoads ? ShaderOptions.VectorLoads : 0)
         | (ulong)s_faceRegister << 10
-        | (s_pixelPositionRegisters ? ShaderOptions.PixelPositionRegisters : 0);
+        | (s_pixelPositionRegisters ? ShaderOptions.PixelPositionRegisters : 0)
+        | (s_earlyTestsWithStores ? ShaderOptions.EarlyTestsWithStores : 0);
 
     /// <summary>GLSL and metadata of a program translated with the process default options, with the options its
     /// translation read (<see cref="GeneratedShader.OptionsRead"/>). Thread-safe: the reads are recorded per thread.</summary>
@@ -1392,6 +1410,21 @@ float packC10(vec3 c) {
                 sb.AppendLine("layout(early_fragment_tests) in;");
             }
         }
+
+        if (!vertex && result.WritesMemory)
+        {
+            // A store is a side effect: without early_fragment_tests Vulkan tests depth and stencil after the shader, and
+            // a fragment that fails has already stored. A program that discards or writes its depth keeps the late tests
+            // (an early depth write would land for the fragments it kills).
+            // The option is read for every storing program: its bit tells a cached record of this rule from an older one.
+            bool early = EarlyTestsWithStores && !result.WritesDepth && !t.UsesDiscard && FarPlane != FarPlaneClip.Discard;
+            result.TestsEarly = early || result.InterlockEarlyTests;
+            if (early && !result.InterlockEarlyTests)
+            {
+                sb.AppendLine("layout(early_fragment_tests) in;");
+            }
+        }
+
         sb.AppendLine($"// gxp {program.Hash:X16} ({(vertex ? "vertex" : "fragment")}) vo1 0x{program.VertexOutputs1:X8} vo2 0x{program.VertexOutputs2:X8}" +
                       (vertex ? "" : $" out {program.OutputParamType}x{program.OutputCompCount} start {program.FragmentOutputStart} surface 0x{hints.ColorFormat:X8} flags 0x{program.Flags:X8}" +
                                 (hints.OutputRegisterFormat != 0 ? $" outreg {hints.OutputRegisterFormat}" : "")));
@@ -1493,6 +1526,7 @@ float packC10(vec3 c) {
             FetchesRawWords = result.FetchesRawWords,
             InterlockColor = result.InterlockColor,
             InterlockEarlyTests = result.InterlockEarlyTests,
+            TestsEarly = result.TestsEarly,
             Warnings = result.Warnings,
             WritesMemory = result.WritesMemory,
             PositionSources = result.PositionSources,

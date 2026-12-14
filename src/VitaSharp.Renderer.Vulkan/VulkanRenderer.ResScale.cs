@@ -101,6 +101,43 @@ public sealed unsafe partial class VulkanRenderer
         return ok ? _resScale : 1f;
     }
 
+    /// <summary>Targets kept at guest size below native scale (<see cref="KeepTargetNative"/>), by the key of
+    /// _renderTargets.</summary>
+    private readonly HashSet<(uint Address, uint Width, uint Height, uint ColorFormat)> _nativeTargets = new();
+
+    /// <summary>Targets kept native at most (a game has one or two).</summary>
+    private const int MaxNativeTargets = 256;
+
+    /// <summary>
+    /// A fragment program that stores to memory and reads its own pixel position (global registers: the pixel, the
+    /// tile) writes one place per guest pixel. Below native scale the target has fewer pixels than the surface, so some
+    /// places would never be written, whatever the registers say: such a target is made at guest size from its next
+    /// scene on, with the pixels it has. Targets no such program draws into keep the internal resolution. A scene that
+    /// loads or stores its depth shares that surface with scaled scenes: its target stays scaled.
+    /// </summary>
+    private void KeepTargetNative(RenderTarget target, Core.Gxm.Shader.GeneratedShader shader)
+    {
+        if (target.Scale >= 1f || (shader.OptionsRead & shader.OptionValues & Core.Gxm.Shader.ShaderOptions.PixelPositionRegisters) == 0)
+        {
+            return;
+        }
+
+        if (_scene?.Depth is { } depth && (depth.ForceLoad || depth.ForceStore))
+        {
+            Log.WarnOnce($"native-target-depth-{target.Address:X8}", $"[gpu] resolution scale: a program that stores by pixel position draws into 0x{target.Address:X8} {target.Width}x{target.Height} with a loaded or stored depth surface: the target stays at scale {target.Scale:0.##} and some stores are missing");
+            return;
+        }
+
+        if (_nativeTargets.Count < MaxNativeTargets && _nativeTargets.Add((target.Address, target.Width, target.Height, target.ColorFormat)))
+        {
+            Log.Info($"[gpu] resolution scale: render target 0x{target.Address:X8} {target.Width}x{target.Height} fmt 0x{target.ColorFormat:X8} is kept at native size from its next scene on: a program that stores by pixel position draws into it");
+        }
+    }
+
+    /// <summary>Whether the target of this key is kept at guest size (<see cref="KeepTargetNative"/>).</summary>
+    private bool KeptNative(uint address, uint width, uint height, uint colorFormat) =>
+        _resScale < 1f && _nativeTargets.Count > 0 && _nativeTargets.Contains((address, width, height, colorFormat));
+
     /// <summary>Scale of the current scene's attachments: the colour target's, or <see cref="_colorlessSceneScale"/> in a
     /// scene without a colour surface.</summary>
     private float RtScale => _renderTarget?.Scale ?? _colorlessSceneScale;
@@ -539,5 +576,5 @@ public sealed unsafe partial class VulkanRenderer
         }, now);
     }
 
-    private string ResScaleReport() => _resScale == 1f ? "" : $"; resolution scale {_resScale:0.##}";
+    private string ResScaleReport() => _resScale == 1f ? "" : $"; resolution scale {_resScale:0.##}" + (_nativeTargets.Count == 0 ? "" : $" ({_nativeTargets.Count} targets kept native)");
 }

@@ -152,6 +152,12 @@ public static class EnvVars
     /// <summary>=0: a scene that force-loads a depth/stencil surface a GPU transfer wrote keeps the surface's depth
     /// image instead of loading the guest memory the transfer wrote (A/B of VulkanRenderer.LoadDepthFromGuestMemory).</summary>
     public const string DepthMemoryLoad = "VITASHARP_DEPTH_MEMORY_LOAD";
+    /// <summary>=0: a scene that force-loads a separate stencil plane a program stored to keeps the surface's stencil
+    /// image instead of loading the stores (A/B of VulkanRenderer.StencilMemory.cs).</summary>
+    public const string StencilMemoryLoad = "VITASHARP_STENCIL_MEMORY_LOAD";
+    /// <summary>=0: fragment programs that store to memory run before the depth and stencil tests, as before (A/B of
+    /// Gxm.Shader ShaderGenerator.EarlyTestsWithStores).</summary>
+    public const string StoreEarlyTests = Gxm.Shader.ShaderEnvVars.StoreEarlyTests;
     /// <summary>=1: FFmpeg video decoders hand pictures out as soon as decoded (decode order with B-frames) instead of in
     /// display order (A/B).</summary>
     public const string VideoLowDelay = "VITASHARP_VIDEO_LOW_DELAY";

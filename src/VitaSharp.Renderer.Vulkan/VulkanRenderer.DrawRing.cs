@@ -55,7 +55,7 @@ public sealed unsafe partial class VulkanRenderer
         public int Id;
         public ushort Scene;        // index of the scene within the frame, 0xFFFF = none
         public byte Prim, Msaa;     // msaa: 0 off, 1 supersampled 2x, 2/4 native samples
-        public byte Flags;          // DrVsFailed | DrFsFailed | DrHasBlend
+        public byte Flags;          // DrVsFailed | DrFsFailed | DrHasBlend | DrFsStores | DrEarlyTests
         public byte TexCount;
         public byte ClipPlanes;     // user clip planes of the vertex program (vo1 bits 0-7)
         public byte ClipWritten, ClipFilled; // gl_ClipDistance elements the vertex shader writes / fills with 1.0 (ShaderGenerator.ClipDistances)
@@ -63,12 +63,13 @@ public sealed unsafe partial class VulkanRenderer
         public uint RtAddr, RtFormat, DsAddr;
         public ushort RtW, RtH, DsW, DsH;
         public uint IndexCount, InstanceCount;
+        public uint StorePlane;     // DrFsStores: the stencil plane one of its uniform buffers lies in (0: none)
         public GxmBlendInfo Blend;
         public DrawState State;
         public long TexStart;       // absolute index into the texture pool
     }
 
-    private const byte DrVsFailed = 1, DrFsFailed = 2, DrHasBlend = 4;
+    private const byte DrVsFailed = 1, DrFsFailed = 2, DrHasBlend = 4, DrFsStores = 8, DrEarlyTests = 16;
 
     private struct DrTex
     {
@@ -83,10 +84,11 @@ public sealed unsafe partial class VulkanRenderer
     {
         public int FirstDrawId;
         public uint RtAddr, RtFormat, RtW, RtH, W, H;
-        public uint Ds, St, DsFormat;
+        public uint Ds, St, LoadSt, DsFormat;
         public float BgDepth;
         public byte BgStencil, GxmMsaa, Msaa, Flags; // DrSc*
         public float Scale;         // internal resolution scale of the scene's attachments
+        public StencilSource StencilFrom; // where the scene's stencil comes from (NoteStencilSource)
     }
 
     private const byte DrScDownscale = 1, DrScLoad = 2, DrScStore = 4, DrScDepth = 8, DrScGamma = 16, DrScColor = 32;
@@ -155,6 +157,13 @@ public sealed unsafe partial class VulkanRenderer
         e.Msaa = (byte)(_multisampled ? (int)_msSamples : _supersampled ? 1 : 0);
         GxmBlendInfo? blend = d.FragmentProgram.Blend;
         e.Flags = (byte)((vs.Failed ? DrVsFailed : 0) | (fs.Failed ? DrFsFailed : 0) | (blend.HasValue ? DrHasBlend : 0));
+        e.StorePlane = 0;
+        if (fs.Gen is { WritesMemory: true } storing)
+        {
+            e.Flags |= (byte)(DrFsStores | (storing.TestsEarly ? DrEarlyTests : 0));
+            e.StorePlane = StoredStencilPlane(d.FragmentUniformAddrs);
+        }
+
         e.Blend = blend.GetValueOrDefault();
         e.TexCount = 0;
         e.Vs = d.VertexProgram.Info.Program.Hash;
@@ -237,12 +246,14 @@ public sealed unsafe partial class VulkanRenderer
         DepthSurfaceInfo? depthSurfaceInfo = beginSceneCommand.Depth;
         s.Ds = depthSurfaceInfo?.DepthData ?? 0;
         s.St = depthSurfaceInfo?.StencilData ?? 0;
+        s.LoadSt = depthSurfaceInfo?.LoadStencilData ?? 0;
         s.DsFormat = depthSurfaceInfo?.Format ?? 0;
         s.BgDepth = depthSurfaceInfo?.BackgroundDepth ?? 0;
         s.BgStencil = depthSurfaceInfo?.BackgroundStencil ?? 0;
         s.GxmMsaa = (byte)beginSceneCommand.Multisample;
         s.Msaa = (byte)(_multisampled ? (int)_msSamples : _supersampled ? 1 : 0);
         s.Scale = RtScale;
+        s.StencilFrom = StencilSource.None;
         s.Flags = (byte)((beginSceneCommand.Color?.Downscale == true ? DrScDownscale : 0) | (depthSurfaceInfo?.ForceLoad == true ? DrScLoad : 0) | (depthSurfaceInfo?.ForceStore == true ? DrScStore : 0)
             | (depthSurfaceInfo != null ? DrScDepth : 0) | (beginSceneCommand.Color?.GammaMode is > 0 ? DrScGamma : 0) | (beginSceneCommand.Color != null ? DrScColor : 0));
     }
@@ -674,7 +685,7 @@ public sealed unsafe partial class VulkanRenderer
         bool depth = (drScene.Flags & DrScDepth) != 0;
         sb.Append(invariant, $"[scene] begin present={present} rt=0x{drScene.RtAddr:X8} {drScene.W}x{drScene.H} msaa={drScene.GxmMsaa} downscale={((drScene.Flags & DrScColor) != 0 ? ((drScene.Flags & DrScDownscale) != 0).ToString() : "")} ds=0x{drScene.Ds:X8}");
         sb.Append(invariant, $" load={(depth ? ((drScene.Flags & DrScLoad) != 0).ToString() : "")} bgDepth={(depth ? drScene.BgDepth.ToString(invariant) : "")} (next draw id={drScene.FirstDrawId})");
-        sb.Append(invariant, $" fmt=0x{drScene.RtFormat:X8} rtsize={drScene.RtW}x{drScene.RtH} st=0x{drScene.St:X8} dsfmt=0x{drScene.DsFormat:X8} store={(drScene.Flags & DrScStore) != 0} bgStencil={drScene.BgStencil} gamma={(drScene.Flags & DrScGamma) != 0} path={MsaaName(drScene.Msaa)} scale={drScene.Scale:0.##}\n");
+        sb.Append(invariant, $" fmt=0x{drScene.RtFormat:X8} rtsize={drScene.RtW}x{drScene.RtH} st=0x{drScene.St:X8} loadSt=0x{drScene.LoadSt:X8} dsfmt=0x{drScene.DsFormat:X8} store={(drScene.Flags & DrScStore) != 0} bgStencil={drScene.BgStencil} gamma={(drScene.Flags & DrScGamma) != 0} path={MsaaName(drScene.Msaa)} scale={drScene.Scale:0.##} stsrc={StencilSourceName(drScene.StencilFrom)}\n");
     }
 
     /// <summary>F8: the gl_ClipDistance elements the draw's vertex shader writes (" cd=written/filled:size", masks in
@@ -715,6 +726,11 @@ public sealed unsafe partial class VulkanRenderer
         {
             sb.Append(invariant, $" ucp={drDraw.ClipPlanes:X2}");
             AppendClipDistances(sb, invariant, drDraw.ClipWritten, drDraw.ClipFilled);
+        }
+
+        if ((drDraw.Flags & DrFsStores) != 0)
+        {
+            sb.Append(invariant, $" fsStore tests={((drDraw.Flags & DrEarlyTests) != 0 ? "early" : "late")} stencilPlane=0x{drDraw.StorePlane:X8}");
         }
 
         if ((drDraw.Flags & (DrVsFailed | DrFsFailed)) != 0)

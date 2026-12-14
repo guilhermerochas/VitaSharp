@@ -569,6 +569,40 @@ public sealed unsafe partial class VulkanRenderer
         }
     }
 
+    /// <summary>A packed fragment shader that stores to memory, translated before the option existed
+    /// (<see cref="ShaderOptions.EarlyTestsWithStores"/>): its tests run after its stores, so it is translated again.
+    /// Every other record stays valid.</summary>
+    internal static bool PredatesTestsBeforeStores(bool vertex, bool writesMemory, ulong optionsRead) =>
+        !vertex && writesMemory && (optionsRead & ShaderOptions.EarlyTestsWithStores) == 0;
+
+    /// <summary>Whether a SPIR-V module declares the EarlyFragmentTests execution mode.</summary>
+    internal static bool SpirvTestsEarly(ReadOnlySpan<byte> spirv)
+    {
+        const uint OpExecutionMode = 16;
+        const uint OpFunction = 54;
+        const uint EarlyFragmentTests = 9;
+        int offset = 20; // past the header
+        while (offset + 4 <= spirv.Length)
+        {
+            uint word = BinaryPrimitives.ReadUInt32LittleEndian(spirv[offset..]);
+            uint opcode = word & 0xFFFF;
+            int bytes = (int)(word >> 16) * 4;
+            if (bytes == 0 || opcode == OpFunction)
+            {
+                return false;
+            }
+
+            if (opcode == OpExecutionMode && offset + 12 <= spirv.Length && BinaryPrimitives.ReadUInt32LittleEndian(spirv[(offset + 8)..]) == EarlyFragmentTests)
+            {
+                return true;
+            }
+
+            offset += bytes;
+        }
+
+        return false;
+    }
+
     /// <summary>Module + metadata from the shader pack, or null (not stored, corrupted, or no pack).
     /// <paramref name="program"/>/<paramref name="hints"/>: for the pixel-register check of a record that predates it
     /// (else the program comes from programs.pack, with default hints).</summary>
@@ -603,6 +637,11 @@ public sealed unsafe partial class VulkanRenderer
 
         int n = BinaryPrimitives.ReadUInt16LittleEndian(data[1..]);
         bool writesMemory = (n & 0x8000) != 0;
+        if (PredatesTestsBeforeStores(vertex, writesMemory, read))
+        {
+            return null;
+        }
+
         bool fetchesRawWords = (n & 0x4000) != 0;
         bool interlockColor = (n & 0x2000) != 0;
         bool interlockEarlyTests = (n & 0x1000) != 0;
@@ -627,6 +666,10 @@ public sealed unsafe partial class VulkanRenderer
             FetchesRawWords = fetchesRawWords,
             InterlockColor = interlockColor,
             InterlockEarlyTests = interlockEarlyTests,
+            // what the renderer asks of a shader after its translation (KeepTargetNative, the F8 draw lines)
+            OptionsRead = read,
+            OptionValues = BinaryPrimitives.ReadUInt64LittleEndian(record.AsSpan(8)) & read,
+            TestsEarly = !vertex && writesMemory && SpirvTestsEarly(data.Slice(spvOffset, spvLength)),
         };
         for (int i = 0; i < n; i++)
         {

@@ -14,5 +14,6 @@ public static class ShaderEnvVars
     public const string GlobalPixel = "VITASHARP_GLOBAL_PIXEL";
     public const string GeneratorVersionSalt = "VITASHARP_GENERATOR_VERSION_SALT";
     public const string ShaderUniformLoop = "VITASHARP_SHADER_UNIFORM_LOOP";
+    public const string StoreEarlyTests = "VITASHARP_STORE_EARLY_TESTS";
     public const string UbUnbounded = "VITASHARP_UB_UNBOUNDED";
 }

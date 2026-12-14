@@ -1464,6 +1464,16 @@ public sealed unsafe partial class VulkanRenderer
         // raw register bits go through an integer view of the surface (exact bits; integer attachments do not blend)
         Format attachFormat = _rtAttachFormat;
         bool raw = hasColor && fs.Gen!.RawColorBits != 0;
+        if (_stencilPlaneToStamp != null)
+        {
+            StampStencilPlane(); // VulkanRenderer.StencilMemory.cs
+        }
+
+        if (_resScale < 1f && _renderTarget != null && fs.Gen is { WritesMemory: true } storing)
+        {
+            KeepTargetNative(_renderTarget, storing); // VulkanRenderer.ResScale.cs
+        }
+
         if (raw)
         {
             attachFormat = RawAttachmentFormat(_renderTarget!.Format, fs.Gen!.RawColorBits);
@@ -2439,6 +2449,12 @@ public sealed unsafe partial class VulkanRenderer
             // programs that store to memory (VLDST): the mapped slots they may write (VulkanRenderer.Mapped.cs)
             sb.Append(vs.Gen?.WritesMemory == true ? " vsStore" : " fsStore");
             uint[] addrs = vs.Gen?.WritesMemory == true ? d.VertexUniformAddrs : d.FragmentUniformAddrs;
+            if (fs.Gen?.WritesMemory == true)
+            {
+                sb.Append(fs.Gen.TestsEarly ? " tests=early" : " tests=late");
+            }
+
+            sb.Append(System.Globalization.CultureInfo.InvariantCulture, $" stencilPlane=0x{StoredStencilPlane(addrs):X8} scale={RtScale:0.##}");
             for (int i = 0; i < addrs.Length; i++)
             {
                 if (addrs[i] != 0)
