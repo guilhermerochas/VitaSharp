@@ -1988,6 +1988,7 @@ void test_graphics_run(void)
     test_graphics_fetch_run();
     test_graphics_near_run();
     test_graphics_depthload_run();
+    test_graphics_owndepth_run();
     test_graphics_c10_run();
     test_graphics_chain_run();
     test_graphics_held_run();
