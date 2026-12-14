@@ -14,13 +14,31 @@ public sealed unsafe partial class NativeJitTests
     /// in NZCV existed. A change meant for the default code records the new value here.</summary>
     private const string ExpectedDefaultCode = "90B971EEA245A479BA4CBA803DEB85F029F50311D9BD5580FBA506654FA13109";
 
+    /// <summary>The same blocks where the host has no fault handler for data aborts (macOS,
+    /// <see cref="HostFaultAborts.Supported"/>): the blocks whose accesses take a fault exit elsewhere carry the page checks
+    /// instead. Every host can compile this code, so all of them check it.</summary>
+    private const string ExpectedDefaultCodeWithGuards = "4D108B9288529A37C285059659A733A214E129AA0024C31D46742B402A9C045B";
+
     /// <summary>
     /// The blocks of the code-quality table and 1500 random ARM and Thumb blocks (with guards, host fault exits, known
     /// successors and the device's and the counting runtime) compile to exactly the words they compiled to before the
-    /// native-flags option existed.
+    /// native-flags option existed. The code depends on the host in one thing only: whether data aborts come from host
+    /// faults or from checks in the code.
     /// </summary>
     [Fact]
     public void Arm64DefaultCodeIsUnchanged()
+    {
+        CheckDefaultCode(HostFaultAborts.Supported, HostFaultAborts.Supported ? ExpectedDefaultCode : ExpectedDefaultCodeWithGuards);
+    }
+
+    /// <summary>The code of a host without a fault handler (macOS), compiled on every host.</summary>
+    [Fact]
+    public void Arm64DefaultCodeWithGuardsIsUnchanged()
+    {
+        CheckDefaultCode(hostFaults: false, ExpectedDefaultCodeWithGuards);
+    }
+
+    private void CheckDefaultCode(bool hostFaults, string expected)
     {
         EnsureGuestPages();
         if (!GuestMemory.TopWraps || !DirtyPages.Enabled || Arm64Emitter.Opts != Arm64Emitter.A64Opt.All)
@@ -29,10 +47,10 @@ public sealed unsafe partial class NativeJitTests
             return;
         }
 
-        string hash = DefaultCodeHash(out int blocks, out int words);
+        string hash = DefaultCodeHash(hostFaults, out int blocks, out int words);
         output.WriteLine($"{blocks} blocks, {words} words: {hash}");
         Assert.True(blocks > 1000, $"only {blocks} blocks compiled");
-        Assert.Equal(ExpectedDefaultCode, hash);
+        Assert.Equal(expected, hash);
     }
 
     /// <summary>SHA-256 of the code <see cref="DefaultRuntimeCodeHash"/> emits, recorded at 60387c2f8, before the fixed guest
@@ -63,7 +81,8 @@ public sealed unsafe partial class NativeJitTests
         return Convert.ToHexString(sha.GetHashAndReset());
     }
 
-    private static string DefaultCodeHash(out int blocks, out int words, int randomBlocks = 1500)
+    /// <param name="hostFaults">The blocks with data aborts and fault exits take them (the host has the handler), else page checks.</param>
+    private static string DefaultCodeHash(bool hostFaults, out int blocks, out int words, int randomBlocks = 1500)
     {
         bool wasStatic = Arm64Emitter.StaticRegs, wasFaults = HostFaultAborts.Arm64FaultExits, wasWide = NativeArm64Compiler.WideVfp;
         using var sha = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
@@ -75,8 +94,8 @@ public sealed unsafe partial class NativeJitTests
             NativeArm64Compiler.WideVfp = false;
             foreach ((string _, bool thumb, string text) in s_perfBlocks)
             {
-                HashBlock(sha, GuestBytes(thumb, text), thumb, 0, ref blocks, ref words);
-                HashBlock(sha, GuestBytes(thumb, text), thumb, 1, ref blocks, ref words);
+                HashBlock(sha, GuestBytes(thumb, text), thumb, 0, hostFaults, ref blocks, ref words);
+                HashBlock(sha, GuestBytes(thumb, text), thumb, 1, hostFaults, ref blocks, ref words);
             }
 
             for (int i = 0; i < randomBlocks; i++)
@@ -92,7 +111,7 @@ public sealed unsafe partial class NativeJitTests
                     }
                 }
 
-                HashBlock(sha, code, thumb, i >> 1 & 7, ref blocks, ref words);
+                HashBlock(sha, code, thumb, i >> 1 & 7, hostFaults, ref blocks, ref words);
             }
         }
         finally
@@ -105,7 +124,7 @@ public sealed unsafe partial class NativeJitTests
         return Convert.ToHexString(sha.GetHashAndReset());
     }
 
-    private static void HashBlock(IncrementalHash sha, byte[] guest, bool thumb, int mode, ref int blocks, ref int words)
+    private static void HashBlock(IncrementalHash sha, byte[] guest, bool thumb, int mode, bool hostFaults, ref int blocks, ref int words)
     {
         Span<byte> memory = GuestMemory.Span(CodeBase, 0x1000);
         memory.Clear();
@@ -126,6 +145,10 @@ public sealed unsafe partial class NativeJitTests
         if ((mode & 2) != 0)
         {
             cache.ArmDataAborts();
+            if (!hostFaults)
+            {
+                cache.UseGuardsForTests();
+            }
         }
 
         Block block;
