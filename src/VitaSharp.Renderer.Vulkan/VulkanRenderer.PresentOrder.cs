@@ -31,6 +31,13 @@ public sealed unsafe partial class VulkanRenderer
             return src;
         }
 
+        return EightBitCopy(src);
+    }
+
+    /// <summary>An R8G8B8A8 copy of <paramref name="src"/> in guest memory byte order (a float surface: its colours
+    /// limited to 0..1, as a blit to the window shows them).</summary>
+    private RenderTarget EightBitCopy(RenderTarget src)
+    {
         if (!_memoryOrderCopies.TryGetValue(src, out MemoryOrderCopy? memoryOrderCopy) || memoryOrderCopy.Target.Width != src.Width || memoryOrderCopy.Target.Height != src.Height || memoryOrderCopy.Target.Scale != src.Scale
             || memoryOrderCopy.SourceImage.Handle != src.Image.Handle || memoryOrderCopy.ColorFormat != src.ColorFormat)
         {
@@ -44,7 +51,7 @@ public sealed unsafe partial class VulkanRenderer
             memoryOrderCopy = new MemoryOrderCopy
             {
                 Target = new RenderTarget { Address = src.Address, Width = src.Width, Height = src.Height, Stride = src.Stride, Image = img, View = view, Mem = mem, Format = Format.R8G8B8A8Unorm, Scale = src.Scale },
-                SourceView = CreateView(src.Image, Format.R8G8B8A8Unorm, ImageAspectFlags.ColorBit, 1, 1, false, Formats.SurfaceMemoryOrder(src.ColorFormat)),
+                SourceView = CreateView(src.Image, src.Format, ImageAspectFlags.ColorBit, 1, 1, false, src.Format == Format.R8G8B8A8Unorm ? Formats.SurfaceMemoryOrder(src.ColorFormat) : default),
                 SourceImage = src.Image,
                 ColorFormat = src.ColorFormat,
             };

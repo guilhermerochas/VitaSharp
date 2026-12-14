@@ -2560,6 +2560,12 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
     /// internal resolution (as PCSX2's screenshots); the rest (frame sink, splash check) at guest size.</param>
     private void RecordReadback(RenderTarget src, uint w, uint h, bool internalRes = false)
     {
+        if (HostBytesPerPixel(src.Format) > 4)
+        {
+            // the buffer and its readers take 4 bytes a pixel: the copy of a half-float surface wrote past its end
+            src = EightBitCopy(src);
+        }
+
         w = Math.Min(w, src.Width);
         h = Math.Min(h, src.Height);
         bool scaled = internalRes && src.Scale > 1f;
