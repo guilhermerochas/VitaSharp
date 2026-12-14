@@ -178,6 +178,7 @@ public sealed class SaveStateWriter : IDisposable
 public sealed class SaveStateReader : IDisposable
 {
     private readonly BrotliStream _z;
+    private readonly CutWatch _compressed;
     private long _left;
 
     public SaveStateHeader Header { get; }
@@ -190,7 +191,8 @@ public sealed class SaveStateReader : IDisposable
             throw new SaveStateIncompatibleException(SaveStateFile.Incompatibility(Header, Header.TitleId)!);
         }
 
-        _z = new BrotliStream(input, CompressionMode.Decompress, leaveOpen: true);
+        _compressed = new CutWatch(input);
+        _z = new BrotliStream(_compressed, CompressionMode.Decompress, leaveOpen: true);
     }
 
     /// <summary>Moves to the next section (skipping what is left of the current one); false at the end.</summary>
@@ -205,7 +207,7 @@ public sealed class SaveStateReader : IDisposable
         int got = _z.ReadAtLeast(b[..4], 4, throwOnEndOfStream: false);
         name = "";
         length = 0;
-        if (got == 0)
+        if (got == 0 && !_compressed.Cut)
         {
             return false;
         }
@@ -288,4 +290,34 @@ public sealed class SaveStateReader : IDisposable
     }
 
     public void Dispose() => _z.Dispose();
+
+    /// <summary>
+    /// The compressed bytes of a state, and whether the decompressor asked for more than there are. BrotliStream ends
+    /// quietly either way: after the stream's own last block it never reads again, in a file cut short it reads at the end.
+    /// Without this a state cut between two sections loaded without the rest.
+    /// </summary>
+    private sealed class CutWatch(Stream input) : Stream
+    {
+        /// <summary>The file ended before the compressed data did.</summary>
+        public bool Cut { get; private set; }
+
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+
+        public override int Read(Span<byte> buffer)
+        {
+            int read = input.Read(buffer);
+            Cut |= read == 0 && buffer.Length > 0;
+            return read;
+        }
+
+        public override int Read(byte[] buffer, int offset, int count) => Read(buffer.AsSpan(offset, count));
+        public override void Flush() => throw new NotSupportedException();
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+    }
 }
