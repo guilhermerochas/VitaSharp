@@ -323,28 +323,23 @@ public sealed partial class GameActivity : Activity, ISurfaceHolderCallback, Inp
     }
 
     /// <summary><see cref="EnvVars.AndroidSurfaceSize"/>: the size the game's surface buffers are allocated at, below the
-    /// view's (the display hardware scales them up); "game" = the height of the Vita's screen.</summary>
-    static readonly string? SurfaceSize = System.Environment.GetEnvironmentVariable(EnvVars.AndroidSurfaceSize)?.Trim().ToLowerInvariant();
+    /// view's (the display hardware scales them up). Read when the view is laid out: a static field is set before
+    /// OnCreate applies config/env.txt, and the key had no effect.</summary>
     (int, int) _surfaceSizeSet;
 
     void ApplySurfaceSize(SurfaceView v)
     {
-        if (string.IsNullOrEmpty(SurfaceSize) || v.Holder is not { } holder)
-            return;
-        int h = SurfaceSize switch
+        string? asked = System.Environment.GetEnvironmentVariable(EnvVars.AndroidSurfaceSize);
+        if (v.Holder is not { } holder || !SurfaceBufferSize.TryChoose(asked, v.Width, v.Height, out int w, out int h))
         {
-            "game" => 544,
-            "half" => v.Height / 2,
-            _ => int.TryParse(SurfaceSize, out int px) ? px : 0,
-        };
-        if (h <= 0 || h >= v.Height)
             return;
-        int w = (int)Math.Round((double)v.Width * h / v.Height);
+        }
+
         if (_surfaceSizeSet == (w, h))
             return;
         _surfaceSizeSet = (w, h);
         holder.SetFixedSize(w, h);
-        Log.Info($"Game surface buffers {w}x{h} (view {v.Width}x{v.Height}, {EnvVars.AndroidSurfaceSize}={SurfaceSize})");
+        Log.Info($"Game surface buffers {w}x{h} (view {v.Width}x{v.Height}, {EnvVars.AndroidSurfaceSize}={asked})");
     }
 
     // ------------------------------------------------------------------ lifecycle
