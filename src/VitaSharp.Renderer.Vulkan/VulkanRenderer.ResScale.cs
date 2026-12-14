@@ -128,9 +128,42 @@ public sealed unsafe partial class VulkanRenderer
             return;
         }
 
+        AddNativeTarget(target, "a program that stores by pixel position draws into it");
+    }
+
+    private void AddNativeTarget(RenderTarget target, string reason)
+    {
         if (_nativeTargets.Count < MaxNativeTargets && _nativeTargets.Add((target.Address, target.Width, target.Height, target.ColorFormat)))
         {
-            Log.Info($"[gpu] resolution scale: render target 0x{target.Address:X8} {target.Width}x{target.Height} fmt 0x{target.ColorFormat:X8} is kept at native size from its next scene on: a program that stores by pixel position draws into it");
+            Log.Info($"[gpu] resolution scale: render target 0x{target.Address:X8} {target.Width}x{target.Height} fmt 0x{target.ColorFormat:X8} is kept at native size from its next scene on: {reason}");
+        }
+    }
+
+    /// <summary>VITASHARP_BLOCK_NATIVE=0 (A/B): <see cref="KeepBlockTargetNative"/> off.</summary>
+    internal static bool KeepBlockTargets { get; set; } = Environment.GetEnvironmentVariable(EnvVars.BlockNative) != "0";
+
+    /// <summary>
+    /// A draw limited to a small rectangle (<see cref="s_writebackRegionMaxPixels"/>) of a target whose pixels go back
+    /// to guest memory after every scene: the last step of a reduction, a block of values the CPU reads (exposure,
+    /// picking). Below native scale the block's last column or row may fall between pixel centres and is then never
+    /// drawn; the CPU reads the clear colour there, and Killzone Mercenary's floats became -1.7e38 (exposure_* in the
+    /// test game). The target is made at guest size from its next scene on, like one that programs store by position
+    /// into (<see cref="KeepTargetNative"/>). Such targets have at most <see cref="s_writebackMaxPixels"/> pixels.
+    /// </summary>
+    private void KeepBlockTargetNative(in DrawState drawState)
+    {
+        RenderTarget target = _renderTarget!;
+        if (!KeepBlockTargets || target.Scale >= 1f || target.Address == 0 || _msaaNoDownscale || target.Width * target.Height > s_writebackMaxPixels
+            || _scene?.Depth is { ForceLoad: true } or { ForceStore: true })
+        {
+            return;
+        }
+
+        (int x0, int y0, int x1, int y1) = DrawnRectangle(in drawState, target);
+        uint pixels = (uint)(x1 - x0) * (uint)(y1 - y0);
+        if (pixels != 0 && pixels <= s_writebackRegionMaxPixels && pixels != _sceneW * _sceneH) // (not a small target drawn whole)
+        {
+            AddNativeTarget(target, "a draw was limited to a small block of it, which the CPU may read");
         }
     }
 
@@ -576,5 +609,31 @@ public sealed unsafe partial class VulkanRenderer
         }, now);
     }
 
-    private string ResScaleReport() => _resScale == 1f ? "" : $"; resolution scale {_resScale:0.##}" + (_nativeTargets.Count == 0 ? "" : $" ({_nativeTargets.Count} targets kept native)");
+    private long _statNativeScenes, _statNativeExtraPixels;
+
+    /// <summary>A scene on a target kept at guest size: what it renders more than at the internal resolution, at most
+    /// (its whole surface), for the report.</summary>
+    private void CountNativeScene(RenderTarget target)
+    {
+        if (target.Scale != 1f || !KeptNative(target.Address, target.Width, target.Height, target.ColorFormat))
+        {
+            return;
+        }
+
+        _statNativeScenes++;
+        _statNativeExtraPixels += (long)target.Width * target.Height - (long)ScaleDim(target.Width, _resScale) * ScaleDim(target.Height, _resScale);
+    }
+
+    private string ResScaleReport()
+    {
+        if (_resScale == 1f)
+        {
+            return "";
+        }
+
+        string scale = $"; resolution scale {_resScale:0.##}";
+        return (_nativeTargets.Count == 0
+            ? scale
+            : $"{scale} ({_nativeTargets.Count} targets kept native), {_statNativeScenes} scenes on them with {_statNativeExtraPixels / 1000} k pixels more than scaled in {_presentCount} frames") + FloatBlockReport();
+    }
 }

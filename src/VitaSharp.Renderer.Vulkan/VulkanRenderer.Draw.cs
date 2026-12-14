@@ -1913,6 +1913,15 @@ public sealed unsafe partial class VulkanRenderer
             _renderTarget.Draws++;
             _renderTarget.LastFragmentProgram = d.FragmentProgram.Info.Program.Hash;
             NoteWritebackRegion(in drawState);
+            if (_resScale < 1f)
+            {
+                KeepBlockTargetNative(in drawState); // VulkanRenderer.ResScale.cs
+                if (DebugMode.Enabled)
+                {
+                    NoteFloatCell(in drawState); // VulkanRenderer.FloatBlocks.cs
+                }
+            }
+
             NoteDrawn();
             LogDraw(_renderTarget);
         }

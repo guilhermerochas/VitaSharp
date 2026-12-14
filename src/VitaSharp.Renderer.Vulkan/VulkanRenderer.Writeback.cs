@@ -38,6 +38,10 @@ public sealed unsafe partial class VulkanRenderer
         public WritebackConvert Convert;
         /// <summary><see cref="WritebackConvert.Rgba8ToU4"/>: the surface's component order (0 ABGR, 1 ARGB, 2 RGBA, 3 BGRA).</summary>
         public uint Swizzle;
+        /// <summary>Debug mode: small rectangles drawn in the scaled target, looked at once the rows are in memory
+        /// (VulkanRenderer.FloatBlocks.cs).</summary>
+        public readonly List<(uint X, uint Y, uint W, uint H)> FloatCells = new();
+        public (uint Address, uint Width, uint Height, uint Stride) FloatTarget;
         /// <summary>Program stores (VulkanRenderer.StoreWriteback.cs): the dirty-page stamp of the store.</summary>
         public uint Stamp;
         /// <summary>The address space of the process whose scene rendered the target (the frame retires later, maybe
@@ -98,6 +102,27 @@ public sealed unsafe partial class VulkanRenderer
             return;
         }
 
+        (int x0, int y0, int x1, int y1) = DrawnRectangle(in st, rt);
+        uint rw = (uint)(x1 - x0), rh = (uint)(y1 - y0);
+        if (rw == 0 || rh == 0 || rw * rh > s_writebackRegionMaxPixels)
+        {
+            return;
+        }
+
+        foreach ((uint X, uint Y, uint W, uint H) r in _sceneRegions)
+        {
+            if (x0 >= r.X && y0 >= r.Y && x1 <= r.X + r.W && y1 <= r.Y + r.H)
+            {
+                return;
+            }
+        }
+
+        _sceneRegions.Add(((uint)x0, (uint)y0, rw, rh));
+    }
+
+    /// <summary>The pixels of the target a draw can write: its viewport within the region clip.</summary>
+    private (int X0, int Y0, int X1, int Y1) DrawnRectangle(in Core.Gpu.DrawState st, RenderTarget rt)
+    {
         int w = (int)Math.Min(_sceneW, rt.Width), h = (int)Math.Min(_sceneH, rt.Height);
         int x0 = 0, y0 = 0, x1 = w, y1 = h;
         if (st.RegionClipMode == 2)
@@ -119,21 +144,7 @@ public sealed unsafe partial class VulkanRenderer
         x1 = Math.Clamp(x1, x0, w);
         y0 = Math.Clamp(y0, 0, h);
         y1 = Math.Clamp(y1, y0, h);
-        uint rw = (uint)(x1 - x0), rh = (uint)(y1 - y0);
-        if (rw == 0 || rh == 0 || rw * rh > s_writebackRegionMaxPixels)
-        {
-            return;
-        }
-
-        foreach ((uint X, uint Y, uint W, uint H) r in _sceneRegions)
-        {
-            if (x0 >= r.X && y0 >= r.Y && x1 <= r.X + r.W && y1 <= r.Y + r.H)
-            {
-                return;
-            }
-        }
-
-        _sceneRegions.Add(((uint)x0, (uint)y0, rw, rh));
+        return (x0, y0, x1, y1);
     }
 
     private bool ScheduleWriteback(RenderTarget rt)
@@ -393,6 +404,11 @@ public sealed unsafe partial class VulkanRenderer
         DevStampOp();
         CostCopy(region.ImageExtent, rt.Format);
         _vk.CmdCopyImageToBuffer(Cmd, NativeRectOf(rt, x, y, w, h), ImageLayout.General, rtWriteback.Buffer, 1, in region); // guest pixels (VulkanRenderer.ResScale.cs)
+        if (_sceneFloatCells.Count > 0)
+        {
+            AttachFloatCells(rtWriteback, rt, x, y, w, h);
+        }
+
         F.Writebacks.Add(rtWriteback);
     }
 
@@ -595,6 +611,11 @@ public sealed unsafe partial class VulkanRenderer
                     }
                 }
             }
+            if (rtWriteback.FloatCells.Count > 0)
+            {
+                CheckFloatCells(rtWriteback);
+            }
+
             NoteWritebackFolded(rtWriteback);
             _writebackPool[rtWriteback.Size].Push(rtWriteback);
             _wbCount++;

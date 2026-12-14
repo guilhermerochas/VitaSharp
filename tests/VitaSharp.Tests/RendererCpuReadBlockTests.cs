@@ -2,6 +2,7 @@ using System.Reflection;
 using VitaSharp.Core.Gxm.Shader;
 using VitaSharp.Core.Hle.Modules;
 using VitaSharp.Core.Memory;
+using VitaSharp.Core.Util;
 using VitaSharp.Renderer.Vulkan;
 using static VitaSharp.Tests.HleHarness;
 
@@ -201,6 +202,74 @@ public sealed class RendererCpuReadBlockTests(GuestMemoryFixture fx)
         }
     }
 
+    /// <summary>The F8 report of a scaled run shows the 30x17 block of (128,162) as it arrived in memory, one column short
+    /// (and one row early: guest row 161 reads the attachment row that 162 does), and the invalid values next to it; a picture drawn whole, or the atlas at guest size, shows nothing.</summary>
+    [SoftwareVulkanTheory]
+    [InlineData(0.75f, false, "29x18 at (128,161)")]
+    [InlineData(0.75f, true, null)]
+    [InlineData(1f, false, null)]
+    public void TheReportShowsTheFloatBlocksOfScaledTargets(float scale, bool keepNative, string? block)
+    {
+        string report = "";
+        DebugMode.CaptureStarted(); // as the F8 capture does
+        try
+        {
+            Run($"cpureadreport{scale}{keepNative}", scale, null, 384, Content.Constant, scene =>
+            {
+                scene.Draw(scene.Fill);
+                for (int frame = 0; frame < Frames; frame++)
+                {
+                    scene.Draw(() =>
+                    {
+                        scene.Fill();
+                        scene.Rectangle(new Block(128, 162, 30, 17), 0x3F000000);
+                    });
+                }
+            }, inspect: renderer => report = (string)typeof(VulkanRenderer).GetMethod("FloatBlockReport", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(renderer, null)!, keepBlocks: keepNative);
+        }
+        finally
+        {
+            DebugMode.CaptureStopped();
+        }
+
+        if (block == null)
+        {
+            // at guest size from the second scene with the block on: at most the first one is counted
+            Assert.True(report.Length == 0 || report.Contains("targets: 1 with", StringComparison.Ordinal), report);
+            return;
+        }
+
+        Assert.Contains($"targets: {Frames} with ", report, StringComparison.Ordinal);
+        Assert.Contains($"last {block} of 0x", report, StringComparison.Ordinal);
+        Assert.Contains($"384x512, {29 * 18} values, {64 * 64 - 29 * 18} NaN, infinite or below -1e30 in the 64x64", report, StringComparison.Ordinal);
+    }
+
+    /// <summary>What counts as a float block: not 8-bit colours, not a few stray values.</summary>
+    [Fact]
+    public void OnlyPlausibleFloatsMakeABlock()
+    {
+        const int Side = 16;
+        uint[] words = new uint[Side * Side];
+        Array.Fill(words, Background);
+        Assert.Null(VulkanRenderer.FindFloatBlock(words, Side));
+        Array.Fill(words, 0x80604020u);
+        Assert.Null(VulkanRenderer.FindFloatBlock(words, Side));
+
+        Array.Fill(words, Background);
+        for (int row = 2; row < 7; row++)
+        {
+            for (int column = 3; column < 8; column++)
+            {
+                words[row * Side + column] = BitConverter.SingleToUInt32Bits(0.25f + column);
+            }
+        }
+
+        words[4 * Side + 5] = 0x7FC00000; // a NaN inside
+        Assert.Equal(new VulkanRenderer.FloatBlock(3, 2, 5, 5, 24, Side * Side - 24), VulkanRenderer.FindFloatBlock(words, Side));
+        Array.Fill(words, Background, 3 * Side, 13 * Side);
+        Assert.Null(VulkanRenderer.FindFloatBlock(words, Side)); // five values left
+    }
+
     private void AssertBlock(Content content, float scale, int targetWidth, Block block, string? gpuQuirks)
     {
         uint value = BitConverter.SingleToUInt32Bits(0.734375f);
@@ -335,10 +404,12 @@ public sealed class RendererCpuReadBlockTests(GuestMemoryFixture fx)
         }
     }
 
-    private void Run(string tag, float scale, string? gpuQuirks, int targetWidth, Content content, Action<Scene> scenes, bool depthLoaded = false, Action<VulkanRenderer>? inspect = null)
+    private void Run(string tag, float scale, string? gpuQuirks, int targetWidth, Content content, Action<Scene> scenes, bool depthLoaded = false, Action<VulkanRenderer>? inspect = null, bool keepBlocks = true)
     {
         int height = targetWidth < 384 ? targetWidth : 512;
         const uint Buffers = 8;
+        bool before = VulkanRenderer.KeepBlockTargets;
+        VulkanRenderer.KeepBlockTargets = keepBlocks;
         using IDisposable driver = SoftwareVulkan.Use();
         VulkanRenderer renderer = new(new VulkanRendererOptions
         {
@@ -391,6 +462,7 @@ public sealed class RendererCpuReadBlockTests(GuestMemoryFixture fx)
             harness.Emu.Gpu.WaitIdle();
             harness.Emu.Gpu.Backend = null;
             renderer.Dispose();
+            VulkanRenderer.KeepBlockTargets = before;
             fx.Memory.Free(values);
             fx.Memory.Free(depthData);
             fx.Memory.Free(data);

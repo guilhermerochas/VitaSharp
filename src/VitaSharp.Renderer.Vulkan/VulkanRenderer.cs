@@ -1657,6 +1657,11 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
         }
         _sceneW = Math.Min(beginSceneCommand.Width, surfW);
         _sceneH = Math.Min(beginSceneCommand.Height, surfH);
+        if (_resScale < 1f && _renderTarget != null)
+        {
+            CountNativeScene(_renderTarget); // VulkanRenderer.ResScale.cs
+        }
+
         // a scaled colour target has a depth image of the same scale (VulkanRenderer.ResScale.cs)
         float rs = RtScale;
         _depth = _msaaNoDownscale
@@ -1666,6 +1671,7 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
         ProfMark(ProfPhase.BsDepth);
         _sceneSerial = ++_sceneSerialNext;
         _sceneRegions.Clear();
+        _sceneFloatCells.Clear();
         if (_renderTarget != null)
         {
             _renderTarget.LastScene = _sceneSerial;
