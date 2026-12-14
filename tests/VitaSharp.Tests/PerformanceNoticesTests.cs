@@ -260,14 +260,14 @@ public sealed class PerformanceNoticesTests
         try
         {
             File.WriteAllText(path, "{\"VSync\":true}");
-            AppPreferences old = AppPreferences.Load(path);
+            var old = AppPreferences.Load(path);
             Assert.True(old.PowerSavingNotice);
             Assert.True(old.HeatNotice);
             Assert.False(old.PowerSavingAnswered);
             Assert.Null(old.HeatNoticeShownAt);
             var shownAt = new DateTime(2026, 12, 14, 21, 3, 4, DateTimeKind.Utc);
             new AppPreferences { PowerSavingNotice = false, HeatNotice = false, HeatNoticeShownAt = shownAt }.Save(path);
-            AppPreferences saved = AppPreferences.Load(path);
+            var saved = AppPreferences.Load(path);
             Assert.False(saved.PowerSavingNotice);
             Assert.False(saved.HeatNotice);
             Assert.Equal(shownAt, saved.HeatNoticeShownAt);

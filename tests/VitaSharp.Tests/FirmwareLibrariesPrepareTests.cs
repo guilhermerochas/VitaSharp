@@ -232,7 +232,7 @@ public sealed class FirmwareLibrariesPrepareTests : IDisposable
             FirmwareLibraries.Prepare(_root)?.Join(s_limit);
         }
 
-        FirmwareLibraries index = FirmwareLibraries.For(_root);
+        var index = FirmwareLibraries.For(_root);
         Assert.Null(index.Provider("SceFt2Synthetic"));
         Assert.Equal(Ft2Path, index.Provider("SceOtherFt2")?.VitaPath);
     }
