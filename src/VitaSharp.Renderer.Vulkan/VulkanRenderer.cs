@@ -1563,6 +1563,7 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
         ProfMark(ProfPhase.BsFrame);
         EndRendering();
         EndTileWord1();
+        SeparateSceneStamps(); // VulkanRenderer.SceneBreaks.cs
         ProfMark(ProfPhase.BsEnd);
 #if VITASHARP_DEVELOPER
         DevSceneBegin(beginSceneCommand);

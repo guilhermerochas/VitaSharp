@@ -27,6 +27,8 @@ public sealed unsafe partial class VulkanRenderer
     }
 
     private readonly Dictionary<DepthTarget, DepthTex> _depthTextures = new();
+    /// <summary>Unpacks of the open scene's own depth, and those that ended its rendering (none should on a tile-based GPU).</summary>
+    private long _statOwnDepthUnpacks, _statOwnDepthUnpackBreaks;
 
     private DepthTarget? DepthTextureSource(uint addr, GxmTextureDesc gxmTextureDesc)
     {
@@ -247,7 +249,25 @@ public sealed unsafe partial class VulkanRenderer
         depthTex.OwnScene = ownDepth ? _sceneSerial : -1;
 
         // before the open rendering (its depth as the scene began, see the summary above), else it ends here
+        bool renderingOpen = _rendering;
         using OutsideScope outside = BeginOutside(depthTex.View);
+        if (ownDepth)
+        {
+            _statOwnDepthUnpacks++;
+            if (renderingOpen && !_rendering)
+            {
+                _statOwnDepthUnpackBreaks++;
+            }
+
+            if (_rendering && _scene?.Depth is { ForceStore: true })
+            {
+                // hoisted: the texture holds the depth from before the open rendering, which already counted its version
+                // (a later scene that samples this depth has to unpack what this one stores; a scene that stores
+                // nothing leaves the memory as the texture has it)
+                depthTex.Version = dt.Version - 1;
+            }
+        }
+
         dt.SampledView = dt.SampledView.Handle != 0 ? dt.SampledView : CreateView(dt.Image, _core.DepthFormat, ImageAspectFlags.DepthBit, 1, 1, false, default);
         Barrier(dt.Image, ImageLayout.DepthStencilAttachmentOptimal, ImageLayout.DepthStencilReadOnlyOptimal, DepthStencilAspect,
             PipelineStageFlags.EarlyFragmentTestsBit | PipelineStageFlags.LateFragmentTestsBit, PipelineStageFlags.FragmentShaderBit,

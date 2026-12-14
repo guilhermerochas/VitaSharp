@@ -78,7 +78,27 @@ public sealed unsafe partial class VulkanRenderer
     /// <summary>A draw of the open rendering, or of an ended one that will be begun together with it (merge, see
     /// VulkanRenderer.Tiler.cs), samples <paramref name="view"/>.</summary>
     private bool SampledByOpenRendering(ImageView view) =>
-        view.Handle != 0 && _sampledIn.TryGetValue(view.Handle, out long s) && s >= (_chain.Count > 0 ? _chainStartSerial : _renderingSerial);
+        view.Handle != 0 && _sampledIn.TryGetValue(view.Handle, out long stamp)
+        && SampledSince(stamp, _chain.Count > 0, _chainStartSerial, _renderingSerial);
+
+    /// <summary>The stamp of <see cref="NoteSampled"/> reaches the open rendering, or the first of the ended ones that
+    /// wait to be begun with it.</summary>
+    internal static bool SampledSince(long stamp, bool renderingsPending, long chainStartSerial, long renderingSerial) =>
+        stamp >= (renderingsPending ? chainStartSerial : renderingSerial);
+
+    /// <summary>
+    /// A scene begins: every draw recorded so far belongs to an earlier rendering, and the next draw to a new one. The
+    /// stamp of a draw is an upper bound (the open rendering's serial + 1, see <see cref="NoteSampled"/>), which is the
+    /// serial the next rendering would get: without a present in between, the first rendering of this scene looked like
+    /// it already sampled what the previous scene sampled. One serial is left out, so those stamps end before it
+    /// (FIFA 13: 13-36% of its scenes were split to unpack their own depth, and that unpack read the depth the scene
+    /// had drawn so far instead of the depth it began with). Renderings still waiting to be begun keep their stamps:
+    /// they are compared with the first one's serial.
+    /// </summary>
+    private void SeparateSceneStamps()
+    {
+        _renderingSerial++;
+    }
 
     /// <summary>Pixel rectangles (inclusive) the draws of the open rendering, and of the ended ones waiting to be
     /// begun with it, may have written (their region clips): a copy of another part of the scene's own surface sees
@@ -321,5 +341,6 @@ public sealed unsafe partial class VulkanRenderer
     private string SceneBreakReport() =>
         $"renderings {_statRenderings - _statMerged} in {_statScenes} scenes ({(double)(_statRenderings - _statMerged) / Math.Max(1, _statScenes):F2} per scene{(s_strictSceneBreaks ? ", strict" : "")}; " +
         $"{_statMerged} more merged into the previous one), hoisted {_statHoisted} ({TopReasons(_hoistReasons)}), mid-scene breaks: {TopReasons(_breakReasons)}" + BreakCauseReport() + DeferredPresentReport() +
+        $"; own-depth unpacks {_statOwnDepthUnpacks}, {_statOwnDepthUnpackBreaks} of them ended the rendering" +
         (FloatBitsJoin ? $"; float draws kept in a raw rendering {_statFloatBitsDraws}" : "");
 }
