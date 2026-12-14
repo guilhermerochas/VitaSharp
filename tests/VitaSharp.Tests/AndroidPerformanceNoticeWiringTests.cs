@@ -66,6 +66,29 @@ public sealed class AndroidPerformanceNoticeWiringTests
         Assert.DoesNotContain("SampleLimits", onFrame, StringComparison.Ordinal);
     }
 
+    /// <summary>The game is another process than the screens: its settings are read again before it writes the file, or
+    /// what the player changed there while the game was open is undone.</summary>
+    [Fact]
+    public void TheHeatMessageDoesNotWriteOldSettingsBack()
+    {
+        string source = Source("Platforms", "Android", "Game", "GameActivity.HeatNotice.cs");
+        int reload = source.IndexOf("AppServices.ReloadPrefs();", StringComparison.Ordinal);
+        Assert.InRange(reload, 0, source.IndexOf("AppServices.SavePrefs();", StringComparison.Ordinal));
+        Assert.Contains("if (!AppServices.Prefs.HeatNotice)", source, StringComparison.Ordinal);
+    }
+
+    /// <summary>The same for the on-screen controls' switch in the game (the chip and the pause menu).</summary>
+    [Fact]
+    public void TheControlsSwitchInTheGameDoesNotWriteOldSettingsBack()
+    {
+        string source = Source("Platforms", "Android", "Game", "GameActivity.cs");
+        int method = source.IndexOf("void SetControlsShown(bool shown)", StringComparison.Ordinal);
+        string body = source[method..source.IndexOf("void OnControlsVisibilityChanged()", method, StringComparison.Ordinal)];
+        int choice = body.IndexOf("OnScreenVisibility.Set(", StringComparison.Ordinal);
+        Assert.InRange(body.IndexOf("AppServices.ReloadPrefs();", StringComparison.Ordinal), 0, choice);
+        Assert.InRange(body.IndexOf("AppServices.SavePrefs();", StringComparison.Ordinal), choice, body.Length);
+    }
+
     [Fact]
     public void BothNoticesHaveASwitchInTheAppsSettings()
     {
