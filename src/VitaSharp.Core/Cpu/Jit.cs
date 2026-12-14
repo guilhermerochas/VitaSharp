@@ -105,15 +105,6 @@ public static unsafe class Jit
         return true;
     }
 
-    /// <summary>Applies VITASHARP_CPU when set (called once at startup; the command line overrides it).</summary>
-    public static void SelectFromEnvironment()
-    {
-        if (Environment.GetEnvironmentVariable(EnvVars.Cpu) is { Length: > 0 } env && !Select(env))
-        {
-            Console.Error.WriteLine($"VITASHARP_CPU={env}: {WhyUnavailable(env)}, using {Mode}");
-        }
-    }
-
     /// <summary>Why <see cref="Select"/> rejected <paramref name="name"/> (for the fallback log line).</summary>
     public static string WhyUnavailable(string? name)
     {

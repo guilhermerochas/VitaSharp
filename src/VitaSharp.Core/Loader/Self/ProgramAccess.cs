@@ -70,9 +70,6 @@ public sealed class ProgramAccess
 
     public ulong AuthorityId { get; }
 
-    /// <summary>Whether the capability came from the auth info (not from what the program is).</summary>
-    public bool HasCapability => _capability != null;
-
     public bool IsSystemProgram => _capability != null ? Bit(SystemProgramBit) : _privileged;
 
     public bool IsNonGameProgram => _capability != null ? Bit(NonGameProgramBit) : _privileged;

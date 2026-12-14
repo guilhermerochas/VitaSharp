@@ -1013,7 +1013,6 @@ int fd, long offset, int whence)
 
     internal int Devctl(string dev, int cmd, uint arg, uint argLen, uint buf, uint bufLen) => sceIoDevctl(dev, cmd, arg, argLen, buf, bufLen);
     internal int Ioctl(int fd, int cmd, uint arg, uint argLen, uint buf, uint bufLen) => sceIoIoctlThroughEntry(fd, cmd, arg, argLen, buf, bufLen);
-    internal int Chstat(string path, uint stat, int bits) => sceIoChstat(path, stat, bits);
 
     /// <summary>Sets the length of an open file (ftruncate); a sceIo error code when it cannot.</summary>
     internal int Truncate(int fd, long length)

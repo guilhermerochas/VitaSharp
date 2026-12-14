@@ -1158,8 +1158,6 @@ public sealed unsafe partial class VulkanRenderer
 
     // =================================================================== draw
 
-    private static uint MaxIndex(uint addr, uint count, bool i32) => MinMaxIndex(addr, count, i32).Max;
-
     private static (uint Min, uint Max) MinMaxIndex(uint addr, uint count, bool i32)
     {
         if (count == 0)

@@ -27,9 +27,6 @@ sealed class FramePacedTimer
         _timer.Tick += (_, _) => OnTick();
     }
 
-    /// <summary>Whether the poll is on.</summary>
-    public bool IsEnabled => _enabled;
-
     public void Start()
     {
         _enabled = true;

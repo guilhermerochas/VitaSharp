@@ -34,8 +34,6 @@ public sealed class PadCapture
     /// <summary>The controller this capture listens to.</summary>
     public int DeviceId => _deviceId;
 
-    public VitaControl Control => _recorder.Control;
-
     /// <summary>The controller's family (the names of its buttons on the screen).</summary>
     public ControllerKind Kind { get; }
 

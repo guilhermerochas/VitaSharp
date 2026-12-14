@@ -86,18 +86,6 @@ internal sealed class PictureQueue
         }
     }
 
-    /// <summary>A published picture the frontend has not taken yet (tests).</summary>
-    internal bool HasUnseen
-    {
-        get
-        {
-            lock (_lock)
-            {
-                return _unseen;
-            }
-        }
-    }
-
     /// <summary>The mean time a picture waited for the frontend, since the last call (ms).</summary>
     public double TakeDelay()
     {

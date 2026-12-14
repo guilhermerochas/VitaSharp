@@ -55,7 +55,6 @@ public static class Strings
     public static string Open => T();
     public static string OpenFolder => T();
     public static string Delete => T();
-    public static string More => T();
     public static string SeeAll => T();
     public static string AllGames => T();
     public static string AllShort => T();
@@ -173,8 +172,6 @@ public static class Strings
     // ------------------------------------------------------------------ game page
     public static string CategoryGame => T();
     public static string InstalledOn(DateTime local) => F(T(), local);
-    public static string OpenGameFolder => T();
-    public static string OpenSaveData => T();
     public static string GameFolders => T();
     public static string GameFoldersTip => T();
     /// <summary>The title's own folder, by its guest path ("ux0:app/PCSA00001", "ux0:psm/NPPA00001").</summary>
@@ -185,7 +182,6 @@ public static class Strings
     public static string FolderStates(string id) => F(T(), id);
     public static string FolderCaptures => T();
     public static string FolderLogs => T();
-    public static string OpenStatesFolder => T();
     public static string Uninstall => T();
     public static string TimePlayed => T();
     public static string LastPlayed => T();

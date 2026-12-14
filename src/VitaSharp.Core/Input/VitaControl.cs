@@ -77,8 +77,6 @@ public static class VitaControls
         _ => VitaButtons.None,
     };
 
-    public static bool IsStickDirection(VitaControl vitaControl) => vitaControl is >= VitaControl.LStickUp and <= VitaControl.RStickRight;
-
     /// <summary>Controls of the virtual motion sensors (keyboard tilt), not of the Vita's buttons.</summary>
     public static bool IsMotion(VitaControl vitaControl) => vitaControl is >= VitaControl.TiltForward and <= VitaControl.MotionRecenter;
 
@@ -88,53 +86,4 @@ public static class VitaControls
     /// <summary>Controls of the virtual Vita of "Ativar cartas VR" (zoom, drag a card, the stick toggle), never seen by
     /// the game.</summary>
     public static bool IsArCards(VitaControl vitaControl) => vitaControl is >= VitaControl.ArZoomIn and <= VitaControl.ArPanel;
-
-    /// <summary>English label for the configuration screen.</summary>
-    public static string Label(VitaControl vitaControl) => vitaControl switch
-    {
-        VitaControl.Up => "D-pad up",
-        VitaControl.Down => "D-pad down",
-        VitaControl.Left => "D-pad left",
-        VitaControl.Right => "D-pad right",
-        VitaControl.Cross => "Cross",
-        VitaControl.Circle => "Circle",
-        VitaControl.Square => "Square",
-        VitaControl.Triangle => "Triangle",
-        VitaControl.L => "L",
-        VitaControl.R => "R",
-        VitaControl.Start => "Start",
-        VitaControl.Select => "Select",
-        VitaControl.PS => "PS button",
-        VitaControl.L3 => "L3 (PS TV)",
-        VitaControl.R3 => "R3 (PS TV)",
-        VitaControl.L2 => "L2 (PS TV)",
-        VitaControl.R2 => "R2 (PS TV)",
-        VitaControl.LStickUp => "Left stick up",
-        VitaControl.LStickDown => "Left stick down",
-        VitaControl.LStickLeft => "Left stick left",
-        VitaControl.LStickRight => "Left stick right",
-        VitaControl.RStickUp => "Right stick up",
-        VitaControl.RStickDown => "Right stick down",
-        VitaControl.RStickLeft => "Right stick left",
-        VitaControl.RStickRight => "Right stick right",
-        VitaControl.TouchFront => "Front touch (tap point)",
-        VitaControl.TouchBack => "Rear touch (tap point)",
-        VitaControl.TiltForward => "Tilt forward",
-        VitaControl.TiltBack => "Tilt back",
-        VitaControl.TiltLeft => "Tilt left",
-        VitaControl.TiltRight => "Tilt right",
-        VitaControl.TwistLeft => "Twist left",
-        VitaControl.TwistRight => "Twist right",
-        VitaControl.MotionRecenter => "Re-centre motion",
-        VitaControl.ArZoomIn => "VR cards: closer",
-        VitaControl.ArZoomOut => "VR cards: farther",
-        VitaControl.ArGrabCard => "VR cards: hold the card under the mouse",
-        VitaControl.ArPadMove => "VR cards: right stick moves the Vita",
-        VitaControl.ArPanel => "VR cards: open / close the AR environment panel",
-        VitaControl.Power => "POWER button",
-        VitaControl.VolumeUp => "Volume +",
-        VitaControl.VolumeDown => "Volume -",
-        VitaControl.PauseEmulation => "Pause emulation",
-        _ => vitaControl.ToString(),
-    };
 }

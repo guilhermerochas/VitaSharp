@@ -7,9 +7,6 @@ namespace VitaSharp.Core.Cpu;
 /// <summary>32-bit Thumb-2 handlers. ins = (hw1 &lt;&lt; 16) | hw2.</summary>
 internal static unsafe class T32
 {
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static uint Rg(CpuState* state, uint n, uint pc) => n == 15 ? pc + 4 : state->R[n];
-
     // ---------------------------------------------------------------- data processing
 
     /// <summary>

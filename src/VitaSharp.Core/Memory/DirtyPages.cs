@@ -53,9 +53,6 @@ public static unsafe partial class DirtyPages
     /// <summary>Number of sweeps so far: the stamp to remember for data validated now.</summary>
     public static uint Epoch => s_epoch;
 
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static void Mark(uint addr) => Mark(GuestMemory.Base, addr);
-
     /// <summary>Marks the page of <paramref name="addr"/> in the address space whose guest base is <paramref name="spaceBase"/>.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static void Mark(byte* spaceBase, uint addr)

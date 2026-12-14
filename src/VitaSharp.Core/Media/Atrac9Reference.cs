@@ -210,9 +210,6 @@ public sealed unsafe class Atrac9Reference : IDisposable
     public static bool WithinTolerance(Atrac9BlockDiff diff) =>
         diff.Status == "ok" && diff.MaxError <= MaxAbsError && diff.RmsError <= MaxRmsError;
 
-    /// <summary>XxHash3 of interleaved 16-bit little-endian PCM: the <c>out_xxh3</c> of a capture's decoded frame.</summary>
-    public static ulong PcmHash(ReadOnlySpan<short> interleaved) => XxHash3.HashToUInt64(MemoryMarshal.AsBytes(interleaved));
-
     private string? DecodeReference(out int samples)
     {
         samples = 0;

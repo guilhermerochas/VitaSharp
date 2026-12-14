@@ -27,14 +27,6 @@ public sealed class KirkKeys
     /// <summary>An empty store.</summary>
     public static KirkKeys Empty => new();
 
-    /// <summary>The path the keys are read from for the data folder whose file system root is
-    /// <paramref name="fsRoot"/>.</summary>
-    public static string DefaultPath(string fsRoot)
-    {
-        string dataRoot = Path.GetDirectoryName(Path.GetFullPath(fsRoot)) ?? fsRoot;
-        return PathIn(Path.Combine(dataRoot, "keys"));
-    }
-
     /// <summary>The path the keys are read from in the keys folder <paramref name="keysFolder"/> (the emulator's
     /// chosen keys folder), unless <see cref="CompatEnvVars.KirkKeys"/> names another file.</summary>
     public static string PathIn(string keysFolder)

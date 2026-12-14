@@ -89,8 +89,6 @@ public sealed class Vfs
     /// device's copy is the one from then on.</summary>
     public void AddReplayLayer(string device, string hostPath) => _replayLayers[device.TrimEnd(':')] = hostPath;
 
-    public IReadOnlyDictionary<string, string> ReplayLayers => _replayLayers;
-
     /// <summary>The media devices and their ux0 folders.</summary>
     public static readonly (string Device, FirmwareFolder Folder)[] MediaDevices = [("photo0", FirmwareLayout.Picture), ("music0", FirmwareLayout.Music), ("video0", FirmwareLayout.Video)];
 

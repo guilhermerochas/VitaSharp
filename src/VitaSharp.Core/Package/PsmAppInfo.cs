@@ -30,9 +30,6 @@ public sealed class PsmAppInfo
     /// <summary>The PSM runtime version the title needs ("1.21").</summary>
     public string RuntimeVersion { get; private set; } = "";
 
-    /// <summary>The images of the description by name ("icon_128x128", "icon_256x256", "splash_854x480").</summary>
-    public IReadOnlyDictionary<string, byte[]> Images => _images;
-
     /// <summary>The title's name in <paramref name="locale"/> ("pt-BR"; the language alone also matches), else in
     /// its default locale, else the first one; "" when it has none.</summary>
     public string Name(string? locale = null) => Pick(_names, locale);

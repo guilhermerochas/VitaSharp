@@ -472,8 +472,6 @@ public sealed partial class Libc
 
     // ------------------------------------------------------------------ printf family (wide: UTF-16 format and output)
 
-    static byte[] Utf16(string s) => Encoding.Unicode.GetBytes(s);
-
     int WPrintTo(Stream? s, string text)
     {
         if (s == null) { SetErrno(EBADF); return -1; }

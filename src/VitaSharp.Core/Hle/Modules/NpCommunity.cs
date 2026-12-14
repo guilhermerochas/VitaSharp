@@ -985,7 +985,6 @@ public sealed partial class NpTus : HleModule
 public sealed partial class NpUtility : HleModule
 {
     readonly NpCommunity _lookup = new("NpLookup"), _filter = new("NpWordFilter");
-    internal NpCommunity Lookup => _lookup;
 
     const int SERVER_USER_PROFILE_NOT_FOUND = unchecked((int)0x8055080D);
 

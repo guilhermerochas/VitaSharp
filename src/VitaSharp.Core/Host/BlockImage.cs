@@ -18,9 +18,6 @@ public sealed class BlockImage : IDisposable
         _file = file;
     }
 
-    /// <summary>The path the image was opened from (logs).</summary>
-    public string Path => _file.Name;
-
     /// <summary>The device's size in sectors (the file's length, whole sectors only).</summary>
     public long SectorCount => _file.Length / SectorSize;
 

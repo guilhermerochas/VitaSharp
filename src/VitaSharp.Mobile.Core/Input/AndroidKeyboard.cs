@@ -170,8 +170,6 @@ public sealed class AndroidKeyboard : IMotionSource
         _keys.RemoveWhere(k => !_bound.Contains(k));
     }
 
-    public ControllerProfile Profile => _profile.Profile;
-
     /// <summary>Some mapped key is held (the input backend skips the keyboard otherwise).</summary>
     public bool AnyHeld
     {

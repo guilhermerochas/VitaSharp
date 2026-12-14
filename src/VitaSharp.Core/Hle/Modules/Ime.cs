@@ -209,7 +209,6 @@ public sealed partial class Ime : HleModule
     /// <summary>Front-end/test entry points equivalent to the host keyboard callbacks.</summary>
     internal void HostTextChanged(string text, int caret) { lock (_lock) PostEdit(_session, _hostText, text, caret); }
     internal void HostEnter() { lock (_lock) Post(_session, new Pending(EVENT_PRESS_ENTER, null, 0)); }
-    internal void HostClose() { lock (_lock) Post(_session, new Pending(EVENT_PRESS_CLOSE, null, 0)); }
 
     /// <summary>Dispatches pending events to handler(arg, &amp;SceImeEventData) in order. The handler may close the IME.</summary>
     [Hle]

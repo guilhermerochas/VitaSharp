@@ -39,12 +39,6 @@ public sealed unsafe partial class ExecutableMemory : IDisposable
 
     public byte* ExecBase => _exec;
     public int Used => _used;
-    public string Description => _mode switch
-    {
-        Mode.DualMapped => "dual-mapped W^X",
-        Mode.AppleJit => "MAP_JIT W^X",
-        _ => "RWX (no W^X: dual mapping unavailable)",
-    };
 
     /// <summary>
     /// Why generated code cannot be written on this host, or null when it can.
@@ -89,30 +83,6 @@ public sealed unsafe partial class ExecutableMemory : IDisposable
             _mode = Mode.Rwx;
         }
         _committed = 0;
-    }
-
-    /// <summary>
-    /// Reserves <paramref name="size"/> bytes (16-byte aligned) and returns the execute address. The bytes are written
-    /// through <see cref="Write"/>; the caller assembles its code for this address before writing it.
-    /// </summary>
-    public byte* Allocate(int size)
-    {
-        lock (_lock)
-        {
-            int start = (_used + 15) & ~15;
-            if (start + size > ReserveSize)
-            {
-                throw new OutOfMemoryException("JIT code arena full");
-            }
-
-            while (start + size > _committed)
-            {
-                CommitMore();
-            }
-
-            _used = start + size;
-            return _exec + start;
-        }
     }
 
     /// <summary>Bytes reserved beyond an encoding's length when it has to be redone at another address (an x64
@@ -381,7 +351,7 @@ public sealed unsafe partial class ExecutableMemory : IDisposable
         Volatile.Write(ref _used, start + size);
     }
 
-    /// <summary>Copies code to a range obtained from <see cref="Allocate"/> and makes it visible to instruction fetch.</summary>
+    /// <summary>Copies code to a reserved range and makes it visible to instruction fetch.</summary>
     public void Write(byte* execAddr, ReadOnlySpan<byte> code)
     {
         long off = execAddr - _exec;
@@ -550,9 +520,6 @@ public sealed unsafe partial class ExecutableMemory : IDisposable
 
     private void* _functionTable;       // the RUNTIME_FUNCTION the unwind table points to (it is not copied)
     private void* _functionTableHandle; // RtlAddGrowableFunctionTable's handle
-
-    /// <summary>True once <see cref="RegisterX64Unwind"/> registered the arena's unwind data.</summary>
-    public bool UnwindRegistered => _functionTableHandle != null;
 
     /// <summary>
     /// Windows x64: registers unwind data for [<paramref name="functionStart"/>, end of the arena) with the given

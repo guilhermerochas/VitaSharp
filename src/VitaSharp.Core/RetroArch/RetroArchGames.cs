@@ -106,16 +106,6 @@ public sealed class RetroArchGames
         return name;
     }
 
-    /// <summary>Takes out the games that are gone.</summary>
-    public void RemoveMissing()
-    {
-        var playlist = new RetroArchPlaylist(_folders);
-        if (playlist.RemoveMissing(Applications) > 0)
-        {
-            Save(playlist, new RetroArchPictures(_folders));
-        }
-    }
-
     /// <summary>A title without the trademark signs, which RetroArch's font may not have.</summary>
     private static string PlainName(string title)
     {

@@ -277,19 +277,6 @@ public abstract class MediaPlayerBase : IDisposable
 
     // ------------------------------------------------------------------ producer side (decoder thread)
 
-    /// <summary>Waits while both queues are full enough (or the file is done) and no seek or stop is pending.</summary>
-    protected void WaitForRoom()
-    {
-        lock (SyncRoot)
-        {
-            while (!StopRequested && SeekRequestUs < 0 && (DemuxDone || (HasVideo ? VideoQueue.Count >= MaxVideoFrames : AudioQueue.Count >= MaxAudioChunks)
-                                                   || AudioQueue.Count >= MaxAudioChunks))
-            {
-                Monitor.Wait(SyncRoot, 50);
-            }
-        }
-    }
-
     /// <summary>Planar YUV 4:2:0 from a decoder into the NV21 frame layout the guest receives.</summary>
     protected void PushPicture(DecodedPicture decodedPicture, long timeUs)
     {

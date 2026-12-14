@@ -136,9 +136,6 @@ public sealed unsafe class FFmpegVideoDecoder : IVideoDecoder
         _swFrame = ffmpeg.av_frame_alloc();
     }
 
-    /// <summary>H.264 decoder in software (legacy entry point).</summary>
-    public static FFmpegVideoDecoder? Create() => Create(AVCodecID.AV_CODEC_ID_H264, AVHWDeviceType.AV_HWDEVICE_TYPE_NONE);
-
     /// <summary>A decoder using <paramref name="device"/> when possible, software otherwise; null without FFmpeg/codec.</summary>
     public static FFmpegVideoDecoder? Create(AVCodecID codecId, AVHWDeviceType device)
     {

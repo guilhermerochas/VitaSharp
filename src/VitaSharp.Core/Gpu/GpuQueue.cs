@@ -1389,16 +1389,6 @@ public sealed partial class GpuQueue : IDisposable
     public sealed class Fence
     {
         private bool _done;
-        public bool Done
-        {
-            get
-            {
-                lock (this)
-                {
-                    return _done;
-                }
-            }
-        }
         public void Set()
         {
             lock (this)
@@ -1557,10 +1547,18 @@ public sealed partial class GpuQueue : IDisposable
 
     private void StopWorker()
     {
+        bool firstStop = !_stopping;
         _stopping = true;
         lock (_progress)
         {
             Monitor.PulseAll(_progress);
+        }
+
+        // a worker asleep on an empty queue leaves now, not when its sleep ends; only the first stop wakes it: Dispose
+        // stops again after Shutdown did, and a repeated Dispose finds the semaphore disposed
+        if (firstStop)
+        {
+            _available.Release();
         }
 
         _worker.Join(WorkerStopWaitMs);

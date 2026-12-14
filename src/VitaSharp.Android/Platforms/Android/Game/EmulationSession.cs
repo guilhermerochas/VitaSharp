@@ -71,7 +71,6 @@ public sealed partial class EmulationSession : IDisposable
     public GameEntry Game => _game;
     public EffectiveSettings Settings => _settings;
     public bool Paused { get; private set; }
-    public string? DeviceName => _renderer?.DeviceName;
 
     /// <summary>Thread placement, ADPF and the game's frame rate (for the display refresh rate).</summary>
     public GamePerformance Performance { get; }

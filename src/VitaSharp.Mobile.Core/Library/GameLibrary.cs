@@ -57,9 +57,6 @@ public static class GameLibrary
             .ToList();
     }
 
-    /// <summary>A PS Vita application folder (an install, a folder copied in); null when it is not one.</summary>
-    public static GameEntry? Read(string dir) => InstalledContent.ReadApplication(dir) is { } t ? From(t) : null;
-
     /// <summary>
     /// One installed title by id, or null. Only that title's folder is measured (<see cref="GameEntry.SizeBytes"/>), and
     /// none when <paramref name="withSize"/> is false: <see cref="Scan"/> walks every game's files for their sizes,

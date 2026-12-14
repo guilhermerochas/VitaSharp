@@ -55,7 +55,6 @@ public sealed class Arm64Assembler
         return _labels.Count - 1;
     }
     public void Bind(int label) => _labels[label] = _code.Count;
-    public bool IsBound(int label) => _labels[label] >= 0;
 
     private void Ref(int label, Fix kind, uint word)
     {
@@ -215,7 +214,6 @@ public sealed class Arm64Assembler
     public void Isb() => Emit(0xD5033FDF);
     public void Yield() => Emit(0xD503203F);
     public void Clrex() => Emit(0xD5033F5F);
-    public void Brk(ushort imm) => Emit(0xD4200000 | (uint)imm << 5);
 
     public enum SysReg : uint
     {
@@ -229,14 +227,6 @@ public sealed class Arm64Assembler
     // ------------------------------------------------------------------ integer data processing
 
     private static uint Sf(bool x) => x ? 0x80000000u : 0;
-
-    private static void CheckReg(int r)
-    {
-        if ((uint)r > 31)
-        {
-            throw new ArgumentOutOfRangeException(nameof(r));
-        }
-    }
 
     /// <summary>ADD/SUB (immediate); imm 0..4095, or a multiple of 4096 up to 4095 &lt;&lt; 12.</summary>
     public static bool IsAddImm(uint imm) => imm < 4096 || ((imm & 0xFFF) == 0 && imm >> 12 < 4096);
@@ -478,7 +468,6 @@ public sealed class Arm64Assembler
     public void AsrImm(int rd, int rn, int s, bool x = false) => Sbfm(rd, rn, s, x ? 63 : 31, x);
     public void RorImm(int rd, int rn, int s) => Emit(0x13800000 | (uint)rn << 16 | (uint)s << 10 | (uint)rn << 5 | (uint)rd);
     public void Ubfx(int rd, int rn, int lsb, int width, bool x = false) => Ubfm(rd, rn, lsb, lsb + width - 1, x);
-    public void Sbfx(int rd, int rn, int lsb, int width, bool x = false) => Sbfm(rd, rn, lsb, lsb + width - 1, x);
     public void Bfi(int rd, int rn, int lsb, int width) => Bfm(rd, rn, (32 - lsb) % 32, width - 1);
     public void Bfxil(int rd, int rn, int lsb, int width) => Bfm(rd, rn, lsb, lsb + width - 1);
     public void Uxtb(int rd, int rn) => Ubfm(rd, rn, 0, 7);
@@ -514,12 +503,6 @@ public sealed class Arm64Assembler
     public void Cset(int rd, Cond cond) => Csinc(rd, ZR, ZR, Invert(cond));
 
     // ------------------------------------------------------------------ loads and stores
-
-    /// <summary>Access size of a load/store: 0 = byte, 1 = half, 2 = word, 3 = doubleword (4 = 128-bit for SIMD).</summary>
-    public enum Ls
-    {
-        B, H, W, X, Q
-    }
 
     public enum LsKind
     {
@@ -640,7 +623,6 @@ public sealed class Arm64Assembler
     public void Fsqrt(int rd, int rn, bool dbl = false) => Fp1(0x1E21C000, rd, rn, dbl);
     public void Fneg(int rd, int rn, bool dbl = false) => Fp1(0x1E214000, rd, rn, dbl);
     public void Fabs(int rd, int rn, bool dbl = false) => Fp1(0x1E20C000, rd, rn, dbl);
-    public void Fmov(int rd, int rn, bool dbl = false) => Fp1(0x1E204000, rd, rn, dbl);
     public void Fcmp(int rn, int rm, bool dbl = false) => Emit(0x1E202000 | Ty(dbl) | (uint)rm << 16 | (uint)rn << 5);
     public void FcmpZero(int rn, bool dbl = false) => Emit(0x1E202008 | Ty(dbl) | (uint)rn << 5);
     public void FcvtSD(int dd, int sn) => Emit(0x1E22C000 | (uint)sn << 5 | (uint)dd);   // single -> double
@@ -662,8 +644,6 @@ public sealed class Arm64Assembler
     /// <summary>Wd = bits of Sn / Sd = bits of Wn.</summary>
     public void FmovToGp(int wd, int sn) => Emit(0x1E260000 | (uint)sn << 5 | (uint)wd);
     public void FmovFromGp(int sd, int wn) => Emit(0x1E270000 | (uint)wn << 5 | (uint)sd);
-    public void FmovToGpX(int xd, int dn) => Emit(0x9E660000 | (uint)dn << 5 | (uint)xd);
-    public void FmovFromGpX(int dd, int xn) => Emit(0x9E670000 | (uint)xn << 5 | (uint)dd);
 
     // ------------------------------------------------------------------ Advanced SIMD (vector)
 
@@ -728,9 +708,6 @@ public sealed class Arm64Assembler
     public void VMov(int rd, int rn) => V3(3, false, 2, true, rd, rn, rn);
     /// <summary>MOVI Vd.2D, #0 (all zero).</summary>
     public void VZero(int rd) => Emit(0x6F00E400 | (uint)rd);
-    /// <summary>MOVI Vd.2D with an 8-bit byte mask (each bit of abcdefgh selects 0x00 or 0xFF per byte).</summary>
-    public void MoviMask(int rd, uint abcdefgh, bool q = true) =>
-        Emit(0x2F00E400 | Qb(q) | (abcdefgh >> 5 & 7) << 16 | (abcdefgh & 31) << 5 | (uint)rd);
     /// <summary>MOVI Vd.8B / Vd.16B, #imm8 (every byte).</summary>
     public void MoviB(int rd, uint imm8, bool q) =>
         Emit(0x0F00E400 | Qb(q) | (imm8 >> 5 & 7) << 16 | (imm8 & 31) << 5 | (uint)rd);

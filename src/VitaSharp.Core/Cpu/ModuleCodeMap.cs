@@ -33,8 +33,6 @@ public sealed class ModuleCodeMap
         _values = values;
     }
 
-    public LoadedModule Module => _module;
-
     /// <summary>Relocations that point into the module's code and look like a function start (statistics, tests).</summary>
     public int CodePointerCount
     {

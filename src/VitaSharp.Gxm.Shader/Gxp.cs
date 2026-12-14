@@ -56,9 +56,6 @@ public sealed class GxpProgram
     public bool IsFragColorDeclared => (Flags & FlagFragColorDeclared) != 0;
     /// <summary>The program writes no colour (SCE_GXM_PROGRAM_FLAG_OUTPUT_UNDEFINED): its output registers hold undefined values.</summary>
     public bool IsOutputUndefined => (Flags & FlagOutputUndefined) != 0;
-    public bool IsDiscardUsed => (Flags & FlagDiscardUsed) != 0;
-    public bool IsDepthReplaceUsed => (Flags & FlagDepthUsed) != 0;
-    public bool IsSpriteCoordUsed => (Flags & FlagSpriteCoordUsed) != 0;
     public uint TexunitFlags0 => U32(0x1C);
     public uint TexunitFlags1 => U32(0x20);
     public uint ParameterCount => U32(0x24);
@@ -88,7 +85,6 @@ public sealed class GxpProgram
     public ushort VaryingsCount => U16(Varyings + 12);
     public uint VertexOutputs1 => U32(Varyings + 16);
     public uint VertexOutputs2 => U32(Varyings + 20);
-    public uint TexcoordPackFormat => U32(Varyings + 24);
     public ushort SemanticIndexOffset => U16(Varyings + 28);
     public ushort SemanticInstanceOffset => U16(Varyings + 30);
 

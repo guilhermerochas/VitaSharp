@@ -272,7 +272,6 @@ public sealed class RpcnReader(byte[] data)
 {
     int _i;
     public bool Error { get; private set; }
-    public int Remaining => data.Length - _i;
 
     bool Need(int n) { if (Error || _i + n > data.Length) { Error = true; return false; } return true; }
     public byte U8() => Need(1) ? data[_i++] : (byte)0;

@@ -39,8 +39,6 @@ public sealed partial class Sas : HleModule
     int _maxGrain;
     uint _buffer, _bufferSize;
 
-    internal SasEngine? Engine => _engine;
-
     record struct SasConfig(int Grains, bool GrainsGiven, int Voices, int Reverbs);
 
     /// <summary>A mixer made by a context variant (sceSasInitInternal): its engine and what it was made with.</summary>

@@ -725,9 +725,6 @@ public sealed unsafe partial class GuestMemory : IDisposable
         return addr;
     }
 
-    /// <summary>Frees every block (process exec: the address space is reused for a new executable).</summary>
-    public void FreeAll() => FreeAllExcept(null);
-
     /// <summary>Frees every block except those of process <paramref name="keepOwner"/> (null: every block): a LoadExec
     /// of the only process keeps what the kernel process owns, since the kernel outlives it.</summary>
     public void FreeAllExcept(int? keepOwner)

@@ -79,9 +79,6 @@ public sealed partial class SystemPower : IDisposable
     private int _poweredOff;
     private int _rebooted;
 
-    /// <summary>The system was asked to reboot (the session is ending to boot again).</summary>
-    public bool RebootRequested => Volatile.Read(ref _rebooted) != 0;
-
     /// <summary>Starts reading the POWER button from <paramref name="input"/> (the host's controller, port 0) on a host
     /// thread, which keeps running while the emulation is in standby.</summary>
     public void Start(Func<IInputBackend?> input)

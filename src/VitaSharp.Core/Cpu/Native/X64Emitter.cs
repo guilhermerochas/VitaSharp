@@ -2463,13 +2463,7 @@ public sealed unsafe partial class X64Emitter
     }
 
     /// <summary>The entry trampoline (rcx/rdi = CpuState*, rdx/rsi = block entry): r15 = the state's guest memory base
-    /// (its process's address space), then jumps to the block.</summary>
-    public static byte[] EmitTrampoline(ulong rip, out int epilogueOffset)
-    {
-        return EmitTrampoline(rip, out epilogueOffset, out _);
-    }
-
-    /// <summary><see cref="EmitTrampoline(ulong, out int)"/>, also giving the prologue's layout for the unwind data
+    /// (its process's address space), then jumps to the block. Also gives the prologue's layout for the unwind data
     /// (<see cref="X64Unwind"/>): every generated block runs in this frame.</summary>
     public static byte[] EmitTrampoline(ulong rip, out int epilogueOffset, out X64Prologue prologue)
     {

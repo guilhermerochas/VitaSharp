@@ -736,14 +736,6 @@ public sealed unsafe class BlockCache
         Invalidate(0, uint.MaxValue);
     }
 
-    /// <summary>Tests: the guards off again (the blocks translated with them are dropped).</summary>
-    internal void DisarmDataAbortsForTests()
-    {
-        _dataAbortGuards = false;
-        _hostFaultAborts = false;
-        Invalidate(0, uint.MaxValue);
-    }
-
     /// <summary>The process's address space: where blocks are decoded from by threads outside it (the JIT workers,
     /// <see cref="GetFromAnyThread"/>). Null: the calling thread's.</summary>
     public AddressSpace? Space;

@@ -123,10 +123,6 @@ public sealed partial class SystemServicesVsh
         return index >= 0 && DsiEntry(index) != null ? index : -1;
     }
 
-    /// <summary>The heads' settings, for the tests.</summary>
-    internal (uint Lanes, uint Bits, bool VicSet, bool Enabled) DsiHeadState(int head) =>
-        (_dsiLanes[head], _dsiPixelBits[head], _dsiVicSet[head], _dsiEnabled[head]);
-
     /// <summary>ksceDsiSetPanelType(int head, int type): kept; head 0 type 0 the OLED's modes, head 0 type 1 the
     /// LCD's, head 1 type 1 none; 0.</summary>
     [Hle(Nid = 0xF2921E29, Library = "SceDsiForDriver")]

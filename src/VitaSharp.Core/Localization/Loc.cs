@@ -34,8 +34,6 @@ public static class Loc
         return name.StartsWith("pt", StringComparison.OrdinalIgnoreCase) ? CultureInfo.GetCultureInfo(Portuguese) : CultureInfo.GetCultureInfo(English);
     }
 
-    public static bool IsPortuguese => Culture.Name == Portuguese;
-
     /// <summary>The text of <paramref name="key"/> in the current language (English when it has none; the key itself
     /// when no language has it, which the tests catch).</summary>
     public static string Get(string key) => Get(key, Culture);

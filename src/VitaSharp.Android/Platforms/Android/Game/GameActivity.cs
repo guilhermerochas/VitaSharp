@@ -832,9 +832,4 @@ public sealed partial class GameActivity : Activity, ISurfaceHolderCallback, Inp
     {
         public void OnBackInvoked() => onBack();
     }
-
-    sealed class DismissListener(Action onDismiss) : Java.Lang.Object, IDialogInterfaceOnDismissListener
-    {
-        public void OnDismiss(IDialogInterface? dialog) => onDismiss();
-    }
 }

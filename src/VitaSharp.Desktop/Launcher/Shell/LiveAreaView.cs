@@ -23,7 +23,6 @@ public sealed class LiveAreaView : ShellCanvas
     int _flipTick;
     double _launch = -1; // gate launch animation progress (0..1), -1 = idle
     bool _hoverGate, _hoverBack;
-    string? _status;
 
     /// <summary>The gate was activated: launch the app.</summary>
     public event Action<ShellApp>? Started;
@@ -109,13 +108,6 @@ public sealed class LiveAreaView : ShellCanvas
 
         DrawGate(ctx);
         DrawBackButton(ctx);
-        if (_status != null)
-        {
-            var t = Text(_status, 14, Brushes.White, null, 600, TextAlignment.Center, 2);
-            var box = new Rect((W - 620) / 2, H - 40, 620, 32);
-            ctx.DrawRectangle(new SolidColorBrush(Color.FromArgb(200, 20, 24, 32)), null, box, 8, 8);
-            ctx.DrawText(t, new Point(box.X + 10, box.Y + (box.Height - t.Height) / 2));
-        }
         string version = _app.Version.Length > 0 ? $"   v{_app.Version}" : "";
         DrawStatusBar(ctx, $"{_app.Title}{version}   \u00B7   {_app.TitleId}");
 
@@ -330,20 +322,6 @@ public sealed class LiveAreaView : ShellCanvas
     }
 
     public void Back() => Closed?.Invoke();
-
-    public void ShowStatus(string text)
-    {
-        _status = text;
-        InvalidateVisual();
-        DispatcherTimer.RunOnce(() =>
-        {
-            if (_status == text)
-            {
-                _status = null;
-                InvalidateVisual();
-            }
-        }, TimeSpan.FromSeconds(4));
-    }
 
     protected override void OnPointerMoved(PointerEventArgs e)
     {

@@ -31,8 +31,6 @@ public readonly struct Ptr<T>(uint address) where T : unmanaged
         DirtyPages.MarkHandedOut(Address, (uint)((long)count * sizeof(T)));
         return new(GuestMemory.Ptr(Address), count);
     }
-    public unsafe Ptr<T> Offset(int elements) => new(Address + (uint)(elements * sizeof(T)));
-    public Ptr<U> Cast<U>() where U : unmanaged => new(Address);
 
     /// <summary>Writes the value if the pointer is non-null (common "optional out parameter" pattern).</summary>
     public void TrySet(T value)

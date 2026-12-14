@@ -64,7 +64,6 @@ public sealed class TranscodeDiskCache
     public readonly ManualResetEventSlim PreloadDone = new(false);
 
     public string Directory => _dir;
-    public long Limit => _limit;
 
     public TranscodeDiskCache(string dir, long limitBytes)
     {

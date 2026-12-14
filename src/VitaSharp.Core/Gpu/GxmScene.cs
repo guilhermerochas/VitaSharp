@@ -205,7 +205,6 @@ public readonly record struct GxmTextureDesc(uint W0, uint W1, uint W2, uint W3)
     /// (lod_min1), as in the VitaSDK SceGxmTexture layout and Vita3K 50c3e835.
     /// </summary>
     public uint LodMin => ((W2 & 3) << 2) | ((W3 >> 26) & 3);
-    public bool Normalize => (W3 >> 31) != 0;
 
     public uint TextureType => Type << 29;
     public const uint TypeSwizzled = 0x00000000, TypeCube = 0x40000000, TypeLinear = 0x60000000, TypeTiled = 0x80000000,

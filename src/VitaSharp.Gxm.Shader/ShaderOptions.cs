@@ -84,28 +84,6 @@ public static class ShaderOptions
         return text.ToString();
     }
 
-    /// <summary>The names of the fields in <paramref name="mask"/> (log), or "none".</summary>
-    public static string Names(ulong mask)
-    {
-        var text = new StringBuilder();
-        foreach ((ulong field, string name) in All)
-        {
-            if ((mask & field) == 0)
-            {
-                continue;
-            }
-
-            if (text.Length > 0)
-            {
-                text.Append(", ");
-            }
-
-            text.Append(name);
-        }
-
-        return text.Length > 0 ? text.ToString() : "none";
-    }
-
     /// <summary>Every field of an option word with its value, "Name=value, ..." (F8 report).</summary>
     public static string DescribeWord(ulong word)
     {

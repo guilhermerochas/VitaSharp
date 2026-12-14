@@ -510,5 +510,4 @@ public sealed partial class Libc
     internal uint HeapCalloc(uint n, uint size) => callocThroughEntry(n, size);
     internal uint HeapRealloc(uint p, uint size) => reallocThroughEntry(p, size);
     internal void HeapFree(uint p) => freeThroughEntry(p);
-    internal uint HeapUsableSize(uint p) => malloc_usable_sizeThroughEntry(p);
 }

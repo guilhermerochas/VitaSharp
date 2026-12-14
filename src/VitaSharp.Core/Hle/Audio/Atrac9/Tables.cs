@@ -83,12 +83,10 @@ namespace VitaSharp.Core.Hle.Audio.Atrac9
         public static readonly HuffmanCodebook[][] HuffmanSpectrumB;
         public static readonly HuffmanCodebook[][][] HuffmanSpectrum;
 
-        public static readonly double[][] MdctWindow = { GenerateMdctWindow(6), GenerateMdctWindow(7), GenerateMdctWindow(8) };
         public static readonly double[][] ImdctWindow = { GenerateImdctWindow(6), GenerateImdctWindow(7), GenerateImdctWindow(8) };
 
         public static readonly double[] SpectrumScale = Arrays.Generate(32, SpectrumScaleFunction);
         public static readonly double[] QuantizerStepSize = Arrays.Generate(16, QuantizerStepSizeFunction);
-        public static readonly double[] QuantizerInverseStepSize = Arrays.Generate(16, QuantizerInverseStepSizeFunction);
         public static readonly double[] QuantizerFineStepSize = Arrays.Generate(16, QuantizerFineStepSizeFunction);
 
         public static readonly byte[][] GradientCurves = GenerateGradientCurves();
@@ -107,7 +105,6 @@ namespace VitaSharp.Core.Hle.Audio.Atrac9
         public static readonly byte[][][] BexDataLengths;
 
         private static double QuantizerStepSizeFunction(int x) => 2.0 / ((1 << (x + 1)) - 1);
-        private static double QuantizerInverseStepSizeFunction(int x) => 1 / QuantizerStepSizeFunction(x);
         private static double QuantizerFineStepSizeFunction(int x) => QuantizerStepSizeFunction(x) / ushort.MaxValue;
         private static double SpectrumScaleFunction(int x) => Math.Pow(2, x - 15);
 

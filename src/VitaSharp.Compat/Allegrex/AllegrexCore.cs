@@ -141,9 +141,6 @@ public sealed partial class AllegrexCore
         set => _interruptControl = value & 1;
     }
 
-    /// <summary>The LL bit of ll/sc.</summary>
-    public bool LinkBit => _linkBit;
-
     /// <summary>Offered syscall and break first (see <see cref="AllegrexTrapHandler"/>).</summary>
     public AllegrexTrapHandler? TrapHandler { get; set; }
 
@@ -287,12 +284,6 @@ public sealed partial class AllegrexCore
     public uint ReadCop0Control(int register)
     {
         return _cop0Control[register & 31];
-    }
-
-    /// <summary>Writes a COP0 control register (ctc0).</summary>
-    public void WriteCop0Control(int register, uint value)
-    {
-        _cop0Control[register & 31] = value;
     }
 
     /// <summary>

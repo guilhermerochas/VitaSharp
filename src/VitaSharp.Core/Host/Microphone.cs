@@ -202,18 +202,6 @@ public sealed class ToneMicrophone : IMicrophoneSource
 
         public bool Disposed { get; private set; }
 
-        /// <summary>Samples delivered so far.</summary>
-        public long SamplesRead
-        {
-            get
-            {
-                lock (_lock)
-                {
-                    return _read;
-                }
-            }
-        }
-
         private long Captured
         {
             get
@@ -279,8 +267,6 @@ public sealed class MicrophoneRing
     {
         _buffer = new short[Math.Max(1, capacity)];
     }
-
-    public int Capacity => _buffer.Length;
 
     /// <summary>Samples overwritten before they were read.</summary>
     public long Overwritten { get; private set; }

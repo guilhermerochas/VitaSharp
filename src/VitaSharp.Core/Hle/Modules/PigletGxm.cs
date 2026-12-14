@@ -13,12 +13,9 @@ public sealed partial class Gxm
     internal sealed class PigletApi(Gxm g)
     {
         static Ptr<uint> P(uint a) => new(a);
-        public bool Initialized => g._initialized;
         public int Initialize(uint p) => g.sceGxmInitializeThroughEntry(p);
         public int CreateContext(uint p, uint outCtx) => g.sceGxmCreateContextThroughEntry(p, P(outCtx));
-        public int DestroyContext(uint ctx) => g.sceGxmDestroyContextThroughEntry(ctx);
         public int CreateRenderTarget(uint p, uint outRt) => g.sceGxmCreateRenderTargetThroughEntry(p, P(outRt));
-        public int DestroyRenderTarget(uint rt) => g.sceGxmDestroyRenderTargetThroughEntry(rt);
         public int SyncObjectCreate(uint outSync) => g.sceGxmSyncObjectCreateThroughEntry(P(outSync));
         public int SyncObjectDestroy(uint sync) => g.sceGxmSyncObjectDestroyThroughEntry(sync);
         public int ColorSurfaceInit(uint s, uint fmt, uint w, uint h, uint stride, uint data) => g.sceGxmColorSurfaceInitThroughEntry(s, fmt, 0, 0, 0, w, h, stride, data);
@@ -37,8 +34,6 @@ public sealed partial class Gxm
             => g.sceGxmShaderPatcherCreateVertexProgramThroughEntry(patcher, id, attrs, attrCount, streams, streamCount, P(outVp));
         public int CreateFragmentProgram(uint patcher, uint id, uint outputFormat, uint blendInfo, uint vp, uint outFp)
             => g.sceGxmShaderPatcherCreateFragmentProgramThroughEntry(patcher, id, outputFormat, 0, blendInfo, vp, P(outFp));
-        public int ReleaseVertexProgram(uint patcher, uint vp) => g.sceGxmShaderPatcherReleaseVertexProgramThroughEntry(patcher, vp);
-        public int ReleaseFragmentProgram(uint patcher, uint fp) => g.sceGxmShaderPatcherReleaseFragmentProgramThroughEntry(patcher, fp);
         public void SetVertexProgram(uint ctx, uint vp) => g.sceGxmSetVertexProgramThroughEntry(ctx, vp);
         public void SetFragmentProgram(uint ctx, uint fp) => g.sceGxmSetFragmentProgramThroughEntry(ctx, fp);
         public int SetVertexStream(uint ctx, uint index, uint data) => g.sceGxmSetVertexStreamThroughEntry(ctx, index, data);

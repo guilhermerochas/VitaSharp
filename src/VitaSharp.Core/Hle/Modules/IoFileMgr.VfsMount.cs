@@ -171,8 +171,6 @@ public sealed partial class IoFileMgr
             GuestMemory.WriteCString(Block, fullPath, 0x3FF);
         }
 
-        public uint FullPath => Block;
-
         public uint VfsPath => Block + 0x400;
 
         public uint VnodeOut => Block + 0x40C;

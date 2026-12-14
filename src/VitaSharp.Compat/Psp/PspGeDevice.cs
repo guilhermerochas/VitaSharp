@@ -17,9 +17,6 @@ public sealed class PspGeDevice(GeEngine engine, uint physicalBase) : IPspMmioDe
 
     public uint Size => GeEngine.BlockSize;
 
-    /// <summary>The engine behind the region.</summary>
-    public GeEngine Engine => engine;
-
     public uint Read32(uint offset)
     {
         return engine.Read32(physicalBase + offset);

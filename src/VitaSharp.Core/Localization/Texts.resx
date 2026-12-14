@@ -1464,9 +1464,6 @@
   <data name="MissingBadge" xml:space="preserve">
     <value>Missing</value>
   </data>
-  <data name="More" xml:space="preserve">
-    <value>More</value>
-  </data>
   <data name="MouseKeys" xml:space="preserve">
     <value>{0} switches</value>
   </data>
@@ -1533,9 +1530,6 @@
   <data name="OpenFolder" xml:space="preserve">
     <value>Open folder</value>
   </data>
-  <data name="OpenGameFolder" xml:space="preserve">
-    <value>Open game folder</value>
-  </data>
   <data name="OpenGamePage" xml:space="preserve">
     <value>Open the game page</value>
   </data>
@@ -1544,12 +1538,6 @@
   </data>
   <data name="OpenPage" xml:space="preserve">
     <value>Open page</value>
-  </data>
-  <data name="OpenSaveData" xml:space="preserve">
-    <value>Open save data</value>
-  </data>
-  <data name="OpenStatesFolder" xml:space="preserve">
-    <value>Open save states folder</value>
   </data>
   <data name="OpenVitaSystem" xml:space="preserve">
     <value>Open Vita System</value>

@@ -639,12 +639,4 @@ internal static unsafe class Arm
         s->Exit = ExitReason.Undefined;
         s->SvcPc = pc;
     }
-
-    /// <summary>Raised by handlers for encodings that are architecturally UNPREDICTABLE/UNDEFINED.</summary>
-    public sealed class UndefinedInstructionException(uint pc, uint ins, bool thumb)
-        : Exception($"Undefined instruction 0x{ins:X8} at 0x{pc:X8} ({(thumb ? "Thumb" : "ARM")})")
-    {
-        public uint Pc { get; } = pc;
-        public uint Instruction { get; } = ins;
-    }
 }

@@ -50,9 +50,6 @@ public static unsafe class DataAborts
         }
     }
 
-    /// <summary>True when the page of <paramref name="addr"/> may be accessed in the space of <paramref name="s"/>.</summary>
-    public static bool IsAccessible(CpuState* s, uint addr) => GuestMemory.MappedTable(s->MemBase)[addr >> 12] != 0;
-
     /// <summary>The instruction at <paramref name="pc"/> took the data abort just thrown (IL backend, native callouts):
     /// the block stops there (<see cref="ExitReason.DataAbort"/>, R15 and SvcPc at the instruction).</summary>
     public static void RaiseAt(CpuState* s, uint pc)

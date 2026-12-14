@@ -51,7 +51,6 @@ public sealed class HomeScreenView : ShellCanvas
     }
 
     public int Pages => Math.Max(1, (_apps.Count + PerPage - 1) / PerPage);
-    public int Page => _page;
     public ShellApp? Selected => _selected < _apps.Count ? _apps[_selected] : null;
 
     public void Select(string titleId)

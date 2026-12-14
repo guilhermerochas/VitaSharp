@@ -16,9 +16,6 @@ public sealed unsafe class FrameDecoder : IAudioFrameDecoder
     private AVFrame* _probeFrame;
     private AVPacket* _probePkt;
 
-    public int Channels => _ctx->ch_layout.nb_channels;
-    public int SampleRate => _ctx->sample_rate;
-
     private FrameDecoder(AVCodecContext* ctx, AVCodecID id, int rate, int channels, byte[]? extradata)
     {
         _ctx = ctx;

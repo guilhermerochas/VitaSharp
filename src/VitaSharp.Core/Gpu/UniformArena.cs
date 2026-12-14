@@ -335,9 +335,6 @@ public static class UniformArena
     /// <summary>True while a <see cref="Detach"/> waits for the access scopes or moves the chunks.</summary>
     public static bool DetachPending => Volatile.Read(ref s_detaching);
 
-    /// <summary>True when the calling thread is inside an <see cref="Access"/> scope.</summary>
-    public static bool InAccessScope => s_access is { Depth: > 0 };
-
     private static AccessSlot RegisterAccessSlot()
     {
         var slot = new AccessSlot(Thread.CurrentThread);

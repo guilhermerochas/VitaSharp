@@ -903,19 +903,6 @@ public sealed class ControllerSettingsPanel : UserControl
         }
     }
 
-    /// <summary>Test hook: simulates a key of the game keyboard.</summary>
-    public void SimulateKey(string silkKeyName, bool down)
-    {
-        if (down)
-        {
-            _keys.Add(silkKeyName);
-        }
-        else
-        {
-            _keys.Remove(silkKeyName);
-        }
-    }
-
     /// <summary>Test hook: selects the device with this id ("keyboard" or a GUID).</summary>
     public bool SelectDevice(string id)
     {
