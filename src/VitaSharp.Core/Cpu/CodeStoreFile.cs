@@ -287,7 +287,9 @@ public sealed class CodeStoreFile : IDisposable
             Directory.CreateDirectory(directory);
             TemporaryPath = Path.Combine(directory, $"{Environment.ProcessId:x}-{Interlocked.Increment(ref s_sequence):x}{TemporaryExtension}");
             _stream = open(TemporaryPath);
-            _stream.Write(stackalloc byte[HeaderBytes]); // zeros until Commit: no magic
+            Span<byte> noHeader = stackalloc byte[HeaderBytes];
+            noHeader.Clear(); // stackalloc is not zeroed under SkipLocalsInit
+            _stream.Write(noHeader); // until Commit: no magic
         }
 
         public string TemporaryPath { get; }

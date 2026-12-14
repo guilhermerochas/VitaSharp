@@ -114,6 +114,7 @@ public sealed class TextureCheckStats
         _reportedFrames = frames;
         Span<long> since = stackalloc long[Reasons * Columns];
         Span<long> sum = stackalloc long[Columns];
+        sum.Clear(); // stackalloc is not zeroed under SkipLocalsInit
         for (int i = 0; i < since.Length; i++)
         {
             long now = Volatile.Read(ref _counts[i]);
