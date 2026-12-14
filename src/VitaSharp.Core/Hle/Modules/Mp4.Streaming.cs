@@ -110,18 +110,6 @@ public sealed partial class Mp4
             }
         }
 
-        /// <summary>Times a demuxer read moved the streaming thread to another offset.</summary>
-        public int Seeks
-        {
-            get
-            {
-                lock (_lock)
-                {
-                    return _seeks;
-                }
-            }
-        }
-
         bool CompleteLocked() => _total >= 0 && _delivered.Count >= BlockCount(_total);
 
         static long BlockCount(long total) => (total + CallbackReadBlock - 1) / CallbackReadBlock;

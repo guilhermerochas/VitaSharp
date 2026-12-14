@@ -845,7 +845,6 @@ public sealed partial class NpSocial : HleModule
     // ---------------------------------------------------------------- SceNpActivity: nowhere to post
 
     bool _activityInited;
-    internal bool ActivityInited => _activityInited;
     [Hle] int sceNpActivityInit() { _activityInited = true; return 0; }
     [Hle] int sceNpActivityTerm() { _activityInited = false; return 0; }
     [Hle] int sceNpActivityPostStatus(uint param) => PsnAccount.Current.UsesLocalServices ? 0 : PsnAccount.Current.ServerError; // posted to nobody

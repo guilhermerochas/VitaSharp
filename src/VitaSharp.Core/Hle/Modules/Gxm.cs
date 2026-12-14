@@ -3024,12 +3024,6 @@ public sealed partial class Gxm : HleModule
 
     // =========================================================== programs
 
-    static GxpParameter? ParamAt(uint program, uint param)
-    {
-        var info = GxmProgramInfo.Get(program);
-        return info.Program.Parameters.FirstOrDefault(p => program + p.Offset == param);
-    }
-
     [Hle] int sceGxmProgramCheck(uint program) => program == 0 ? ERR_INVALID_POINTER : GuestMemory.R32(program) == 0x00505847 ? 0 : ERR_INVALID_VALUE;
     [Hle] uint sceGxmProgramGetSize(uint program) => GuestMemory.R32(program + 8);
     [Hle] uint sceGxmProgramGetType(uint program) => GuestMemory.R32(program + 0x14) & 1;

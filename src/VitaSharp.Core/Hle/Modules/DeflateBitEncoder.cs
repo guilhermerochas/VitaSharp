@@ -82,9 +82,6 @@ internal sealed class DeflateBitEncoder
     /// <summary>Data type of the first block's literals (z_stream.data_type): 0 binary, 1 text, 2 not known yet.</summary>
     public int DataType { get; private set; } = 2;
 
-    /// <summary>The bits held in the bit buffer, not written as a byte yet.</summary>
-    public int PendingBits => _bitCount;
-
     /// <summary>The level and strategy, with the level's match search parameters.</summary>
     public void SetParameters(int level, int strategy)
     {

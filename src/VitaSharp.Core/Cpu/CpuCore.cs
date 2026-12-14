@@ -1233,17 +1233,6 @@ public sealed unsafe partial class CpuCore : IDisposable
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static long Stamp(long turnStart) => turnStart != 0 ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
 
-    /// <summary>Single-block step (debugging / tests).</summary>
-    public ExitReason Step()
-    {
-        CpuState* s = State;
-        Bind(s);
-        s->Exit = ExitReason.None;
-        Block b = Lookup(s->R[15], s->Thumb != 0);
-        Interpret(s, b);
-        return s->Exit;
-    }
-
     /// <summary>Runs the block's instructions in the interpreter; a data abort stops it at the faulting instruction
     /// (<see cref="RaiseDataAbort"/>).</summary>
     public static void Interpret(CpuState* s, Block b)

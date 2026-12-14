@@ -231,13 +231,6 @@ public static class Log
         return sb.ToString();
     }
 
-    public static void Trace(string m)
-    {
-        if (Level <= LogLevel.Trace)
-        {
-            Write(LogLevel.Trace, m);
-        }
-    }
     public static void Debug(string m)
     {
         if (Level <= LogLevel.Debug)

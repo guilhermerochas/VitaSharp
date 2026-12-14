@@ -12,7 +12,6 @@ public sealed class ProtoWriter
     readonly MemoryStream _ms = new();
 
     public byte[] ToArray() => _ms.ToArray();
-    public int Length => (int)_ms.Length;
 
     void Varint(ulong v)
     {
@@ -122,12 +121,10 @@ public sealed class ProtoReader
     }
 
     public string String(int field) => Encoding.UTF8.GetString(Bytes(field).Span);
-    public bool Has(int field) => _fields.Any(f => f.Field == field);
     public ProtoReader Message(int field) => new(Bytes(field));
 
     public List<ProtoReader> Messages(int field) => _fields.Where(f => f.Field == field && f.Wire == 2).Select(f => new ProtoReader(f.Data)).ToList();
     public List<string> Strings(int field) => _fields.Where(f => f.Field == field && f.Wire == 2).Select(f => Encoding.UTF8.GetString(f.Data.Span)).ToList();
-    public List<ReadOnlyMemory<byte>> BytesList(int field) => _fields.Where(f => f.Field == field && f.Wire == 2).Select(f => f.Data).ToList();
 
     /// <summary>A repeated varint field, packed or not.</summary>
     public List<long> Repeated(int field)

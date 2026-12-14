@@ -419,8 +419,6 @@ public sealed partial class Rudp : HleModule
     /// <summary>Inferred: (stackSize, priority, cpuAffinityMask). No traffic offline, so no thread is created.</summary>
     [Hle] int sceRudpEnableInternalIOThread2(uint stackSize, uint priority, int cpuAffinityMask) => sceRudpEnableInternalIOThreadThroughEntry(stackSize, priority);
 
-    internal bool InternalIoThread => _internalIoThread;
-
     [Hle] int sceRudpSetEventHandler(uint handler, uint arg) => _initialized ? 0 : ERR_NOT_INITIALIZED;
 
     [Hle]

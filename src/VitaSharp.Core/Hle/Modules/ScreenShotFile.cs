@@ -21,9 +21,6 @@ internal static class ScreenShotFile
     /// <summary>The 18 bytes a maker note starts with (the module's memcmp against its .rodata).</summary>
     static ReadOnlySpan<byte> MakerNoteSignature => "SONY PS\0\0\0\0\0SIE\u0001\0\0"u8;
 
-    /// <summary>The size of one value of each TIFF field type 1..12.</summary>
-    static ReadOnlySpan<byte> TypeSizes => [0, 1, 1, 2, 4, 8, 1, 1, 2, 4, 8, 4, 8];
-
     const ushort TagExifIfd = 0x8769, TagMakerNote = 0x927C, TagDateTimeOriginal = 0x9003;
     const uint FrameTxxx = 0x54585858, KeyGameTitle = 0x414C424D, KeyComment = 0x47445343;
 

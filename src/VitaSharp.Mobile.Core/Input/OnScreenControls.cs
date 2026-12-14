@@ -147,9 +147,6 @@ public sealed class OnScreenPad : IInputBackend
     /// <summary>Now on the clock of the touch history (microseconds): the time base of <see cref="Update"/>'s event times.</summary>
     public long NowUs => _front.NowUs;
 
-    /// <summary>Changes of the image touches recorded so far (the touch diagnostics).</summary>
-    public long TouchChanges => _front.Changes + _back.Changes;
-
     /// <summary>Controls held right now, and TRAS while it is on (drawn in the accent colour).</summary>
     public bool IsPressed(OnScreenControl onScreenControl)
     {

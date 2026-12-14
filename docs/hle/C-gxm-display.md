@@ -443,7 +443,7 @@ Como aplicar no Vulkan:
 - **Retorno/erros:** o enum; programa inválido → comportamento indefinido no hardware.
 - **Estruturas:** nenhuma.
 - **Implementação no VitaSharp:** `[Hle] uint sceGxmFragmentProgramGetPassType(uint fp)`. Com `_fragmentPrograms[fp]`:
-  `IsMaskUpdate → 0x06000000`; senão `Info.Program.IsDepthReplaceUsed → 0x0A000000`; `IsDiscardUsed → 0x04000000`;
+  `IsMaskUpdate → 0x06000000`; senão `Info.Program.Flags & FlagDepthUsed → 0x0A000000`; `FlagDiscardUsed → 0x04000000`;
   blend ativo (mesma regra de `blendOn` em VulkanRenderer.Draw.cs: `Blend != null` e não é `src=ONE,dst=ZERO`) →
   `0x02000000`; senão 0. A precedência entre depth replace/discard/translucent é **a confirmar** (decompilar
   `sceGxmShaderPatcherCreateFragmentProgram` ou comparar com hardware); a ordem acima é a mais restritiva primeiro.

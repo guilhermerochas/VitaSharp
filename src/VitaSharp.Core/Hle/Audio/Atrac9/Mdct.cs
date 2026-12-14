@@ -16,7 +16,6 @@ namespace VitaSharp.Core.Hle.Audio.Atrac9
         private static readonly List<double[]> CosTables = new List<double[]>();
         private static readonly List<int[]> ShuffleTables = new List<int[]>();
 
-        private readonly double[] _mdctPrevious;
         private readonly double[] _imdctPrevious;
         private readonly double[] _imdctWindow;
 
@@ -40,7 +39,6 @@ namespace VitaSharp.Core.Hle.Audio.Atrac9
                 throw new ArgumentException("Window must be as long as the MDCT size.", nameof(window));
             }
 
-            _mdctPrevious = new double[MdctSize];
             _imdctPrevious = new double[MdctSize];
             _scratchMdct = new double[MdctSize];
             _scratchDct = new double[MdctSize];
@@ -69,37 +67,6 @@ namespace VitaSharp.Core.Hle.Audio.Atrac9
                     _tableBits = maxBits;
                 }
             }
-        }
-
-        public void RunMdct(double[] input, double[] output)
-        {
-            if (input.Length < MdctSize)
-            {
-                throw new ArgumentException("Input must be as long as the MDCT size.", nameof(input));
-            }
-
-            if (output.Length < MdctSize)
-            {
-                throw new ArgumentException("Output must be as long as the MDCT size.", nameof(output));
-            }
-
-            int size = MdctSize;
-            int half = size / 2;
-            double[] dctIn = _scratchMdct;
-
-            for (int i = 0; i < half; i++)
-            {
-                double a = _imdctWindow[half - i - 1] * -input[half + i];
-                double b = _imdctWindow[half + i] * input[half - i - 1];
-                double c = _imdctWindow[i] * _mdctPrevious[i];
-                double d = _imdctWindow[size - i - 1] * _mdctPrevious[size - i - 1];
-
-                dctIn[i] = a - b;
-                dctIn[half + i] = c - d;
-            }
-
-            Dct4(dctIn, output);
-            Array.Copy(input, _mdctPrevious, input.Length);
         }
 
         public void RunImdct(double[] input, double[] output)
@@ -284,26 +251,6 @@ namespace VitaSharp.Core.Hle.Audio.Atrac9
             }
 
             return table;
-        }
-
-        // ReSharper disable once UnusedMember.Local
-        /// <summary>
-        /// Does a Type-4 DCT. Intended for reference.
-        /// </summary>
-        /// <param name="input">The input array containing the time or frequency-domain samples</param>
-        /// <param name="output">The output array that will contain the transformed time or frequency-domain samples</param>
-        private void Dct4Slow(double[] input, double[] output)
-        {
-            for (int k = 0; k < MdctSize; k++)
-            {
-                double sample = 0;
-                for (int n = 0; n < MdctSize; n++)
-                {
-                    double angle = Math.PI / MdctSize * (k + 0.5) * (n + 0.5);
-                    sample += Math.Cos(angle) * input[n];
-                }
-                output[k] = sample * Scale;
-            }
         }
     }
 }

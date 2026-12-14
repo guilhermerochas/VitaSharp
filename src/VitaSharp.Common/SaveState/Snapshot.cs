@@ -294,8 +294,6 @@ public sealed class SnapshotReader(byte[] data, int offset = 0, int length = -1)
         return n < 0 ? null : Take(n).ToArray();
     }
 
-    public ReadOnlySpan<byte> ReadRaw(int n) => Take(n);
-
     public T[]? ReadArray<T>() where T : unmanaged
     {
         int n = ReadInt32();

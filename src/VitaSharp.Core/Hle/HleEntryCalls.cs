@@ -15,9 +15,6 @@ public sealed class HleExportRef(params HleExportName[] names)
 {
     private (uint Nid, string? Library)[]? _resolved;
 
-    /// <summary>The attributes' names, as written.</summary>
-    public IReadOnlyList<HleExportName> Names => names;
-
     /// <summary>Each export as (NID, library): the library is the attribute's, else the NID database's for a NID found
     /// by name, else null (any library exporting the NID).</summary>
     internal (uint Nid, string? Library)[] Resolved => Volatile.Read(ref _resolved) ?? Resolve();

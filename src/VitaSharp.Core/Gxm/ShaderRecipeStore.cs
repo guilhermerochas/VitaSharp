@@ -22,7 +22,6 @@ public sealed class ShaderRecipeStore : IDisposable
         _pack = pack;
     }
 
-    public string Path => _pack.Path;
     public bool IsReadOnly => _pack.IsReadOnly;
 
     public static ShaderRecipeStore? Open(string path) => BlobPack.Open(path, FileVersion) is { } p ? new ShaderRecipeStore(p) : null;

@@ -46,13 +46,6 @@ public sealed partial class Libc : HleModule
     static uint StrLen(uint s) { uint n = 0; while (B(s + n) != 0) n++; return n; }
     static uint WcsLen(uint s) { uint n = 0; while (W(s + n * 2) != 0) n++; return n; }
 
-    static string ReadLatin1(uint s, uint n)
-    {
-        var sb = new StringBuilder((int)n);
-        for (uint i = 0; i < n; i++) sb.Append((char)B(s + i));
-        return sb.ToString();
-    }
-
     static string ReadWide(uint s)
     {
         var sb = new StringBuilder();

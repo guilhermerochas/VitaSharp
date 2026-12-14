@@ -411,10 +411,6 @@ public sealed class HostInput : IMotionSource, IMultiControllerInput, IControlle
 
     bool _arPanelHeld;
 
-    /// <summary>Tilt keys + mouse look, the motion source when no controller with sensors drives the Vita (or when
-    /// the keyboard profile picks "Teclado e mouse").</summary>
-    public VirtualMotion Virtual => _virtual;
-
     MotionSourceMode SourceMode => _keyboard.Profile.MotionSource;
 
     // ------------------------------------------------------------------ mouse as a stick

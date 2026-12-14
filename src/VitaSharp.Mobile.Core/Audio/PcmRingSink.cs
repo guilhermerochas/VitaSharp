@@ -26,7 +26,7 @@ public interface IPcmPullDevice : IDisposable
 
 /// <summary>
 /// An <see cref="IPcmSink"/> whose buffer is ours: the guest's grains are queued in a single-producer single-consumer
-/// ring of up to <see cref="MaxFrames"/> frames and the device pulls them (<see cref="Pull"/>, from AAudio's data
+/// ring of up to a set number of frames and the device pulls them (<see cref="Pull"/>, from AAudio's data
 /// callback). On the phone a shared AAudio stream with blocking writes never gets a FAST track (AOSP AudioStreamTrack:
 /// TRANSFER_SYNC denies FAST) and holds at most its capacity (Redmi Note 14: 4104 frames, two 2052-frame bursts,
 /// 85 ms), which a guest mixer a little late (Dead Space's, 130 ms gaps) ran dry; the ring holds what
@@ -67,7 +67,6 @@ public sealed class PcmRingSink : IPcmSink
     public int Channels { get; }
     public int FramesPerBurst => _device.FramesPerBurst;
     public string Description => $"{_device.Description}, data callback over a ring of up to {_capacityFrames} frames";
-    public int MaxFrames => _capacityFrames;
     public bool Disconnected => _device.Disconnected;
     public long FramesWritten => Volatile.Read(ref _written);
     public long FramesRead => Volatile.Read(ref _read);

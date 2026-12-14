@@ -118,18 +118,7 @@ public sealed class MultiEventWait : ICallbackInterruptedWait
         }
     }
 
-    /// <summary>A level-triggered event the call reads (a pipe, a timer, an I/O operation) changed: the waiter looks at
-    /// them again.</summary>
-    public void Poke()
-    {
-        lock (this)
-        {
-            _changes++;
-            Monitor.PulseAll(this);
-        }
-    }
-
-    /// <summary>A count that grows with every result and every poke: a wait that saw it unchanged has missed nothing.</summary>
+    /// <summary>A count that grows with every result and every interruption: a wait that saw it unchanged has missed nothing.</summary>
     public int Changes
     {
         get

@@ -78,8 +78,6 @@ public enum MemCat
 public sealed class VkOutOfMemoryException(Result result, string what, ulong size, MemCat category, string budget)
     : InvalidOperationException($"Vulkan {what} failed: {result}" + (size > 0 ? $" ({size / 1048576.0:F1} MB for {category})" : "") + (budget.Length > 0 ? $"; {budget}" : ""))
 {
-    public Result Result { get; } = result;
-    public ulong Size { get; } = size;
     public MemCat Category { get; } = category;
 }
 

@@ -103,9 +103,6 @@ public readonly record struct InputBinding(BindingKind Kind, int Index, int Dir 
     public static InputBinding JoyAxis(int i, int dir) => new(BindingKind.JoyAxis, i, dir);
     public static InputBinding JoyHat(int i, int bit) => new(BindingKind.JoyHat, i, bit);
 
-    public bool IsGamepad => Kind is BindingKind.PadButton or BindingKind.PadAxis;
-    public bool IsJoystick => Kind is BindingKind.JoyButton or BindingKind.JoyAxis or BindingKind.JoyHat;
-
     private static readonly string[] s_buttonNames =
         ["a", "b", "x", "y", "back", "guide", "start", "leftstick", "rightstick", "leftshoulder", "rightshoulder", "dpup", "dpdown", "dpleft", "dpright",
          "misc1", "paddle1", "paddle2", "paddle3", "paddle4", "touchpad"];

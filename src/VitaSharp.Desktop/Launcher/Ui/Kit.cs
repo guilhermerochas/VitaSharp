@@ -142,21 +142,6 @@ public static class ThemeBindings
             }
         }
     }
-
-    /// <summary>How many objects carry a binding now (tests).</summary>
-    internal static int LiveCount
-    {
-        get
-        {
-            int count = 0;
-            foreach (KeyValuePair<object, Bound> entry in s_bound)
-            {
-                count++;
-            }
-
-            return count;
-        }
-    }
 }
 
 /// <summary>Building blocks of the launcher pages: text, icons, cards, chips, rows, buttons, bars. Every colour is
@@ -660,16 +645,6 @@ public sealed class Kit
         b.Flyout = flyout;
         return b;
     }
-
-    /// <summary>Round play button.</summary>
-    public Border PlayDisc(double size) => new()
-    {
-        Width = size,
-        Height = size,
-        CornerRadius = new CornerRadius(size / 2),
-        Background = B(static p => p.Accent),
-        Child = new Border { Margin = new Thickness(size * 0.08, 0, 0, 0), Child = Icon("play", size * 0.38, static p => p.OnAccent, fill: true) },
-    };
 
     public ToggleSwitch Switch(bool on, Action<bool> changed, bool enabled = true)
     {

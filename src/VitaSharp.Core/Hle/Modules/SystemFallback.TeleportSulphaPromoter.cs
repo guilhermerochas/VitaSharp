@@ -87,7 +87,6 @@ public sealed partial class SystemFallback : HleModule
     // connected and no node or event is ever created here.
     const int SULPHA_INVALID = unchecked((int)0x804D0004), SULPHA_BAD_HANDLE = unchecked((int)0x804D0005);
     int _sulphaLevel;
-    internal int SulphaLogLevel => _sulphaLevel;
 
     /// <summary>(config *c): { 0, 0x115C, 0x80 }.</summary>
     [Hle("sceSulphaGetDefaultConfig", Library = "SceSulpha")]

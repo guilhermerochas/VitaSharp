@@ -66,9 +66,6 @@ public sealed unsafe partial class MonoBridge : HleModule
 
     uint StrDup(string s) => DupBytes(Encoding.UTF8.GetBytes(s));
 
-    /// <summary>A malloc'ed copy of the guest string (NULL for NULL).</summary>
-    uint StrDupGuest(uint s) => s == 0 ? 0 : DupBytes(GuestMemory.ReadSpan(s, (int)StrLen(s)));
-
     static GuestThread Me => GuestThread.Current ?? throw new InvalidOperationException("SceLibMonoBridge: needs a guest thread");
 
     static uint Call(uint fn, params ReadOnlySpan<uint> args) => Me.CallGuest(fn, args);

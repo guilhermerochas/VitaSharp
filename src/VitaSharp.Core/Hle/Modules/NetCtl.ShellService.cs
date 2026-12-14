@@ -27,8 +27,6 @@ public sealed partial class Net
     /// <summary>The shell's handler at <paramref name="offset"/> of its table, or 0.</summary>
     uint Handler(uint offset) => _netctlServiceTable == 0 ? 0 : GuestMemory.R32(_netctlServiceTable + offset);
 
-    int NoInit() => _netctlInited ? 0 : NETCTL_NOT_INITIALIZED;
-
     // ---- requests without arguments (no output but the service's result)
 
     [Hle("sceNetCtl_25EE061C", Nid = 0x25EE061C, Library = "SceNetCtl")] int NetCtlSvc3B() => _netctlInited ? Svc(0x2003B) : NETCTL_NOT_INITIALIZED;

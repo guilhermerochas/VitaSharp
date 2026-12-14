@@ -135,10 +135,6 @@ public unsafe struct CpuState
         }
     }
 
-    public uint Sp { readonly get => R[13]; set => R[13] = value; }
-    public uint Lr { readonly get => R[14]; set => R[14] = value; }
-    public uint Pc { readonly get => R[15]; set => R[15] = value; }
-
     public static CpuState* Allocate()
     {
         var p = (CpuState*)NativeMemory.AlignedAlloc((nuint)sizeof(CpuState), 64);
@@ -158,12 +154,4 @@ public unsafe struct CpuState
     }
 
     public static void Free(CpuState* p) => NativeMemory.AlignedFree(p);
-
-    // VFP single/double views
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static ref uint S(CpuState* s, int n) => ref ((uint*)s->D)[n];
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static ref float F(CpuState* s, int n) => ref ((float*)s->D)[n];
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static ref double Dbl(CpuState* s, int n) => ref ((double*)s->D)[n];
 }

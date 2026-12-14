@@ -43,23 +43,6 @@ public struct GeVertex
     }
 }
 
-/// <summary>A blend factor or equation as the GE's BLEND command encodes it (bits 0..3, 4..7, 8..11).</summary>
-public enum GeBlendFactor
-{
-    /// <summary>Source: the other side's colour; destination: the source colour (the GE names both "A"/"B" by side).</summary>
-    OtherColor = 0,
-    OneMinusOtherColor = 1,
-    SourceAlpha = 2,
-    OneMinusSourceAlpha = 3,
-    DestinationAlpha = 4,
-    OneMinusDestinationAlpha = 5,
-    DoubleSourceAlpha = 6,
-    OneMinusDoubleSourceAlpha = 7,
-    DoubleDestinationAlpha = 8,
-    OneMinusDoubleDestinationAlpha = 9,
-    Fixed = 10,
-}
-
 /// <summary>
 /// The state of one draw, read from the GE's command registers when the primitive runs: the targets, the per
 /// fragment operations and the texture (decoded to RGBA8 by the GE side, so the rasterizer only samples it).

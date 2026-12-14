@@ -793,13 +793,6 @@ public sealed unsafe class IrBuilder
             Imm4 = dOff | (nOff << 8) | (mOff << 16),
         });
 
-    public void VecLdSt(int addr, uint layout, uint vd, bool write)
-    {
-        Guard(addr, write);
-        Emit(new IrInst(IrOp.VecLdSt) { A = addr, Imm = layout, Imm4 = vd });
-        Accessed(addr, write);
-    }
-
     public void LoadD(int addr, uint stateOff)
     {
         Guard(addr, write: false);

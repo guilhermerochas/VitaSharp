@@ -13,7 +13,6 @@ namespace VitaSharp.Desktop.Launcher;
 public sealed record TrophySetView(TrophyPackage Package, Dictionary<int, ulong> Unlocked)
 {
     public int UnlockedCount => Package.Trophies.Count(t => Unlocked.ContainsKey(t.Id));
-    public int Percent => Package.Trophies.Count == 0 ? 0 : UnlockedCount * 100 / Package.Trophies.Count;
 
     /// <summary>The trophy sets of an installed game (texts in <paramref name="language"/> when the set has them). With
     /// a <paramref name="cache"/>, a TRP file that has not changed since it was read is not read again; the recorded

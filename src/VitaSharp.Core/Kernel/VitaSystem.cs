@@ -815,8 +815,6 @@ public sealed partial class VitaSystem
 
     public void NoteShellLiveArea(string titleId, string title) => ShellLiveArea = new ShellPage(titleId, title);
 
-    public void NoteShellHome() => ShellLiveArea = null;
-
     /// <summary>sceAppMgrSetBgmProxyApp: the application that plays the BGM (-1 none) for the one that asked
     /// (<see cref="BgmProxyBy"/>).</summary>
     public int BgmProxyApp = -1, BgmProxyBy = -1;

@@ -50,18 +50,6 @@ public sealed partial class ScreenShot : HleModule
         return sb.ToString();
     }
 
-    /// <summary>Writes <paramref name="s"/> as UTF-32LE with a NUL, truncated to fit <paramref name="maxChars"/> + NUL.</summary>
-    internal static void WriteUtf32(uint addr, string? s, int maxChars)
-    {
-        int n = 0;
-        if (s != null)
-        {
-            for (int i = 0; i < s.Length && n < maxChars; i += char.IsSurrogatePair(s, i) ? 2 : 1, n++)
-                GuestMemory.W32(addr + (uint)n * 4, (uint)char.ConvertToUtf32(s, i));
-        }
-        GuestMemory.W32(addr + (uint)n * 4, 0);
-    }
-
     /// <summary>SceScreenShotParam (0x10): +0 photoTitle, +4 gameTitle, +8 gameComment (UTF-8 strings), +0xC reserved
     /// (NULL). As libSceScreenShot 3.74: a NULL param or a non-NULL reserved word is 0x80102F01; a NULL string is an
     /// empty one; a title of 0x100 bytes or more, or a comment of 0x200 or more, is 0x80102F01. The module then hands the

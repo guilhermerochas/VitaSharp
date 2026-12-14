@@ -21,26 +21,11 @@ public sealed class HleCallbackThread(string name)
     /// <summary>Tests: when set, posted calls are delivered here synchronously and no guest thread is created.</summary>
     public Action<Call>? Sink { get; set; }
 
-    /// <summary>Calls not yet delivered.</summary>
-    public int Pending => _queue.Count;
-
     /// <summary>The name of the library's thread (its identity in a save state, SaveState.IServiceThreadOwner).</summary>
     public string Name => name;
 
     /// <summary>Called with the guest thread when it is made (the library writes its UID where the firmware keeps it).</summary>
     public Action<GuestThread>? Created { get; set; }
-
-    /// <summary>The library's guest thread runs.</summary>
-    public bool HasLiveThread
-    {
-        get
-        {
-            lock (_queue)
-            {
-                return _thread is { IsLive: true };
-            }
-        }
-    }
 
     /// <summary>The guest thread, while it runs (save states: which callout context a kept thread serves).</summary>
     public GuestThread? Thread

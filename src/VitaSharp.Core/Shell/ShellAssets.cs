@@ -372,25 +372,6 @@ public sealed class ShellAssets
         return img;
     }
 
-    /// <summary>The raw bytes of an RCO texture (PNG textures are returned as is), or null.</summary>
-    public byte[]? TextureFile(string rco, string id)
-    {
-        Rco? r = RcoOf(rco);
-        if (r?.Find("texturetable", id) is not { } e)
-        {
-            return null;
-        }
-
-        try
-        {
-            return r.ReadFile(e);
-        }
-        catch (InvalidDataException)
-        {
-            return null;
-        }
-    }
-
     /// <summary>
     /// A system sound effect from common_resource.rco. The RCO's soundindextable names which sounddata each control
     /// plays: a check box's "check" sound is the decide (confirm) sound, its "uncheck" sound the cancel/back sound, and

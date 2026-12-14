@@ -80,14 +80,6 @@ public static partial class NidDatabase
         }
     }
 
-    /// <summary>NID computation for symbols not present in the database: SHA1(name + suffix) first word, little endian.</summary>
-    public static uint ComputeNid(string name, ReadOnlySpan<byte> suffix)
-    {
-        byte[] bytes = System.Text.Encoding.ASCII.GetBytes(name).Concat(suffix.ToArray()).ToArray();
-        byte[] hash = System.Security.Cryptography.SHA1.HashData(bytes);
-        return BitConverter.ToUInt32(hash, 0);
-    }
-
     /// <summary>The first line of <paramref name="nid"/> (the index in the file's order), or -1.</summary>
     private static int FirstEntry(uint nid)
     {

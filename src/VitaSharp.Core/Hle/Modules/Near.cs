@@ -156,7 +156,6 @@ public sealed partial class NearUtil : HleModule
     const int ResultAborted = 2;                             // SCE_COMMON_DIALOG_RESULT_ABORTED
 
     int _dialogStatus = DialogNone;
-    internal int DialogStatus => _dialogStatus;
 
     /// <summary>The dialog "opens" and finishes at once as aborted.</summary>
     [Hle] int sceNearDialogInit(uint param) { _dialogStatus = DialogFinished; return 0; }

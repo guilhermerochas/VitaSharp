@@ -19,9 +19,6 @@ public readonly record struct ArPose(float TargetX, float TargetY, float Yaw, fl
     /// <summary>"Segurando sobre a mesa": what re-centre (B, keypad 2, the 2 key) goes back to.</summary>
     public static readonly ArPose OverTable = new(0f, 0.02f, 0f, 1.2f, 0.34f, 0f);
 
-    /// <summary>"Em pe, olhando a mesa".</summary>
-    public static readonly ArPose Upright = new(0f, 0.02f, 0f, 0.5f, 0.42f, 0f);
-
     public const float MinElevation = 0.08f;
     public const float MaxElevation = MathF.PI / 2;
     public const float MinDistance = 0.12f;

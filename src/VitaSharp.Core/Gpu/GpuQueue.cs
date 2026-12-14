@@ -1389,16 +1389,6 @@ public sealed partial class GpuQueue : IDisposable
     public sealed class Fence
     {
         private bool _done;
-        public bool Done
-        {
-            get
-            {
-                lock (this)
-                {
-                    return _done;
-                }
-            }
-        }
         public void Set()
         {
             lock (this)

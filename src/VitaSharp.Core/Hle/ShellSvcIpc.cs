@@ -35,9 +35,6 @@ internal static unsafe class ShellSvcIpc
     public static Arg Val(params uint[] words) => Arg.Val(words);
     public static Arg Cell() => Arg.Cell();
 
-    /// <summary>Whether this process can reach the shell's services (libshellsvc is loaded).</summary>
-    public static bool Available(Emulator emu) => GuestThread.Current != null && emu.Linker.TryGetFunctionExport(NidGetSvcObj, out _);
-
     /// <summary>Calls method <paramref name="method"/> of the shell's service object; returns the call's error or, when
     /// it went through, the server's result. <paramref name="unavailable"/> when no libshellsvc is loaded.</summary>
     public static int Invoke(Emulator emu, uint method, ReadOnlySpan<Arg> inArgs, ReadOnlySpan<Arg> outArgs, int unavailable) =>
@@ -85,8 +82,6 @@ internal static unsafe class ShellSvcIpc
             if (outArgs[i].IsCell) cells[c++] = GuestMemory.R32(cellArea + (uint)i * 4);
         return r != 0 ? r : (int)GuestMemory.R32(result);
     }
-
-    public static int Invoke(Emulator emu, uint method, int unavailable, params Arg[] inArgs) => Invoke(emu, method, inArgs, [], unavailable);
 
     /// <summary>Calls a guest function of a handler table (the shell gives its own libraries tables that skip the IPC).</summary>
     public static int CallHandler(uint fn, params ReadOnlySpan<uint> args) => (int)GuestThread.Current!.CallGuest(fn, args);

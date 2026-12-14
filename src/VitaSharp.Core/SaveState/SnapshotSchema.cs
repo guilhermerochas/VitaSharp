@@ -18,7 +18,4 @@ public static partial class SnapshotSchema
     /// <summary>True for an HLE module type with instance state and no <see cref="ISnapshotState"/>: a save is
     /// refused once the game has used it.</summary>
     public static bool IsStateful(Type moduleType) => StatefulModules.Contains(moduleType);
-
-    /// <summary>The stateful module types without save state support (diagnostics, tests).</summary>
-    public static IReadOnlyCollection<Type> UnsupportedModules => StatefulModules;
 }

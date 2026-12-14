@@ -142,15 +142,6 @@ public sealed class VirtualMotion
         }
     }
 
-    /// <summary>Brings the mouse-look rotation back to neutral (smoothly, at <see cref="MouseMaxRate"/>).</summary>
-    public void Recenter()
-    {
-        lock (_lock)
-        {
-            RecenterLocked();
-        }
-    }
-
     private void RecenterLocked()
     {
         _mousePitchTarget = _mouseYawTarget = 0;

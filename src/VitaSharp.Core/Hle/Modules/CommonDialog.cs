@@ -723,9 +723,6 @@ public sealed partial class CommonDialog : HleModule
         }
     }
 
-    /// <summary>Current IME dialog session (tests).</summary>
-    internal int ImeSession { get { lock (State.Lock) return _imeSession; } }
-
     [Hle] int sceImeDialogGetStatus() => State.StatusOf(DialogType.Ime);
 
     /// <summary>SceImeDialogResult (0x24): +0 result, +4 button.</summary>

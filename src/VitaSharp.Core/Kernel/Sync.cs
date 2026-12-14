@@ -2251,23 +2251,6 @@ public sealed partial class Mutex : KernelObject, ICallbackInterruptedWait
         }
     }
 
-    /// <summary>Fully releases the mutex (for condition waits) and returns the previous lock count.</summary>
-    public int ReleaseAll(GuestThread self)
-    {
-        lock (this)
-        {
-            if (!IsOwner(self))
-            {
-                return -1;
-            }
-
-            int c = LockCount;
-            ReleaseExpired();
-            ReleaseByOwner();
-            return c;
-        }
-    }
-
     /// <summary>sceKernelCancelMutex (threadmgr 3.74): a negative count is the initial count; a count above 1 needs
     /// SCE_KERNEL_MUTEX_ATTR_RECURSIVE (ILLEGAL_COUNT, nothing changed). Every waiter returns WAIT_CANCEL (numWait: how
     /// many) without the mutex, and the count goes to the caller (0: the mutex is free).</summary>
@@ -3754,10 +3737,6 @@ public sealed partial class MsgPipe : EventObject, ICallbackInterruptedWait
 
     /// <summary>sceKernelSet/PulseEventWithNotifyCallback on the pipe: the user bits go into its event pattern.</summary>
     protected override void SetForNotify(uint setPattern, ulong userData, bool pulse) => CoreSet(setPattern, userData, pulse);
-
-    public int PollEvent(uint waitPattern, Ptr<uint> result) => PollCoreEvent(waitPattern, result, default);
-
-    public int WaitEvent(uint waitPattern, Ptr<uint> result, Ptr<uint> timeout) => WaitCoreEvent(GuestThread.Current, waitPattern, result, default, timeout);
 }
 
 /// <summary>

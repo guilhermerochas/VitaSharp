@@ -200,7 +200,6 @@ public sealed class StillImageCamera : ICameraSource
     }
 
     public int Width => _width;
-    public int Height => _height;
 
     /// <summary>Loads a PNG or JPEG picture; null (and a log line) when it cannot be read.</summary>
     public static StillImageCamera? TryLoad(string path)

@@ -231,7 +231,6 @@ public sealed partial class NpCommerce2
     static void Be32To(uint dst, uint src) => GuestMemory.W32(dst, Be32(src));
     static void Be64To(uint dst, uint src) => GuestMemory.Write(dst, Be64(src));
 
-    int? Need(uint a) => !_inited ? C2_NOT_INIT : a == 0 ? C2_NULL : null;
     int? Need(uint a, uint b) => !_inited ? C2_NOT_INIT : a == 0 || b == 0 ? C2_NULL : null;
     int? Need(uint a, uint b, uint c) => !_inited ? C2_NOT_INIT : a == 0 || b == 0 || c == 0 ? C2_NULL : null;
 }

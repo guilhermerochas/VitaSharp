@@ -19,7 +19,7 @@ public interface IHostCapture
 /// Keeps one host capture for both Vita cameras. Games switch sensors by stopping one camera and starting the other
 /// (Tearaway does it on every pause and menu); each switch used to close the webcam and reopen it, which takes over a
 /// second on DirectShow and briefly needs two graphs. Here a started Vita camera leases the running capture; when the
-/// last lease ends the capture keeps running for <see cref="Linger"/> so the next start reuses it, then stops. A capture
+/// last lease ends the capture keeps running for a while so the next start reuses it, then stops. A capture
 /// in another mode replaces the idle one only after the old one has fully stopped (devices cannot be opened twice).
 /// </summary>
 public sealed class SharedCapture : IDisposable
@@ -41,9 +41,6 @@ public sealed class SharedCapture : IDisposable
         _linger = linger;
         _time = time ?? TimeProvider.System;
     }
-
-    /// <summary>How long an unused capture keeps running before it is stopped.</summary>
-    public TimeSpan Linger => _linger;
 
     /// <summary>Number of captures created so far (tests, logs).</summary>
     public int Created { get; private set; }

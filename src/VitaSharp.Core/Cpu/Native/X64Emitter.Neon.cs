@@ -93,7 +93,6 @@ public sealed unsafe partial class X64Emitter
 
     // ------------------------------------------------------------------ operand helpers
 
-    private static int Reg8(int off) => s_offD + off;
     private void LdV(AssemblerRegisterXMM r, int off, bool q)
     {
         if (q)

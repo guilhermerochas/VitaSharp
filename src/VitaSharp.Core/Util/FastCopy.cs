@@ -58,9 +58,6 @@ public static unsafe class FastCopy
         catch (Exception) { }
     }
 
-    /// <summary>Whether copies go to the C library.</summary>
-    public static bool Native => s_memmove != null;
-
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static void Copy(ReadOnlySpan<byte> src, Span<byte> dst)
     {

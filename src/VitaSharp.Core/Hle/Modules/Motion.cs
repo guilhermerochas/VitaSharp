@@ -18,7 +18,6 @@ public sealed partial class Sensors : HleModule
     bool _sampling, _magnetometer;
     readonly MotionDevice _device = new();
 
-    internal bool Sampling => _sampling;
     internal MotionDevice Device => _device;
     // tilt correction, deadband and gyro bias correction default on (psp2/motion.h), angle threshold 20 (Vita3K)
     MotionFusion Fusion => _device.Fusion;
