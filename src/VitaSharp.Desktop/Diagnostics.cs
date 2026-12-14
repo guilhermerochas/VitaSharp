@@ -206,7 +206,7 @@ public sealed class Diagnostics
         input.CopyTo(output);
     }
 
-    string BuildInfo(string reason, long guestFrame, VulkanRenderer? renderer, DiagnosticCaptureResult? res, string? note)
+    internal string BuildInfo(string reason, long guestFrame, VulkanRenderer? renderer, DiagnosticCaptureResult? res, string? note)
     {
         var sb = new StringBuilder();
         sb.AppendLine("VitaSharp diagnostic capture");
@@ -234,6 +234,7 @@ public sealed class Diagnostics
             }
         }
         sb.AppendLine($"Build: {BuildVersion()}");
+        sb.AppendLine(Core.Capture.CaptureContext.StateOriginLine(_emu));
         sb.AppendLine($"Runtime: .NET {Environment.Version}, {System.Runtime.InteropServices.RuntimeInformation.OSDescription} {System.Runtime.InteropServices.RuntimeInformation.OSArchitecture}, {Environment.ProcessorCount} logical CPUs");
         sb.AppendLine(HostTimerResolution.Line());
         sb.AppendLine($"Data root: {Program.DataRoot}");

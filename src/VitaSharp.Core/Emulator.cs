@@ -2366,6 +2366,10 @@ public sealed partial class Emulator : IDisposable
     /// </summary>
     public string? StateModuleCheck { get; internal set; }
 
+    /// <summary>The save state this session's memory comes from (<see cref="SaveState.StateOrigin.Describe"/>): the last one
+    /// loaded, or null when the program started by itself. The F8 capture and info.txt carry it.</summary>
+    public string? StateOrigin { get; internal set; }
+
     /// <summary>SCE_KERNEL_START_SUCCESS, _NO_RESIDENT and _FAILED: what module_start returns.</summary>
     public const int ModuleStartSuccess = 0, ModuleStartNoResident = 1, ModuleStartFailed = 2;
 

@@ -79,6 +79,21 @@ public static partial class SaveStates
     public static string SlotPath(string dataRoot, string titleId, int slot) =>
         Path.Combine(Folder(dataRoot, titleId), slot == 0 ? "quick.vss" : $"slot{slot}.vss");
 
+    /// <summary>The slot whose file name (<see cref="SlotPath"/>) <paramref name="path"/> has, or null for any other file.</summary>
+    public static int? SlotOf(string path)
+    {
+        const string Prefix = "slot";
+        string name = Path.GetFileName(path);
+        if (string.Equals(name, "quick.vss", StringComparison.OrdinalIgnoreCase))
+        {
+            return 0;
+        }
+
+        bool isSlot = name.StartsWith(Prefix, StringComparison.OrdinalIgnoreCase) && name.EndsWith(".vss", StringComparison.OrdinalIgnoreCase);
+        return isSlot && int.TryParse(name.AsSpan(Prefix.Length, name.Length - Prefix.Length - ".vss".Length), System.Globalization.NumberStyles.None,
+            System.Globalization.CultureInfo.InvariantCulture, out int slot) ? slot : null;
+    }
+
     private static void CheckSystem(Emulator emu)
     {
         if (emu.Parent != null)
@@ -993,6 +1008,7 @@ public static partial class SaveStates
                 // still stopped: the next guest frame is the first one from the state
                 FramesPresentedAtLastLoad = Hle.Modules.Display.FramesPresented;
                 RecordModuleCheck(emu, "loaded: ");
+                emu.StateOrigin = StateOrigin.Describe(header, input == null ? path : null);
                 Restored?.Invoke(emu);
             }
             catch (Exception e)
@@ -1007,6 +1023,10 @@ public static partial class SaveStates
                 throw new SnapshotException($"{reason}; restart the game");
             }
             Log.Info($"Save state: {path} loaded in {sw.ElapsedMilliseconds} ms ({sw.ElapsedMilliseconds - readMs} ms with the game stopped; saved {header.CreatedUtc.ToLocalTime():g}, VitaSharp {header.EmulatorVersion})");
+            if (StateOrigin.MayHoldOldFourBitOrder(header))
+            {
+                Log.Warn($"Load state: {StateOrigin.FourBitOrderWarning}");
+            }
         }
         finally
         {

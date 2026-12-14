@@ -2255,6 +2255,13 @@ public static class CaptureAnalyzer
             o.Add("  save state setup: " + setup[CaptureContext.StateSetupPrefix.Length..]);
         }
 
+        // the save state the session comes from, at the stop if a load happened during the recording, else at the start
+        if ((stop.LastOrDefault(l => l.StartsWith(CaptureContext.StateOriginPrefix, StringComparison.Ordinal))
+                ?? start.LastOrDefault(l => l.StartsWith(CaptureContext.StateOriginPrefix, StringComparison.Ordinal))) is { } origin)
+        {
+            o.Add("  " + origin);
+        }
+
         // the last save state load's module check (refused, or loaded after unloading preloads the state did not have),
         // at the stop if a load happened during the recording, else at the start
         if ((stop.LastOrDefault(l => l.StartsWith(CaptureContext.StateModuleCheckPrefix, StringComparison.Ordinal))
