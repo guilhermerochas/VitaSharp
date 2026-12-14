@@ -327,6 +327,20 @@ public sealed unsafe partial class Arm64Emitter
     private static readonly int[] s_noRegisters = [], s_calleeSavedSra = [21, 22, 23, 24, 25, 27], s_calleeSavedSraCounting = [21, 22, 23, 24, 25];
     private bool _pin, _backEdge, _fuse, _pair, _vcache, _lazyFpcr, _fastFpCheck, _dirtyReg, _storeLit;
 
+    /// <summary>Records where the block's code has host addresses (<see cref="Arm64Assembler.KeepRelocations"/>).</summary>
+    public bool KeepRelocations
+    {
+        get => _assembler.KeepRelocations;
+        set => _assembler.KeepRelocations = value;
+    }
+
+    /// <summary>With <see cref="KeepRelocations"/>, after the block was encoded: its host addresses.</summary>
+    public List<CodeRelocation> Relocations => _assembler.Relocations;
+
+    /// <summary>The addresses code compiled for <paramref name="rt"/> and <paramref name="slots"/> holds.</summary>
+    internal static HostAddresses HostAddressesOf(Runtime rt, nint* slots, int slotWords) =>
+        new(rt.Epilogue, rt.Callout, rt.CodeBase, s_gensBase, (ulong)slots, slotWords);
+
     private nint* _slotBase;
     private int _slotStride;
     private Func<int, nint>? _slotFromBase;

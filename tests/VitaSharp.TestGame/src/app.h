@@ -94,6 +94,8 @@ void test_vfp_nan_run(void);
 void test_jit_state_run(void);
 /* Code the program writes, runs and rewrites in executable memory (test_vm_code.c), run by test_threads_run. */
 void test_vm_code_run(void);
+/* Functions whose translation may come from an earlier run (test_code_store.c), run by test_threads_run. */
+void test_code_store_run(void);
 void test_system_run(bool withDialogs);
 void test_perf_run(int seconds, bool interactive);
 void test_bench_run(void);

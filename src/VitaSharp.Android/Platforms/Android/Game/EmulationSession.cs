@@ -141,6 +141,7 @@ public sealed partial class EmulationSession : IDisposable
             // "Precompilar codigo ARM" (global and per game): the boot step waits for the code as on the desktop, with
             // the progress and "Cancelar" on the game screen's loading screen (GameActivity.LoadingScreen.cs)
             CodeCacheDir = data.CodeCache,
+            CodeStoreDir = data.CodeStore,
             PrecompileCode = _settings.PrecompileCode,
         });
         _emu.Fatal += (t, e) =>

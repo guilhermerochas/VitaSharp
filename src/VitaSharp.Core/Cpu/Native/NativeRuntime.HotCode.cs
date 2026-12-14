@@ -29,13 +29,16 @@ public sealed unsafe partial class NativeRuntime
     [ThreadStatic] private static List<(uint Start, uint End, uint Stub)>? t_sites;
 
     /// <summary>
-    /// The prepared block's code followed by what moving it needs, in a buffer of this thread (valid until the next
-    /// call). <paramref name="record"/>: the bytes added; 0 when the block is too long to be split.
+    /// A block's code followed by what moving it needs, in a buffer of this thread (valid until the next call):
+    /// <see cref="Arm64Emitter.HotBytes"/>, <see cref="Arm64Emitter.InstructionBytes"/>,
+    /// <see cref="Arm64Emitter.FaultSites"/> and its link slots. <paramref name="record"/>: the bytes added; 0 when the
+    /// block is too long to be split.
     /// </summary>
-    internal static ReadOnlySpan<byte> WithMoveRecord(ReadOnlySpan<byte> code, Arm64Emitter emitter, nint* slots, out ushort record)
+    internal static ReadOnlySpan<byte> WithMoveRecord(ReadOnlySpan<byte> code, int hotBytes, int instructionBytes, List<(uint Start, uint End, uint Stub)> faultSites,
+        nint* slots, out ushort record)
     {
         record = 0;
-        int bytes = (MoveRecordWords + 3 * emitter.FaultSites.Count) * 4;
+        int bytes = (MoveRecordWords + 3 * faultSites.Count) * 4;
         if (code.Length > ExecutableMemory.MaxSplitBytes || bytes > ushort.MaxValue)
         {
             return code;
@@ -49,13 +52,13 @@ public sealed unsafe partial class NativeRuntime
 
         code.CopyTo(t_record);
         Span<uint> words = MemoryMarshal.Cast<byte, uint>(t_record.AsSpan(code.Length, bytes));
-        words[0] = (uint)emitter.HotBytes;
-        words[1] = (uint)emitter.InstructionBytes;
+        words[0] = (uint)hotBytes;
+        words[1] = (uint)instructionBytes;
         words[2] = (uint)(ulong)slots;
         words[3] = (uint)((ulong)slots >> 32);
-        words[4] = (uint)emitter.FaultSites.Count;
+        words[4] = (uint)faultSites.Count;
         int at = MoveRecordWords;
-        foreach ((uint start, uint end, uint stub) in emitter.FaultSites)
+        foreach ((uint start, uint end, uint stub) in faultSites)
         {
             words[at++] = start;
             words[at++] = end;

@@ -47,6 +47,10 @@ public sealed class EmulatorOptions
     public bool PrecompileCodeWaits { get; init; } = true;
     /// <summary>Folder of the code cache (one file per module image, <see cref="CodeCacheFile"/>); null: no cache.</summary>
     public string? CodeCacheDir { get; init; }
+    /// <summary>Folder of the translated code kept between sessions (<see cref="CodeStore"/>, only with
+    /// VITASHARP_JIT_CODE_STORE=1); null: none. It holds code this process runs: it must be in the app's own storage, where
+    /// no other app writes.</summary>
+    public string? CodeStoreDir { get; init; }
     /// <summary>Directory with per-title code patch files (TITLEID.txt); null = built-in patches only.</summary>
     public string? PatchDir { get; init; }
     /// <summary>The emulated PSN account (signed in by default, see <see cref="PsnAccount"/>).</summary>
@@ -391,7 +395,7 @@ public sealed partial class Emulator : IDisposable
             Linker.SystemKernel = () => Vita.KernelProcess?.Linker;
         }
 
-        _codeCache = IsKernelProcess || (Options.CodeCacheDir == null && !Options.PrecompileCode) ? null : new CodeCache(Options.CodeCacheDir, Code);
+        _codeCache = IsKernelProcess || (Options.CodeCacheDir == null && !Options.PrecompileCode) ? null : new CodeCache(Options.CodeCacheDir, Code, storeDirectory: Options.CodeStoreDir);
         if (_codeCache != null)
         {
             HleGuestCode.CodePlaced += OnHleGuestCodePlaced;

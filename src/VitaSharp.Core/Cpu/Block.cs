@@ -763,6 +763,12 @@ public sealed unsafe class BlockCache
     /// <summary>See <see cref="s_codeChanges"/>.</summary>
     public static long CodeChanges => Volatile.Read(ref s_codeChanges);
 
+    /// <summary>The invalidations so far (<see cref="CodeStore.Keep"/>).</summary>
+    internal long Invalidations => Volatile.Read(ref _invalidations);
+
+    /// <summary>The translated code kept between sessions, when the process has one.</summary>
+    internal CodeStore? Store { get; set; }
+
     /// <summary>Test point: called in <see cref="Get"/> between decoding a block and adding it to the cache.</summary>
     internal Action<Block>? AfterDecode { get; set; }
 

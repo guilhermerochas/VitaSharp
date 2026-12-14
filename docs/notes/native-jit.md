@@ -169,6 +169,27 @@ context's `data aborts:` line says which way a run found them.
   x86-64 handler through a System V thunk on Windows). Only a device / Linux host runs the install, the chaining to the
   real runtime handler, the `mprotect` path and the default action. Tests: `NativeJitTests.DataAbortMatrix` (the same 23
 forms with guards and with host faults, the fault counter, a freed shared page in both modes and a host read of it).
+## Translated code kept between sessions (2026-12-14, `VITASHARP_JIT_CODE_STORE=1`, off by default, ARM64 only)
+
+The code cache (`.vsjc`) only says which blocks ran, so every session translated them again. `CodeStore` keeps their code:
+one `.vsjn` file per module image and load address, in `<internal>/cache/codestore` (Android) or `<data>/codestore`
+(desktop), never in shared storage, because the process runs what is in it.
+
+- **Relocations**: every host address in ARM64 code is a 64-bit literal. `Arm64Assembler.LdrLit` takes what the address is
+  (`RelocationKind`) and `KeepRelocations` records where it is. An address that nobody named makes the block not kept.
+  Host addresses do not share literals with guest constants of the same value. Off, the code is byte by byte the old one.
+- **What is checked**: the hash of the header, of the index and of each record; format version; the build (the assembly's
+  module version id: no number to change by hand); the processor; the options that change the code; the module image and its
+  addresses; per block, the fingerprint of its instructions and of the following blocks the translation read, against the
+  memory, after registering them as dependencies. Any difference: the block is translated.
+- **Not kept**: blocks that did not run, short-vector expansions, blocks with a tier-up counter, code outside the modules and
+  code regions, and blocks whose translation saw an invalidation.
+- **Writing**: records go to a temporary file on pool threads; the module files are written by the code cache's timer (every
+  2 minutes, with 256 new blocks or 5% more) and at the end, to a temporary name and then renamed. Limits: 96 MB per file,
+  256 MB for the folder (the files used longest ago go first).
+- **Log and F8**: "code store:" in the CPU backend report (installed, translated and why, ms, MB) and the key in "PERF measure
+  keys".
+
 ## perf/jit1st (2026-11-28): code outside the modules and short-vector expansions in the code cache
 
 Dead Space's mixer (an Android port: so_loader copies the game library's text into a `memblock:rx_block` and calls it)

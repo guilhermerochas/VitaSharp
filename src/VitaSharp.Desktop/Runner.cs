@@ -496,6 +496,8 @@ public static class Runner
             PrecompileCode = bootWait.Code,
             // --code-cache=<dir>|off: the code cache (the blocks each module ran); default <data>/codecache
             CodeCacheDir = Opt(options, "--code-cache") is { } codeCache ? (codeCache == "off" ? null : codeCache) : Path.Combine(Program.DataRoot, "codecache"),
+            // the blocks' translated code (VITASHARP_JIT_CODE_STORE=1, ARM64 hosts), also off with --code-cache=off
+            CodeStoreDir = Opt(options, "--code-cache") == "off" ? null : Path.Combine(Program.DataRoot, "codestore"),
         });
         var fatal = new ManualResetEventSlim();
         emu.Fatal += (t, e) => fatal.Set();

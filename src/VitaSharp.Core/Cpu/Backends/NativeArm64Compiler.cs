@@ -13,7 +13,7 @@ namespace VitaSharp.Core.Cpu.Backends;
 /// dispatch table). Unsupported instructions are interpreter callouts, exactly like on x64. It shares the command-line
 /// name "native" with <see cref="NativeX64Compiler"/>; the chain keeps whichever the host supports.
 /// </summary>
-public sealed unsafe class NativeArm64Compiler : IBlockCompiler
+public sealed unsafe partial class NativeArm64Compiler : IBlockCompiler
 {
     public static readonly NativeArm64Compiler Instance = new();
 
@@ -121,7 +121,7 @@ public sealed unsafe class NativeArm64Compiler : IBlockCompiler
         ushort moveRecord = 0;
         if (NativeRuntime.HotCode && stubs.PatchLinks && arm64Emitter.HotBytes > 0)
         {
-            bytes = NativeRuntime.WithMoveRecord(bytes, arm64Emitter, slots, out moveRecord);
+            bytes = NativeRuntime.WithMoveRecord(bytes, arm64Emitter.HotBytes, arm64Emitter.InstructionBytes, arm64Emitter.FaultSites, slots, out moveRecord);
             size = bytes.Length;
         }
 

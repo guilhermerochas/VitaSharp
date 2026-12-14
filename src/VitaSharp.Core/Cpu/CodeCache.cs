@@ -165,15 +165,15 @@ public readonly record struct CodePrecompileProgress(int Done, int Total, bool F
 /// the guest reaches it (<see cref="Jit.ActivateAhead"/>), which is how the cache learns which of them the game runs.
 /// Precompiled blocks are ordinary blocks of the process's <see cref="BlockCache"/>: rewriting their code invalidates
 /// them like any other translation, and the block decoder reads the module's memory as it is now (its relocations
-/// applied), so an entry only says where code starts. The translated machine code itself is not stored: it embeds
-/// per-process addresses (link slots, runtime stubs, the dispatch table, the constant pool) that would need a
-/// relocation table in both native emitters.
+/// applied), so an entry only says where code starts. The translated machine code itself is kept apart, by the ARM64
+/// backend only and when asked for (<see cref="CodeStore"/>).
 /// </para>
 /// </summary>
 public sealed class CodeCache
 {
     private readonly string? _directory;
     private readonly BlockCache _code;
+    private readonly CodeStore? _store;
     private readonly ulong _configurationKey;
     private readonly object _lock = new();
     private readonly List<ModuleRecord> _modules = [];
@@ -223,10 +223,13 @@ public sealed class CodeCache
     /// <param name="code">The process's translation cache.</param>
     /// <param name="configurationKey">Key the files must carry (tests); null: <see cref="CodeCacheFile.ConfigurationKey"/>.</param>
     /// <param name="coveredDemandRuns">The runs of <see cref="BlockCache.CoveredDemandRuns"/> (tests); null: the system's.</param>
-    public CodeCache(string? directory, BlockCache code, ulong? configurationKey = null, int? coveredDemandRuns = null)
+    /// <param name="storeDirectory">Folder of the translated code (<see cref="CodeStore"/>), in the app's own storage; null: none.</param>
+    public CodeCache(string? directory, BlockCache code, ulong? configurationKey = null, int? coveredDemandRuns = null, string? storeDirectory = null)
     {
         _directory = directory;
         _code = code;
+        _store = CodeStore.Create(storeDirectory, code);
+        code.Store = _store;
         _configurationKey = configurationKey ?? CodeCacheFile.ConfigurationKey;
         code.FirstUse = OnFirstUse;
         code.FirstRun = OnFirstRun;
@@ -543,6 +546,7 @@ public sealed class CodeCache
     /// 24.8 s on two cores); the blocks the game reaches there are still translated next by the modules' runs.</param>
     private void ModuleLoaded(LoadedModule module, bool heapRegion)
     {
+        _store?.Open(module); // before its blocks are translated
         List<CodeCacheEntry> entries = (_directory != null ? CodeCacheFile.Read(_directory, module.ImageHash, _configurationKey) : null) ?? [];
         (List<(uint Pc, bool Thumb)> targets, List<(uint Pc, bool Thumb, uint Mode)> vectors) = Targets(module, entries);
         bool started;
@@ -623,6 +627,7 @@ public sealed class CodeCache
         {
             Collect([record]);
             SaveRecord(record);
+            _store?.Close(module);
         }
     }
 
@@ -1324,14 +1329,33 @@ public sealed class CodeCache
     {
         Collect();
         ModuleRecord[] records;
+        bool stopped;
         lock (_lock)
         {
             records = [.. _modules];
+            stopped = _stopped;
         }
 
         foreach (ModuleRecord record in records)
         {
             SaveRecord(record);
+        }
+
+        if (_store is not { } store)
+        {
+            return;
+        }
+
+        store.Save(final: stopped);
+        if (stopped)
+        {
+            // the process ended: its cache can be the next program's, which has a store of its own
+            if (_code.Store == store)
+            {
+                _code.Store = null;
+            }
+
+            store.Dispose();
         }
     }
 

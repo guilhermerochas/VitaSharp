@@ -62,7 +62,8 @@ public static class MeasureKeys
     private static string CodeKeys()
     {
         bool running = RuntimeInformation.ProcessArchitecture == Architecture.Arm64 && NativeRuntime.IsCreated;
-        return $", {EnvVars.JitHotCode} {(running ? State(NativeRuntime.HotCode) : "no ARM64 code")}";
+        return $", {EnvVars.JitHotCode} {(running ? State(NativeRuntime.HotCode) : "no ARM64 code")}"
+            + $", {EnvVars.JitCodeStore} {(running ? State(Cpu.CodeStore.Enabled) : "no ARM64 code")}";
     }
 
     private static string State(bool on) => on ? "on" : "off";

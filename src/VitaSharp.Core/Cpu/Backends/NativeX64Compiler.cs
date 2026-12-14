@@ -161,7 +161,7 @@ public sealed unsafe class NativeX64Compiler : IBlockCompiler
         return $"Native backend: {CodeBytes / 1024} KB code, {CompiledBlocks} blocks ({(double)CompiledGuestInstructions / blocks:F1} guest instructions, " +
                $"{CodeBytes / blocks} bytes each), return stack: {ReturnStackCalls} calls, {ReturnStackReturns} returns; {NativeRuntime.Links} links ({NativeRuntime.Unlinks} undone), {NativeRuntime.RewrittenWhilePublished} blocks rewritten while published, {NativeRuntime.TieredUp} blocks tiered up to IL, " +
                $"static instructions inline {inl} / callout {call} ({100.0 * inl / Math.Max(1, inl + call):F1}% inline); top callouts: {string.Join(", ", top)}; " +
-               $"executed callouts {hits.Sum() / 1000}K: {string.Join(", ", hot)}; by class: {string.Join(", ", CalloutClasses.Top(40))}{NativeRuntime.HotCodeText()}";
+               $"executed callouts {hits.Sum() / 1000}K: {string.Join(", ", hot)}; by class: {string.Join(", ", CalloutClasses.Top(40))}{NativeRuntime.HotCodeText()}{CodeStore.Text()}";
     }
 
     /// <summary>Debug: print IR and disassembly of every compiled block (VITASHARP_NATIVE_DUMP=1).</summary>

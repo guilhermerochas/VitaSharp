@@ -407,6 +407,9 @@ public static class EnvVars
     /// reached around the same time, and its cold paths (exits to the dispatcher, abort exits, literals) apart from them
     /// (NativeRuntime.HotCode): fewer instruction cache lines and pages for the same code.</summary>
     public const string JitHotCode = "VITASHARP_JIT_HOTCODE";
+    /// <summary>1 (A/B; default: off): ARM64 backend keeps the translated code of the blocks a session ran in the app's own
+    /// folder and the next session installs it instead of translating them again (Cpu/CodeStore.cs).</summary>
+    public const string JitCodeStore = "VITASHARP_JIT_CODE_STORE";
     public const string NativeNoinline = "VITASHARP_NATIVE_NOINLINE";
     public const string NativeNolink = "VITASHARP_NATIVE_NOLINK";
     public const string NativeTierup = "VITASHARP_NATIVE_TIERUP";
