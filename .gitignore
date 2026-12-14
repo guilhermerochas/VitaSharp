@@ -525,6 +525,21 @@ third_party/android-adrenotools/
 *.PUP
 *.pup
 
+# Sony's modules and packages, licences, keys and account data, wherever they are (never commit)
+*.self
+*.suprx
+*.skprx
+*.pkg
+*.rif
+work.bin
+act.dat
+keys.txt
+
+# signing keys
+*.keystore
+*.jks
+*.p12
+
 # developer bench fixtures and results (game data: never committed, docs/notes/developer-tools.md)
 /bench/
 obj-dev/

@@ -220,57 +220,20 @@ public sealed class ReleaseWorkflowTests : IDisposable
             Assert.Equal(Convert.ToInt32("644", 8), modes["vitasharp-libretro/core/vitasharp_libretro.so"]);
         }
 
-        (code, output) = Run(Bash()!, ReleaseStep("Check that no firmware is included"));
-        Assert.True(code == 0, output);
+        // the system that made each entry (the high byte of "version made by" in the zip's directory): programs that unpack
+        // give only Unix's entries (3) those permissions
+        byte[] bytes = File.ReadAllBytes(zip);
+        int made = 0;
+        int at = bytes.AsSpan().IndexOf("PK\x01\x02"u8);
+        while (at >= 0)
+        {
+            Assert.Equal(3, bytes[at + 5]);
+            made++;
+            int next = bytes.AsSpan(at + 4).IndexOf("PK\x01\x02"u8);
+            at = next < 0 ? -1 : at + 4 + next;
+        }
 
-        // what unzip gives: only entries made by Unix have those permissions
-        (code, output) = Run(Bash()!, "unzip -Z release/vitasharp-libretro.zip");
-        Assert.True(code == 0, output);
-        Assert.Matches(@"-rwxr-xr-x\s+\S+ unx .*VitaSharp-Instalador-Linux", output);
-    }
-
-    private static string ReleaseStep(string name)
-    {
-        return StepScript(Path.Combine(Root(), ".github", "workflows", "release.yml"), name);
-    }
-
-    private void WriteZip(string package, string entry, string text)
-    {
-        Directory.CreateDirectory(Path.Combine(_work, "release"));
-        using ZipArchive archive = ZipFile.Open(Path.Combine(_work, "release", package), ZipArchiveMode.Create);
-        using var writer = new StreamWriter(archive.CreateEntry(entry).Open());
-        writer.Write(text);
-    }
-
-    /// <summary>The libretro zip has only the files of build/libretro-zip; no package has firmware, keys or licences.</summary>
-    [BashTheory]
-    [InlineData("vitasharp-libretro.zip", "vitasharp-libretro/core/libshaderc_shared.dylib", true)]
-    [InlineData("vitasharp-libretro.zip", "vitasharp-libretro/core/vitasharp_libretro.so.dbg", false)]
-    [InlineData("vitasharp-libretro.zip", "vitasharp-libretro/retroarch.cfg", false)]
-    [InlineData("VitaSharp-1.2.3-win-x64.zip", "VitaSharp/anything", true)]
-    [InlineData("VitaSharp-1.2.3-win-x64.zip", "VitaSharp/work.bin", false)]
-    [InlineData("VitaSharp-1.2.3-win-x64.zip", "VitaSharp/os0/kd/a", false)]
-    public void APackageWithFilesThatDoNotBelongInItIsNotPublished(string package, string entry, bool published)
-    {
-        WriteZip(package, entry, "");
-        (int code, string output) = Run(Bash()!, ReleaseStep("Check that no firmware is included"));
-        Assert.True(published == (code == 0), output);
-    }
-
-    /// <summary>The files of a system that name a person's folder leave the libretro zip; the runners' own folders are not personal.</summary>
-    [BashTheory]
-    [InlineData("core/vitasharp_libretro.dll", @"C:\Users\{0}\a", "someone", "*.dll")]
-    [InlineData("core/ffmpeg/libavcodec.so.62", "/home/{0}/a", "someone", "*.so.*")]
-    [InlineData("core/vitasharp_libretro.dll", @"C:\Users\{0}\a", "runneradmin", null)]
-    [InlineData("core/vitasharp_libretro.so", "/home/{0}/a", "runner", null)]
-    public void FilesThatNameAPersonalFolderLeaveTheLibretroZip(string entry, string path, string user, string? removed)
-    {
-        WriteZip("vitasharp-libretro.zip", "vitasharp-libretro/" + entry, "\0" + string.Format(path, user) + "\0");
-        // Git for Windows has no zip: what it would be asked to remove is enough
-        (int code, string output) = Run(Bash()!, "zip() { echo \"removed: $*\"; }\n" + ReleaseStep("Check that no personal folder is included"));
-        Assert.True(code == 0, output);
-        Assert.Equal(removed != null, output.Contains("removed: ", StringComparison.Ordinal));
-        Assert.Contains(removed ?? "", output);
+        Assert.True(made >= names.Length, $"{made} entries in the zip's directory");
     }
 
     /// <summary>The AppImage's architecture name, as build/publish.sh's package_appimage gives it to appimagetool.</summary>

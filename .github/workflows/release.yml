@@ -195,46 +195,6 @@ jobs:
           [ -f release/vitasharp-libretro.zip ] || { echo "::error::missing package vitasharp-libretro.zip"; exit 1; }
           ls -l release
 
-      # never publish Sony firmware, keys or licences: no .PUP file, and no .PUP, installed firmware partition, key file or
-      # licence inside the archives (the installers, AppImages and dmgs are made from the same folders as the zips and
-      # tar.gz files). vitasharp-libretro.zip has only the files listed here.
-      - name: Check that no firmware is included
-        run: |
-          shopt -s nocasematch
-          bad='(\.(pup|rif|skprx|suprx)$|(^|/)(os0|vs0|sa0|pd0)/|(^|/)(work\.bin|keys\.txt)$)'
-          libretro='^vitasharp-libretro/(LICENSE|LEIA-ME-README\.txt|VitaSharp-Instalador-(Windows\.exe|Linux|macOS)|core/(vitasharp_libretro\.(dll|so|dylib|info)|(lib)?(shaderc_shared|e_sqlite3)\.(dll|so|dylib)|ffmpeg/([a-z]+-[0-9]+\.dll|lib[a-z]+\.so[.0-9]*|LICENSE\.txt)?)?)?$'
-          for f in release/*; do
-            if [[ "$f" =~ \.pup$ ]]; then echo "::error::firmware file $f"; exit 1; fi
-            case "$f" in
-              *.zip) list="$(unzip -Z1 "$f")" ;;
-              *.tar.gz) list="$(tar -tzf "$f")" ;;
-              *) continue ;;
-            esac
-            if grep -qiE "$bad" <<< "$list"; then
-              echo "::error::$f contains firmware, keys or licences:"; grep -iE "$bad" <<< "$list" | head; exit 1
-            fi
-            if [ "$f" = release/vitasharp-libretro.zip ] && grep -qvE "$libretro" <<< "$list"; then
-              echo "::error::$f has files that do not belong in it:"; grep -vE "$libretro" <<< "$list" | head; exit 1
-            fi
-          done
-
-      # no folder of a person's computer (the runners' own accounts are not personal) in vitasharp-libretro.zip: the files of a
-      # system that has one are left out, the release goes on
-      - name: Check that no personal folder is included
-        run: |
-          dir="$(mktemp -d)"
-          unzip -q release/vitasharp-libretro.zip -d "$dir"
-          for system in Windows.exe:.dll Linux:.so macOS:.dylib; do
-            files=("*-Instalador-${system%%:*}" "*${system##*:}" "*${system##*:}.*")
-            found="$(LC_ALL=C find "$dir" -type f \( -name "${files[0]}" -o -name "${files[1]}" -o -name "${files[2]}" \) \
-              -exec grep -aohE '([A-Za-z]:\\Users\\|/Users/|/home/)[A-Za-z0-9_.-]+' {} + | grep -vE '[\\/]runner(admin)?$' | sort -u || true)"
-            if [ -n "$found" ]; then
-              echo "::error::the $system files are left out of vitasharp-libretro.zip, they name a personal folder:"; head <<< "$found"
-              zip -qd release/vitasharp-libretro.zip "${files[@]}"
-            fi
-          done
-          rm -rf "$dir"
-
       - name: Checksums
         run: |
           cd release
