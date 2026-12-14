@@ -1919,6 +1919,88 @@ static void check_surface_swizzles(Offscreen *target)
     }
 }
 
+/* A 16-bit surface order, the texture format of the same order and red alone (alpha 0) as the word it stores: gxm.h
+ * names the fields from the top bits down. */
+typedef struct GlyphSurfaceCase
+{
+    const char *name;
+    SceGxmColorFormat colorFormat;
+    SceGxmTextureFormat textureFormat;
+    uint16_t red;
+} GlyphSurfaceCase;
+
+static const GlyphSurfaceCase GLYPH_SURFACE_CASES[] = {
+    {"surface_u4_abgr", SCE_GXM_COLOR_FORMAT_U4U4U4U4_ABGR, SCE_GXM_TEXTURE_FORMAT_U4U4U4U4_ABGR, 0x000Fu},
+    {"surface_u4_argb", SCE_GXM_COLOR_FORMAT_U4U4U4U4_ARGB, SCE_GXM_TEXTURE_FORMAT_U4U4U4U4_ARGB, 0x0F00u},
+    {"surface_u4_rgba", SCE_GXM_COLOR_FORMAT_U4U4U4U4_RGBA, SCE_GXM_TEXTURE_FORMAT_U4U4U4U4_RGBA, 0xF000u},
+    {"surface_u4_bgra", SCE_GXM_COLOR_FORMAT_U4U4U4U4_BGRA, SCE_GXM_TEXTURE_FORMAT_U4U4U4U4_BGRA, 0x00F0u},
+};
+
+#define GLYPH_SAMPLES 3
+
+/*
+ * A 4-bit surface drawn once and sampled from then on, as Killzone: Mercenary keeps its HUD texts: a red rectangle
+ * with alpha 0 is the glyph. The word in memory has red where the format names it (_draw: a save state keeps that
+ * word, and after a load the texture is read from it), and three later scenes that write only red show the glyph and
+ * nothing around it (_kept).
+ */
+static void run_glyph_surface_case(Offscreen *target, const GlyphSurfaceCase *testCase)
+{
+    char check[64];
+    Offscreen surface;
+    if (!gfx_offscreen_create_format(&surface, TEX_SIZE, TEX_SIZE, testCase->colorFormat, 2))
+    {
+        snprintf(check, sizeof(check), "%s_draw", testCase->name);
+        result_add(AREA, check, RESULT_FAIL, "cannot create the surface");
+        return;
+    }
+    gfx_offscreen_begin(&surface);
+    gfx_set_blend(BLEND_NONE);
+    gfx_draw_rect(8, 8, 16, 16, RGBA(255, 0, 0, 0));
+    gfx_offscreen_end(&surface);
+
+    const volatile uint16_t *pixels = (const volatile uint16_t *)surface.colorData;
+    uint16_t drawn = pixels[16 * TEX_SIZE + 16];
+    uint16_t around = pixels[40 * TEX_SIZE + 40];
+    snprintf(check, sizeof(check), "%s_draw", testCase->name);
+    result_check(AREA, check, drawn == testCase->red && around == 0, "%04X want %04X, around %04X", drawn,
+                 testCase->red, around);
+
+    SceGxmTexture texture;
+    sceGxmTextureInitLinear(&texture, surface.colorData, testCase->textureFormat, TEX_SIZE, TEX_SIZE, 0);
+    sceGxmTextureSetMinFilter(&texture, SCE_GXM_TEXTURE_FILTER_POINT);
+    sceGxmTextureSetMagFilter(&texture, SCE_GXM_TEXTURE_FILTER_POINT);
+    int shown = 0;
+    uint32_t glyph = 0;
+    uint32_t outside = 0;
+    for (int sample = 0; sample < GLYPH_SAMPLES; sample++)
+    {
+        gfx_offscreen_begin(target);
+        gfx_clear(RGBA(0, 0, 0, 255));
+        gfx_set_blend(BLEND_MASK_RED);
+        draw_textured_quad(0, 0, TEX_SIZE, TEX_SIZE, 0.0f, 0.0f, 1.0f, 1.0f, &texture);
+        gfx_offscreen_end(target);
+        glyph = gfx_offscreen_pixel(target, 16, 16);
+        outside = gfx_offscreen_pixel(target, 40, 40);
+        if (color_near(glyph, 255, 0, 0, 255, 0) && color_near(outside, 0, 0, 0, 255, 0))
+        {
+            shown++;
+        }
+    }
+    snprintf(check, sizeof(check), "%s_kept", testCase->name);
+    result_check(AREA, check, shown == GLYPH_SAMPLES, "%d of %d scenes; glyph %08X, around %08X", shown, GLYPH_SAMPLES,
+                 (unsigned int)glyph, (unsigned int)outside);
+    gfx_offscreen_destroy(&surface);
+}
+
+static void check_glyph_surfaces(Offscreen *target)
+{
+    for (size_t index = 0; index < ARRAY_COUNT(GLYPH_SURFACE_CASES); index++)
+    {
+        run_glyph_surface_case(target, &GLYPH_SURFACE_CASES[index]);
+    }
+}
+
 static int count_edge_pixels(const Offscreen *target)
 {
     int partial = 0;
@@ -2060,6 +2142,7 @@ void test_graphics_run(void)
     check_render_to_texture(&target);
     check_render_to_texture_tiled_rows(&target);
     check_surface_swizzles(&target);
+    check_glyph_surfaces(&target);
     check_surface_cpu_rewrite();
     check_texture_rewrite_same_set(&target);
     check_texture_over_old_target(&target);
