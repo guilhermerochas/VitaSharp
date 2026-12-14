@@ -10,6 +10,9 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <psp2/kernel/processmgr.h>
+#include <psp2/kernel/threadmgr.h>
+
 #include "app.h"
 
 #define AREA "audio"
@@ -147,6 +150,166 @@ static void ngs_render(NgsHandle system, NgsHandle master, int *left, int *right
     *right = g_ngsOut[1];
 }
 
+/*
+ * A streamed voice: the player loops over a ring and a low-priority reader thread refills every block once it played, as
+ * a game streams its commentary. Each block holds its own constant level, so the master's output says which block was
+ * heard: a block the reader did not refill in time repeats an old one (the voice stuck on the same words).
+ * With the pinned load, three higher-priority threads of core 0 are busy at once for longer than the ring lasts. On the
+ * Vita they share that one core and the reader, free to run on any, goes on; an emulator that lets them take all three
+ * cores starves it (FIFA 13: the sound and render threads of core 0 against the file thread).
+ */
+#define STREAM_BLOCKS 8
+#define STREAM_ROUNDS 100
+#define STREAM_PERIOD_US 10667
+#define STREAM_VOICE_PRIORITY 70
+#define STREAM_LOAD_PRIORITY 100
+#define STREAM_READER_PRIORITY 170
+#define STREAM_LOAD_THREADS 3
+#define STREAM_LOAD_BURSTS 3
+#define STREAM_LOAD_BUSY_US 200000
+#define STREAM_LOAD_PERIOD_US 320000
+#define STREAM_LEVELS 29 /* more than the ring's blocks, no divisor in common: a stale block never has the right level */
+
+static int16_t g_streamRing[STREAM_BLOCKS * NGS_GRANULARITY * 2];
+static NgsHandle g_streamSystem;
+static NgsHandle g_streamMaster;
+static SceUID g_streamRoom;
+static SceUInt64 g_streamStart;
+static volatile SceUInt64 g_streamPlayedAt[STREAM_ROUNDS];
+static volatile int g_streamWrong;
+static volatile int g_streamFirstWrong;
+static volatile int g_streamLongestRefillUs;
+
+static int stream_level(int round)
+{
+    return 1000 * (1 + round % STREAM_LEVELS);
+}
+
+static void stream_fill(int round)
+{
+    int16_t *block = g_streamRing + (round % STREAM_BLOCKS) * NGS_GRANULARITY * 2;
+    for (int sample = 0; sample < NGS_GRANULARITY * 2; sample++)
+    {
+        block[sample] = (int16_t)stream_level(round);
+    }
+}
+
+static int stream_voice_thread(SceSize argumentSize, void *argument)
+{
+    for (int round = 0; round < STREAM_ROUNDS; round++)
+    {
+        sceNgsSystemUpdate(g_streamSystem);
+        memset(g_ngsOut, 0, sizeof(g_ngsOut));
+        sceNgsVoiceGetStateData(g_streamMaster, 1, g_ngsOut, sizeof(g_ngsOut));
+        if (g_ngsOut[NGS_GRANULARITY] != stream_level(round)) /* the middle of the block */
+        {
+            if (g_streamWrong == 0)
+            {
+                g_streamFirstWrong = round;
+            }
+            g_streamWrong++;
+        }
+        g_streamPlayedAt[round] = sceKernelGetProcessTimeWide();
+        sceKernelSignalSema(g_streamRoom, 1);
+        sceKernelDelayThread(STREAM_PERIOD_US);
+    }
+    return 0;
+}
+
+static int stream_reader_thread(SceSize argumentSize, void *argument)
+{
+    for (int round = STREAM_BLOCKS; round < STREAM_ROUNDS; round++)
+    {
+        sceKernelWaitSema(g_streamRoom, 1, NULL);
+        stream_fill(round);
+        int took = (int)(sceKernelGetProcessTimeWide() - g_streamPlayedAt[round - STREAM_BLOCKS]);
+        if (took > g_streamLongestRefillUs)
+        {
+            g_streamLongestRefillUs = took;
+        }
+    }
+    return 0;
+}
+
+static int stream_load_thread(SceSize argumentSize, void *argument)
+{
+    for (int burst = 0; burst < STREAM_LOAD_BURSTS; burst++)
+    {
+        SceUInt64 begin = g_streamStart + 50000 + (SceUInt64)burst * STREAM_LOAD_PERIOD_US;
+        SceUInt64 now = sceKernelGetProcessTimeWide();
+        if (now < begin)
+        {
+            sceKernelDelayThread((SceUInt)(begin - now));
+        }
+        while (sceKernelGetProcessTimeWide() < begin + STREAM_LOAD_BUSY_US)
+        {
+            for (volatile int spin = 0; spin < 2000; spin++)
+            {
+            }
+        }
+    }
+    return 0;
+}
+
+static void check_stream(NgsHandle system, NgsHandle master, NgsHandle voice, const char *checkName, bool pinnedLoad)
+{
+    for (int round = 0; round < STREAM_BLOCKS; round++)
+    {
+        stream_fill(round);
+    }
+    NgsPlayerBlock block;
+    memset(&block, 0, sizeof(block));
+    block.descriptorId = 0x01015CE6u;
+    block.descriptorSize = 84;
+    block.buffer = g_streamRing;
+    block.bytes = (int)sizeof(g_streamRing);
+    block.loops = -1;
+    block.next = -1;
+    block.frequency = 48000.0f;
+    block.scalar = 1.0f;
+    block.channels = 2;
+    int errors = 0;
+    sceNgsVoiceKill(voice);
+    sceNgsSystemUpdate(system);
+    sceNgsVoiceSetParamsBlock(voice, &block, 8 + 84, &errors);
+    sceNgsVoicePlay(voice);
+
+    g_streamSystem = system;
+    g_streamMaster = master;
+    g_streamWrong = 0;
+    g_streamFirstWrong = -1;
+    g_streamLongestRefillUs = 0;
+    g_streamRoom = sceKernelCreateSema("vstest_room", 0, 0, STREAM_ROUNDS, NULL);
+    SceUID threads[2 + STREAM_LOAD_THREADS];
+    int count = 0;
+    threads[count++] = sceKernelCreateThread("vstest_reader", stream_reader_thread, STREAM_READER_PRIORITY, 16 * 1024, 0,
+                                             SCE_KERNEL_CPU_MASK_USER_ALL, NULL);
+    for (int load = 0; pinnedLoad && load < STREAM_LOAD_THREADS; load++)
+    {
+        threads[count++] = sceKernelCreateThread("vstest_core0", stream_load_thread, STREAM_LOAD_PRIORITY, 16 * 1024, 0,
+                                                 SCE_KERNEL_CPU_MASK_USER_0, NULL);
+    }
+    threads[count++] = sceKernelCreateThread("vstest_voice", stream_voice_thread, STREAM_VOICE_PRIORITY, 16 * 1024, 0,
+                                             SCE_KERNEL_CPU_MASK_USER_0, NULL);
+    int started = 0;
+    g_streamStart = sceKernelGetProcessTimeWide();
+    for (int index = 0; index < count; index++)
+    {
+        started += threads[index] >= 0 && sceKernelStartThread(threads[index], 0, NULL) >= 0;
+    }
+    int ended = 0;
+    for (int index = 0; index < count; index++)
+    {
+        SceUInt timeout = 20000000;
+        ended += sceKernelWaitThreadEnd(threads[index], NULL, &timeout) >= 0;
+        sceKernelDeleteThread(threads[index]);
+    }
+    sceKernelDeleteSema(g_streamRoom);
+    result_check(AREA, checkName, started == count && ended == count && g_streamWrong == 0,
+                 "%d of %d blocks wrong (first %d), refill up to %d us, ring %d us", g_streamWrong, STREAM_ROUNDS,
+                 g_streamFirstWrong, g_streamLongestRefillUs, STREAM_BLOCKS * STREAM_PERIOD_US);
+}
+
 void test_ngs_run(void)
 {
     NgsSystemInitParams params;
@@ -208,6 +371,10 @@ void test_ngs_run(void)
     ngs_render(system, master, &left, &right);
     result_check(AREA, "ngs_output0_reaches_master", fromOutput0 != 0 && left == 16384 && right == -8192, "%d %d", left,
                  right);
+
+    /* a streamed voice: first with the cores free, then with core 0's threads busy */
+    check_stream(system, master, voice, "ngs_stream_refilled", false);
+    check_stream(system, master, voice, "ngs_stream_refilled_core0_busy", true);
 
     /* neighbour: through a mixer buss, which has one output: its routing on output 1 carries nothing */
     sceNgsPatchRemoveRouting(fromOutput0);
