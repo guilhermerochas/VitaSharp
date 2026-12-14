@@ -78,6 +78,9 @@ public static class NativeThread
         /// <summary>The thread that runs the frame-boundary young collections (Util/GcPacer.cs): a workstation GC runs
         /// on the thread that starts it, so on a phone it belongs on the fast cores even while it sleeps.</summary>
         Gc,
+        /// <summary>The thread of the renderer's presents (VITASHARP_PRESENT_THREAD): always in PERF clusters, however
+        /// little it runs; the system places it.</summary>
+        Present,
     }
 
     /// <summary>OS thread id to role, for the threads registered with <see cref="Register(string, Role)"/>. Entries

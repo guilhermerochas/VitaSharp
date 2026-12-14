@@ -483,6 +483,17 @@ public static class CaptureAnalyzer
             }
         }
 
+        List<string> hostThreadLines = CaptureContext.HostThreadLines(ctxStop);
+        if (hostThreadLines.Count > 0)
+        {
+            sb.AppendLine();
+            sb.AppendLine("Host threads and keys at the stop (the state in effect; scene recorder and clusters over the recording):");
+            foreach (string l in hostThreadLines)
+            {
+                sb.AppendLine("  " + l);
+            }
+        }
+
         List<string> placementLines = CpuPlacementReport.Section(ContextSection(dir, stop: false), ctxStop);
         if (placementLines.Count > 0)
         {

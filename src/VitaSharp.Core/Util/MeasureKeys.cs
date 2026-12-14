@@ -12,14 +12,33 @@ namespace VitaSharp.Core.Util;
 internal static class MeasureKeys
 {
     /// <summary>The line for the running program. The ARM64 code's keys are known once its runtime exists.</summary>
-    public static string Line()
+    /// <param name="backend">The graphics backend, which knows where its presents went (null: none).</param>
+    public static string Line(IGpuBackend? backend)
     {
         Arm64Emitter.Runtime? stubs = RuntimeInformation.ProcessArchitecture == Architecture.Arm64 && NativeRuntime.IsCreated
             ? NativeRuntime.Instance.Arm64Stubs
             : null;
         return Format(stubs?.StaticRegs, stubs?.NativeFlags, GeometrySnapshot.VectorIndexScan, Hle.Modules.Gxm.UbReuse,
             GpuQueue.s_prefetchOnWorkerKey, Hle.HleGuestCode.ContextBindings,
-            GeometrySnapshot.PageCopies, stubs == null ? null : NativeArm64Compiler.WideVfp);
+            GeometrySnapshot.PageCopies, stubs == null ? null : NativeArm64Compiler.WideVfp)
+            + HostThreadKeys(backend?.PresentPath, GpuSubmitterThread.Changed != null, Kernel.Scheduler.StarvedPick, Kernel.Scheduler.CoreAffinity);
+    }
+
+    /// <summary>The keys of the host's threads, after <see cref="Format"/>: what is in effect (a present queue asked for on
+    /// a device with none to spare is the worker), then the value asked for when there is one.</summary>
+    private static string HostThreadKeys(string? presentPath, bool recorderOnFastCores, bool starvedPick, bool affinityMasks)
+    {
+        // Scheduler.StarvedRuleApplies: with the masks on the rule never acts
+        string starved = !starvedPick ? "off" : affinityMasks ? "off: the affinity masks are on" : "on";
+        return $", {EnvVars.PresentThread} {presentPath ?? "no present yet"}{Asked(EnvVars.PresentThread)}"
+            + $", {EnvVars.AndroidGxmThread} {(recorderOnFastCores ? "big" : "off")}{Asked(EnvVars.AndroidGxmThread)}"
+            + $", {EnvVars.SchedStarvedPick} {starved}{Asked(EnvVars.SchedStarvedPick)}";
+    }
+
+    private static string Asked(string key)
+    {
+        string? value = Environment.GetEnvironmentVariable(key)?.Trim();
+        return string.IsNullOrEmpty(value) ? "" : $" (asked {value})";
     }
 
     /// <summary>The text of <see cref="Line"/>; null: the ARM64 code is not running (another host, or not yet).</summary>

@@ -38,6 +38,10 @@ public interface IGpuBackend : IDisposable
     /// <summary>How the frames reach the display (swapchain size and transform); null without a window.</summary>
     string? PresentationLine => null;
 
+    /// <summary>Where the last present was made (the GPU worker, a thread of its own, a queue of its own), as it was and
+    /// not as it was asked for; null before the first one and without a window.</summary>
+    string? PresentPath => null;
+
     /// <summary>The backend was installed on <paramref name="queue"/> (lets <see cref="Idle"/> notice newly queued work).</summary>
     void Attach(GpuQueue queue)
     {

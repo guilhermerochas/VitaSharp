@@ -328,10 +328,12 @@ public sealed unsafe partial class VulkanRenderer
         if (_presentMode == PresentMode.Queue && _core.TryGetPresentQueue(out Queue queue, out object queueLock))
         {
             _presentsOnOwnQueue++;
+            Volatile.Write(ref _presentPath, "queue (a queue of its own)");
             QueuePresentAsync(queue, queueLock, index, wait);
         }
         else if (_presentMode == PresentMode.Thread)
         {
+            Volatile.Write(ref _presentPath, "thread (the renderer's queue)");
             QueuePresentAsync(_core.Queue, _queueLock, index, wait);
         }
         else
@@ -341,6 +343,7 @@ public sealed unsafe partial class VulkanRenderer
                 _presentsWithNoQueueToSpare++;
             }
 
+            Volatile.Write(ref _presentPath, _presentMode == PresentMode.Queue ? "worker (no queue to spare)" : "worker");
             PresentNow(_core.Queue, _queueLock, _swapchain, index, wait);
         }
     }

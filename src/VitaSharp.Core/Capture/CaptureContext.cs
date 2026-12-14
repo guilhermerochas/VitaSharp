@@ -194,6 +194,15 @@ public static class CaptureContext
 
     /// <summary>context.txt's PERF window: the start section begins it, the stop section's line covers the recording.</summary>
     private static readonly Util.PerfWindow s_captureWindow = new();
+    private static readonly GpuSubmitterThread.ReportWindow s_recorderWindow = new();
+
+    /// <summary>The first words of the lines <see cref="HostThreadLines"/> picks.</summary>
+    private static readonly string[] s_hostThreadPrefixes = ["PERF measure keys: ", "PERF scene recorder ", "PERF clusters ", "PERF core line: "];
+
+    /// <summary>The lines of a section of context.txt that say which side of each key ran and how the threads got their
+    /// cores: report.txt's "Host threads and keys".</summary>
+    internal static List<string> HostThreadLines(List<string> section) =>
+        section.FindAll(line => Array.Exists(s_hostThreadPrefixes, prefix => line.StartsWith(prefix, StringComparison.Ordinal)));
 
     /// <summary>context.txt: the screen, the processes and the audio (ports, the BGM port, decoders).</summary>
     public static string Describe(Emulator emu, string when)
@@ -389,6 +398,21 @@ public static class CaptureContext
                 sb.AppendLine(l);
             }
         }
+
+        // the keys in effect, who recorded the scenes, the host threads' cores and waits, and the guest threads' waits
+        // for an emulated core; at the stop the recorder's and the clusters' windows cover the recording
+        sb.AppendLine(MeasureKeys.Line(emu.Gpu.Backend));
+        if (s_recorderWindow.Line(System.Diagnostics.Stopwatch.GetTimestamp()) is { } recorder)
+        {
+            sb.AppendLine(recorder);
+        }
+
+        if (HostClusters.CaptureLine() is { } clusters)
+        {
+            sb.AppendLine(clusters);
+        }
+
+        sb.AppendLine(Scheduler.StarvedLine());
 
         // the guest clock's time left out for late threads (Util/GuestClock.Lag.cs)
         sb.AppendLine(GuestClock.LagLine());

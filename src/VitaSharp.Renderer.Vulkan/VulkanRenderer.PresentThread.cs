@@ -42,6 +42,12 @@ public sealed unsafe partial class VulkanRenderer
 
     internal VkCore CoreForTests => _core;
 
+    private string? _presentPath;
+
+    /// <summary>Where the last present was made: "queue" asked for on a device with no queue to spare, or whose second
+    /// queue the PSP compat core took meanwhile, says the worker.</summary>
+    public string? PresentPath => Volatile.Read(ref _presentPath);
+
     internal long PresentsOnOwnQueue => _presentsOnOwnQueue;
 
     internal long PresentsWithNoQueueToSpare => _presentsWithNoQueueToSpare;
@@ -68,7 +74,7 @@ public sealed unsafe partial class VulkanRenderer
     {
         if (_presentThread == null)
         {
-            _presentThread = new Thread(PresentLoop) { IsBackground = true, Name = "VitaSharp present" };
+            _presentThread = new Thread(PresentThreadMain) { IsBackground = true, Name = PresentThreadName };
             _presentThread.Start();
             Log.Info($"{EnvVars.PresentThread}: vkQueuePresentKHR runs on its own thread, on {(_presentMode == PresentMode.Queue ? "a queue of its own" : "the renderer's queue")}");
         }
@@ -129,6 +135,22 @@ public sealed unsafe partial class VulkanRenderer
     {
         double calls = Math.Max(1, _presentCalls);
         return $"; vkQueuePresentKHR {Ms(_presentCallTicks) / calls:F3} ms each ({_presentCalls} calls, {_presentCallsOver2Ms} over 2 ms, max {Ms(_presentCallMaxTicks):F1}; mode {_presentMode}, {_presentsOnOwnQueue} on a queue of their own, {_presentsWithNoQueueToSpare} from the worker with none to spare, worker waited {Ms(_presentDrainTicks) / calls:F3} ms each for one in flight)";
+    }
+
+    private const string PresentThreadName = "VitaSharp present";
+
+    /// <summary>The present thread, named in the PERF thread lines and PERF clusters while it runs.</summary>
+    private void PresentThreadMain()
+    {
+        NativeThread.Register(PresentThreadName, NativeThread.Role.Present);
+        try
+        {
+            PresentLoop();
+        }
+        finally
+        {
+            NativeThread.Unregister(PresentThreadName);
+        }
     }
 
     private void PresentLoop()

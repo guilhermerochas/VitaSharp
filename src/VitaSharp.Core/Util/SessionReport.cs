@@ -133,7 +133,7 @@ public static class SessionReport
             yield return allocators;
         }
 
-        foreach (string l in ProcessLines())
+        foreach (string l in ProcessLines(emu))
         {
             yield return l;
         }
@@ -165,7 +165,7 @@ public static class SessionReport
                 lines.Add($"PERF periodic summary: {e.GetType().Name} ({e.Message})");
             }
         }
-        Add(() => [MeasureKeys.Line()]);
+        Add(() => [MeasureKeys.Line(emu.Gpu.Backend)]);
         Add(CpuBackendLines);
         Add(() => [VitaSharp.Core.Cpu.Native.NativeRuntime.CalloutWindowLine(VitaSharp.Core.Hle.Modules.Display.FramesPresented)]);
         Add(() => CycleLines(emu, window: true));
@@ -179,7 +179,7 @@ public static class SessionReport
         Add(() => [GuestClock.LagLine()]);
         Add(() => [VitaSharp.Core.Kernel.WorkClock.Line()]);
         Add(VitaSharp.Core.Hle.Modules.Ngs.PerfLines);
-        Add(ProcessLines);
+        Add(() => ProcessLines(emu));
         Add(() => StallLines(emu));
         Add(() => ThreadStateSampler.Lines(emu));
         return lines;
@@ -514,8 +514,11 @@ public static class SessionReport
 
     private static string? ThreadWindowLine(System.Diagnostics.Process proc, long frames) => s_threadWindow.Line(proc, frames);
 
+    /// <summary>The window of the report's "PERF scene recorder" line.</summary>
+    private static readonly GpuSubmitterThread.ReportWindow s_recorderWindow = new();
+
     /// <summary>Host process: CPU time, the busiest host threads, allocations and GC.</summary>
-    private static IEnumerable<string> ProcessLines()
+    private static IEnumerable<string> ProcessLines(Emulator emu)
     {
         long frames = Math.Max(1, VitaSharp.Core.Hle.Modules.Display.FramesPresented);
         GCMemoryInfo gcInfo = GC.GetGCMemoryInfo();
@@ -551,6 +554,11 @@ public static class SessionReport
         if (HostClusters.Line() is { } clusters)
         {
             yield return clusters;
+        }
+
+        if (s_recorderWindow.Line(System.Diagnostics.Stopwatch.GetTimestamp()) is { } recorder)
+        {
+            yield return recorder;
         }
 
         yield return VitaSharp.Core.Cpu.CodePrecompiler.BackgroundBudget.Shared.Line();
@@ -590,7 +598,7 @@ public static class SessionReport
         yield return HostTimeoutTimer.PerfLine(frames);
         yield return GuestClock.LagLine();
         yield return VitaSharp.Core.Kernel.WorkClock.Line();
-        yield return MeasureKeys.Line();
+        yield return MeasureKeys.Line(emu.Gpu.Backend);
         if (GcWindow.Line(frames) is { } gcWindow)
         {
             yield return gcWindow;

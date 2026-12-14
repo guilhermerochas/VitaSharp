@@ -15,6 +15,11 @@ namespace VitaSharp.Core.Util;
 /// field 39, counted after the last ')' so a name with spaces is safe) and that core's scaling_cur_freq; the run time
 /// since the previous sample is charged to that core's cluster. The files are read into one reused buffer and parsed
 /// as bytes (paths cached per thread): no strings per sample. Other systems: no line.
+/// <para>
+/// schedstat's second and third fields (Linux Documentation/scheduler/sched-stats: time waiting on a runqueue, number of
+/// timeslices run) say how long the thread was ready while the host ran others on its cores, and how many times it got
+/// one. Besides the busiest threads the line always has the present thread and the one that waited the longest.
+/// </para>
 /// </summary>
 public static class HostClusters
 {
@@ -24,11 +29,17 @@ public static class HostClusters
     private static readonly object s_lock = new();
     private static readonly ClusterSampler s_sampler = new("/proc/self/task", "/sys/devices/system/cpu");
     private static Timer? s_timer;
-    private static long s_windowStart;
+    private static long s_windowStart, s_captureStart;
 
-    /// <summary>The line for the window since the previous call (the first call starts the sampler); null on systems
-    /// without /proc or when no thread ran in the window.</summary>
-    public static string? Line()
+    /// <summary>The line for the window since the previous call (the first call, or the first <see cref="CaptureLine"/>,
+    /// starts the sampler); null on systems without /proc or when no thread ran in the window.</summary>
+    public static string? Line() => Line(s_sampler.Window, ref s_windowStart);
+
+    /// <summary>The same for the F8 capture's context.txt, on a window of its own: at the stop it covers the recording,
+    /// and the periodic summary's window is not cut short.</summary>
+    internal static string? CaptureLine() => Line(s_sampler.CaptureWindow, ref s_captureStart);
+
+    private static string? Line(ClusterWindow window, ref long windowStart)
     {
         if (!(OperatingSystem.IsLinux() || OperatingSystem.IsAndroid()))
         {
@@ -42,12 +53,13 @@ public static class HostClusters
             {
                 s_timer = new Timer(static _ => Sample(), null, SampleMs, SampleMs);
                 s_windowStart = now;
+                s_captureStart = now;
                 return null;
             }
 
-            string? line = s_sampler.Window.Line((now - s_windowStart) / 1000.0);
-            s_sampler.Window.Clear();
-            s_windowStart = now;
+            string? line = window.Line((now - windowStart) / 1000.0);
+            window.Clear();
+            windowStart = now;
             return line;
         }
     }
@@ -62,6 +74,40 @@ public static class HostClusters
 
     /// <summary>The run time on a CPU (ns): the first field of /proc/.../schedstat.</summary>
     internal static bool TryRunNs(ReadOnlySpan<byte> schedstat, out long runNs) => Utf8Parser.TryParse(schedstat, out runNs, out _);
+
+    /// <summary>The time ready without a core (ns) and the times it got one: the second and third fields of
+    /// /proc/.../schedstat. False, and both -1, when either is missing.</summary>
+    internal static bool TryWait(ReadOnlySpan<byte> schedstat, out long waitNs, out long turns)
+    {
+        waitNs = -1;
+        turns = -1;
+        if (!TryField(ref schedstat, out _) || !TryField(ref schedstat, out long wait) || !TryField(ref schedstat, out long count))
+        {
+            return false;
+        }
+
+        waitNs = wait;
+        turns = count;
+        return true;
+    }
+
+    /// <summary>The number at the start of <paramref name="text"/>, which then starts after it.</summary>
+    private static bool TryField(ref ReadOnlySpan<byte> text, out long value)
+    {
+        int start = 0;
+        while (start < text.Length && text[start] == (byte)' ')
+        {
+            start++;
+        }
+
+        if (!Utf8Parser.TryParse(text[start..], out value, out int used))
+        {
+            return false;
+        }
+
+        text = text[(start + used)..];
+        return true;
+    }
 
     /// <summary>The core the thread last ran on: field 39 of /proc/.../stat, counted after the last ')' of the name.</summary>
     internal static bool TryCore(ReadOnlySpan<byte> stat, out int core)
@@ -109,13 +155,16 @@ public static class HostClusters
 /// (/proc/self/task) and <paramref name="coresRoot"/> (/sys/devices/system/cpu) into <see cref="Window"/>.</summary>
 internal sealed class ClusterSampler(string threadsRoot, string coresRoot)
 {
-    private readonly Dictionary<int, (string Sched, string Stat, long RunNs, long Registration)> _threads = [];
+    private readonly Dictionary<int, (string Sched, string Stat, long RunNs, long WaitNs, long Turns, long Registration)> _threads = [];
     /// <summary>Ended threads by the registration they had: not read again until a new thread registers with the id.</summary>
     private readonly Dictionary<int, long> _ended = [];
     private readonly Dictionary<int, (string Cur, long MaxKhz)> _cores = [];
     private readonly byte[] _buffer = new byte[1024];
 
     public ClusterWindow Window { get; } = new();
+
+    /// <summary>The same samples, for the F8 capture's window.</summary>
+    public ClusterWindow CaptureWindow { get; } = new();
 
     /// <summary>Reads that failed, each one an exception (tests).</summary>
     public long FailedReads { get; private set; }
@@ -137,9 +186,9 @@ internal sealed class ClusterSampler(string threadsRoot, string coresRoot)
             return;
         }
 
-        if (!_threads.TryGetValue(tid, out (string Sched, string Stat, long RunNs, long Registration) entry) || entry.Registration != registration)
+        if (!_threads.TryGetValue(tid, out (string Sched, string Stat, long RunNs, long WaitNs, long Turns, long Registration) entry) || entry.Registration != registration)
         {
-            entry = ($"{threadsRoot}/{tid}/schedstat", $"{threadsRoot}/{tid}/stat", -1, registration);
+            entry = ($"{threadsRoot}/{tid}/schedstat", $"{threadsRoot}/{tid}/stat", -1, -1, -1, registration);
         }
 
         int length = Read(entry.Sched);
@@ -150,6 +199,7 @@ internal sealed class ClusterSampler(string threadsRoot, string coresRoot)
             return;
         }
 
+        HostClusters.TryWait(_buffer.AsSpan(0, length), out long waitNs, out long turns);
         length = Read(entry.Stat);
         if (length <= 0 || !HostClusters.TryCore(_buffer.AsSpan(0, length), out int core))
         {
@@ -159,7 +209,20 @@ internal sealed class ClusterSampler(string threadsRoot, string coresRoot)
         }
 
         long lastNs = entry.RunNs;
-        _threads[tid] = (entry.Sched, entry.Stat, runNs, registration);
+        _threads[tid] = (entry.Sched, entry.Stat, runNs, waitNs, turns, registration);
+        if (NativeThread.Roles.TryGetValue(tid, out NativeThread.Role role) && role == NativeThread.Role.Present)
+        {
+            Window.Keep(name);
+            CaptureWindow.Keep(name);
+        }
+
+        // before the run time: a thread that waited since the last sample may not have run at all
+        if (entry.WaitNs >= 0 && waitNs >= entry.WaitNs && turns >= entry.Turns)
+        {
+            Window.AddWait(name, waitNs - entry.WaitNs, turns - entry.Turns);
+            CaptureWindow.AddWait(name, waitNs - entry.WaitNs, turns - entry.Turns);
+        }
+
         if (lastNs < 0 || runNs <= lastNs)
         {
             return;
@@ -176,6 +239,7 @@ internal sealed class ClusterSampler(string threadsRoot, string coresRoot)
         length = Read(coreEntry.Cur);
         long curKhz = length > 0 && Utf8Parser.TryParse(_buffer.AsSpan(0, length), out long current, out _) ? current : 0;
         Window.Add(name, coreEntry.MaxKhz, runNs - lastNs, curKhz);
+        CaptureWindow.Add(name, coreEntry.MaxKhz, runNs - lastNs, curKhz);
     }
 
     /// <summary>Reads a small proc/sys file into <see cref="_buffer"/>: its length, 0 when it cannot be read.</summary>
@@ -201,6 +265,9 @@ internal sealed class ClusterWindow
     {
         public readonly Dictionary<long, (long Ns, double KhzNs)> ByCluster = [];
         public long Ns;
+        /// <summary>The time ready without a core and the times it got one, when <see cref="WaitKnown"/>.</summary>
+        public long WaitNs, Turns;
+        public bool WaitKnown, Keep;
     }
 
     private readonly Dictionary<string, Row> _rows = [];
@@ -209,15 +276,37 @@ internal sealed class ClusterWindow
     /// <paramref name="maxKhz"/>, at <paramref name="curKhz"/> (0: unknown).</summary>
     public void Add(string name, long maxKhz, long ns, long curKhz)
     {
+        Row row = RowOf(name);
+        (long clusterNs, double khzNs) = row.ByCluster.GetValueOrDefault(maxKhz);
+        row.ByCluster[maxKhz] = (clusterNs + ns, khzNs + (double)curKhz * ns);
+        row.Ns += ns;
+    }
+
+    /// <summary>Thread <paramref name="name"/> was ready for <paramref name="waitNs"/> ns without a core and got one
+    /// <paramref name="turns"/> times.</summary>
+    public void AddWait(string name, long waitNs, long turns)
+    {
+        Row row = RowOf(name);
+        row.WaitNs += waitNs;
+        row.Turns += turns;
+        row.WaitKnown = true;
+    }
+
+    /// <summary>The window's line has thread <paramref name="name"/> however little it runs.</summary>
+    public void Keep(string name)
+    {
+        RowOf(name).Keep = true;
+    }
+
+    private Row RowOf(string name)
+    {
         if (!_rows.TryGetValue(name, out Row? row))
         {
             row = new Row();
             _rows[name] = row;
         }
 
-        (long clusterNs, double khzNs) = row.ByCluster.GetValueOrDefault(maxKhz);
-        row.ByCluster[maxKhz] = (clusterNs + ns, khzNs + (double)curKhz * ns);
-        row.Ns += ns;
+        return row;
     }
 
     /// <summary>Starts a new window (the rows are kept, emptied).</summary>
@@ -227,11 +316,16 @@ internal sealed class ClusterWindow
         {
             row.ByCluster.Clear();
             row.Ns = 0;
+            row.WaitNs = 0;
+            row.Turns = 0;
+            row.WaitKnown = false;
+            row.Keep = false;
         }
     }
 
-    /// <summary>The line for <paramref name="seconds"/> of window: the 6 busiest threads, each cluster's share of their
-    /// CPU and the average current / maximum MHz there. Null when nothing ran.</summary>
+    /// <summary>The line for <paramref name="seconds"/> of window: the 6 busiest threads, the kept ones
+    /// (<see cref="Keep"/>) and the one that waited the longest; each cluster's share of their CPU, the average current /
+    /// maximum MHz there, and their time ready without a core. Null when nothing ran or waited.</summary>
     public string? Line(double seconds)
     {
         if (seconds <= 0)
@@ -240,24 +334,38 @@ internal sealed class ClusterWindow
         }
 
         var busy = new List<(string Name, Row Row)>();
+        bool active = false;
+        Row? longestWait = null;
         foreach (KeyValuePair<string, Row> row in _rows)
         {
-            if (row.Value.Ns > 0)
+            bool ranOrWaited = row.Value.Ns > 0 || row.Value.WaitNs > 0;
+            active |= ranOrWaited;
+            if (ranOrWaited || row.Value.Keep)
             {
                 busy.Add((row.Key, row.Value));
             }
+
+            if (row.Value.WaitNs > (longestWait?.WaitNs ?? 0))
+            {
+                longestWait = row.Value;
+            }
         }
 
-        if (busy.Count == 0)
+        if (!active)
         {
             return null;
         }
 
         busy.Sort(static (a, b) => b.Row.Ns.CompareTo(a.Row.Ns));
-        var line = new System.Text.StringBuilder(FormattableString.Invariant($"PERF clusters (last {seconds:F1} s; per thread: % of one core, then each cluster's share of its CPU at average current/max MHz):"));
-        for (int i = 0; i < busy.Count && i < 6; i++)
+        var line = new System.Text.StringBuilder(FormattableString.Invariant($"PERF clusters (last {seconds:F1} s; per thread: % of one core, then each cluster's share of its CPU at average current/max MHz, then the time it was ready without a core and the times it got one):"));
+        for (int i = 0; i < busy.Count; i++)
         {
             (string name, Row row) = busy[i];
+            if (i >= 6 && !row.Keep && row != longestWait)
+            {
+                continue;
+            }
+
             line.Append(FormattableString.Invariant($" {name} {row.Ns / 1e7 / seconds:F0}%"));
             var clusters = new List<KeyValuePair<long, (long Ns, double KhzNs)>>(row.ByCluster);
             clusters.Sort(static (a, b) => b.Key.CompareTo(a.Key));
@@ -265,6 +373,11 @@ internal sealed class ClusterWindow
             {
                 long maxMhz = cluster.Key / 1000;
                 line.Append(FormattableString.Invariant($" [{maxMhz} MHz cores {100.0 * cluster.Value.Ns / row.Ns:F0}% at {cluster.Value.KhzNs / cluster.Value.Ns / 1000:F0}/{maxMhz} MHz]"));
+            }
+
+            if (row.WaitKnown)
+            {
+                line.Append(FormattableString.Invariant($" ready without a core {row.WaitNs / 1e6:F1} ms, {row.Turns} turns"));
             }
 
             line.Append(';');

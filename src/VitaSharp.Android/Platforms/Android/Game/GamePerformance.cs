@@ -75,6 +75,7 @@ public sealed partial class GamePerformance : IDisposable
         _gameState.SetLoading(true); // the boot, until the first presented frame
         NativeThread.Registered = OnRegistered;
         Display.Presented = OnFrame;
+        GpuSubmitterThread.Reset(); // the process may have run another game before
         if (!_enabled)
         {
             LogcatSink.Notice($"CPU placement and ADPF off ({EnvVars.AndroidAffinity}=off)");
@@ -97,7 +98,6 @@ public sealed partial class GamePerformance : IDisposable
         }
         else if (gxmBig)
         {
-            GpuSubmitterThread.Reset();
             GpuSubmitterThread.Changed = OnGpuSubmitterChanged;
         }
     }
@@ -418,6 +418,10 @@ public sealed partial class GamePerformance : IDisposable
             if (SetAffinity(tid, fast))
             {
                 _applied[tid] = fast;
+            }
+            else
+            {
+                GpuSubmitterThread.MoveRefused();
             }
 
             if (previous != 0 && previous != _mainTid && SetAffinity(previous, other))
