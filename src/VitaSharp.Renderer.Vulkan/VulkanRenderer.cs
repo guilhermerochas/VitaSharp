@@ -956,6 +956,8 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
         /// <summary>Scenes that began on the surface after the CPU wrote its memory: reloaded from memory, and kept
         /// (part of the memory written while the surface's pixels were only on the GPU). F8 targets.txt.</summary>
         public int CpuReloads, CpuWritesKept;
+        /// <summary>The log already says that a texture over the surface reads what the CPU wrote there.</summary>
+        public bool CpuTextureNoted;
         /// <summary>The GPU has written (part of) the surface back into guest memory: its pages are dirtied by the
         /// renderer itself, so they cannot tell CPU writes apart.</summary>
         public bool WrittenBack;

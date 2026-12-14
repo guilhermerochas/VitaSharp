@@ -96,6 +96,13 @@ public sealed unsafe partial class VulkanRenderer
         }
 
         (ulong start, ulong end) = OwnedPages(rt.Address, (ulong)rt.Stride * (uint)bpp * rt.Height);
+        return CpuWrotePages(rt, start, end);
+    }
+
+    /// <summary>How many of the pages [<paramref name="start"/>, <paramref name="end"/>) the CPU wrote after the surface's
+    /// last scene and writeback.</summary>
+    private static CpuSurfaceWrite CpuWrotePages(RenderTarget rt, ulong start, ulong end)
+    {
         if (end <= start || end > uint.MaxValue)
         {
             return CpuSurfaceWrite.None;
@@ -119,6 +126,52 @@ public sealed unsafe partial class VulkanRenderer
 
         return CpuSurfaceWrite.Whole;
     }
+
+    /// <summary>Whether a texture inside a surface reads memory instead of the surface's pixels after the CPU wrote
+    /// there. Memory must hold the surface's pixels too, so nothing the GPU drew is lost. The writeback stores rows, which
+    /// is what a linear texture reads; a tiled or swizzled one reads memory only when the CPU wrote all of it.</summary>
+    public static bool TextureReadsCpuWrite(CpuSurfaceWrite write, bool pixelsInMemory, bool linear) =>
+        pixelsInMemory && (write == CpuSurfaceWrite.Whole || (write == CpuSurfaceWrite.Part && linear));
+
+    /// <summary>
+    /// The CPU wrote the memory a texture reads inside a written-back surface after that writeback landed: a render target
+    /// was freed and its memory holds a texture now. <see cref="OverwrittenSinceRendered"/> cannot tell these writes from
+    /// the writeback's own page marks; the epoch of the writeback's fold can. While a writeback of the range is still on
+    /// its way the surface's pixels are used: it would land over the CPU's bytes.
+    /// </summary>
+    private bool CpuRewroteTexture(RenderTarget rt, uint addr, ulong bytes, bool linear)
+    {
+        if (!DirtyPages.Enabled || !rt.WrittenBack || rt.MemStamp == 0 || rt.MemVersion != rt.Version)
+        {
+            return false;
+        }
+
+        ulong surfaceEnd = rt.Address + (ulong)rt.Stride * (uint)Formats.ColorBytesPerPixel(rt.ColorFormat) * rt.Height;
+        uint first = Math.Max(addr, rt.Address);
+        ulong last = Math.Min(addr + bytes, surfaceEnd);
+        if (last <= first)
+        {
+            return false;
+        }
+
+        (ulong start, ulong end) = OwnedPages(first, last - first);
+        if (!TextureReadsCpuWrite(CpuWrotePages(rt, start, end), pixelsInMemory: true, linear) || PendingWritebackFrame(first, last) != null)
+        {
+            return false;
+        }
+
+        TexturesReadOverTargets++;
+        if (!rt.CpuTextureNoted)
+        {
+            rt.CpuTextureNoted = true;
+            Log.Info($"[gpu] texture 0x{addr:X8} lies in render target 0x{rt.Address:X8} {rt.Width}x{rt.Height} fmt 0x{rt.ColorFormat:X8}, whose memory the CPU wrote after the GPU did: read from memory");
+        }
+
+        return true;
+    }
+
+    /// <summary>Texture units read from memory because the CPU wrote over the surface they lie in (tests).</summary>
+    internal long TexturesReadOverTargets { get; private set; }
 
     /// <summary>Written in a version from <paramref name="stamp"/> on, up to the bound of the scene being processed
     /// (<see cref="GpuQueue.ReadBound"/>); without a bound, also the marks the next sweep will fold, when that sweep's

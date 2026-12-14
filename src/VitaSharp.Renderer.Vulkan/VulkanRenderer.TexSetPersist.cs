@@ -53,8 +53,8 @@ public sealed unsafe partial class VulkanRenderer
         public TexSource Source;
         public ImageView View;
         public Sampler Sampler;
-        /// <summary>The texture cache entry of a guest-memory texture; null for a colour target (whose
-        /// <see cref="_texSrcTex"/> is null too).</summary>
+        /// <summary>The texture cache entry of a guest-memory texture; null for a colour target and for memory written
+        /// over one (whose <see cref="_texSrcTex"/> is null too).</summary>
         public Texture? Memory;
     }
 
@@ -109,7 +109,9 @@ public sealed unsafe partial class VulkanRenderer
         bool memory = kind == TexSource.Memory && _texSrcTex != null;
         bool target = kind is TexSource.RenderTarget or TexSource.Region or TexSource.Reinterpret or TexSource.RtMipmapped
             && _texSrcRt != null && _texSrcRt != _renderTarget;
-        if (view.Handle == 0 || (_texSrc & ~TexSource.KindMask) != 0 || !(memory || target))
+        // resolved on every use, as a target is: the surface under it may be rendered again
+        bool memoryOverTarget = kind == TexSource.MemoryOverTarget;
+        if (view.Handle == 0 || (_texSrc & ~TexSource.KindMask) != 0 || !(memory || target || memoryOverTarget))
         {
             _reuseOk = false;
             return;

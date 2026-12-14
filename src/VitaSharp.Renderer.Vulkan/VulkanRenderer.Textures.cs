@@ -730,6 +730,7 @@ public sealed unsafe partial class VulkanRenderer
         }
         // rendered surfaces are used directly (or a region of them is copied out)
         RenderTarget? layoutMiss = null;
+        RenderTarget? cpuRewritten = null;
         foreach (RenderTarget target in TargetsContaining(addr))
         {
             RenderTarget rt = target;
@@ -749,6 +750,12 @@ public sealed unsafe partial class VulkanRenderer
             if (target != _renderTarget && OverwrittenSinceRendered(target, addr, TextureBytes(gxmTextureDesc, w, h)))
             {
                 continue;
+            }
+            // memory newer than this surface is newer than the ones rendered before it, which come next
+            if (target != _renderTarget && target.WrittenBack && CpuRewroteTexture(target, addr, TextureBytes(gxmTextureDesc, w, h), linear))
+            {
+                cpuRewritten = target;
+                break;
             }
             // the surface being rendered, read where the draw itself renders: those tiles are still on chip, so the
             // texture sees the memory, i.e. the content from the start of the scene (a mid-scene flush stores nothing)
@@ -864,7 +871,18 @@ public sealed unsafe partial class VulkanRenderer
         _texSrcAddr = 0;
         _texSrcScale = 1f;
         _texSrcReadScale = 1f;
-        return ResolveMemoryTexture(gxmTextureDesc, addr, w, h, gamma, false);
+        (ImageView, ImageLayout) fromMemory = ResolveMemoryTexture(gxmTextureDesc, addr, w, h, gamma, false);
+        if (cpuRewritten != null && _texSrc == TexSource.Memory)
+        {
+            // a source of its own: the next scene on that surface makes it the newer one again, so the unit is resolved on
+            // every use, as one read from a surface is (the unit memo and the kept sets trust Memory for a whole frame)
+            _texSrc = TexSource.MemoryOverTarget;
+            _texSrcAddr = cpuRewritten.Address;
+            _texSrcTex = null;
+            _texSrcRt = null;
+        }
+
+        return fromMemory;
     }
 
     /// <summary>

@@ -244,7 +244,7 @@ also keeps a compact record of every draw and scene of the last 128 presented fr
   Numbers are culture-invariant (draws.txt still uses the current culture for floats).
 - Texture sources (`K`): `mem` guest memory, `rt@A` colour target A used directly, `region@A` a region of A copied
   out, `reinterp@A` A read with another format, `rtmip@A` A with generated mips, `depth@A` a depth/stencil target,
-  `memcube` a 2D texture read as a cube, `none` nothing bound; `+scenestart` = the target being rendered, read through
+  `memcube` a 2D texture read as a cube, `memover@A` guest memory the CPU wrote over A after the GPU did, `none` nothing bound; `+scenestart` = the target being rendered, read through
   its scene-start copy, `+lodmin` = LOD min over a rendered surface, `+FAILED` = the dummy texture was bound. Above
   or below native, `*2x` = the source target renders at 2x and is read at 2x, `*2x>1x` = it is read through its
   guest-size copy (the internal resolution is lost there). The draw trace (draws.txt of F8/F10 and

@@ -1721,6 +1721,84 @@ static void check_texture_rewrite_same_set(Offscreen *target)
     gfx_offscreen_destroy(&source);
 }
 
+static void fill_words(void *memory, int firstRow, uint32_t word)
+{
+    volatile uint32_t *words = (volatile uint32_t *)memory;
+    for (int index = firstRow * TEX_SIZE; index < TEX_SIZE * TEX_SIZE; index++)
+    {
+        words[index] = word;
+    }
+}
+
+/*
+ * A texture over the memory of an older render target. The target's scene is finished and its pixels are in memory, then
+ * the CPU writes there: a texture fetch reads memory, so the draw shows what was written last.
+ *   texture_over_old_target           the CPU rewrites the whole target;
+ *   texture_over_old_target_part      only rows 32-63: those show the CPU's words, the rows above the rendering;
+ *   texture_over_old_target_rendered  the neighbour: a scene renders into the target after the CPU, the rendering shows;
+ *   texture_over_freed_target         the target is destroyed and its memory allocated again for the texture, as a game
+ *                                     does between two screens.
+ */
+static void check_texture_over_old_target(Offscreen *target)
+{
+    Offscreen surface;
+    if (!gfx_offscreen_create(&surface, TEX_SIZE, TEX_SIZE, false))
+    {
+        result_add(AREA, "texture_over_old_target", RESULT_FAIL, "cannot create the surface");
+        return;
+    }
+    const uint32_t rendered = RGBA(0, 255, 255, 255);
+    const uint32_t renderedAgain = RGBA(255, 0, 255, 255);
+    SceGxmTexture texture;
+    sceGxmTextureInitLinear(&texture, surface.colorData, SCE_GXM_TEXTURE_FORMAT_U8U8U8U8_ABGR, TEX_SIZE, TEX_SIZE, 0);
+    sceGxmTextureSetMinFilter(&texture, SCE_GXM_TEXTURE_FILTER_POINT);
+    sceGxmTextureSetMagFilter(&texture, SCE_GXM_TEXTURE_FILTER_POINT);
+
+    gfx_offscreen_begin(&surface);
+    gfx_clear(rendered);
+    gfx_offscreen_end(&surface);
+    uint32_t before = draw_whole_texture(target, &texture);
+    fill_words(surface.colorData, 0, CPU_REWRITE_WORD);
+    uint32_t after = draw_whole_texture(target, &texture);
+    result_check(AREA, "texture_over_old_target", before == rendered && after == CPU_REWRITE_WORD,
+                 "rendered %08X want %08X, rewritten %08X want %08X", (unsigned int)before, (unsigned int)rendered,
+                 (unsigned int)after, (unsigned int)CPU_REWRITE_WORD);
+
+    gfx_offscreen_begin(&surface);
+    gfx_clear(rendered);
+    gfx_offscreen_end(&surface);
+    fill_words(surface.colorData, TEX_SIZE / 2, CPU_REWRITE_WORD);
+    draw_whole_texture(target, &texture);
+    uint32_t upper = gfx_offscreen_pixel(target, TEX_SIZE / 2, TEX_SIZE / 8);
+    uint32_t lower = gfx_offscreen_pixel(target, TEX_SIZE / 2, TEX_SIZE * 7 / 8);
+    result_check(AREA, "texture_over_old_target_part", upper == rendered && lower == CPU_REWRITE_WORD,
+                 "row 8 %08X want %08X, row 56 %08X want %08X", (unsigned int)upper, (unsigned int)rendered,
+                 (unsigned int)lower, (unsigned int)CPU_REWRITE_WORD);
+
+    gfx_offscreen_begin(&surface);
+    gfx_clear(renderedAgain);
+    gfx_offscreen_end(&surface);
+    uint32_t again = draw_whole_texture(target, &texture);
+    result_check(AREA, "texture_over_old_target_rendered", again == renderedAgain, "%08X want %08X",
+                 (unsigned int)again, (unsigned int)renderedAgain);
+
+    void *oldMemory = surface.colorData;
+    gfx_offscreen_destroy(&surface);
+    SceUID uid = -1;
+    void *memory = gfx_alloc_gpu(TEX_SIZE * TEX_SIZE * 4, false, &uid);
+    if (memory == NULL)
+    {
+        result_add(AREA, "texture_over_freed_target", RESULT_FAIL, "cannot allocate the texture");
+        return;
+    }
+    fill_words(memory, 0, CPU_REWRITE_WORD);
+    sceGxmTextureSetData(&texture, memory);
+    uint32_t reused = draw_whole_texture(target, &texture);
+    result_check(AREA, "texture_over_freed_target", reused == CPU_REWRITE_WORD, "%08X want %08X (%s memory)",
+                 (unsigned int)reused, (unsigned int)CPU_REWRITE_WORD, memory == oldMemory ? "the target's" : "other");
+    gfx_free_gpu(uid, memory);
+}
+
 /* U8U8U8U8 colour surfaces in each swizzle (SCE_GXM_COLOR_SWIZZLE4_*, gxm.h names the bytes from the top bits down:
  * ABGR = bytes R,G,B,A; ARGB = A8R8G8B8, bytes B,G,R,A; RGBA = bytes A,B,G,R; BGRA = bytes A,R,G,B). */
 typedef struct SurfaceSwizzleCase
@@ -1984,6 +2062,7 @@ void test_graphics_run(void)
     check_surface_swizzles(&target);
     check_surface_cpu_rewrite();
     check_texture_rewrite_same_set(&target);
+    check_texture_over_old_target(&target);
     check_msaa(&target);
     test_graphics_fetch_run();
     test_graphics_near_run();

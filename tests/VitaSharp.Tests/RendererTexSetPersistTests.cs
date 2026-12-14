@@ -107,6 +107,19 @@ public sealed class RendererTexSetPersistTests(GuestMemoryFixture fx)
             _harness.Emu.Gpu.WaitIdle();
         }
 
+        /// <summary>The whole output surface after a frame that drew <paramref name="texture"/> over it.</summary>
+        public uint[] Pixels(uint texture)
+        {
+            Frame(texture);
+            uint[] pixels = new uint[W * H];
+            for (uint i = 0; i < pixels.Length; i++)
+            {
+                pixels[i] = GuestMemory.R32(_workload.Data + i * 4);
+            }
+
+            return pixels;
+        }
+
         /// <summary>The output surface's middle pixel after a frame that drew <paramref name="texture"/> over it.</summary>
         public uint Shown(uint texture)
         {
@@ -224,6 +237,101 @@ public sealed class RendererTexSetPersistTests(GuestMemoryFixture fx)
         screen.Frame(texture);
         Fill(data, 64 * 64, Green);
         AssertShows(Green, screen.Shown(texture), "after the CPU filled the texture's memory");
+    }
+
+    /// <summary>
+    /// The CPU fills a texture over the memory of a surface that a scene rendered and the renderer wrote back (a render
+    /// target freed, its memory allocated again for a texture): the GPU reads memory, so the draw shows the texture. The
+    /// renderer kept showing the surface's image, because its own writeback marks the same pages as a CPU store. With
+    /// only the lower half filled, the upper half still shows the rendering, which is in memory too. The expected frame is
+    /// the same contents in memory no scene ever rendered into.
+    /// </summary>
+    [SoftwareVulkanTheory]
+    [InlineData(true, 0)]
+    [InlineData(true, 32)]
+    [InlineData(false, 0)]
+    [InlineData(false, 32)]
+    public void ATextureFilledOverAWrittenBackSurfaceShowsTheMemory(bool persist, int firstRow)
+    {
+        using var screen = new Screen(fx, "texset-reused", persist);
+        uint data = screen.Memory(64 * 64), source = screen.Memory(64 * 64), plain = screen.Memory(64 * 64);
+        uint texture = screen.Texture(data, 64, 64), sourceTexture = screen.Texture(source, 64, 64), plainTexture = screen.Texture(plain, 64, 64);
+        uint start = (uint)firstRow * 64, count = 64 * 64 - start;
+        Fill(source, 64 * 64, Blue);
+        Fill(plain, 64 * 64, Blue);
+        Fill(plain + start * 4, count, Green);
+        uint[] expected = screen.Pixels(plainTexture);
+        Assert.Contains(Green, expected);
+        Assert.Equal(firstRow != 0, expected.Contains(Blue));
+
+        screen.Draw(screen.Surface(data, 64, 64), sourceTexture);
+        AssertShows(Blue, screen.Shown(texture), "the surface as rendered");
+        Fill(data + start * 4, count, Green);
+        Assert.Equal(expected, screen.Pixels(texture));
+        Assert.Equal(expected, screen.Pixels(texture)); // drawn again without a change
+    }
+
+    /// <summary>A surface the CPU did not write, or wrote only next to, is still sampled from its image: the renderer's own
+    /// writeback is not a CPU write. The same draw after a fill reads memory.</summary>
+    [SoftwareVulkanFact]
+    public void ASurfaceTheCpuDidNotWriteIsSampledFromItsImage()
+    {
+        using var screen = new Screen(fx, "texset-image", persist: false);
+        uint data = screen.Memory(64 * 64 + 1024), source = screen.Memory(64 * 64);
+        uint texture = screen.Texture(data, 64, 64), sourceTexture = screen.Texture(source, 64, 64);
+        uint surface = screen.Surface(data, 64, 64);
+        Fill(source, 64 * 64, Blue);
+        for (int frame = 0; frame < 3; frame++)
+        {
+            screen.Draw(surface, sourceTexture);
+            AssertShows(Blue, screen.Shown(texture), "the surface as rendered");
+            AssertShows(Blue, screen.Shown(texture), "the surface as rendered, drawn again");
+        }
+
+        Fill(data + 64 * 64 * 4, 1024, Green);
+        AssertShows(Blue, screen.Shown(texture), "after a write past the surface's end");
+        Assert.Equal(0, screen.Renderer.TexturesReadOverTargets);
+        Fill(data, 64 * 64, Green);
+        AssertShows(Green, screen.Shown(texture), "after the CPU filled it");
+        Assert.True(screen.Renderer.TexturesReadOverTargets > 0);
+    }
+
+    /// <summary>The rule: pixels that are only on the GPU are never given up, and a partial write is only trusted in the
+    /// layout the writeback stores.</summary>
+    [Theory]
+    [InlineData(CpuSurfaceWrite.None, true, true, false)]
+    [InlineData(CpuSurfaceWrite.Whole, true, true, true)]
+    [InlineData(CpuSurfaceWrite.Whole, true, false, true)]
+    [InlineData(CpuSurfaceWrite.Whole, false, true, false)]
+    [InlineData(CpuSurfaceWrite.Part, true, true, true)]
+    [InlineData(CpuSurfaceWrite.Part, true, false, false)]
+    [InlineData(CpuSurfaceWrite.Part, false, true, false)]
+    public void ATextureReadsTheCpusWriteOnlyWhenMemoryHoldsTheRest(CpuSurfaceWrite write, bool pixelsInMemory, bool linear, bool expected)
+    {
+        Assert.Equal(expected, VulkanRenderer.TextureReadsCpuWrite(write, pixelsInMemory, linear));
+    }
+
+    /// <summary>The neighbour: the surface is rendered again after the CPU filled its memory, in the same frame as a draw that
+    /// read the filled memory. The last write is the scene's, so the next draw shows the rendering, not the memory the
+    /// earlier draw read.</summary>
+    [SoftwareVulkanTheory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ASurfaceRenderedAfterTheCpuFilledItShowsTheRendering(bool persist)
+    {
+        using var screen = new Screen(fx, "texset-again", persist);
+        uint data = screen.Memory(64 * 64), blue = screen.Memory(64 * 64), red = screen.Memory(64 * 64), scratch = screen.Memory(64 * 64);
+        uint texture = screen.Texture(data, 64, 64), blueTexture = screen.Texture(blue, 64, 64), redTexture = screen.Texture(red, 64, 64);
+        uint surface = screen.Surface(data, 64, 64), other = screen.Surface(scratch, 64, 64);
+        Fill(blue, 64 * 64, Blue);
+        Fill(red, 64 * 64, Red);
+        screen.Draw(surface, blueTexture);
+        AssertShows(Blue, screen.Shown(texture), "the surface as rendered");
+        Fill(data, 64 * 64, Green);
+        screen.Draw(other, texture); // reads the filled memory, in the frame that renders the surface again
+        screen.Draw(surface, redTexture);
+        AssertShows(Red, screen.Shown(texture), "the surface rendered after the CPU filled it");
+        AssertShows(Red, screen.Shown(texture), "the surface rendered after the CPU filled it, drawn again");
     }
 
     /// <summary>Thousands of frames whose textures keep changing: the sets that exist and the managed heap stop growing after
