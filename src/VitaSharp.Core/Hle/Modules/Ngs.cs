@@ -1312,6 +1312,7 @@ public sealed partial class Ngs : HleModule
                     int next = m.ParamI16(bp + 10);
                     st.LoopCount = 0;
                     SetChainedBuffer(m, next);
+                    st.RingLaps.Reset();
                     if (next < 0 || next >= 4 || m.Param32(8 + next * 16) == 0 || m.Param32(8 + next * 16 + 4) == 0)
                     {
                         InvokeCallback(v, m.Callback, m.UserData, 0x5CAA, AT9_END_OF_DATA, 0, 0);
@@ -1323,6 +1324,15 @@ public sealed partial class Ngs : HleModule
                 else
                 {
                     if (Trace) Log.Info($"[ngs] voice 0x{v.Handle:X8} t{v.FrameCount} lap {st.LoopCount} ring hashes {RingHashes(buf, bytes)}");
+                    if (loops != -1 || !st.RingLaps.MayBeStuck || bytes <= 0)
+                    {
+                        st.RingLaps.SkipLap();
+                    }
+                    else if (st.RingLaps.Lap(System.IO.Hashing.XxHash32.HashToUInt32(GuestMemory.ReadSpan(buf, bytes))))
+                    {
+                        Interlocked.Increment(ref s_stuckRings);
+                        Log.Warn($"[ngs] voice 0x{v.Handle:X8} may be stuck on its ring 0x{buf:X8}: a second lap over the same {bytes} bytes, {st.RingLaps.LastBad} of {st.RingLaps.LastGood + st.RingLaps.LastBad} superframes invalid, {GetState(m, 20)} bytes in all. {Kernel.Scheduler.CoreLossLine(seconds: 10)}");
+                    }
                     InvokeCallback(v, m.Callback, m.UserData, 0x5CAA, AT9_LOOPED, st.LoopCount, buf);
                 }
                 continue;
@@ -1368,6 +1378,7 @@ public sealed partial class Ngs : HleModule
                 if (Trace) Log.Info($"[ngs] voice 0x{v.Handle:X8} ATRAC9 decode error at {pos} of 0x{buf:X8}: {e.Message} frame {Convert.ToHexString(st.Staging)}");
                 InvokeCallback(v, m.Callback, m.UserData, 0x5CAA, AT9_DECODE_ERROR, GetState(m, 0), buf);
                 decoded = false;
+                st.RingLaps.Bad++;
                 if (!At9ErrorSilence)
                 {
                     SetState(m, 12, GetState(m, 12) + sfBytes);
@@ -1375,6 +1386,11 @@ public sealed partial class Ngs : HleModule
                     continue;
                 }
             }
+            if (decoded)
+            {
+                st.RingLaps.Good++;
+            }
+
             Interlocked.Add(ref s_at9DecodeTicks, System.Diagnostics.Stopwatch.GetTimestamp() - ta);
             Interlocked.Increment(ref s_at9Superframes);
             var pcm = st.DecodeBuffer(Math.Max(count, 0) * 2); // reused scratch: one superframe per call (zeroed)

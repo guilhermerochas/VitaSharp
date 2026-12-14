@@ -94,6 +94,11 @@ public sealed partial class Ngs
         {
             sb.Append(CultureInfo.InvariantCulture,
                 $", {source.Kind} buffer {GetState(source, 4)} at {GetState(source, 0)}, total {GetState(source, 20)} bytes {GetState(source, 16)} samples");
+            // a voice the game ended keeps its last counts until it plays again
+            if (voice.State is NgsVoiceState.Active or NgsVoiceState.Finalizing && source.Source is { RingLaps.Stuck: > 0 } stuck)
+            {
+                sb.Append(CultureInfo.InvariantCulture, $", maybe STUCK on its ring for {stuck.RingLaps.Stuck} laps ({stuck.RingLaps.LastBad} invalid superframes in the last)");
+            }
         }
 
         if (!routed)

@@ -98,6 +98,10 @@ public sealed unsafe partial class GuestThread : KernelObject, IDisposable, Cpu.
     [SnapshotMissing(false)]
     public bool StarvedTurn;
 
+    /// <summary>The thread that took this one's core, while it waits for another (0: none; Scheduler.CoreLoss.cs).</summary>
+    [SnapshotMissing(0)]
+    public int CoreLostTo;
+
     /// <summary>How many cores the thread got as a starved one (the F8 report's thread line).</summary>
     [SnapshotMissing(0)]
     public int StarvedTurns;

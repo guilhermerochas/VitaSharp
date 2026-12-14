@@ -158,12 +158,68 @@ public sealed class NgsSystem
     public uint CallbackInfo;   // guest scratch for SceNgsCallbackInfo
 }
 
+/// <summary>
+/// Finds a streamed voice stuck on its ring: laps over the same bytes with superframes that do not decode in them, which
+/// the game no longer refills (FIFA 13's commentary repeating its last words). A sound looped on purpose decodes whole.
+/// </summary>
+public sealed class NgsRingLaps
+{
+    private uint _hash;
+    private int _laps;
+
+    /// <summary>Superframes of this lap that decoded, and that did not.</summary>
+    public int Good, Bad;
+
+    /// <summary>Laps in a row over the same bytes with invalid superframes among them (0: the voice is not stuck).</summary>
+    public int Stuck { get; private set; }
+
+    /// <summary>The lap so far has superframes that decoded and ones that did not: only then can the voice be stuck (a ring
+    /// of zeros decodes nowhere), and only then is its hash worth taking.</summary>
+    public bool MayBeStuck => Good > 0 && Bad > 0;
+
+    /// <summary>A lap that cannot be a stuck voice's ended.</summary>
+    public void SkipLap()
+    {
+        Reset();
+    }
+
+    /// <summary>The read position is back at the ring's start, whose bytes hash to <paramref name="hash"/>. True when
+    /// this lap shows the voice is stuck, once per time it gets stuck.</summary>
+    public bool Lap(uint hash)
+    {
+        bool same = _laps > 0 && hash == _hash && MayBeStuck;
+        _hash = hash;
+        _laps++;
+        LastGood = Good;
+        LastBad = Bad;
+        Good = 0;
+        Bad = 0;
+        Stuck = same ? Stuck + 1 : 0;
+        return Stuck == 1;
+    }
+
+    /// <summary>The counts of the lap that ended last.</summary>
+    public int LastGood { get; private set; }
+
+    public int LastBad { get; private set; }
+
+    public void Reset()
+    {
+        _laps = 0;
+        Good = 0;
+        Bad = 0;
+        Stuck = 0;
+    }
+}
+
 /// <summary>Decoding state of a player / ATRAC9 module (host-only).</summary>
 public sealed class NgsSourceState
 {
     public readonly List<float> Pcm = new();   // interleaved stereo frames waiting to be consumed
     public int PcmRead;
     public int LoopCount;
+    /// <summary>The laps of an endless ring that held the same bytes (diagnostics).</summary>
+    public readonly NgsRingLaps RingLaps = new();
     public float[] DecodeBuf = [];
     /// <summary>Scratch for one decoded block (reused: audio ticks must not allocate).</summary>
     public float[] DecodeBuffer(int floats) { if (DecodeBuf.Length < floats) DecodeBuf = new float[Math.Max(floats, DecodeBuf.Length * 2)]; Array.Clear(DecodeBuf, 0, floats); return DecodeBuf; }
@@ -191,6 +247,7 @@ public sealed class NgsSourceState
         Pcm.Clear();
         PcmRead = 0;
         LoopCount = 0;
+        RingLaps.Reset();
         Array.Clear(AdpcmHist);
         StagingLen = 0;
         ResamplePos = 0;

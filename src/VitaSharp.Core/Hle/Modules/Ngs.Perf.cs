@@ -20,6 +20,9 @@ public sealed partial class Ngs
         Interlocked.Increment(ref s_kindCount[(int)kind]);
     }
 
+    /// <summary>Times a streamed voice seemed to be stuck on its ring (<see cref="VitaSharp.Core.Hle.Audio.NgsRingLaps"/>).</summary>
+    static long s_stuckRings;
+
     /// <summary>One line, empty before the first update.</summary>
     public static IEnumerable<string> PerfLines()
     {
@@ -31,7 +34,7 @@ public sealed partial class Ngs
         long frames = Math.Max(1, Display.FramesPresented);
         yield return $"PERF ngs: {n} updates ({n / (double)frames:F1}/frame), {s_voices / (double)n:F1} voices/update; us per update: total {us(s_updateTicks):F0}, " +
                      $"modules {string.Join(", ", kinds)}; ATRAC9 decode {us(s_at9DecodeTicks):F0} ({s_at9Superframes / (double)n:F2} superframes/update), " +
-                     $"mix to patches {us(s_deliverTicks):F0}, callbacks {us(s_callbackTicks):F0}; ATRAC9 stages " +
+                     $"mix to patches {us(s_deliverTicks):F0}, callbacks {us(s_callbackTicks):F0}; voices maybe stuck on a ring {s_stuckRings}; ATRAC9 stages " +
                      string.Join(", ", VitaSharp.Core.Hle.Audio.Atrac9.Atrac9Decoder.StageNames.Select((name, i) => $"{name} {us(VitaSharp.Core.Hle.Audio.Atrac9.Atrac9Decoder.StageTicks[i]):F0}"));
     }
 }

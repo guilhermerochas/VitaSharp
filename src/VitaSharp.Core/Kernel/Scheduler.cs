@@ -207,6 +207,7 @@ public static partial class Scheduler
                         NoteCoreWait(t, pool, waitStarted);
                     }
 
+                    t.CoreLostTo = 0; // a core came before it got in line: no wait to report
                     t.Core.LagReadyAt = WorkClock.Enabled ? t.WorkMark.ReadyAt(out _) : 0;
                     t.Core.ResetThrottle();
                     t.WorkMark.TookCore();
@@ -275,7 +276,10 @@ public static partial class Scheduler
     /// </summary>
     /// <param name="starvedTurn">The core comes from a thread that had it by the starved threads' rule and gives its
     /// turn away: the rule decides who is next, also with nobody in line for long.</param>
-    private static void GrantFreeCores(Pool pool, int cores, GuestThread? self = null, bool starvedTurn = false)
+    /// <param name="protectNext">The thread the rule chooses keeps the core as a starved one does.</param>
+    /// <param name="byPriority">The core comes from a thread that priority alone made leave: priority alone says who is
+    /// next, as it said who leaves (the rule could hand the core back to the thread that left).</param>
+    private static void GrantFreeCores(Pool pool, int cores, GuestThread? self = null, bool starvedTurn = false, bool byPriority = false, bool protectNext = false)
     {
         while (pool.Running < cores && pool.Waiting.Count > 0)
         {
@@ -295,7 +299,7 @@ public static partial class Scheduler
 
             int best = -1;
             int bestCores = 0;
-            if (starvedTurn || StarvedRuleApplies(pool, cores))
+            if (!byPriority && (starvedTurn || StarvedRuleApplies(pool, cores)))
             {
                 // the first thread the console would run, whatever its wait: the rule takes a core only for a starved
                 // one, but a core that is free goes by priority among them
@@ -334,14 +338,15 @@ public static partial class Scheduler
             pool.Holders.Add(next);
             next.CoreGranted = true;
             long now = System.Diagnostics.Stopwatch.GetTimestamp();
-            if (byRule && IsStarved(next, now))
+            bool starved = byRule && IsStarved(next, now);
+            if (starved)
             {
                 StarvedPicks++;
                 next.StarvedTurns++;
             }
 
             next.InLineSince = 0;
-            next.StarvedTurn = byRule;
+            next.StarvedTurn = starved || (byRule && protectNext); // not for one that only found a core free
             next.CoreHandedAt = now;
             next.WorkMark.Granted();
             if (next != self && next.CoreWake.CurrentCount == 0)
@@ -449,7 +454,12 @@ public static partial class Scheduler
 
         lock (pool.L)
         {
-            return MustLeaveCore(pool, cores, t) || (toEquals && pool.Running >= cores && SamePriorityWaiting(pool, t.Priority, t.CoreIndex, cores));
+            if (MustLeaveCore(pool, cores, t))
+            {
+                return true;
+            }
+
+            return toEquals && pool.Running >= cores && SamePriorityWaiting(pool, t.Priority, t.CoreIndex, cores) && AnEqualTakesTheTurn(pool, cores, t.CoreIndex);
         }
     }
 
@@ -475,6 +485,14 @@ public static partial class Scheduler
     /// </summary>
     private static int PreemptedCores(Pool pool, int cores)
     {
+        return PreemptedCores(pool, cores, out _);
+    }
+
+    /// <param name="byRule">the cores among them whose runner outranks the thread that gets it, or would not have been
+    /// the one chosen by priority: the console would not be running it (Scheduler.StarvedPick.cs)</param>
+    private static int PreemptedCores(Pool pool, int cores, out int byRule)
+    {
+        byRule = 0;
         int count = pool.Waiting.Count;
         if (count == 0)
         {
@@ -491,23 +509,20 @@ public static partial class Scheduler
         Span<bool> placed = count <= 256 ? stackalloc bool[256] : new bool[count];
         placed[..count].Clear();
         int preempted = 0;
+        int console = -1; // who the console would run: worked out only when the answer may change something
+        Span<bool> consoleWaiters = count <= 256 ? stackalloc bool[256] : new bool[count];
+        consoleWaiters[..count].Clear();
+        bool runnersKeep = SomeRunnerKeepsItsCore(pool, cores);
         if (StarvedRuleApplies(pool, cores))
         {
-            int console = ConsoleOwners(pool, cores, out _, out int starved);
-            for (int core = 0; core < cores; core++)
-            {
-                if (((console >> core) & 1) != 0 && pool.Owners[core]!.StarvedTurn)
-                {
-                    runningPriority[core] = int.MinValue; // the console runs it too: nobody in line takes this core
-                }
-            }
-
+            console = ConsoleOwners(pool, cores, out _, out int starved, consoleWaiters[..count]);
             int victim = starved >= 0 ? CoreForStarved(pool, cores, console) : -1;
             if (victim >= 0)
             {
                 placed[starved] = true;
                 runningPriority[victim] = int.MinValue;
                 preempted |= 1 << victim;
+                byRule |= 1 << victim;
             }
         }
 
@@ -557,6 +572,25 @@ public static partial class Scheduler
             }
 
             int target = PlaceAmong(pool, cores, waiter, candidates, advance: false);
+            bool mayKeep = runnersKeep && ((preempted >> target) & 1) == 0 && KeepsItsCore(pool, cores, target);
+            if (mayKeep && console < 0)
+            {
+                console = ConsoleOwners(pool, cores, out _, out _, consoleWaiters[..count]);
+            }
+
+            if (mayKeep && ((console >> target) & 1) != 0)
+            {
+                // the console runs that thread too: the place is a runner's it would not run, whatever its priority when
+                // it would run the thread in line, by priority when it would run neither
+                target = CoreForStarved(pool, cores, console, preempted);
+                if (target < 0 || (!consoleWaiters[best] && pool.Owners[target]!.Priority <= waiter.Priority))
+                {
+                    continue;
+                }
+
+                byRule |= 1 << target;
+            }
+
             if (runningPriority[target] != int.MaxValue)
             {
                 preempted |= 1 << target;
@@ -687,8 +721,17 @@ public static partial class Scheduler
         lock (pool.L)
         {
             int core = t.CoreIndex;
-            if (core >= 0 && ((PreemptedCores(pool, cores) >> core) & 1) != 0)
+            // the next thread is the rule's to choose when this one had its core by it or leaves it for it: by priority
+            // alone the core could go back to the thread that just left
+            bool starvedTurn = t.StarvedTurn || (core >= 0 && core < cores && SomeRunnerKeepsItsCore(pool, cores) && KeepsItsCore(pool, cores, core));
+            int preempted = PreemptedCores(pool, cores, out int byRule);
+            bool outranked = core >= 0 && ((preempted >> core) & 1) != 0;
+            // a thread that takes the place by priority alone is an ordinary runner: it had no turn to keep
+            bool protectNext = starvedTurn;
+            if (outranked)
             {
+                protectNext = ((byRule >> core) & 1) != 0;
+                starvedTurn |= protectNext;
                 pool.Waiting.Insert(0, t);
                 t.CountPreemption();
             }
@@ -699,9 +742,13 @@ public static partial class Scheduler
 
             t.WorkMark.InCoreLine = true;
 
-            bool starvedTurn = t.StarvedTurn;
             LeaveCore(pool, t);
-            GrantFreeCores(pool, cores, starvedTurn: starvedTurn);
+            GrantFreeCores(pool, cores, starvedTurn: starvedTurn, byPriority: outranked && !starvedTurn, protectNext: protectNext);
+            if (outranked)
+            {
+                MarkCoreLoss(pool, t, core);
+            }
+
             PreemptForWaiters(pool, cores); // the preempted thread may outrank another runner
         }
         Thread.Yield();
@@ -791,6 +838,7 @@ public static partial class Scheduler
     /// <summary>Forgets all core bookkeeping (process exec after every thread has exited).</summary>
     public static void Reset()
     {
+        ForgetCoreLosses();
         foreach (Pool? pool in new[] { s_app, s_sys })
         {
             lock (pool.L)
