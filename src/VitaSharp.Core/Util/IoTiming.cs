@@ -64,6 +64,9 @@ public static class IoTiming
     /// <summary>Reads that went to the device model, and the guest time the device spent on them (session report).</summary>
     public static long TimedReads, DeviceTicks;
 
+    /// <summary>Bytes of the reads that went to the device model.</summary>
+    public static long TimedBytes;
+
     /// <summary>Per-request access latency in seconds.</summary>
     public static double LatencySeconds { get; set; } = 0.0005;
     /// <summary>Bytes of a file a missing read leaves cached after its own range; 0 = no read-ahead.</summary>
@@ -121,6 +124,7 @@ public static class IoTiming
             done = start + cost;
             s_deviceFreeAt = done;
             TimedReads++;
+            TimedBytes += bytes;
             DeviceTicks += done - start;
             if (t_deferring)
             {
@@ -133,6 +137,8 @@ public static class IoTiming
         long woke = t0;
         if (t0 < done)
         {
+            Kernel.GuestThread? reader = Kernel.GuestThread.Current;
+            reader?.CardWaitBegins();
             Scheduler.Blocked blocked = Kernel.Scheduler.Block();
             if (WaitUntilForTest is { } wait)
             {
@@ -145,6 +151,7 @@ public static class IoTiming
 
             woke = GuestClock.Ticks;
             blocked.Dispose();
+            reader?.CardWaitEnds();
         }
         long end = GuestClock.Ticks;
         // what the host added past the device's completion, for the thread's next read (bounded: a long host stall is

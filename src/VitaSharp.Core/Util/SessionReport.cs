@@ -176,6 +176,7 @@ public static class SessionReport
         Add(() => GpuLines(emu));
         Add(() => s_periodicWindow.Line(VitaSharp.Core.Hle.Modules.Display.FramesPresented) is { } window ? [window] : []);
         Add(AudioDiagnostics.SummaryLines);
+        Add(() => IoTiming.SummaryLines().Select(line => "  " + line));
         Add(() => [GuestClock.LagLine()]);
         Add(() => [VitaSharp.Core.Kernel.WorkClock.Line()]);
         Add(VitaSharp.Core.Hle.Modules.Ngs.PerfLines);

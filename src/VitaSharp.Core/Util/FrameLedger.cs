@@ -75,6 +75,24 @@ public static class FrameLedger
 
     public static void AddSince(Cat c, long t0) => Interlocked.Add(ref s_totals[(int)c], Stopwatch.GetTimestamp() - t0);
 
+    private static readonly IdleMeter s_gpuIdle = new();
+
+    /// <summary>The GPU worker starts to wait for commands; returns the time, for <see cref="GpuIdleEnds"/>.</summary>
+    internal static long GpuIdleBegins()
+    {
+        long now = Stopwatch.GetTimestamp();
+        s_gpuIdle.Begin(now);
+        return now;
+    }
+
+    /// <summary>The GPU worker's wait since <paramref name="since"/> ended (<see cref="Cat.GpuIdle"/>).</summary>
+    internal static void GpuIdleEnds(long since)
+    {
+        long now = Stopwatch.GetTimestamp();
+        s_gpuIdle.End(now);
+        Interlocked.Add(ref s_totals[(int)Cat.GpuIdle], now - since);
+    }
+
     /// <summary>A timed site. Guest waits on the GPU count only the time the emulation ran: a wait that spans a pause
     /// (pause menu, save state) is not the GPU's, and charged whole it made the capture blame the GPU for the pause.</summary>
     public readonly struct Scope(Cat c) : IDisposable
@@ -111,6 +129,7 @@ public static class FrameLedger
     public static long AstcProvisionalLevels, AstcProvisionalBytesNow, AstcQueuedLevelsNow;
     private static long s_hitchDiskFile, s_hitchDiskAhead;
     private static TexUploadDetail s_hitchTex;
+    private static long s_hitchCardReads, s_hitchCardBytes, s_hitchCardTicks, s_hitchGpuIdle, s_hitchGpuNanos;
 
     /// <summary>The texture-upload counters at one point (<see cref="AstcEncodedLevels"/> and the others).</summary>
     internal readonly record struct TexUploadDetail(long EncodedLevels, long EncodeTicks, long DiskIoTicks, long WritesQueued, long WriteTicks,
@@ -127,13 +146,36 @@ public static class FrameLedger
     }
     private static int s_hitchLogged;
 
+    private static int s_hitchInterval;
+    private static long s_hitchIntervalStart;
+
+    /// <summary>The present interval now (a count): a guest thread's first wait to end in a new one starts its totals
+    /// again (GuestThread.HitchWaits.cs).</summary>
+    internal static int HitchInterval => Volatile.Read(ref s_hitchInterval);
+
+    /// <summary>The host time the present interval began at.</summary>
+    internal static long HitchIntervalStart => Volatile.Read(ref s_hitchIntervalStart);
+
+    /// <summary>A present: the next interval begins.</summary>
+    internal static void BeginHitchInterval()
+    {
+        Volatile.Write(ref s_hitchIntervalStart, GuestClock.HostNow());
+        Volatile.Write(ref s_hitchInterval, s_hitchInterval + 1);
+    }
+
+    /// <summary>What else the [hitch] line says of the interval: the emulated card's device reads, the GPU worker's idle
+    /// time, the GPU time of the command buffers that finished in it (-1: the host GPU has no timestamps) and what each
+    /// thread of the presenting process waited.</summary>
+    internal readonly record struct HitchDetail(long CardReads, long CardBytes, long CardTicks, long GpuIdleTicks, long GpuNanos,
+        Kernel.GuestThread.HitchWaits[]? Threads);
+
     /// <summary>
     /// Every present (guest thread), whether or not per-frame rows are kept: a present that comes more than
     /// <see cref="s_hitchMs"/> after the previous one logs what the host did in between, by cause (texture uploads,
     /// shader and pipeline work, the GC, JIT compilation, file reads, the guest waiting for the GPU), so a hitch the
     /// player sees is in the log without a capture. Costs one timestamp per present; a line only on a hitch.
     /// </summary>
-    private static void NoteHitch(long frame)
+    private static void NoteHitch(long frame, Kernel.Kernel? kernel)
     {
         if (s_hitchMs <= 0)
         {
@@ -150,20 +192,57 @@ public static class FrameLedger
             return;
         }
 
+        if (Volatile.Read(ref s_hitchLogged) >= MaxHitchLines)
+        {
+            SnapshotHitch();
+            return;
+        }
+
         int gcs = SampleTotals(out int pausedGcs) - (int)s_hitchGcCount;
         string? line = HitchLine(frame, ms, s_totals, s_hitchLast, gcs,
             (int)(Interlocked.Read(ref AstcDiskFileReads) - s_hitchDiskFile), (int)(Interlocked.Read(ref AstcDiskReadAheadHits) - s_hitchDiskAhead),
-            TexUploadDetail.Now().Since(s_hitchTex), pausedGcs - (int)s_hitchPausedGcCount);
+            TexUploadDetail.Now().Since(s_hitchTex), pausedGcs - (int)s_hitchPausedGcCount, DetailNow(kernel));
         SnapshotHitch();
-        // a long run of them (a load) is summarised by the periodic report: the first 200 only
-        if (line != null && Interlocked.Increment(ref s_hitchLogged) <= 200)
+        if (line != null && Interlocked.Increment(ref s_hitchLogged) <= MaxHitchLines)
         {
             Log.Info(line);
         }
     }
 
+    /// <summary>A long run of hitches (a load) is summarised by the periodic report: the first 200 lines only.</summary>
+    private const int MaxHitchLines = 200;
+
+    /// <summary>The interval's <see cref="HitchDetail"/> (only for a line: it allocates).</summary>
+    private static HitchDetail DetailNow(Kernel.Kernel? kernel)
+    {
+        var threads = new List<Kernel.GuestThread.HitchWaits>();
+        if (kernel != null)
+        {
+            Kernel.GuestThread? presenter = Kernel.GuestThread.Current;
+            long now = GuestClock.HostNow();
+            foreach (Kernel.GuestThread thread in kernel.Threads)
+            {
+                if (thread.Status is not (Kernel.ThreadStatus.Dormant or Kernel.ThreadStatus.Dead))
+                {
+                    threads.Add(thread.HitchWaitsNow(thread == presenter, now));
+                }
+            }
+        }
+
+        long gpuNanos = GpuBusy.Nanos;
+        return new HitchDetail(Interlocked.Read(ref IoTiming.TimedReads) - s_hitchCardReads, Interlocked.Read(ref IoTiming.TimedBytes) - s_hitchCardBytes,
+            Interlocked.Read(ref IoTiming.DeviceTicks) - s_hitchCardTicks, s_gpuIdle.SoFar(Stopwatch.GetTimestamp()) - s_hitchGpuIdle,
+            gpuNanos == 0 ? -1 : gpuNanos - s_hitchGpuNanos, [.. threads]);
+    }
+
     private static void SnapshotHitch()
     {
+        BeginHitchInterval();
+        s_hitchCardReads = Interlocked.Read(ref IoTiming.TimedReads);
+        s_hitchCardBytes = Interlocked.Read(ref IoTiming.TimedBytes);
+        s_hitchCardTicks = Interlocked.Read(ref IoTiming.DeviceTicks);
+        s_hitchGpuIdle = s_gpuIdle.SoFar(Stopwatch.GetTimestamp());
+        s_hitchGpuNanos = GpuBusy.Nanos;
         s_hitchGcCount = SampleTotals(out int pausedGcs);
         s_hitchPausedGcCount = pausedGcs;
         for (int i = 0; i < (int)Cat.Count; i++)
@@ -179,7 +258,7 @@ public static class FrameLedger
     /// <summary>The <c>[hitch]</c> line: the interval, then each cause that took at least 1 ms of it, largest first.
     /// Pure, unit-tested (FrameLedgerHitchTests).</summary>
     internal static string? HitchLine(long frame, double intervalMs, ReadOnlySpan<long> totals, ReadOnlySpan<long> last, int gcs, int diskFileReads = 0, int diskReadAhead = 0,
-        TexUploadDetail tex = default, int pausedGcs = 0)
+        TexUploadDetail tex = default, int pausedGcs = 0, HitchDetail detail = default)
     {
         if (totals.Length < (int)Cat.Count || last.Length < (int)Cat.Count)
         {
@@ -241,7 +320,86 @@ public static class FrameLedger
         }
 
         AppendNotTheGames(sb, ms, pausedGcs, any || !notTheGamesInInterval);
+        if (detail.Threads != null)
+        {
+            AppendDetail(sb, intervalMs, detail);
+        }
+
         return sb.ToString();
+    }
+
+    /// <summary>The most threads a [hitch] line names.</summary>
+    private const int MaxHitchThreads = 6;
+
+    /// <summary>"; card: ...; GPU worker busy ...; threads: ...": the emulated card's reads (a read queued behind others
+    /// ends later than its device time), the GPU's side, and the presenting thread's waits followed by those of the
+    /// threads that waited least. Threads that waited the whole interval (95% of it) are only counted.</summary>
+    private static void AppendDetail(System.Text.StringBuilder sb, double intervalMs, in HitchDetail detail)
+    {
+        System.Globalization.CultureInfo inv = System.Globalization.CultureInfo.InvariantCulture;
+        double perMs = Stopwatch.Frequency / 1000.0;
+        if (detail.CardReads == 0)
+        {
+            sb.Append("; card: no device read");
+        }
+        else
+        {
+            sb.Append(inv, $"; card: {detail.CardReads} device reads, {detail.CardBytes / 1e6:F2} MB, {detail.CardTicks / perMs:F0} ms of device time");
+        }
+
+        sb.Append(inv, $"; GPU worker busy {Math.Clamp(intervalMs - (detail.GpuIdleTicks / perMs), 0, intervalMs):F0} ms, ");
+        if (detail.GpuNanos < 0)
+        {
+            sb.Append("GPU not timed");
+        }
+        else
+        {
+            sb.Append(inv, $"GPU {detail.GpuNanos / 1e6:F0} ms (work finished in the interval)");
+        }
+
+        // a pause of the emulation is in the threads' host time and not in the interval
+        double InInterval(long ticks) => Math.Min(ticks / perMs, intervalMs);
+
+        int named = 0;
+        int idle = 0;
+        int others = 0;
+        foreach (Kernel.GuestThread.HitchWaits thread in detail.Threads!.OrderByDescending(t => t.Presenter).ThenBy(t => t.WaitTicks + t.CardTicks))
+        {
+            if (!thread.Presenter && (thread.WaitTicks + thread.CardTicks) / perMs >= intervalMs * 0.95)
+            {
+                idle++;
+                continue;
+            }
+
+            if (named == MaxHitchThreads)
+            {
+                others++;
+                continue;
+            }
+
+            sb.Append(named == 0 ? "; threads: " : ", ");
+            named++;
+            sb.Append(inv, $"{thread.Thread}{(thread.Presenter ? " (presents)" : "")} waited {InInterval(thread.WaitTicks):F0} ms");
+            if (thread.LongestTicks >= perMs)
+            {
+                sb.Append(inv, $" (longest {InInterval(thread.LongestTicks):F0} ms in {thread.Longest})");
+            }
+
+            if (thread.CardTicks > 0)
+            {
+                sb.Append(inv, $" and {InInterval(thread.CardTicks):F0} ms for the card");
+            }
+        }
+
+        if (others > 0)
+        {
+            sb.Append(inv, $", {others} more");
+        }
+
+        if (idle > 0)
+        {
+            sb.Append(inv, $"; {idle} threads waited all of it");
+        }
     }
 
     /// <summary>The causes whose time is not the game's (<see cref="Cat.FrontendAway"/> and after): a capture or a
@@ -322,9 +480,9 @@ public static class FrameLedger
     }
 
     /// <summary>Called at each present (guest thread): stores the per-cause deltas of the frame that just ended.</summary>
-    public static void OnPresent(long frame)
+    public static void OnPresent(long frame, Kernel.Kernel? kernel = null)
     {
-        NoteHitch(frame);
+        NoteHitch(frame, kernel);
         long[]? rows = s_rows;
         if (rows == null)
         {

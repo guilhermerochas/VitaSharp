@@ -229,7 +229,12 @@ public sealed partial class GuestThread
         {
             if (timed)
             {
+                long waitedFrom = _splitMarkHost;
                 SplitAt(ref _timeSplit.Waits, true);
+                if (waitedFrom != 0)
+                {
+                    NoteHitchWait(function, waitedFrom, _splitMarkHost);
+                }
             }
             else
             {

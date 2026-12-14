@@ -123,6 +123,7 @@ public sealed partial class EmulationSession : IDisposable
         var (psn, net, rpcn) = prefs.Network.ToOptions(rpcnPassword, Environment.GetEnvironmentVariable(EnvVars.NetAllow));
         // the game screen's loading screen (GameActivity.LoadingScreen.cs) follows these steps, as the desktop's does
         VitaSharp.Core.Boot.BootProgress.Report(VitaSharp.Core.Boot.BootStep.Firmware);
+        VitaSharp.Core.Firmware.FirmwareLibraries.Prepare(data.Fs);
         _emu = new Emulator(new EmulatorOptions
         {
             FsRoot = data.Fs,

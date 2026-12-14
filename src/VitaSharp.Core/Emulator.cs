@@ -1456,6 +1456,8 @@ public sealed partial class Emulator : IDisposable
 
         Log.Info($"Loading {TitleId} \"{Title}\" from {AppPath}");
         Boot.BootProgress.Report(Boot.BootStep.Game);
+        // the module manager's preloads below need it: checked meanwhile (the hosts start it with their first step)
+        FirmwareLibraries.Prepare(Options.FsRoot);
         // per-title shader/pipeline caches start warming up while the executable loads
         try
         {

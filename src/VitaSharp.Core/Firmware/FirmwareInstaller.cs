@@ -215,6 +215,8 @@ public static class FirmwareInstaller
             return removed;
         }
 
+        // a check of the module index still running ends first: it would write its file again after it is removed
+        FirmwareLibraries.Forget(fsRoot);
         foreach (string name in FirmwareInfo.PartitionNames.Append(StagingName))
         {
             var dir = new DirectoryInfo(Path.Combine(fsRoot, name));
