@@ -137,6 +137,13 @@ public sealed unsafe class Block
         _hasCode = true;
     }
 
+    /// <summary>The compiled code went to another place before anything ran it (<see cref="Native.NativeRuntime.MoveToHotCode"/>).</summary>
+    internal void MoveCode(nint entry, Backends.NativeCodeInfo info)
+    {
+        _codeEntry = entry;
+        _codeInfo = info;
+    }
+
     /// <summary>Forgets the compiled code (an evicted block translated ahead).</summary>
     internal void ClearCode()
     {

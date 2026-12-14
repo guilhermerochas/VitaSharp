@@ -403,6 +403,10 @@ public static class EnvVars
     /// pin, backedge, fuse, pair, vcache, fpcr, fpcheck, dirty, lit, patch, cond, stub, succ, count, fence, group, fpentry,
     /// packed, chain, vlazy, assoc, scache, guard, rsb, sdirect, abase; see Arm64Emitter.A64Opt and docs/notes/native-jit.md).</summary>
     public const string NativeA64NoOpt = "VITASHARP_NATIVE_A64_NOOPT";
+    /// <summary>1 (A/B; default: off): ARM64 backend puts each block's executed part next to those of the blocks the guest
+    /// reached around the same time, and its cold paths (exits to the dispatcher, abort exits, literals) apart from them
+    /// (NativeRuntime.HotCode): fewer instruction cache lines and pages for the same code.</summary>
+    public const string JitHotCode = "VITASHARP_JIT_HOTCODE";
     public const string NativeNoinline = "VITASHARP_NATIVE_NOINLINE";
     public const string NativeNolink = "VITASHARP_NATIVE_NOLINK";
     public const string NativeTierup = "VITASHARP_NATIVE_TIERUP";

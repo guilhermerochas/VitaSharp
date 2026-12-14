@@ -58,6 +58,8 @@ public sealed unsafe class NativeArm64Compiler : IBlockCompiler
     /// skip the stores of the state it overwrites first (<see cref="Arm64Emitter.A64Opt.Successors"/>).</param>
     public CompiledBlock? Compile(Block b, Arm64Emitter.Runtime stubs, bool hleCallouts = false, Func<uint, bool, Block?>? successors = null)
     {
+        bool ahead = Jit.CompilingAhead;
+        Jit.CompilingAhead = false; // another compile on this thread says it again
         long t0 = Stopwatch.GetTimestamp();
         IrBlock ir = Lower(b, stubs, hleCallouts, successors, out long t1);
         long t2 = Stopwatch.GetTimestamp();
@@ -116,8 +118,19 @@ public sealed unsafe class NativeArm64Compiler : IBlockCompiler
         ReadOnlySpan<byte> bytes = arm64Emitter.AssembleSpan(); // the emitter's buffer: no code array per block
         long encode = Stopwatch.GetTimestamp() - t3;
         int size = bytes.Length;
+        ushort moveRecord = 0;
+        if (NativeRuntime.HotCode && stubs.PatchLinks && arm64Emitter.HotBytes > 0)
+        {
+            bytes = NativeRuntime.WithMoveRecord(bytes, arm64Emitter, slots, out moveRecord);
+            size = bytes.Length;
+        }
+
         byte* code = rt.Code.Place(bytes, Jit.ReuseFreedCode);
-        HostFaultAborts.Register((ulong)code, arm64Emitter.FaultSites);
+        if (moveRecord == 0)
+        {
+            HostFaultAborts.Register((ulong)code, arm64Emitter.FaultSites); // otherwise once it is where it runs
+        }
+
         Interlocked.Add(ref NativeX64Compiler.CodeBytes, size); // one counter for both native backends (Report)
         NativeX64Compiler.CountBlock(b.Insts.Length);
         if (stubs.PatchLinks)
@@ -131,10 +144,9 @@ public sealed unsafe class NativeArm64Compiler : IBlockCompiler
             }
         }
 
-        rt.Register((nint)code, size, b);
-        if (NativeCodeMap.Enabled)
+        if (moveRecord == 0)
         {
-            NativeCodeMap.Add((nint)code, size, b.Start, b.Thumb);
+            rt.RegisterCode((nint)code, size, b); // otherwise once it is where it runs, as its fault sites
         }
 
         Stats.Phases!.Add(t1 - t0, t2 - t1, arm64Emitter.AllocTicks, t3 - t2 - arm64Emitter.AllocTicks, encode, Stopwatch.GetTimestamp() - t3 - encode);
@@ -153,7 +165,14 @@ public sealed unsafe class NativeArm64Compiler : IBlockCompiler
             }
         }
 
-        return new CompiledBlock(this, (nint)code, new NativeCodeInfo(size, exits, unlogged, Arm64: true));
+        var info = new NativeCodeInfo(size, exits, unlogged, Arm64: true, moveRecord);
+        nint entry = (nint)code;
+        if (moveRecord != 0 && !ahead)
+        {
+            entry = rt.MoveToHotCode(b, entry, ref info); // the guest waits for it: it runs from now on
+        }
+
+        return new CompiledBlock(this, entry, info);
     }
 
     /// <summary>

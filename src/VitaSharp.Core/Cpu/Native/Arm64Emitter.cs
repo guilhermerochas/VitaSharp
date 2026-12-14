@@ -372,6 +372,7 @@ public sealed unsafe partial class Arm64Emitter
         _ir = ir;
         _rt = rt;
         _assembler.Reset();
+        HotBytes = 0;
         PatchSites.Clear();
         A64Opt opts = Opts;
         _pin = rt.PinnedCounters;
@@ -588,6 +589,11 @@ public sealed unsafe partial class Arm64Emitter
             exclusiveSinceMark |= insts[i].Op is IrOp.LdrEx or IrOp.StrEx;
             Lower(insts[i], slotFor, ref exitIndex);
         }
+        if (_stub && EndsInJump(_assembler.Words))
+        {
+            HotBytes = _assembler.Count * 4; // everything below is entered by a branch only
+        }
+
         _exitCost = 0; // the abort path charges the whole block
         if (_abortReloadUsed)
         {
@@ -880,6 +886,25 @@ public sealed unsafe partial class Arm64Emitter
     /// independent and its literal pool follows it, so the offsets hold wherever it is placed.
     /// </summary>
     public List<(uint Start, uint End, uint Stub)> FaultSites { get; } = new();
+
+    /// <summary>After <see cref="Prepare"/>: the bytes of the block before its cold paths (0: not laid out apart); no
+    /// path falls from one part into the other.</summary>
+    public int HotBytes { get; private set; }
+
+    /// <summary>After <see cref="Prepare"/>: the bytes of instructions, the literal pool after them not counted.</summary>
+    public int InstructionBytes => _assembler.Count * 4;
+
+    /// <summary>Whether the last instruction is an unconditional B, BR or RET.</summary>
+    private static bool EndsInJump(IReadOnlyList<uint> words)
+    {
+        if (words.Count == 0)
+        {
+            return false;
+        }
+
+        uint last = words[^1];
+        return (last & 0xFC000000) == 0x14000000 || (last & 0xFFFFFC1F) is 0xD61F0000 or 0xD65F0000;
+    }
 
     /// <summary>The words of the prepared block (tests).</summary>
     public IReadOnlyList<uint> Words => _assembler.Words;

@@ -1,4 +1,6 @@
 using System.Globalization;
+using System.Runtime.InteropServices;
+using VitaSharp.Core.Cpu.Native;
 using VitaSharp.Core.Gpu;
 
 namespace VitaSharp.Core.Util;
@@ -25,6 +27,7 @@ public static class MeasureKeys
         return Format(GcPacer.ThresholdInEffectKb)
             + MeasurementKeys(backend)
             + WorkerKeys()
+            + CodeKeys()
             + HostThreadKeys(backend?.PresentPath, GpuSubmitterThread.Changed != null, Kernel.Scheduler.StarvedPick, Kernel.Scheduler.CoreAffinity);
     }
 
@@ -54,6 +57,13 @@ public static class MeasureKeys
         $", {EnvVars.PrefetchSettled} {State(GpuQueue.s_skipSettledKey)}"
             + $", {EnvVars.IndexRangeCarry} {State(GeometrySnapshot.CarryIndexRanges)}"
             + $", {EnvVars.TexhashStats} {State(TextureCheckStats.Enabled)}";
+
+    /// <summary>The keys of the ARM64 code, known once its runtime exists.</summary>
+    private static string CodeKeys()
+    {
+        bool running = RuntimeInformation.ProcessArchitecture == Architecture.Arm64 && NativeRuntime.IsCreated;
+        return $", {EnvVars.JitHotCode} {(running ? State(NativeRuntime.HotCode) : "no ARM64 code")}";
+    }
 
     private static string State(bool on) => on ? "on" : "off";
 

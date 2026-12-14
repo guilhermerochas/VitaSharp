@@ -418,6 +418,13 @@ public static unsafe class Jit
         }
 
         b.FirstUse = Interlocked.Increment(ref s_uses);
+        if (b.NativeInfo is { MoveRecord: > 0 } info)
+        {
+            // the order in which the guest reaches its blocks is the order they go into the hot code
+            nint entry = Native.NativeRuntime.Instance.MoveToHotCode(b, b.CodeEntry, ref info);
+            b.MoveCode(entry, info);
+        }
+
         b.NativeEntry = b.CodeEntry;
         Native.NativeRuntime.Instance.Publish(b);
         b.Owner?.FirstUse?.Invoke(b);
@@ -449,8 +456,14 @@ public static unsafe class Jit
         }
     }
 
+    /// <summary>The block being compiled on this thread is translated ahead: it is published later, if ever
+    /// (<see cref="ActivateAhead"/>).</summary>
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Style", "IDE1006", Justification = "[ThreadStatic] flag, set per compile")]
+    [ThreadStatic] internal static bool CompilingAhead;
+
     private static void CompileHere(Block b, bool ahead)
     {
+        CompilingAhead = ahead;
         IBlockCompiler[] chain = Chain;
         if (b.Tier >= chain.Length)
         {
@@ -467,6 +480,7 @@ public static unsafe class Jit
 #else
         CompiledBlock? cb = backend.Compile(b);
 #endif
+        CompilingAhead = false; // a backend that does not move code did not read it
 
         long dt = System.Diagnostics.Stopwatch.GetTimestamp() - t0;
         BackendStats backendStats = backend.Stats;
