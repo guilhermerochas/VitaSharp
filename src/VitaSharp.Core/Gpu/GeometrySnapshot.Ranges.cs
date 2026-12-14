@@ -1,7 +1,7 @@
 namespace VitaSharp.Core.Gpu;
 
 /// <summary>
-/// What a renderer needs to upload a held scene's geometry once (VulkanRenderer.VertexCache.cs, VITASHARP_SNAPSHOT_SLOTS):
+/// What a renderer needs to upload a held scene's geometry once (VulkanRenderer.VertexCache.cs):
 /// which copied range a draw reads from. A snapshot object is reused by a later kick once its draws ran, so the object
 /// alone does not tell two scenes apart: together with <see cref="Taken"/> (every kick that fills one counts) it does.
 /// </summary>

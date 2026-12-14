@@ -2,8 +2,8 @@
  * The per-draw binding setters of libgxm, part of the gfx area.
  *
  * sceGxmSetVertexStream, sceGxmSetVertexUniformBuffer, sceGxmSetFragmentUniformBuffer and sceGxmSetFragmentTexture are
- * user code on the Vita, storing into the context (FIFA 13 calls them ~630 times a frame); with
- * VITASHARP_GXM_GUEST_BINDINGS=1 the emulator runs them as guest code too. Each draw must see the bindings set right
+ * user code on the Vita, storing into the context (FIFA 13 calls them ~630 times a frame); on
+ * the phone the emulator runs them as guest code too. Each draw must see the bindings set right
  * before it, and a refused call must return the same error and leave the binding alone:
  *   gxm_bindings_texture_first     a rectangle drawn with texture A (red) shows red
  *   gxm_bindings_texture_switched  the next rectangle, texture B (blue) bound between the draws, shows blue

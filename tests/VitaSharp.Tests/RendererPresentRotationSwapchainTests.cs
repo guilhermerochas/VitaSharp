@@ -464,7 +464,7 @@ public sealed class RendererPresentRotationSwapchainTests(GuestMemoryFixture fix
         using IDisposable driver = SoftwareVulkan.Use();
         using var session = new Session(fixture, new PhoneSurface(transform), "", prerotate);
         session.Frames(1);
-        Assert.Contains($", {EnvVars.PresentPrerotate} {state}, {EnvVars.MeasureGeometryOnce} off, ", session.Context());
+        Assert.Contains($", {EnvVars.PresentPrerotate} {state}, {EnvVars.AndroidSurfaceSize} ", session.Context());
     }
 
     /// <summary>Without the key the compositor turns the picture, as before: IDENTITY, images of the window's size, and

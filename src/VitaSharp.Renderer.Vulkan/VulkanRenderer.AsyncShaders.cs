@@ -263,7 +263,7 @@ public sealed unsafe partial class VulkanRenderer
     private readonly RecentFirstQueue<ShaderJob> _speculativeShaderJobs = new();
     private Thread[]? _shaderWorkers;
     private uint _prefetchColorFormat; // submitting thread(s): a stale value only mispredicts
-    /// <summary>The same for the commands the GPU worker prefetches (VITASHARP_GPU_PREFETCH=worker): it is at an earlier
+    /// <summary>The same for the commands the GPU worker prefetches (on the phone): it is at an earlier
     /// scene than the submitting thread.</summary>
     private uint _workerPrefetchColorFormat;
     private int _statAsyncQueued, _statAsyncWaited;
@@ -275,7 +275,7 @@ public sealed unsafe partial class VulkanRenderer
     private volatile bool _deviceLost;
 
     /// <summary>Called for every command before it runs, in submission order: on the submitting (guest) thread before it
-    /// is queued, or a repeated draw on the GPU worker ahead of execution (VITASHARP_GPU_PREFETCH=worker,
+    /// is queued, or a repeated draw on the GPU worker ahead of execution (on the phone,
     /// GpuQueue.Prefetch.cs), which also gets the BeginScenes: each side predicts from its own.</summary>
     public void Prefetch(GpuCommand command)
     {

@@ -96,7 +96,7 @@ public sealed record PlacementPlan(IReadOnlyDictionary<int, Placement> Placement
 /// threads follow the shader workers' rule: every core while the hot threads leave at least half a fast core idle, so
 /// a game's job threads the main thread waits for may use the fast cores' idle time (the system scheduler places them,
 /// as Skyline and the yuzu forks leave guest threads to it); the slow cores again once the hot threads fill them.</item>
-/// <item>with <see cref="GpuSubmitterOnFastCores"/> (<c>VITASHARP_ANDROID_GXM_THREAD=big</c>, A/B) the guest thread that
+/// <item>with <see cref="GpuSubmitterOnFastCores"/> (<c>VITASHARP_ANDROID_GXM_THREAD=big</c>, the default) the guest thread that
 /// began the last GXM scene (the one recording the frame's draws, which the main thread often waits for; a job
 /// system hands that work to a different job thread from frame to frame) also runs on the fastest cluster, beyond the
 /// hot-thread slots: while it records, the main thread mostly waits for it.</item>
@@ -208,6 +208,10 @@ public sealed class ThreadPlacementPlanner
     /// <summary>The misfit rule of <c>VITASHARP_ANDROID_PLACEMENT_MISFIT</c>: on for 1 (true, on, yes); anything else
     /// (unset included) is off.</summary>
     public static bool ParseMisfit(string? value) => value?.Trim().ToLowerInvariant() is "1" or "true" or "on" or "yes";
+
+    /// <summary>Whether the thread that records the GXM scenes goes to the fast cores (<c>VITASHARP_ANDROID_GXM_THREAD</c>):
+    /// on when unset or big; anything else (load, 0, off) leaves it where its load puts it.</summary>
+    public static bool ParseGxmThread(string? value) => value?.Trim().ToLowerInvariant() is null or "" or "big";
 
     /// <summary>The mask of a placement (0 = unchanged).</summary>
     public ulong MaskOf(Placement p) => p switch

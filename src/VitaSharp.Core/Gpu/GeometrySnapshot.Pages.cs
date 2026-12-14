@@ -5,7 +5,7 @@ using VitaSharp.Core.Util;
 namespace VitaSharp.Core.Gpu;
 
 /// <summary>
-/// VITASHARP_GXM_HELD_PAGES (on by default on the phone, <see cref="GpuWorkerDefaults"/>): a snapshot keeps its copy when its draws ran, and the next held scene that takes it copies
+/// The copy by page (<see cref="PageCopies"/>; on on the phone, <see cref="GpuWorkerDefaults"/>): a snapshot keeps its copy when its draws ran, and the next held scene that takes it copies
 /// only the pages written since (FIFA 13: 95 % of the ~8 MB copied for each held scene were the bytes of the scene before,
 /// at the same addresses: static stadium and player meshes).
 ///
@@ -42,7 +42,7 @@ public sealed partial class GeometrySnapshot
     /// handed-out pages has to see every writer.</summary>
     internal static void InitPageCopies()
     {
-        if (!s_pageCopies && GpuWorkerDefaults.HeldPages(Environment.GetEnvironmentVariable(EnvVars.GxmHeldPages), GpuWorkerDefaults.Phone))
+        if (!s_pageCopies && GpuWorkerDefaults.HeldPages(GpuWorkerDefaults.Phone))
         {
             PageCopies = true;
         }
@@ -129,7 +129,7 @@ public sealed partial class GeometrySnapshot
         }
 
         double kilobytes = 1.0 / 1024 / Math.Max(frames, 1);
-        string text = $"{cost}; by page (VITASHARP_GXM_HELD_PAGES=1, {Interlocked.Read(ref s_pageScenes)} scenes): {KeptBytes * kilobytes:F0} KB/frame kept, "
+        string text = $"{cost}; by page ({Interlocked.Read(ref s_pageScenes)} scenes): {KeptBytes * kilobytes:F0} KB/frame kept, "
             + $"{WrittenBytes * kilobytes:F0} KB/frame copied again (page written), {HandedOutBytes * kilobytes:F0} KB/frame copied again (page handed out to the HLE), "
             + $"{UnmatchedBytes * kilobytes:F0} KB/frame not in the earlier copy";
         return VerifyPages ? $"{text}; verify: {MissedPages} pages differed without a recorded write" : text;

@@ -6,7 +6,7 @@ using VitaSharp.Core.Gxm.Shader;
 namespace VitaSharp.Tests;
 
 /// <summary>
-/// VITASHARP_GPU_PREFETCH=worker, which thread prefetches a draw (<see cref="PrefetchRequests"/>). FIFA 13 (Android,
+/// With the prefetch on the GPU worker, which thread prefetches a draw (<see cref="PrefetchRequests"/>). FIFA 13 (Android,
 /// 12/12): 1.2-1.3 ms a frame on the render thread for ~580 prefetches that nearly all repeat an earlier request. The
 /// first draw of a combination is prefetched on the game's thread at its submission, even while the GPU thread is stuck
 /// inside a command (a present, a shader wait); the repeated ones are not, the GPU worker prefetches them before they run.

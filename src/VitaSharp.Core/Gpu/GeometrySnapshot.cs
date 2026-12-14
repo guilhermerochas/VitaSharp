@@ -372,34 +372,15 @@ public sealed partial class GeometrySnapshot
 
         uint indexBytes = draw.IndexCount * (draw.Index32 ? 4u : 2u);
         AddRange(ranges, draw.IndexAddress, indexBytes);
-        uint minIndex = uint.MaxValue, maxIndex = 0;
-        if (VectorIndexScan)
+        uint minIndex, maxIndex;
+        if (draw.Index32)
         {
-            if (draw.Index32)
-            {
-                (minIndex, maxIndex) = MinMax(GuestMemory.ReadSpan<uint>(draw.IndexAddress, (int)draw.IndexCount));
-            }
-            else
-            {
-                (ushort low, ushort high) = MinMax(GuestMemory.ReadSpan<ushort>(draw.IndexAddress, (int)draw.IndexCount));
-                (minIndex, maxIndex) = (low, high);
-            }
-        }
-        else if (draw.Index32)
-        {
-            foreach (uint index in GuestMemory.ReadSpan<uint>(draw.IndexAddress, (int)draw.IndexCount))
-            {
-                minIndex = Math.Min(minIndex, index);
-                maxIndex = Math.Max(maxIndex, index);
-            }
+            (minIndex, maxIndex) = MinMax(GuestMemory.ReadSpan<uint>(draw.IndexAddress, (int)draw.IndexCount));
         }
         else
         {
-            foreach (ushort index in GuestMemory.ReadSpan<ushort>(draw.IndexAddress, (int)draw.IndexCount))
-            {
-                minIndex = Math.Min(minIndex, index);
-                maxIndex = Math.Max(maxIndex, index);
-            }
+            (ushort low, ushort high) = MinMax(GuestMemory.ReadSpan<ushort>(draw.IndexAddress, (int)draw.IndexCount));
+            (minIndex, maxIndex) = (low, high);
         }
 
         GxmVertexProgram program = draw.VertexProgram;
@@ -440,11 +421,8 @@ public sealed partial class GeometrySnapshot
         }
     }
 
-    /// <summary>On unless VITASHARP_GXM_INDEX_SCAN=scalar (not readonly: tests switch it): <see cref="MinMax"/> instead of one
-    /// index at a time. The scan was the largest part of a held scene's kick on a phone (about 3 ms of 6 per kick).</summary>
-    public static bool VectorIndexScan = Environment.GetEnvironmentVariable(EnvVars.GxmIndexScan) != "scalar";
-
-    /// <summary>The lowest and highest of <paramref name="values"/> (not empty), a vector of them at a time.</summary>
+    /// <summary>The lowest and highest of <paramref name="values"/> (not empty), a vector of them at a time: one index at a
+    /// time, the scan was the largest part of a held scene's kick on a phone (about 3 ms of 6 per kick).</summary>
     internal static (T Min, T Max) MinMax<T>(ReadOnlySpan<T> values)
         where T : unmanaged, System.Numerics.INumber<T>, System.Numerics.IMinMaxValue<T>
     {

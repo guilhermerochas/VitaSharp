@@ -6,7 +6,7 @@ using VitaSharp.Core.Memory;
 namespace VitaSharp.Tests;
 
 /// <summary>
-/// VITASHARP_GXM_HELD_PAGES: the held scenes' geometry snapshot keeps the unchanged pages of an earlier copy. Every draw
+/// The copy by page (<see cref="GeometrySnapshot.PageCopies"/>): the held scenes' geometry snapshot keeps the unchanged pages of an earlier copy. Every draw
 /// reads the same bytes as with the switch off (every range copied whole), in a stream of kicks where the game rewrites
 /// vertices and indices between and after them; the vector scan finds the same lowest and highest index; with the switch
 /// off every kick copies everything.

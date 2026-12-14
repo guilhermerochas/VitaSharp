@@ -37,7 +37,7 @@ public sealed unsafe class Arm64BlockCostTests(GuestMemoryFixture fixture)
         bool was = Arm64Emitter.StaticRegs;
         try
         {
-            Arm64Emitter.StaticRegs = false; // the default code, whatever VITASHARP_JIT_SRA says
+            Arm64Emitter.StaticRegs = false; // the default code, whatever the system's is
             Arm64BlockCost cost = Arm64BlockCost.Of(BlockBuilder.Build(CodeBase, false))!.Value;
             // ldr r0, ldr, str r3, ldr r1, str; the store's dirty-page mark: lsr, ldrb, cbz; the exit: adds, b.ge, b
             Assert.Equal(new Arm64BlockCost(3, cost.GuestCycles, GuestMemory: 2, State: 3, Bookkeeping: 2, Branches: 3, Simd: 0, Other: 1, Callouts: 0), cost);

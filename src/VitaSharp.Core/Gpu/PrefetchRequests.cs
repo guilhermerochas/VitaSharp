@@ -4,8 +4,8 @@ using VitaSharp.Core.Gxm;
 namespace VitaSharp.Core.Gpu;
 
 /// <summary>
-/// Which draws ask the backend's prefetch for something it was not asked before (VITASHARP_GPU_PREFETCH=worker,
-/// GpuQueue.Prefetch.cs). The prefetch starts work only for the first draw of each combination of programs, texture
+/// Which draws ask the backend's prefetch for something it was not asked before (the prefetch on the GPU
+/// worker, GpuQueue.Prefetch.cs). The prefetch starts work only for the first draw of each combination of programs, texture
 /// formats, colour surface and drawing state; the others repeat its key computation and find everything requested.
 /// This is a cheap mark of the combinations already asked: no allocation, a few multiplications and one cache line.
 /// A wrong answer never changes what is drawn: a combination taken for new is asked again, one taken for known is still

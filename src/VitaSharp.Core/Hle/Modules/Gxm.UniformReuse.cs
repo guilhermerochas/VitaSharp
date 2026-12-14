@@ -7,7 +7,7 @@ using VitaSharp.Core.Util;
 namespace VitaSharp.Core.Hle.Modules;
 
 /// <summary>
-/// VITASHARP_UB_REUSE: the uniform block of a draw's stage (every buffer the program reads, one after the other) is
+/// The reuse of uniform blocks: the uniform block of a draw's stage (every buffer the program reads, one after the other) is
 /// often the block of the stage's previous draw again: a model drawn in many pieces binds one bone palette for all of
 /// them. Split slots share such a copy per buffer (<see cref="CopySplit"/>), but not where the driver cannot bind them
 /// (GpuQuirks.AvoidSplitUniformSlots). Here the draw points at the block already copied, whole, so it needs no binding
@@ -19,8 +19,8 @@ namespace VitaSharp.Core.Hle.Modules;
 /// </summary>
 public sealed partial class Gxm
 {
-    /// <summary>On unless VITASHARP_UB_REUSE=0 (not readonly: tests switch it).</summary>
-    internal static bool UbReuse = Environment.GetEnvironmentVariable(EnvVars.UbReuse) != "0";
+    /// <summary>On on every system; tests switch it off to compare with a copy per draw.</summary>
+    internal static bool UbReuse = true;
 
     /// <summary>Stages whose bound buffers take fewer bytes are copied: the copy costs less than finding it again.</summary>
     internal const int ReuseMinBytes = 512;

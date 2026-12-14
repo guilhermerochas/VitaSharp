@@ -8,7 +8,7 @@ using VitaSharp.Core.Util;
 namespace VitaSharp.Tests;
 
 /// <summary>
-/// VITASHARP_UB_REUSE (Gxm.UniformReuse): a draw whose uniform block is the one of its stage's previous draw reads that
+/// The reuse of uniform blocks (Gxm.UniformReuse): a draw whose uniform block is the one of its stage's previous draw reads that
 /// block, without split slots too (the layout of a driver that cannot bind them): one copy instead of one per draw.
 /// What a draw reads must always be what its own copy would have held, so the neighbours are here: a buffer rewritten
 /// between two draw calls, another buffer or another default buffer in between, a scene still open, the next scene, two
@@ -439,8 +439,8 @@ public sealed class GxmUniformReuseTests(GuestMemoryFixture fx)
     }
 
     [Fact]
-    public void ReuseIsOnUnlessTheVariableIsZero()
+    public void ReuseIsOnOnEverySystem()
     {
-        Assert.Equal(Environment.GetEnvironmentVariable(EnvVars.UbReuse) != "0", Gxm.UbReuse);
+        Assert.True(Gxm.UbReuse);
     }
 }

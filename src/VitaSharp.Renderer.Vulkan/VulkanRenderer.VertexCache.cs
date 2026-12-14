@@ -37,9 +37,9 @@ public sealed unsafe partial class VulkanRenderer
     private readonly Dictionary<(uint Addr, uint Length, int Space), CachedRange> _rangeCache = new();
     private long _rangeCacheBytes, _statRangeVolatile, _statRangeVolatileBytes, _statRangeHits, _statRangeHitBytes, _statRangeMisses, _rangeSweepFrame;
 
-    /// <summary>VITASHARP_SNAPSHOT_SLOTS (Core/Gpu/GpuWorkerDefaults.cs): a held scene's copied ranges uploaded once per frame
+    /// <summary>On the phone (Core/Gpu/GpuWorkerDefaults.cs): a held scene's copied ranges uploaded once per frame
     /// slot (<see cref="SnapshotUploadSlots"/>).</summary>
-    private static readonly bool s_snapshotSlots = GpuWorkerDefaults.SnapshotSlots(Environment.GetEnvironmentVariable(Core.Util.EnvVars.SnapshotSlots), GpuWorkerDefaults.Phone);
+    private static readonly bool s_snapshotSlots = GpuWorkerDefaults.SnapshotSlots(GpuWorkerDefaults.Phone);
     /// <summary>Alignment of a range uploaded once: a draw's offset in it keeps the guest address modulo this.</summary>
     private const ulong SnapshotSlotAlign = 256;
     /// <summary>Larger ranges are uploaded per draw, as before (the ring's overflow chunks carve up to a quarter of 16 MB).</summary>
@@ -85,11 +85,6 @@ public sealed unsafe partial class VulkanRenderer
     /// <summary>The guest range as a vertex/index buffer: a cached copy when it is unchanged, else the upload ring.</summary>
     private (Buffer Buffer, ulong Offset) UploadRange(uint addr, uint length, ulong align = 4)
     {
-        if (s_geometryOnce && TryUploadOnce(addr, length, out Buffer onceBuffer, out ulong onceOffset))
-        {
-            return (onceBuffer, onceOffset);
-        }
-
         // geometry copied at its scene's kick (the worker was held): not what guest memory holds now, so not cached
         if (GeometrySnapshot.Serves(addr, length))
         {

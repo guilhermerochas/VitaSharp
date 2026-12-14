@@ -185,22 +185,17 @@ public sealed unsafe partial class Arm64Emitter
     public static A64Opt Opts = ParseOpts(Environment.GetEnvironmentVariable(Util.EnvVars.NativeA64NoOpt));
 
     /// <summary>
-    /// Static register allocation (<see cref="Util.EnvVars.JitSra"/>; on by default on Android, off elsewhere): the guest's R0-R7 and R12-R14 live in
+    /// Static register allocation (on on Android, off elsewhere): the guest's R0-R7 and R12-R14 live in
     /// fixed host registers (<see cref="GuestHostRegister"/>) for the whole native run, like Box64's and FEX's mapping of
     /// the x86 registers. Runtimes built with it (<see cref="Runtime.StaticRegs"/>, pinned counters only) load them in the
     /// trampoline and store them in the epilogue; tests may change it before building a runtime.
     /// </summary>
-    public static bool StaticRegs = OnByDefault(Environment.GetEnvironmentVariable(Util.EnvVars.JitSra), OperatingSystem.IsAndroid());
+    public static bool StaticRegs = OnByDefault(OperatingSystem.IsAndroid());
 
     /// <summary>The static registers and the native flags go on together on Android, where both were measured together on a
-    /// phone (FIFA 13); the 64-bit VFP accesses (<see cref="NativeArm64Compiler.WideVfp"/>) go on with them. "1" or "0" forces
-    /// any of them.</summary>
-    internal static bool OnByDefault(string? value, bool android) => value?.Trim() switch
-    {
-        "1" => true,
-        "0" => false,
-        _ => android,
-    };
+    /// phone (FIFA 13); the 64-bit VFP accesses (<see cref="NativeArm64Compiler.WideVfp"/>) go on with them.
+    /// Elsewhere the code is the one without them.</summary>
+    internal static bool OnByDefault(bool android) => android;
 
     public static A64Opt ParseOpts(string? noOpt)
     {

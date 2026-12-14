@@ -193,7 +193,8 @@ public static class EnvVars
     public const string SchedPriorityTail = "VITASHARP_SCHED_PRIORITY_TAIL";
     /// <summary>=1: a thread in line for a core for 2 ms that the console would be running now (by the affinity masks)
     /// takes the core of a runner it would not, and a runner whose mask names several cores keeps its core against the
-    /// threads the console would not run in its place (default: off; Kernel/Scheduler.StarvedPick.cs).</summary>
+    /// threads the console would not run in its place; =0: off. Default: on on Android, off elsewhere
+    /// (Kernel/Scheduler.StarvedPick.cs).</summary>
     public const string SchedStarvedPick = "VITASHARP_SCHED_STARVED_PICK";
     /// <summary>=always (A/B): a call on a semaphore or event flag pays the whole scheduler class even when it neither
     /// blocks nor wakes a thread; default: a kernel entry, plus the rest only when it goes through the scheduler
@@ -365,13 +366,6 @@ public static class EnvVars
     /// <summary>=off: the GPU queue releases its semaphore and pulses its progress monitor for every command, as before
     /// (Gpu/GpuQueue.LightSignals; default: only a sleeping worker or a waiting thread is signalled).</summary>
     public const string GpuQueueLight = "VITASHARP_GPU_QUEUE_LIGHT";
-    /// <summary>Who runs the GPU backend's prefetch of each submitted command (the shaders and pipeline a draw needs,
-    /// compiled ahead on the shader workers; Gpu/GpuQueue.Prefetch.cs): worker (or 1) = the submitting game thread
-    /// only for the first draw of each combination of programs, texture formats and state, the GPU worker for the rest, while
-    /// it waits and at the latest before it runs each one; guest (or 0) = the submitting game thread,
-    /// before the command is queued (old path). Default: worker on the phone, guest elsewhere.
-    /// The log's PERF prefetch line says the time on each side.</summary>
-    public const string GpuPrefetch = "VITASHARP_GPU_PREFETCH";
     /// <summary>=0: one process's GPU scene at a time (the others' submissions wait); default: processes sharing the GPU
     /// (the shell and an application) keep a scene open each and the backend interleaves their renderings
     /// (Gpu/GpuQueue.InterleaveScenes).</summary>
@@ -382,10 +376,6 @@ public static class EnvVars
     /// program-header routines; =nolw: without the lightweight mutex/cond routines; =nogxmctx: without the libgxm context
     /// state setters (contexts keep that state in C#); =precomputed: only libgxm's precomputed-state ones.</summary>
     public const string HleGuestCode = "VITASHARP_HLE_GUEST_CODE";
-    /// <summary>=0: sceGxmPrecomputed{Vertex,Fragment}StateSetAllUniformBuffers go through the HLE dispatcher (their C#
-    /// version in Gxm.cs) instead of their guest-code routine (Hle/HleGuestCode: the same stores, no SVC). Default on:
-    /// FIFA 13's render thread calls them ~680 times per frame.</summary>
-    public const string GxmGuestSetAllUniformBuffers = "VITASHARP_GXM_GUEST_SETALLUB";
     /// <summary>Mono only (Android): =on enters native code with the runtime's GC transition, as CoreCLR always does;
     /// the default skips it (SuppressGCTransition: the thread stays in managed mode while guest code runs, which Mono's
     /// hybrid suspend handles; callouts from that mode are allowed).</summary>
@@ -397,17 +387,6 @@ public static class EnvVars
     /// pin, backedge, fuse, pair, vcache, fpcr, fpcheck, dirty, lit, patch, cond, stub, succ, count, fence, group, fpentry,
     /// packed, chain, vlazy, assoc, scache, guard, rsb, sdirect, abase; see Arm64Emitter.A64Opt and docs/notes/native-jit.md).</summary>
     public const string NativeA64NoOpt = "VITASHARP_NATIVE_A64_NOOPT";
-    /// <summary>1 or 0 (A/B; default: 1 on Android, 0 elsewhere): ARM64 backend keeps the guest's R0-R7 and R12-R14 in fixed host registers between blocks
-    /// (static register allocation, Arm64Emitter.StaticRegs): linked blocks neither load nor store them; the state in
-    /// memory is written at every way out of generated code (epilogue, callouts, host fault exits).</summary>
-    public const string JitSra = "VITASHARP_JIT_SRA";
-    /// <summary>1 or 0 (A/B; default: 1 on Android, 0 elsewhere): ARM64 backend keeps the guest's N Z C V in the host's NZCV between blocks
-    /// (Arm64Emitter.NativeFlags): linked blocks neither compute nor store a word per flag; the state in memory is written at
-    /// every way out of generated code (epilogue, callouts, host fault exits). Independent of VITASHARP_JIT_SRA.</summary>
-    public const string JitNativeFlags = "VITASHARP_JIT_NFLAGS";
-    /// <summary>1 or 0 (A/B; default: 1 on Android, 0 elsewhere): ARM64 backend moves each D register of VLDM/VSTM/VLDR/VSTR with one 64-bit guest
-    /// access instead of two 32-bit ones through general registers (NativeArm64Compiler.WideVfp).</summary>
-    public const string JitVfp64 = "VITASHARP_JIT_VFP64";
     public const string NativeNoinline = "VITASHARP_NATIVE_NOINLINE";
     public const string NativeNolink = "VITASHARP_NATIVE_NOLINK";
     public const string NativeTierup = "VITASHARP_NATIVE_TIERUP";
@@ -431,14 +410,12 @@ public static class EnvVars
     /// <summary>1: texture descriptor sets are kept across submits and frames in a pool of their own; a draw binds one again
     /// when its units still resolve to the views it was written with (VulkanRenderer.TexSetPersist.cs). Wins over TexSetReuse.</summary>
     public const string TexSetPersist = "VITASHARP_TEXSET_PERSIST";
-    /// <summary>1 (measurement, wrong picture): vertex and index ranges are uploaded once and never again
-    /// (VulkanRenderer.MeasureGeometry.cs).</summary>
-    public const string MeasureGeometryOnce = "VITASHARP_MEASURE_GEOMETRY_ONCE";
 
     /// <summary>Measurement builds only: the internal resolution, over the one saved for the game.</summary>
     public const string MeasureResScale = "VITASHARP_MEASURE_RES_SCALE";
     /// <summary>1: vkQueuePresentKHR runs on a thread of its own, off the GPU worker (VulkanRenderer.PresentThread.cs);
-    /// queue: on that thread and on a device queue of its own, so a present that blocks holds no submit. Default off.</summary>
+    /// queue: on that thread and on a device queue of its own, so a present that blocks holds no submit; 0: from the GPU
+    /// worker. Default: queue on Android (a device with no queue to spare presents from the worker), 0 elsewhere.</summary>
     public const string PresentThread = "VITASHARP_PRESENT_THREAD";
 
     /// <summary>1: on a turned display (a landscape game on a portrait phone) the swapchain has the panel's orientation
@@ -570,10 +547,6 @@ public static class EnvVars
     public const string VertexCache = "VITASHARP_VERTEX_CACHE";
     /// <summary>1: vertex/index ranges below 16 KB are cached too, sub-allocated from large buffers (VulkanRenderer.VertexCache.cs).</summary>
     public const string VertexCacheSmall = "VITASHARP_VERTEX_CACHE_SMALL";
-    /// <summary>1: the geometry of a held scene's snapshot (Core/Gpu/GeometrySnapshot.cs) is uploaded once per copied range
-    /// and frame, and its draws bind it at their offset; 0: every draw uploads its own copy (the old path). Unset: on on
-    /// Android and in the phone profile, off on the desktop (Gpu/GpuWorkerDefaults.cs).</summary>
-    public const string SnapshotSlots = "VITASHARP_SNAPSHOT_SLOTS";
     /// <summary>Smallest range VITASHARP_VERTEX_CACHE_SMALL caches, in bytes (default 512).</summary>
     public const string VertexCacheSmallMin = "VITASHARP_VERTEX_CACHE_SMALL_MIN";
     public const string TraceRt = "VITASHARP_TRACE_RT";
@@ -611,31 +584,13 @@ public static class EnvVars
     /// are read from bindings of their own (split slots) and the draws of an ended scene that bind the same buffer
     /// share one copy (Hle/Modules/Gxm.CopySplit).</summary>
     public const string UbShare = "VITASHARP_UB_SHARE";
-    /// <summary>=0 (A/B): every draw copies its own uniform block; default: a draw whose uniform block has the same bytes as the block of its stage's previous draw in the scene
-    /// (same program, same bound buffers, same default buffer contents) reads that block instead of a copy of its own,
-    /// also where slots are not split (Hle/Modules/Gxm.UniformReuse).</summary>
-    public const string UbReuse = "VITASHARP_UB_REUSE";
     /// <summary>=0: the PERF draw body line (the time of each step of a draw call on the game's thread, one call in 17
     /// timed; Gpu/DrawStageStats) is not measured. Default: on.</summary>
     public const string DrawStages = "VITASHARP_DRAW_STAGES";
-    /// <summary>=scalar (A/B): the kick of a held scene looks for the lowest and highest index of its draws one index at a
-    /// time; default: with vector instructions (Gpu/GeometrySnapshot). The ranges copied are the same.</summary>
-    public const string GxmIndexScan = "VITASHARP_GXM_INDEX_SCAN";
     /// <summary>=0 (A/B): the held scenes' geometry copies (Gpu/GeometrySnapshot) use the old pool: last in first out,
     /// copy arrays above 8 MB dropped when their draws ran. Default: each free snapshot keeps its copy array and a kick
     /// takes the one that fits best (no new array once the pool holds the largest scenes in flight).</summary>
     public const string GxmPool = "VITASHARP_GXM_POOL";
-    /// <summary>1: the geometry copy of a held scene (Gpu/GeometrySnapshot.Pages.cs) starts from the copy an earlier scene
-    /// left in the pool and copies only the pages written since; 0: every range is copied whole at each kick. Unset: on on Android and
-    /// in the phone profile, off on the desktop (Gpu/GpuWorkerDefaults.cs). With
-    /// VITASHARP_TEXDIRTY=verify the result is compared with guest memory, and with =0 every range is copied whole.</summary>
-    public const string GxmHeldPages = "VITASHARP_GXM_HELD_PAGES";
-    /// <summary>Where an immediate context keeps the bindings the per-draw setters write (sceGxmSetVertexStream,
-    /// sceGxmSet{Vertex,Fragment}UniformBuffer, sceGxmSetFragmentTexture; Gxm/GxmObjects.cs GxmContext.StreamsOffset): 1
-    /// (or on) = in the context's guest memory, the setters run as guest code (Hle/HleGuestCode) and the draw reads the
-    /// bindings from there, no HLE call per setter. 0: the C# setters (the guest-code versions are not bound).
-    /// Default: 1 on the phone, 0 elsewhere.</summary>
-    public const string GxmGuestBindings = "VITASHARP_GXM_GUEST_BINDINGS";
     /// <summary>=all (A/B): a uniform buffer's copy stops at any bound buffer address after it, also at indices the
     /// program does not read (default: only the program's own buffers bound the copy).</summary>
     public const string UbClamp = "VITASHARP_UB_CLAMP";
@@ -712,8 +667,8 @@ public static class EnvVars
     /// <summary>Linux and Android: =0 leaves the background threads (speculative JIT precompile, spare shader workers,
     /// texture transcoders) at nice 0 instead of 5-10, to compare (Core Util/HostThreads.cs LowerCurrent).</summary>
     public const string BackgroundNice = "VITASHARP_BG_NICE";
-    /// <summary>Android, A/B: =big moves the guest thread recording the GXM scenes (the last one to call
-    /// sceGxmBeginScene) to the fast cores as soon as it changes, beyond the hot-thread slots; default: placed by its load
+    /// <summary>Android: =big (the default) moves the guest thread recording the GXM scenes (the last one to call
+    /// sceGxmBeginScene) to the fast cores as soon as it changes, beyond the hot-thread slots; =load: placed by its load
     /// (Mobile.Core Performance/ThreadPlacement.cs, Core Util/GpuSubmitterThread.cs).</summary>
     public const string AndroidGxmThread = "VITASHARP_ANDROID_GXM_THREAD";
     /// <summary>Android: =info, =debug or =all keeps forwarding info/debug lines to logcat while a game runs (by
@@ -871,9 +826,6 @@ public static class EnvVars
     /// crosses the budget (a nice-10 precompile thread or a guest thread on a slow core; Util/GcPacer.cs). The PERF gc
     /// window line splits these collections' pauses from the others.</summary>
     public const string GcPace = "VITASHARP_GC_PACE";
-    /// <summary>A/B, with <see cref="GcPace"/>, Linux and Android: =&lt;nice&gt; (e.g. -10) asks for that nice value for the
-    /// pacer's thread, so the game's threads that share its core do not take turns with a collection. Default: not asked.</summary>
-    public const string GcPaceNice = "VITASHARP_GC_PACE_NICE";
     /// <summary>=&lt;uid&gt;[-&lt;last uid&gt;] (hex): GAPTRACE log lines of those guest threads' slow stretches of guest code
     /// and slow HLE calls, with the host costs in each (JIT, page faults, runtime pauses, lag clock, thread CPU time;
     /// Kernel/GuestThread.GapTrace.cs, docs/notes/debug-mode.md).</summary>
@@ -913,13 +865,6 @@ public static class EnvVars
     /// many KB per second of allocations; unset, "demand" on a phone (Android, or the desktop's phone profile) and "full"
     /// elsewhere. The garbage of the translation made young GCs of ~90 ms in the first minute of FIFA 13 on a phone.</summary>
     public const string PrecompileGameplay = "VITASHARP_PRECOMPILE_GAMEPLAY";
-    /// <summary>Interpreted runs after which a block a record of the code cache covers, still with no compiled code, goes
-    /// to the background translation's demand work, once per load (Cpu/CodeCache.cs ParseCoveredDemandRuns): a block
-    /// that ran before a save-state load (or before the code cache) otherwise waits for the JIT's threshold (64 runs
-    /// and 2000 instructions on ARM64: ~330 runs of a 6-instruction block). A number of runs (2 or more); 0, off (as
-    /// before); unset, 2 on a phone (Android, or the desktop's phone profile) and off elsewhere. Code outside every
-    /// record keeps the JIT's threshold.</summary>
-    public const string CoveredDemandRuns = "VITASHARP_COVERED_DEMAND_RUNS";
     /// <summary>The phone profile's host cores: a mask, hex (0x30) or decimal; 0 = not pinned; default two cores of the
     /// upper half (CPUs n-4 and n-2).</summary>
     public const string PhoneAffinity = "VITASHARP_PHONE_AFFINITY";

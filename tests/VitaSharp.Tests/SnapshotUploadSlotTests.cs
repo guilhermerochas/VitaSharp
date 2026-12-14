@@ -8,7 +8,7 @@ using Buffer = Silk.NET.Vulkan.Buffer;
 namespace VitaSharp.Tests;
 
 /// <summary>
-/// A held scene's geometry is uploaded once per copied range and frame slot (VITASHARP_SNAPSHOT_SLOTS,
+/// A held scene's geometry is uploaded once per copied range and frame slot (the phone's path,
 /// VulkanRenderer.VertexCache.cs): every draw of a held scene uploaded its own bytes from the scene's snapshot, so the
 /// draws sharing a vertex pool or a mesh uploaded it again and again (FIFA 13 on the phone, ~4-9 MB a frame on the GPU
 /// worker). The table of uploaded ranges hits for the same snapshot and frame slot only; a reused snapshot object has a
@@ -122,9 +122,7 @@ public sealed class SnapshotUploadSlotTests(GuestMemoryFixture fixture) : IDispo
     [Fact]
     public void SnapshotSlotsAreOnByDefaultOnThePhoneOnly()
     {
-        Assert.True(GpuWorkerDefaults.SnapshotSlots(null, phone: true));
-        Assert.False(GpuWorkerDefaults.SnapshotSlots(null, phone: false)); // the desktop keeps the old path
-        Assert.False(GpuWorkerDefaults.SnapshotSlots("0", phone: true)); // the A/B variant on the phone
-        Assert.True(GpuWorkerDefaults.SnapshotSlots("1", phone: false));
+        Assert.True(GpuWorkerDefaults.SnapshotSlots(phone: true));
+        Assert.False(GpuWorkerDefaults.SnapshotSlots(phone: false)); // the desktop keeps the old path
     }
 }

@@ -129,25 +129,6 @@ public static class HostThreads
         return 0;
     }
 
-    /// <summary>Asks for <paramref name="nice"/> for the calling thread on Linux and Android. Below the current value it
-    /// takes a privilege that the system may refuse (then nothing changes). Returns the value in force afterwards.</summary>
-    public static int SetCurrentNice(int nice)
-    {
-        try
-        {
-            if (OperatingSystem.IsLinux() || OperatingSystem.IsAndroid())
-            {
-                _ = setpriority(PRIO_PROCESS, 0, Math.Clamp(nice, -20, 19));
-            }
-        }
-        catch (Exception e) when (e is DllNotFoundException or EntryPointNotFoundException)
-        {
-            Log.WarnOnce("thread-nice", $"thread nice {nice} not set: {e.Message}");
-        }
-
-        return CurrentNice();
-    }
-
     /// <summary>The calling thread's nice value (Linux and Android; 0 elsewhere or when it cannot be read).</summary>
     public static int CurrentNice()
     {

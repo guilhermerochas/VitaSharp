@@ -254,9 +254,6 @@ public sealed unsafe class PrecompileGameplayPolicyTests(GuestMemoryFixture fixt
         }
     }
 
-    /// <summary>The key of the covered-demand runs (<c>EnvVars.CoveredDemandRuns</c>), read when a code cache is made.</summary>
-    private const string CoveredDemandKey = "VITASHARP_COVERED_DEMAND_RUNS";
-
     /// <summary>
     /// A loop calling a function: main (C+0) sets r0 = 0, r1 = 100; loop (C+8) calls func (C+0x20, r0 += 3) and counts r1
     /// down; then SVC #2. r0 ends at 300; func runs 100 times a run.
@@ -296,12 +293,12 @@ public sealed unsafe class PrecompileGameplayPolicyTests(GuestMemoryFixture fixt
     /// <summary>
     /// The FIFA 13 case on a phone: a save state is loaded with the translations of unchanged code kept, and the blocks
     /// that ran before the load and never got hot (the JIT's threshold on ARM64: 64 runs and 2000 instructions) have no
-    /// first run left to send them to the background translation. With the key at <paramref name="runs"/>, a block a
+    /// first run left to send them to the background translation. With the demand at <paramref name="runs"/> runs, a block a
     /// record of the code cache covers (<paramref name="covered"/>) gets code after a few interpreted runs; code outside
-    /// every record, or the key off, keeps the JIT's threshold. <paramref name="runs"/> null: the key unset (off on the
-    /// PC, the test host).
+    /// every record, or the demand off (0), keeps the JIT's threshold. <paramref name="runs"/> null: the system's (off on
+    /// the PC, the test host).
     /// </summary>
-    private (Block Func, CpuCore Core, string Reasons) RunAfterLoad(string? runs, bool covered)
+    private (Block Func, CpuCore Core, string Reasons) RunAfterLoad(int? runs, bool covered)
     {
         // the module: the loop and, at +0x80, its entry point (an SVC); outside the records, the loop runs in a memory
         // block larger than a code region, so it never becomes one
@@ -310,7 +307,6 @@ public sealed unsafe class PrecompileGameplayPolicyTests(GuestMemoryFixture fixt
         GuestMemory.W32(module + 0x80, 0xEF000002); // svc #2
         uint code = covered ? module : fixture.Memory.Alloc(CodeCache.MaxHeapRegionBytes + 0x1000u, "covered demand loop outside");
         WriteLoop(code);
-        string? oldKey = Environment.GetEnvironmentVariable(CoveredDemandKey);
         long oldX64 = NativeX64Compiler.Instance.HotInstructions;
         long oldArm64 = NativeArm64Compiler.Instance.HotInstructions;
         string oldMode = Jit.Mode;
@@ -322,7 +318,6 @@ public sealed unsafe class PrecompileGameplayPolicyTests(GuestMemoryFixture fixt
             NativeX64Compiler.Instance.HotInstructions = 1L << 40;
             NativeArm64Compiler.Instance.HotInstructions = 1L << 40;
             Assert.True(Jit.Select("native"));
-            Environment.SetEnvironmentVariable(CoveredDemandKey, runs);
             var cache = new BlockCache();
             var core = new CpuCore(cache);
             // before the load: the code runs with no code cache yet (its first runs are gone)
@@ -331,7 +326,7 @@ public sealed unsafe class PrecompileGameplayPolicyTests(GuestMemoryFixture fixt
             Assert.Equal(100, func.ExecCount);
             Assert.Equal(0, func.JitState);
 
-            codeCache = new CodeCache(null, cache);
+            codeCache = new CodeCache(null, cache, coveredDemandRuns: runs);
             codeCache.ModuleLoaded(LoopModule(module));
             codeCache.PrecompilePending(null, CancellationToken.None, wait: false);
             // the load keeps the unchanged blocks (VITASHARP_LOAD_KEEP_CODE, the default)
@@ -353,7 +348,6 @@ public sealed unsafe class PrecompileGameplayPolicyTests(GuestMemoryFixture fixt
         finally
         {
             codeCache?.Stop();
-            Environment.SetEnvironmentVariable(CoveredDemandKey, oldKey);
             NativeX64Compiler.Instance.HotInstructions = oldX64;
             NativeArm64Compiler.Instance.HotInstructions = oldArm64;
             Jit.Select(oldMode);
@@ -373,7 +367,7 @@ public sealed unsafe class PrecompileGameplayPolicyTests(GuestMemoryFixture fixt
             return;
         }
 
-        (Block func, CpuCore core, string reasons) = RunAfterLoad("2", covered: true);
+        (Block func, CpuCore core, string reasons) = RunAfterLoad(2, covered: true);
         using (core)
         {
             // three runs after the load: sent to the demand at the first, translated, published at the next
@@ -395,7 +389,7 @@ public sealed unsafe class PrecompileGameplayPolicyTests(GuestMemoryFixture fixt
             return;
         }
 
-        (Block func, CpuCore core, string reasons) = RunAfterLoad("2", covered: false);
+        (Block func, CpuCore core, string reasons) = RunAfterLoad(2, covered: false);
         using (core)
         {
             Assert.Equal(0, func.JitState);
@@ -404,9 +398,9 @@ public sealed unsafe class PrecompileGameplayPolicyTests(GuestMemoryFixture fixt
     }
 
     [Theory]
-    [InlineData("0")]
-    [InlineData(null)] // unset on the PC: off
-    public void WithTheKeyOffACoveredBlockKeepsTheJitThreshold(string? runs)
+    [InlineData(0)]
+    [InlineData(null)] // the PC's: off
+    public void WithTheDemandOffACoveredBlockKeepsTheJitThreshold(int? runs)
     {
         if (!Supported || VitaSharp.Core.Util.PhoneProfile.Active)
         {
@@ -422,18 +416,32 @@ public sealed unsafe class PrecompileGameplayPolicyTests(GuestMemoryFixture fixt
     }
 
     [Theory]
-    [InlineData(null, true, 2)]
-    [InlineData("", true, 2)]
-    [InlineData("x", true, 2)]
-    [InlineData(null, false, 0)]
-    [InlineData("x", false, 0)]
-    [InlineData("0", true, 0)]
-    [InlineData("1", false, 2)] // the first run already goes to the demand
-    [InlineData("2", false, 2)]
-    [InlineData(" 8 ", true, 8)]
-    [InlineData("-3", false, 0)]
-    public void CoveredDemandRunsComeFromTheKey(string? value, bool phone, int expected)
+    [InlineData(true, 2)]
+    [InlineData(false, 0)]
+    public void CoveredBlocksGoToTheDemandAtTheirSecondRunOnThePhone(bool phone, int expected)
     {
-        Assert.Equal(expected, CodeCache.ParseCoveredDemandRuns(value, phone));
+        Assert.Equal(expected, CodeCache.CoveredDemandRunsOf(phone));
+    }
+
+    /// <summary>The variable that used to set the runs has no effect on a new code cache.</summary>
+    [Theory]
+    [InlineData("8")]
+    [InlineData("0")]
+    public void TheOldVariableOfTheDemandRunsHasNoEffect(string value)
+    {
+        const string OldVariable = "VITASHARP_" + "COVERED_DEMAND_RUNS";
+        string? before = Environment.GetEnvironmentVariable(OldVariable);
+        Environment.SetEnvironmentVariable(OldVariable, value);
+        try
+        {
+            var cache = new BlockCache();
+            var codeCache = new CodeCache(null, cache);
+            codeCache.Stop();
+            Assert.Equal(CodeCache.CoveredDemandRunsOf(VitaSharp.Core.Gpu.GpuWorkerDefaults.Phone), cache.CoveredDemandRuns);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(OldVariable, before);
+        }
     }
 }

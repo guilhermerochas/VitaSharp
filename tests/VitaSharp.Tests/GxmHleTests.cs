@@ -531,8 +531,7 @@ public sealed class GxmHleTests(GuestMemoryFixture fixture)
     [Fact]
     public unsafe void SetAllUniformBuffersRunsAsGuestCode()
     {
-        string? key = Environment.GetEnvironmentVariable("VITASHARP_GXM_GUEST_SETALLUB");
-        if (!VitaSharp.Core.Hle.HleGuestCode.Enabled || key is "0" or "off")
+        if (!VitaSharp.Core.Hle.HleGuestCode.Enabled)
         {
             return;
         }
@@ -598,14 +597,13 @@ public sealed class GxmHleTests(GuestMemoryFixture fixture)
     }
 
     /// <summary>F8: a function bound to guest code has no HLE call count, so the "PERF hle calls" line names it with the
-    /// number of imports bound to it (an A/B of VITASHARP_GXM_GUEST_SETALLUB shows where the calls went).</summary>
+    /// number of imports bound to it (where the calls went).</summary>
     [Fact]
     public void PerfHleCallsLineNamesGuestCodeFunctions()
     {
         Assert.Equal("", VitaSharp.Core.Util.SessionReport.GuestCodePart(""));
         Assert.Equal("; in guest code, no HLE call (imports bound): f x2", VitaSharp.Core.Util.SessionReport.GuestCodePart("f x2"));
-        if (!VitaSharp.Core.Hle.HleGuestCode.Enabled
-            || Environment.GetEnvironmentVariable("VITASHARP_GXM_GUEST_SETALLUB") is "0" or "off")
+        if (!VitaSharp.Core.Hle.HleGuestCode.Enabled)
         {
             return;
         }

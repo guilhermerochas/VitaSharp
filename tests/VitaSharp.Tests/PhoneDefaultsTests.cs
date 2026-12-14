@@ -1,39 +1,73 @@
 using VitaSharp.Core.Cpu.Native;
 using VitaSharp.Core.Gpu;
 using VitaSharp.Core.Util;
+using VitaSharp.Mobile.Core.Performance;
+using VitaSharp.Renderer.Vulkan;
 
 namespace VitaSharp.Tests;
 
-/// <summary>The draw paths that are on by default on the phone and off on the desktop, and the values that force them.</summary>
+/// <summary>The paths that are on on the phone and off on the desktop, and the values of the keys that still turn one off.</summary>
 public sealed class PhoneDefaultsTests
 {
     [Theory]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    public void TheGpuWorkerPrefetchesOnThePhone(bool phone, bool expected) =>
+        Assert.Equal(expected, GpuWorkerDefaults.PrefetchOnWorker(phone));
+
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    public void TheBindingSettersAreGuestCodeOnThePhone(bool phone, bool expected) =>
+        Assert.Equal(expected, GpuWorkerDefaults.GuestBindings(phone));
+
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    public void TheTranslatorKeepsRegistersAndFlagsInTheHostOnAndroid(bool android, bool expected) =>
+        Assert.Equal(expected, Arm64Emitter.OnByDefault(android));
+
+    /// <summary>Who waits too long for a core gets the turn the console would give it: on Android unless the key says
+    /// otherwise, on the desktop only when asked for.</summary>
+    [Theory]
     [InlineData(null, true, true)]
-    [InlineData(null, false, false)]
     [InlineData("", true, true)]
-    [InlineData("worker", false, true)]
-    [InlineData("1", false, true)]
-    [InlineData("guest", true, false)]
+    [InlineData("1", true, true)]
     [InlineData("0", true, false)]
-    public void TheGpuWorkerPrefetchesOnThePhone(string? value, bool phone, bool expected) =>
-        Assert.Equal(expected, GpuWorkerDefaults.PrefetchOnWorker(value, phone));
-
-    [Theory]
-    [InlineData(null, true, true)]
-    [InlineData(null, false, false)]
-    [InlineData("on", false, true)]
-    [InlineData("1", false, true)]
-    [InlineData("0", true, false)]
-    public void TheBindingSettersAreGuestCodeOnThePhone(string? value, bool phone, bool expected) =>
-        Assert.Equal(expected, GpuWorkerDefaults.GuestBindings(value, phone));
-
-    [Theory]
-    [InlineData(null, true, true)]
+    [InlineData("x", true, false)]
     [InlineData(null, false, false)]
     [InlineData("1", false, true)]
-    [InlineData("0", true, false)]
-    public void TheTranslatorKeepsRegistersAndFlagsInTheHostOnAndroid(string? value, bool android, bool expected) =>
-        Assert.Equal(expected, Arm64Emitter.OnByDefault(value, android));
+    public void AStarvedThreadGetsItsTurnOnAndroid(string? value, bool android, bool expected) =>
+        Assert.Equal(expected, VitaSharp.Core.Kernel.Scheduler.StarvedPickFrom(value, android));
+
+    [Theory]
+    [InlineData(null, "Queue")]
+    [InlineData("", "Queue")]
+    [InlineData("queue", "Queue")]
+    [InlineData("1", "Thread")]
+    [InlineData("0", "Worker")]
+    [InlineData("x", "Worker")]
+    public void ThePresentsHaveTheirOwnQueueOnAndroid(string? value, string mode) =>
+        Assert.Equal(mode, VulkanRenderer.PresentModeFrom(value, android: true).ToString());
+
+    [Theory]
+    [InlineData(null, true)]
+    [InlineData("", true)]
+    [InlineData("big", true)]
+    [InlineData(" BIG ", true)]
+    [InlineData("load", false)]
+    [InlineData("0", false)]
+    [InlineData("off", false)]
+    public void TheSceneRecorderGoesToTheFastCores(string? value, bool expected) =>
+        Assert.Equal(expected, ThreadPlacementPlanner.ParseGxmThread(value));
+
+    /// <summary>The Android app does not run here: its source uses the rule tested above.</summary>
+    [Fact]
+    public void TheAppUsesTheTestedRuleForTheSceneRecorder()
+    {
+        string source = File.ReadAllText(Path.Combine(TestRepoRoot.Get(), "src", "VitaSharp.Android", "Platforms", "Android", "Game", "GamePerformance.cs"));
+        Assert.Contains("ThreadPlacementPlanner.ParseGxmThread(", source, StringComparison.Ordinal);
+    }
 
     /// <summary>The young collections at the frame boundary: 3 MB on Android, off elsewhere, the value (KB) forces them
     /// and 0 turns them off.</summary>

@@ -2,11 +2,10 @@ using VitaSharp.Core.Gpu;
 using VitaSharp.Core.Gxm;
 using VitaSharp.Core.Gxm.Shader;
 using VitaSharp.Core.Memory;
-using VitaSharp.Core.Util;
 
 namespace VitaSharp.Tests;
 
-/// <summary>The vector index scan (VITASHARP_GXM_INDEX_SCAN): a held scene's geometry ranges come from the lowest and highest index of
+/// <summary>The vector index scan: a held scene's geometry ranges come from the lowest and highest index of
 /// each draw, found a vector at a time. They must be the ones the index-by-index scan finds, whatever the length, the
 /// alignment and the place of the extremes: a range too short leaves a draw reading rewritten memory.</summary>
 [Collection("guest")]
@@ -127,7 +126,7 @@ public sealed class GeometryIndexScanTests(GuestMemoryFixture fx)
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public void SnapshotHoldsTheSameBytesWithBothScans(bool index32)
+    public void SnapshotHoldsTheBytesBetweenTheLowestAndTheHighestIndex(bool index32)
     {
         uint memory = fx.Memory.Alloc(0x20000, "indexscan");
         uint indices = memory, vertices = memory + 0x8000;
@@ -146,53 +145,42 @@ public sealed class GeometryIndexScanTests(GuestMemoryFixture fx)
             }
         }
 
-        bool saved = GeometrySnapshot.VectorIndexScan;
-        try
+        var info = new GxmProgramInfo
         {
-            foreach (bool vector in new[] { false, true })
+            Address = 0x81000000u,
+            Program = new GxpProgram(new byte[0xC0], 0x81000000u),
+            UniformSlots = [],
+            UniformBytes = 0,
+            TexturesUsed = 0,
+        };
+        var draw = new DrawCommand
+        {
+            VertexProgram = new GxmVertexProgram
             {
-                GeometrySnapshot.VectorIndexScan = vector;
-                var info = new GxmProgramInfo
-                {
-                    Address = 0x81000000u,
-                    Program = new GxpProgram(new byte[0xC0], 0x81000000u),
-                    UniformSlots = [],
-                    UniformBytes = 0,
-                    TexturesUsed = 0,
-                };
-                var draw = new DrawCommand
-                {
-                    VertexProgram = new GxmVertexProgram
-                    {
-                        Handle = 1,
-                        Info = info,
-                        Attributes = [new GxmVertexAttribute { StreamIndex = 0, Offset = 0, ComponentCount = 3 }],
-                        Streams = [new GxmVertexStream { Stride = (ushort)Stride }],
-                    },
-                    FragmentProgram = new GxmFragmentProgram { Handle = 2, Info = info },
-                    IndexAddress = indices,
-                    IndexCount = Count,
-                    Index32 = index32,
-                };
-                draw.Streams[0] = vertices;
-                var snapshot = GeometrySnapshot.Take([draw]);
-                Assert.NotNull(snapshot);
-                Assert.True(snapshot.TryGet(indices, Count * (index32 ? 4 : 2), out _));
-                Assert.True(snapshot.TryGet(vertices + Lowest * Stride, (Highest - Lowest) * Stride + 12, out ReadOnlySpan<byte> bytes));
-                Assert.Equal(-1, bytes.IndexOfAnyExcept((byte)0x3C));
-                Assert.False(snapshot.TryGet(vertices + (Highest + 8) * Stride, Stride, out _)); // and no more than that
-                draw.ReleaseUniforms();
-            }
-        }
-        finally
-        {
-            GeometrySnapshot.VectorIndexScan = saved;
-        }
+                Handle = 1,
+                Info = info,
+                Attributes = [new GxmVertexAttribute { StreamIndex = 0, Offset = 0, ComponentCount = 3 }],
+                Streams = [new GxmVertexStream { Stride = (ushort)Stride }],
+            },
+            FragmentProgram = new GxmFragmentProgram { Handle = 2, Info = info },
+            IndexAddress = indices,
+            IndexCount = Count,
+            Index32 = index32,
+        };
+        draw.Streams[0] = vertices;
+        var snapshot = GeometrySnapshot.Take([draw]);
+        Assert.NotNull(snapshot);
+        Assert.True(snapshot.TryGet(indices, Count * (index32 ? 4 : 2), out _));
+        Assert.True(snapshot.TryGet(vertices + Lowest * Stride, (Highest - Lowest) * Stride + 12, out ReadOnlySpan<byte> bytes));
+        Assert.Equal(-1, bytes.IndexOfAnyExcept((byte)0x3C));
+        Assert.False(snapshot.TryGet(vertices + (Highest + 8) * Stride, Stride, out _)); // and no more than that
+        draw.ReleaseUniforms();
     }
 
+    /// <summary>One scan on every system: the index-by-index one is only this file's reference (<see cref="Scalar{T}"/>).</summary>
     [Fact]
-    public void TheVectorScanIsOnUnlessTheVariableIsScalar()
+    public void TheVectorScanIsTheOnlyOne()
     {
-        Assert.Equal(Environment.GetEnvironmentVariable(EnvVars.GxmIndexScan) != "scalar", GeometrySnapshot.VectorIndexScan);
+        Assert.Null(typeof(GeometrySnapshot).GetField("VectorIndexScan"));
     }
 }

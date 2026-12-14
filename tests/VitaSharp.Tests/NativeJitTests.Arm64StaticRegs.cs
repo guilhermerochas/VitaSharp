@@ -6,7 +6,7 @@ using VitaSharp.Core.Memory;
 namespace VitaSharp.Tests;
 
 /// <summary>
-/// Static register allocation of the ARM64 backend (<see cref="Arm64Emitter.StaticRegs"/>, VITASHARP_JIT_SRA=1): the
+/// Static register allocation of the ARM64 backend (<see cref="Arm64Emitter.StaticRegs"/>): the
 /// guest's R0-R14 stay in fixed host registers between linked blocks, and every way out of generated code (epilogue,
 /// interpreter and HLE callouts, host fault exits) leaves them in the state, where the interpreter, HLE, save states and
 /// the dispatcher read them.
@@ -234,7 +234,7 @@ public sealed unsafe partial class NativeJitTests
     {
         if (Arm64Runner.Native)
         {
-            return; // the host runtime's mode is fixed for the process (VITASHARP_JIT_SRA): NativeArm64*DataAbort* cover it
+            return; // the host runtime's mode is fixed for the process: NativeArm64*DataAbort* cover it
         }
 
         bool was = Arm64Emitter.StaticRegs, wasFaults = HostFaultAborts.Arm64FaultExits, wasVerify = Arm64Emitter.VerifyAllocation;
@@ -372,8 +372,7 @@ public sealed unsafe partial class NativeJitTests
 
     /// <summary>
     /// F8 and log: the PERF cycles line of a thread says how many guest instructions its blocks ran per frame (next to
-    /// the blocks) and which ARM64 code it ran: block counts kept or not, static registers on or off (the A/B of
-    /// VITASHARP_JIT_SRA read from one capture).
+    /// the blocks) and which ARM64 code it ran: block counts kept or not, static registers on or off.
     /// </summary>
     [Fact]
     public void PerfCyclesLineNamesTheArm64CodeModes()
@@ -392,7 +391,7 @@ public sealed unsafe partial class NativeJitTests
         string on = NativeRuntime.FormatArm64Mode(new Arm64Emitter.Runtime { PinnedCounters = true, NoBlockCounts = true, StaticRegs = true, NativeFlags = true });
         Assert.Contains("block counts off", on);
         Assert.Contains("static registers on", on);
-        Assert.Contains("native flags on (VITASHARP_JIT_NFLAGS)", on);
+        Assert.Contains("native flags on", on);
         string off = NativeRuntime.FormatArm64Mode(new Arm64Emitter.Runtime { PinnedCounters = true });
         Assert.Contains("block counts on", off);
         Assert.Contains("static registers off", off);
@@ -403,7 +402,7 @@ public sealed unsafe partial class NativeJitTests
             foreach (bool wide in new[] { false, true })
             {
                 NativeArm64Compiler.WideVfp = wide;
-                Assert.Contains($"64-bit VFP accesses {(wide ? "on" : "off")} (VITASHARP_JIT_VFP64)", NativeRuntime.FormatArm64Mode(new Arm64Emitter.Runtime()));
+                Assert.EndsWith($"64-bit VFP accesses {(wide ? "on" : "off")}", NativeRuntime.FormatArm64Mode(new Arm64Emitter.Runtime()));
             }
         }
         finally
@@ -429,7 +428,7 @@ public sealed unsafe partial class NativeJitTests
     {
         if (Arm64Runner.Native)
         {
-            return; // the host runtime's mode is fixed for the process (VITASHARP_JIT_SRA): Arm64Smoke covers it there
+            return; // the host runtime's mode is fixed for the process: Arm64Smoke covers it there
         }
 
         bool was = Arm64Emitter.StaticRegs, wasVerify = Arm64Emitter.VerifyAllocation;

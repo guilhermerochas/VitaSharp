@@ -394,13 +394,13 @@ states were from an older snapshot schema.
 
 FIFA 13 (Mali-G57, release be441582a): the GPU worker spent 22-24 ms of CPU a frame (665 draws, 457 descriptor sets and
 1437 descriptor writes, 14-16 MB uploaded, 1.3-2.1 MB a frame past the 16 MB upload ring). Three defaults change on
-Android and in the desktop's phone profile (`Core/Gpu/GpuWorkerDefaults.cs`); the desktop keeps the old paths, and each
-variable set to `0` (or the ring to `16`) brings back the old path for an A/B session:
+Android and in the desktop's phone profile (`Core/Gpu/GpuWorkerDefaults.cs`); the desktop keeps the old paths. The first
+two had a key for the A/B sessions until 14 December 2026 (`VITASHARP_SNAPSHOT_SLOTS`, `VITASHARP_GXM_HELD_PAGES`):
 
-| Variable | Phone default | What it does |
+| Path or variable | Phone default | What it does |
 |---|---|---|
-| `VITASHARP_SNAPSHOT_SLOTS` | 1 (desktop 0) | a held scene's copied geometry is uploaded once per range and frame slot; its draws bind it at their offset (they uploaded it draw by draw) |
-| `VITASHARP_GXM_HELD_PAGES` | 1 (desktop 0) | a held scene's geometry copy starts from the copy an earlier scene left and copies only the pages written since (it copied every range whole at each kick); the `PERF held scenes` line tells the KB kept and copied again |
+| held scenes' upload slots (`GpuWorkerDefaults.SnapshotSlots`) | on (desktop off) | a held scene's copied geometry is uploaded once per range and frame slot; its draws bind it at their offset (they uploaded it draw by draw) |
+| held scenes' copy by page (`GpuWorkerDefaults.HeldPages`) | on (desktop off) | a held scene's geometry copy starts from the copy an earlier scene left and copies only the pages written since (it copied every range whole at each kick); the `PERF held scenes` line tells the KB kept and copied again |
 | `VITASHARP_TEXSET_PERSIST` | still 0 (opt-in) until it is measured again on the phone | rewritten in perf/gw2 (VulkanRenderer.TexSetPersist.cs): a draw binds a kept set only while its units resolve to the views the set was written with. The earlier version compared a rewritten texture's view with itself and bound the old picture when the content cache had given the texture another image (1 frame of 672 in a Table Top Tanks dump), and made a 32-byte closure for every set it allocated (~80 bytes a frame with a texture rewritten every frame). Sets no draw uses any more are written again instead of filling the pool; the renderer's PERF line says how many exist, how many are bound again and how many are written per frame |
 | `VITASHARP_UPLOAD_RING_MB` | 32 on Android (desktop 64) | the 16 MB ring overflowed into new 16 MB chunks 0.16-0.47 times a frame (8 slots: 256 MB of host-visible memory instead of 128) |
 
@@ -408,8 +408,8 @@ The PERF lines show the effect: the renderer line has the held-scene geometry up
 overflow chunks per frame; `PERF worker` (VITASHARP_WORKER_PROF=1) has the worker's CPU outside Execute; `PERF clusters`
 (Linux/Android) gives, per busy thread, the share of its CPU on each core cluster and the clock it ran at, then how long
 it was ready without a core and how many times it got one; the present thread and the one that waited the longest are
-always there. `PERF measure keys` ends with the state in effect of `VITASHARP_PRESENT_PREROTATE`,
-`VITASHARP_MEASURE_GEOMETRY_ONCE`, `VITASHARP_ANDROID_SURFACE_SIZE`, `VITASHARP_MEASURE_RES_SCALE`, `VITASHARP_PRESENT_THREAD`,
+always there. `PERF measure keys` has the state in effect of `VITASHARP_GC_PACE`, `VITASHARP_PRESENT_PREROTATE`,
+`VITASHARP_ANDROID_SURFACE_SIZE`, `VITASHARP_MEASURE_RES_SCALE`, `VITASHARP_PRESENT_THREAD`,
 `VITASHARP_ANDROID_GXM_THREAD` and `VITASHARP_SCHED_STARVED_PICK` (and the value asked for), and `PERF scene recorder`
 has the changes of the thread that records the scenes per second and the last eight. An F8 capture has the four lines in
 `report.txt`, "Host threads and keys at the stop".

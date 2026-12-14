@@ -62,10 +62,6 @@ public static class HleGuestCode
         BxLr,
     ];
 
-    /// <summary>VITASHARP_GXM_GUEST_SETALLUB=0: SetAllUniformBuffers through the HLE dispatcher again (A/B).</summary>
-    static readonly bool SetAllUniformBuffersRoutines =
-        Environment.GetEnvironmentVariable(EnvVars.GxmGuestSetAllUniformBuffers) is not ("0" or "off");
-
     /// <summary>sceGxmPrecomputed{Vertex,Fragment}StateGetDefaultUniformBuffer(state): buffer 14 when the state has 15 slots.</summary>
     static readonly uint[] GetDefaultUniformBuffer =
     [
@@ -686,10 +682,10 @@ public static class HleGuestCode
         0xE3A00000,                // mov r0, #0
         BxLr);
 
-    /// <summary>VITASHARP_GXM_GUEST_BINDINGS=1, the phone's default (not readonly: tests switch it): the binding setters below are bound and new
+    /// <summary>On on the phone (not readonly: tests switch it): the binding setters below are bound and new
     /// immediate contexts keep their bindings in guest memory. Off: their C# versions are bound, as before.</summary>
     internal static bool ContextBindings = Enabled && Mode is not ("precomputed" or "nogxmctx")
-        && Gpu.GpuWorkerDefaults.GuestBindings(Environment.GetEnvironmentVariable(EnvVars.GxmGuestBindings), Gpu.GpuWorkerDefaults.Phone);
+        && Gpu.GpuWorkerDefaults.GuestBindings(Gpu.GpuWorkerDefaults.Phone);
 
     static readonly (string Name, string Library, uint[] Code)[] ContextBindingRoutines =
     [
@@ -839,7 +835,7 @@ public static class HleGuestCode
         .. (ContextState ? ContextStateRoutines : []),
         .. ContextBindingRoutines,
         .. (TextureRoutines ? ProgramParameterRoutines : []),
-        .. (SetAllUniformBuffersRoutines ? SetAllUniformBuffersRoutineTable : []),
+        .. SetAllUniformBuffersRoutineTable,
     ];
 
     static readonly Dictionary<uint, int> RoutineByNid = BuildNidTable();

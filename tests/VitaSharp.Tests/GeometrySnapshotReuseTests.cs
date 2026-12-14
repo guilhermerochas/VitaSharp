@@ -13,7 +13,7 @@ namespace VitaSharp.Tests;
 /// memory when the scene is kicked. A range no page of which was written since an earlier snapshot copied it is served
 /// from that copy; a written page is copied again; and every draw still reads the bytes of its own kick, also when the
 /// game rewrites the memory right after (vita2d resets its vertex pool every frame: the reason for the snapshot).
-/// The copy by page (VITASHARP_GXM_HELD_PAGES=1) does not sweep the dirty pages itself: the renderer does, every frame,
+/// The copy by page does not sweep the dirty pages itself: the renderer does, every frame,
 /// and here each kick (<see cref="Take"/>).
 /// </summary>
 [Collection("guest")]

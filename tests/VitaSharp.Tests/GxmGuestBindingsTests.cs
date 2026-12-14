@@ -10,7 +10,7 @@ namespace VitaSharp.Tests;
 
 /// <summary>
 /// The per-draw binding setters of libgxm (sceGxmSetVertexStream, sceGxmSet{Vertex,Fragment}UniformBuffer,
-/// sceGxmSetFragmentTexture) with VITASHARP_GXM_GUEST_BINDINGS=1: on the Vita they are user code storing into the
+/// sceGxmSetFragmentTexture) on the phone's path: on the Vita they are user code storing into the
 /// context; here an immediate context keeps those bindings in its guest memory and the setters run as guest code, with
 /// no HLE call. FIFA 13 (Android, 11/12): ~630 of these calls a frame, ~1.4 us of HLE dispatch each on the render
 /// thread. A draw must see exactly the bindings the C# setters would have given it, and a call the C# version refuses
@@ -337,13 +337,13 @@ public sealed class GxmGuestBindingsTests : IDisposable
         Assert.Contains("HLE calls ", text);
     }
 
-    /// <summary>Key off (the default): no binding setter has a guest-code version (its import is an HLE call, as before),
+    /// <summary>The desktop's path: no binding setter has a guest-code version (its import is an HLE call, as before),
     /// a new context's flag byte is the old one and its guest memory holds no binding, and the draw sees the C# setters'
     /// bindings. The other context setters keep their guest code.</summary>
     [Fact]
-    public void WithTheKeyOffTheBindingSettersStayHleCallsAndNothingIsStoredInTheContext()
+    public void OnTheDesktopTheBindingSettersStayHleCallsAndNothingIsStoredInTheContext()
     {
-        Assert.Equal(Environment.GetEnvironmentVariable("VITASHARP_GXM_GUEST_BINDINGS") is "1" or "on", _contextBindings);
+        Assert.Equal(VitaSharp.Core.Gpu.GpuWorkerDefaults.Phone, _contextBindings);
         VitaSharp.Core.Hle.HleGuestCode.ContextBindings = false;
         Scene s = Setup();
         uint ctx = Context();

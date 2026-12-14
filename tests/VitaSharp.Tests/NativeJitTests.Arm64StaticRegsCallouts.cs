@@ -6,7 +6,7 @@ using VitaSharp.Core.Memory;
 namespace VitaSharp.Tests;
 
 /// <summary>
-/// What a callout costs with static registers (<see cref="Arm64Emitter.StaticRegs"/>, VITASHARP_JIT_SRA=1): which of the
+/// What a callout costs with static registers (<see cref="Arm64Emitter.StaticRegs"/>): which of the
 /// eleven fixed guest registers the code around it stores to the state and loads back.
 /// </summary>
 public sealed unsafe partial class NativeJitTests

@@ -10,7 +10,7 @@ using VitaSharp.Renderer.Vulkan;
 namespace VitaSharp.Tests;
 
 /// <summary>
-/// VITASHARP_GXM_HELD_PAGES=1: the geometry copy of a held scene starts from the copy an earlier scene left in the pool
+/// The copy by page (<see cref="GeometrySnapshot.PageCopies"/>): the geometry copy of a held scene starts from the copy an earlier scene left in the pool
 /// and copies only the pages written since (FIFA 13 on the phone: 7.8 MB per held scene, 95 % of it the bytes of the
 /// scene before). Whatever wrote the memory, and whenever the dirty pages were swept around the write, the draws read the
 /// bytes a whole copy would hold. The renderer sweeps the marks every frame; here the tests do.
@@ -342,29 +342,29 @@ public sealed class GeometrySnapshotDeltaTests : IDisposable
     [Fact]
     public void HeldPagesAreOnByDefaultOnThePhoneOnly()
     {
-        Assert.True(GpuWorkerDefaults.HeldPages(null, phone: true));
-        Assert.False(GpuWorkerDefaults.HeldPages(null, phone: false)); // the desktop copies every range whole
-        Assert.False(GpuWorkerDefaults.HeldPages("0", phone: true)); // the A/B variant on the phone
-        Assert.True(GpuWorkerDefaults.HeldPages("1", phone: false));
+        Assert.True(GpuWorkerDefaults.HeldPages(phone: true));
+        Assert.False(GpuWorkerDefaults.HeldPages(phone: false)); // the desktop copies every range whole
     }
 
-    /// <summary>The variable forces either state at start, whatever the system's default.</summary>
+    /// <summary>The state at start is the system's: the variable that used to force it has no effect.</summary>
     [Theory]
-    [InlineData("1", true)]
-    [InlineData("0", false)]
-    public void TheVariableForcesTheStateAtStart(string value, bool on)
+    [InlineData("1")]
+    [InlineData("0")]
+    [InlineData(null)]
+    public void TheStateAtStartIsTheSystemsWhateverTheOldVariableSays(string? value)
     {
-        string? before = Environment.GetEnvironmentVariable(EnvVars.GxmHeldPages);
+        const string OldVariable = "VITASHARP_" + "GXM_HELD_PAGES";
+        string? before = Environment.GetEnvironmentVariable(OldVariable);
         try
         {
             GeometrySnapshot.PageCopies = false;
-            Environment.SetEnvironmentVariable(EnvVars.GxmHeldPages, value);
+            Environment.SetEnvironmentVariable(OldVariable, value);
             GeometrySnapshot.InitPageCopies();
-            Assert.Equal(on, GeometrySnapshot.PageCopies);
+            Assert.Equal(GpuWorkerDefaults.Phone, GeometrySnapshot.PageCopies);
         }
         finally
         {
-            Environment.SetEnvironmentVariable(EnvVars.GxmHeldPages, before);
+            Environment.SetEnvironmentVariable(OldVariable, before);
         }
     }
 
@@ -760,7 +760,7 @@ public sealed class GeometrySnapshotDeltaTests : IDisposable
         Assert.True(GeometrySnapshot.WrittenBytes - written >= Page);
         Assert.Equal(unmatched, GeometrySnapshot.UnmatchedBytes);
         string text = GeometrySnapshot.PageText(1);
-        Assert.Matches(@"^\d+[.,]\d{3} ms per held scene, worst \d+[.,]\d{3} ms \(last 2 scenes\); by page \(VITASHARP_GXM_HELD_PAGES=1, \d+ scenes\): \d+ KB/frame kept, \d+ KB/frame copied again \(page written\), \d+ KB/frame copied again \(page handed out to the HLE\), \d+ KB/frame not in the earlier copy", text);
+        Assert.Matches(@"^\d+[.,]\d{3} ms per held scene, worst \d+[.,]\d{3} ms \(last 2 scenes\); by page \(\d+ scenes\): \d+ KB/frame kept, \d+ KB/frame copied again \(page written\), \d+ KB/frame copied again \(page handed out to the HLE\), \d+ KB/frame not in the earlier copy", text);
         GeometrySnapshot.PageCopies = false;
         Assert.EndsWith("(last 0 scenes); every range copied whole", GeometrySnapshot.PageText(1));
     }

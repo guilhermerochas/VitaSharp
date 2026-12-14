@@ -1,17 +1,17 @@
 /*
  * Guest registers kept by the CPU backends across blocks (part of the threads area). The ARM64 backend can keep R0-R14
- * in host registers between linked blocks (VITASHARP_JIT_SRA=1) and writes them to the thread's state only when the
+ * in host registers between linked blocks (as on Android) and writes them to the thread's state only when the
  * code leaves for the emulator: an HLE call, a return to the dispatcher, a thread switch. A hot loop with eleven live
  * values (every one a register in the compiled code), the same loop with an HLE call every few iterations (the values
  * live across the SVC in callee-saved registers), and two threads running it at once with sleeps in between (thread
  * switches in the middle) must all end with the checksum computed on a PC from the same C code. On the PC the
  * emulator runs this with the x64 backend: the TestGame checks the results; the ARM64 code itself is checked by the
  * qemu-arm64 run of the unit tests and on the phone.
- * The condition flags too (VITASHARP_JIT_NFLAGS=1 keeps them in the host's flags between blocks): a loop sets them with
+ * The condition flags too (on Android they stay in the host's flags between blocks): a loop sets them with
  * cmp and subs, calls a function or jumps, and only then reads them (hi, mi, vs, the carry of adc). It must give the
  * values of the same arithmetic written in C, with an HLE call every few iterations and with a thread that sleeps next
  * to it.
- * Doubleword VFP loads and stores too (VITASHARP_JIT_VFP64=1 makes one access per D register): a 4x4 matrix product with
+ * Doubleword VFP loads and stores too (on Android one access per D register): a 4x4 matrix product with
  * VLDM, NEON multiplications by a scalar and VSTM on matrices aligned to 4 bytes only, against the same product in C on
  * small integers (exact in single precision), and copies of 32 bytes with VLDM/VSTM at every word offset around a page
  * boundary, with the bytes next to the copy untouched.

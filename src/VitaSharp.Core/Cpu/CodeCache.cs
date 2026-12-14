@@ -221,37 +221,23 @@ public sealed class CodeCache
     /// <param name="directory">Folder of the cache files; null: no cache (only the static analysis).</param>
     /// <param name="code">The process's translation cache.</param>
     /// <param name="configurationKey">Key the files must carry (tests); null: <see cref="CodeCacheFile.ConfigurationKey"/>.</param>
-    public CodeCache(string? directory, BlockCache code, ulong? configurationKey = null)
+    /// <param name="coveredDemandRuns">The runs of <see cref="BlockCache.CoveredDemandRuns"/> (tests); null: the system's.</param>
+    public CodeCache(string? directory, BlockCache code, ulong? configurationKey = null, int? coveredDemandRuns = null)
     {
         _directory = directory;
         _code = code;
         _configurationKey = configurationKey ?? CodeCacheFile.ConfigurationKey;
         code.FirstUse = OnFirstUse;
         code.FirstRun = OnFirstRun;
-        int demandRuns = ParseCoveredDemandRuns(Environment.GetEnvironmentVariable(Util.EnvVars.CoveredDemandRuns),
-            OperatingSystem.IsAndroid() || Util.PhoneProfile.Active);
+        int demandRuns = coveredDemandRuns ?? CoveredDemandRunsOf(OperatingSystem.IsAndroid() || Util.PhoneProfile.Active);
         code.CoveredDemandRuns = demandRuns;
         code.CoveredDemand = demandRuns > 0 ? OnCoveredDemand : null;
     }
 
-    /// <summary>The runs <see cref="Util.EnvVars.CoveredDemandRuns"/> asks for: a number from 2 (a smaller one is 2: the
-    /// first run already goes to the demand); 0, off; unset or not understood, 2 on a phone (<paramref name="phone"/>)
-    /// and 0 elsewhere.</summary>
-    public static int ParseCoveredDemandRuns(string? value, bool phone)
-    {
-        int fallback = phone ? 2 : 0;
-        if (string.IsNullOrWhiteSpace(value))
-        {
-            return fallback;
-        }
-
-        if (!int.TryParse(value.Trim(), System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out int runs) || runs < 0)
-        {
-            return fallback;
-        }
-
-        return runs == 0 ? 0 : Math.Max(2, runs);
-    }
+    /// <summary>The interpreted runs after which a block a record covers, still with no compiled code, goes to the demand
+    /// work, once per load: 2 on a phone (the first run already goes to it), 0 (off) elsewhere. A block that ran before a
+    /// save-state load otherwise waits for the JIT's threshold (64 runs and 2000 instructions on ARM64).</summary>
+    internal static int CoveredDemandRunsOf(bool phone) => phone ? 2 : 0;
 
     /// <summary>
     /// The interpreter ran a block with no compiled code again (<see cref="BlockCache.CoveredDemandRuns"/> runs or more,

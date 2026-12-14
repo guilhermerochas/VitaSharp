@@ -6,11 +6,11 @@ namespace VitaSharp.Tests;
 
 /// <summary>
 /// Who runs the backend's prefetch (<see cref="IGpuBackend.Prefetch"/>: the Vulkan renderer's shader and pipeline
-/// prediction for a submitted draw). With VITASHARP_GPU_PREFETCH=worker (off by default) the
+/// prediction for a submitted draw). With the prefetch on the worker (the phone's path) the
 /// game's thread only queues the command; the GPU worker prefetches the commands behind it while it waits (a display
 /// release hold, a scene gate, between commands) and at the latest when it takes each command, before running it. FIFA
 /// 13 (Android, 11/12): the prefetch ran on the render thread for every one of ~560 draws a frame, inside the
-/// ~4.8 ms "body of the draws" that had no measure of its own. With guest the old path is unchanged: the submitting
+/// ~4.8 ms "body of the draws" that had no measure of its own. Elsewhere the old path is unchanged: the submitting
 /// thread prefetches each command before it is queued. The prefetch only starts compilation early; it never changes
 /// what is drawn, so the order checked here is the contract: every command prefetched once, in submission order, before
 /// it runs.
@@ -83,7 +83,7 @@ public sealed class GpuQueuePrefetchTests
         }
     }
 
-    /// <summary>Selects the prefetch's thread on <paramref name="queue"/> (VITASHARP_GPU_PREFETCH per queue, as the
+    /// <summary>Selects the prefetch's thread on <paramref name="queue"/> (per queue, as the
     /// tests of the held kick switch Gxm.KickOnWorker). Through reflection so that this file also builds where the switch
     /// does not exist yet: there the queue keeps the old path and the assertions below say what is wrong.</summary>
     private static void SetPrefetchOnWorker(GpuQueue queue, bool onWorker)
@@ -179,7 +179,7 @@ public sealed class GpuQueuePrefetchTests
         }
     }
 
-    /// <summary>VITASHARP_GPU_PREFETCH=guest, the old path: the submitting thread prefetches every command before it is
+    /// <summary>The old path, still the desktop's: the submitting thread prefetches every command before it is
     /// queued, and the worker prefetches none.</summary>
     [Fact]
     public void WithTheGuestModeTheSubmittingThreadPrefetchesEveryCommand()
@@ -200,14 +200,12 @@ public sealed class GpuQueuePrefetchTests
         }
     }
 
-    /// <summary>Without VITASHARP_GPU_PREFETCH=worker a new queue is on the old path, also on the phone.</summary>
+    /// <summary>A new queue prefetches on the worker on the phone and on the submitting thread elsewhere.</summary>
     [Fact]
-    public void ANewQueueFollowsTheKeyAndTheKeyIsOffByDefault()
+    public void ANewQueueFollowsTheSystem()
     {
-        bool onWorker = Environment.GetEnvironmentVariable("VITASHARP_GPU_PREFETCH") is "worker" or "1";
         using var queue = new GpuQueue();
-        Assert.Equal(onWorker, queue.PrefetchOnWorker);
-        Assert.Equal(onWorker, GpuQueue.s_prefetchOnWorkerKey);
+        Assert.Equal(GpuWorkerDefaults.Phone, queue.PrefetchOnWorker);
     }
 
     /// <summary>A prefetch that throws on the worker is logged once; the command still runs, and so do the next ones.</summary>

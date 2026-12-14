@@ -45,9 +45,6 @@ public interface IGpuBackend : IDisposable
     /// was asked for; null without a window.</summary>
     string? PresentTurn => null;
 
-    /// <summary>VITASHARP_MEASURE_GEOMETRY_ONCE is in effect: the picture is wrong, for a measurement.</summary>
-    bool GeometryOnce => false;
-
     /// <summary>Where the last present was made (the GPU worker, a thread of its own, a queue of its own), as it was and
     /// not as it was asked for; null before the first one and without a window.</summary>
     string? PresentPath => null;
@@ -107,7 +104,7 @@ public interface IGpuBackend : IDisposable
     }
 
     /// <summary>Called for each command before it runs, once and in submission order (no worker state may be touched): on
-    /// the submitting thread before it is queued; with VITASHARP_GPU_PREFETCH=worker (GpuQueue.Prefetch.cs) the draws that
+    /// the submitting thread before it is queued; on the phone (GpuQueue.Prefetch.cs) the draws that
     /// repeat an earlier request on the GPU worker ahead of execution, and BeginScene on both (<see
     /// cref="GpuQueue.OnWorkerThread"/> tells the side); lets a backend start slow preparation, e.g. shader compilation, ahead of execution. The queue calls it without
     /// its backend lock (it is on every command's path), so it can overlap <see cref="IDisposable.Dispose"/> of a

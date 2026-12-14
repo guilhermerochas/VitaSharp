@@ -62,6 +62,9 @@ public static class GcPacer
     /// <summary>True when the pacer is on (<c>VITASHARP_GC_PACE</c> above 0, or <see cref="Configure"/>).</summary>
     public static bool Enabled => Threshold() > 0;
 
+    /// <summary>The threshold in effect in KB, 0 when the pacer is off (PERF measure keys line).</summary>
+    internal static long ThresholdInEffectKb => Threshold() / 1024;
+
     /// <summary>Sets the threshold in KB (0 turns the pacer off), instead of the environment variable (tests, front ends).</summary>
     public static void Configure(long thresholdKb)
     {
@@ -237,11 +240,6 @@ public static class GcPacer
         // sleeps (Mobile.Core ThreadPlacementPlanner): the collection runs on this thread, at this thread's core speed
         HostThreads.Apply(HostThreads.Role.Gpu);
         NativeThread.Register(ThreadName, NativeThread.Role.Gc);
-        if (int.TryParse(Environment.GetEnvironmentVariable(EnvVars.GcPaceNice), out int nice))
-        {
-            Log.Info($"{ThreadName}: nice {HostThreads.SetCurrentNice(nice)} ({EnvVars.GcPaceNice}={nice})");
-        }
-
         AutoResetEvent wake = Volatile.Read(ref s_wake)!;
         while (true)
         {

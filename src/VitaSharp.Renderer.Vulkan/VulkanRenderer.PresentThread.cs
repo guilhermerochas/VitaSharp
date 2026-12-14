@@ -8,16 +8,17 @@ namespace VitaSharp.Renderer.Vulkan;
 /// it took 2.6-3.6 ms of the worker's frame). One present at most is in flight: the worker hands the image over and goes
 /// on with the next frame; the next acquire, a swapchain change, a device wait or the renderer's end first wait for it.
 /// The queue is shared by both threads, so every vkQueueSubmit/vkQueuePresentKHR holds <see cref="_queueLock"/>; the
-/// swapchain is never used by both at once (the acquire waits for the present). Off by default.
+/// swapchain is never used by both at once (the acquire waits for the present).
 /// <para>
-/// VITASHARP_PRESENT_THREAD=queue: the same, on a queue of its own (<see cref="VkCore.TryGetPresentQueue"/>). Android
+/// VITASHARP_PRESENT_THREAD=queue (the default on Android; 0 there: from the GPU worker):
+/// the same, on a queue of its own (<see cref="VkCore.TryGetPresentQueue"/>). Android
 /// takes the image at once and then, still inside vkQueuePresentKHR, may wait until the GPU finished the image queued
 /// before it (BufferQueueProducer, "Throttling EGL Production"): two flips close together kept the GPU worker asleep
 /// there for 12-15 ms with the next frame's work already queued (FIFA 13 on a Helio G99: 4.4-5.5 ms
 /// per flip, and most of its frames of three vblanks). On the renderer's own queue the present thread would hold the
 /// queue's lock all that time and the next submit would wait just the same; and the fence that goes with an image would
 /// also cover what was submitted on that queue before the present. A device with no queue to spare presents from the
-/// worker, as without the key.
+/// worker, as with 0.
 /// </para>
 /// </summary>
 public sealed unsafe partial class VulkanRenderer
@@ -28,15 +29,22 @@ public sealed unsafe partial class VulkanRenderer
         Worker, Thread, Queue
     }
 
-    internal static PresentMode PresentModeFrom(string? value) => value?.Trim().ToLowerInvariant() switch
+    /// <summary>The mode for a value of <see cref="EnvVars.PresentThread"/>; unset: a queue of its own on Android, the
+    /// GPU worker elsewhere; anything else (0): the GPU worker.</summary>
+    internal static PresentMode PresentModeFrom(string? value, bool android = false) => value?.Trim().ToLowerInvariant() switch
     {
+        null or "" => android ? PresentMode.Queue : PresentMode.Worker,
         "1" => PresentMode.Thread,
         "queue" => PresentMode.Queue,
         _ => PresentMode.Worker,
     };
 
+    /// <summary>The mode a renderer or a device made now gets.</summary>
+    internal static PresentMode PresentModeAsked() =>
+        PresentModeFrom(Environment.GetEnvironmentVariable(EnvVars.PresentThread), OperatingSystem.IsAndroid());
+
     /// <summary>Read per renderer (not static): tests compare the modes in one process.</summary>
-    private readonly PresentMode _presentMode = PresentModeFrom(Environment.GetEnvironmentVariable(EnvVars.PresentThread));
+    private readonly PresentMode _presentMode = PresentModeAsked();
     /// <summary>Tests: runs where vkQueuePresentKHR would block, with the queue's lock held.</summary>
     internal Action? PresentCallForTests;
 

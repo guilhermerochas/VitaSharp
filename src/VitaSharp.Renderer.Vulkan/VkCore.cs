@@ -623,7 +623,7 @@ public sealed unsafe class VkCore : IDisposable
         // a second queue of the family when it has one: the GE of the PSP compat core submits there, never on the
         // queue of the GXM renderer and its present thread (GeVulkanRasterizerDevice); a third one for the presents
         // (TryGetPresentQueue)
-        bool presentsOnOwnQueue = VulkanRenderer.PresentModeFrom(Environment.GetEnvironmentVariable(EnvVars.PresentThread)) == VulkanRenderer.PresentMode.Queue;
+        bool presentsOnOwnQueue = VulkanRenderer.PresentModeAsked() == VulkanRenderer.PresentMode.Queue;
         uint queueCount = QueuesToCreate(families[QueueFamily].QueueCount, presentsOnOwnQueue);
         Log.Info($"Vulkan queues: family {QueueFamily} has {families[QueueFamily].QueueCount}, {queueCount} created");
         float* prio = stackalloc float[] { 1.0f, 1.0f, 1.0f };

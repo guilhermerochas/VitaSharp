@@ -3,7 +3,7 @@ using Buffer = Silk.NET.Vulkan.Buffer;
 namespace VitaSharp.Renderer.Vulkan;
 
 /// <summary>
-/// Where the copied ranges of the held scene being drawn were uploaded in the current frame slot (VITASHARP_SNAPSHOT_SLOTS,
+/// Where the copied ranges of the held scene being drawn were uploaded in the current frame slot (on the phone,
 /// VulkanRenderer.VertexCache.cs). Every draw of a held scene uploaded its own indices and vertices from the scene's
 /// snapshot, so draws sharing a mesh or a vertex pool uploaded the same bytes again (FIFA 13 on the phone: ~4-9 MB a frame
 /// on the GPU worker). A range is now uploaded once and later draws bind it at their offset, as the stream buffers of

@@ -2,7 +2,7 @@ namespace VitaSharp.Core.Memory;
 
 /// <summary>
 /// The pages whose marks cannot be trusted to come after the data: a consumer that keeps a copy of guest memory for many
-/// sweeps and has no other check (<see cref="Gpu.GeometrySnapshot"/>, <see cref="Util.EnvVars.GxmHeldPages"/>) copies
+/// sweeps and has no other check (<see cref="Gpu.GeometrySnapshot"/>, <see cref="Gpu.GeometrySnapshot.PageCopies"/>) copies
 /// them every time.
 ///
 /// A CPU store, <see cref="GuestMemory.Write{T}"/>, Copy, Fill and WriteCString mark their page after the data: a mark

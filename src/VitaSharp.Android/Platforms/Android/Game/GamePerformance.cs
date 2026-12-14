@@ -85,7 +85,7 @@ public sealed partial class GamePerformance : IDisposable
         }
         var topology = CpuTopology.FromSysfs();
         bool spare = System.Environment.GetEnvironmentVariable(EnvVars.AndroidHelpers)?.Trim().ToLowerInvariant() == "spare";
-        bool gxmBig = System.Environment.GetEnvironmentVariable(EnvVars.AndroidGxmThread)?.Trim().ToLowerInvariant() == "big";
+        bool gxmBig = ThreadPlacementPlanner.ParseGxmThread(System.Environment.GetEnvironmentVariable(EnvVars.AndroidGxmThread));
         PlacementPolicy policy = ThreadPlacementPlanner.ParsePolicy(System.Environment.GetEnvironmentVariable(EnvVars.AndroidPlacement));
         bool misfit = ThreadPlacementPlanner.ParseMisfit(System.Environment.GetEnvironmentVariable(EnvVars.AndroidPlacementMisfit));
         _planner = new ThreadPlacementPlanner(topology, spare, gxmBig, policy, misfit);

@@ -4,14 +4,14 @@ using VitaSharp.Core.Util;
 
 namespace VitaSharp.Tests;
 
-/// <summary>The PERF measure keys line of the log and of an F8 capture: the turn made by the renderer, the geometry kept,
+/// <summary>The PERF measure keys line of the log and of an F8 capture: the turn made by the renderer,
 /// the surface's size and the internal resolution in effect, then the value asked for. All fail without the fix: the line
 /// did not name these keys.</summary>
 [Collection("guest")]
 public sealed class MeasureKeysEffectiveTests(GuestMemoryFixture fixture) : IDisposable
 {
     private static readonly string[] s_keys =
-        [EnvVars.PresentPrerotate, EnvVars.MeasureGeometryOnce, EnvVars.AndroidSurfaceSize, EnvVars.MeasureResScale];
+        [EnvVars.PresentPrerotate, EnvVars.AndroidSurfaceSize, EnvVars.MeasureResScale];
 
     private readonly string?[] _saved = [.. s_keys.Select(Environment.GetEnvironmentVariable)];
 
@@ -28,13 +28,11 @@ public sealed class MeasureKeysEffectiveTests(GuestMemoryFixture fixture) : IDis
         }
     }
 
-    private sealed class Display(string? turn, bool once, float scale) : IGpuBackend
+    private sealed class Display(string? turn, float scale) : IGpuBackend
     {
         public long PresentCount => 0;
 
         public string? PresentTurn => turn;
-
-        public bool GeometryOnce => once;
 
         public float InternalScale => scale;
 
@@ -69,19 +67,19 @@ public sealed class MeasureKeysEffectiveTests(GuestMemoryFixture fixture) : IDis
     [Fact]
     public void WithoutTheKeysTheLineSaysTheDefaults()
     {
-        Ask(null, null, null, null);
-        KeysSay(new Display("off", false, 1f), ", VITASHARP_PRESENT_PREROTATE off, VITASHARP_MEASURE_GEOMETRY_ONCE off, "
+        Ask(null, null, null);
+        KeysSay(new Display("off", 1f), ", VITASHARP_PRESENT_PREROTATE off, "
             + "VITASHARP_ANDROID_SURFACE_SIZE the window's own, VITASHARP_MEASURE_RES_SCALE 1x, ");
-        KeysSay(null, ", VITASHARP_PRESENT_PREROTATE no window, VITASHARP_MEASURE_GEOMETRY_ONCE off, "
+        KeysSay(null, ", VITASHARP_PRESENT_PREROTATE no window, "
             + "VITASHARP_ANDROID_SURFACE_SIZE the window's own, VITASHARP_MEASURE_RES_SCALE no renderer, ");
     }
 
     [Fact]
     public void TheLineSaysTheStateInEffect()
     {
-        Ask("1", "1", null, "0.5");
-        KeysSay(new Display("on, 90 degrees", true, 0.5f), ", VITASHARP_PRESENT_PREROTATE on, 90 degrees (asked 1), "
-            + "VITASHARP_MEASURE_GEOMETRY_ONCE on (asked 1), VITASHARP_ANDROID_SURFACE_SIZE the window's own, VITASHARP_MEASURE_RES_SCALE 0.5x (asked 0.5), ");
+        Ask("1", null, "0.5");
+        KeysSay(new Display("on, 90 degrees", 0.5f), ", VITASHARP_PRESENT_PREROTATE on, 90 degrees (asked 1), "
+            + "VITASHARP_ANDROID_SURFACE_SIZE the window's own, VITASHARP_MEASURE_RES_SCALE 0.5x (asked 0.5), ");
     }
 
     /// <summary>Asked for and not in effect: an upright display, a host without the surface's key, and a resolution
@@ -89,9 +87,9 @@ public sealed class MeasureKeysEffectiveTests(GuestMemoryFixture fixture) : IDis
     [Fact]
     public void AKeyThatIsNotInEffectIsSaidSo()
     {
-        Ask("1", "yes", "game", "0.5");
-        KeysSay(new Display("off: the display is not turned", false, 2f), ", VITASHARP_PRESENT_PREROTATE off: the display is not turned (asked 1), "
-            + "VITASHARP_MEASURE_GEOMETRY_ONCE off (asked yes), VITASHARP_ANDROID_SURFACE_SIZE the window's own (asked game), "
+        Ask("1", "game", "0.5");
+        KeysSay(new Display("off: the display is not turned", 2f), ", VITASHARP_PRESENT_PREROTATE off: the display is not turned (asked 1), "
+            + "VITASHARP_ANDROID_SURFACE_SIZE the window's own (asked game), "
             + "VITASHARP_MEASURE_RES_SCALE 2x (asked 0.5), ");
     }
 }

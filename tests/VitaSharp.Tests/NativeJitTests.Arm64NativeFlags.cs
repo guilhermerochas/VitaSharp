@@ -7,7 +7,7 @@ using VitaSharp.Core.Util;
 namespace VitaSharp.Tests;
 
 /// <summary>
-/// Guest flags in the host's NZCV between linked blocks (<see cref="Arm64Emitter.NativeFlags"/>, VITASHARP_JIT_NFLAGS=1): a
+/// Guest flags in the host's NZCV between linked blocks (<see cref="Arm64Emitter.NativeFlags"/>): a
 /// flag set in one block is read in another, with a handler, an HLE call, a guest call and return, a data abort or a
 /// return to the dispatcher between them, and everything outside the generated code finds the flags in the state.
 /// </summary>
@@ -471,7 +471,7 @@ public sealed unsafe partial class NativeJitTests
     {
         if (Arm64Runner.Native)
         {
-            return; // the host runtime's mode is fixed for the process (VITASHARP_JIT_NFLAGS): NativeArm64*DataAbort* cover it
+            return; // the host runtime's mode is fixed for the process: NativeArm64*DataAbort* cover it
         }
 
         foreach (bool fixedRegs in new[] { false, true })

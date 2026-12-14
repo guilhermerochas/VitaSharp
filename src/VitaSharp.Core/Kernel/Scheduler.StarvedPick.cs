@@ -26,8 +26,8 @@ public static partial class Scheduler
     /// <summary>How long a thread is in line before the rule looks at it: shorter waits are ordinary hand-overs.</summary>
     internal const int StarvedMilliseconds = 2;
 
-    /// <summary>The rule is on (<see cref="EnvVars.SchedStarvedPick"/>=1; default off).</summary>
-    public static bool StarvedPick = StarvedPickFrom(Environment.GetEnvironmentVariable(EnvVars.SchedStarvedPick));
+    /// <summary>The rule is on (<see cref="EnvVars.SchedStarvedPick"/>; default: on on Android, off elsewhere).</summary>
+    public static bool StarvedPick = StarvedPickFrom(Environment.GetEnvironmentVariable(EnvVars.SchedStarvedPick), OperatingSystem.IsAndroid());
 
     /// <summary>Statistics: cores given by the rule, and waits for a core that lasted over 2, 10 and 28 ms.</summary>
     public static long StarvedPicks, WaitsOver2Ms, WaitsOver10Ms, WaitsOver28Ms;
@@ -35,8 +35,13 @@ public static partial class Scheduler
     /// <summary>The longest wait of the low-priority threads (0x80 and up: a game's file and loader threads).</summary>
     public static long LongestLowPriorityWaitMicroseconds;
 
-    /// <summary><see cref="StarvedPick"/> for a value of <see cref="EnvVars.SchedStarvedPick"/> (null: unset).</summary>
-    internal static bool StarvedPickFrom(string? value) => value?.Trim() == "1";
+    /// <summary><see cref="StarvedPick"/> for a value of <see cref="EnvVars.SchedStarvedPick"/> (null or empty: unset, on on
+    /// Android only; anything but 1 is off).</summary>
+    internal static bool StarvedPickFrom(string? value, bool android = false)
+    {
+        string text = value?.Trim() ?? "";
+        return text.Length == 0 ? android : text == "1";
+    }
 
     /// <summary>A session starts, maybe in the process of the one before (Android, libretro): the waits in its report are
     /// its own. Not for another executable in the same session (<see cref="Reset"/>).</summary>

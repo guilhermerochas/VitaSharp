@@ -345,8 +345,8 @@ public sealed class DrawCommand : GpuCommand
     public Span<byte> VertexUniformSpan => (ReusedVertexBlock ?? UniformChunk) is { } c ? c.Span.Slice(VertexUniformsOffset, VertexUniformsLength) : VertexUniforms.AsSpan(VertexUniformsOffset, VertexUniformsLength);
     public Span<byte> FragmentUniformSpan => (ReusedFragmentBlock ?? UniformChunk) is { } c ? c.Span.Slice(FragmentUniformsOffset, FragmentUniformsLength) : FragmentUniforms.AsSpan(FragmentUniformsOffset, FragmentUniformsLength);
 
-    /// <summary>The stage's uniform block is the one an earlier draw of the scene copied (the same bytes: Gxm's
-    /// VITASHARP_UB_REUSE), in this chunk at the stage's offset; the draw holds a reference on it and its own slice of
+    /// <summary>The stage's uniform block is the one an earlier draw of the scene copied (the same bytes:
+    /// Hle/Modules/Gxm.UniformReuse), in this chunk at the stage's offset; the draw holds a reference on it and its own slice of
     /// <see cref="UniformChunk"/> stays unwritten. Null: the block is in <see cref="UniformChunk"/>.</summary>
     public UniformChunk? ReusedVertexBlock { get; private set; }
 

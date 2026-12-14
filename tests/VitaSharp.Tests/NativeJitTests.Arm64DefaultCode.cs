@@ -11,7 +11,7 @@ namespace VitaSharp.Tests;
 public sealed unsafe partial class NativeJitTests
 {
     /// <summary>SHA-256 of the code <see cref="DefaultCodeHash"/> compiles, recorded at 69f0b92d6, before the guest flags
-    /// in NZCV (VITASHARP_JIT_NFLAGS) existed. A change meant for the default code records the new value here.</summary>
+    /// in NZCV existed. A change meant for the default code records the new value here.</summary>
     private const string ExpectedDefaultCode = "90B971EEA245A479BA4CBA803DEB85F029F50311D9BD5580FBA506654FA13109";
 
     /// <summary>
@@ -36,7 +36,7 @@ public sealed unsafe partial class NativeJitTests
     }
 
     /// <summary>SHA-256 of the code <see cref="DefaultRuntimeCodeHash"/> emits, recorded at 60387c2f8, before the fixed guest
-    /// registers (VITASHARP_JIT_SRA) and the guest flags in NZCV existed.</summary>
+    /// registers and the guest flags in NZCV existed.</summary>
     private const string ExpectedDefaultRuntimeCode = "34DD64D1A900E4712FD1A983C41BC6D4772F1118EB456C6DAE578733C8B5ECD7";
 
     /// <summary>The code around the blocks (the trampoline with its epilogue, the dispatcher's entry) is word by word the one

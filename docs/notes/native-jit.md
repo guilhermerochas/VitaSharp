@@ -251,8 +251,8 @@ load that keeps the translations, the kept blocks with no code ran before the lo
 ARM64 threshold (64 runs and 2000 instructions: ~330 runs of a 6-instruction block) left FIFA 13's main thread with
 ~540 exits a frame to blocks without code (~7 us each: 2.85 ms a frame with the demand policy, 6.1 ms without)
 minutes after the load. Now a block a record of the code cache covers, still with no code, goes to the demand once per
-load (`Block.DemandAsked`, cleared by `BlockCache.Revalidate`) at its `VITASHARP_COVERED_DEMAND_RUNS`-th interpreted
-run (unset: 2 on a phone, off elsewhere; 0 = off); code outside every record keeps the JIT's threshold. Dynarmic,
+load (`Block.DemandAsked`, cleared by `BlockCache.Revalidate`) at its second interpreted
+run (on a phone; off elsewhere); code outside every record keeps the JIT's threshold. Dynarmic,
 Box64, FEX and ARMeilleure translate at the first run; Ryujinx's PPTC translates the recorded profile at boot. Log/F8:
 the PERF cycles line of each thread ends with `interpreted-why per frame: below-threshold X K cycles,
 outside-code-cache Y K, queued Z K, sent-to-demand N blocks`; the F8 thread description adds `sent-to-demand=N`.
@@ -455,9 +455,9 @@ comparison. Tests: `CodeRevalidateTests` (unchanged blocks are the same objects 
 changed ARM and Thumb-32 code and a dependent block are dropped; a compiled x64 loop keeps its entry and runs again,
 and after a load with another loop body the new code runs, not the old translation).
 
-## perf/jitvfp64 (2026-12-13): doubleword VFP accesses (`VITASHARP_JIT_VFP64=1`)
+## perf/jitvfp64 (2026-12-13): doubleword VFP accesses
 
-On by default on Android only (`=0` turns it off), ARM64 only (read in `NativeArm64Compiler.Lower`); without it the code does not change
+On on Android only (until 2026-12-14 with a key, `VITASHARP_JIT_VFP64`), ARM64 only (read in `NativeArm64Compiler.Lower`); without it the code does not change
 (`Arm64DefaultCodeIsUnchanged`).
 
 **Why.** Each D register of VLDM/VSTM/VLDR/VSTR was two 32-bit accesses through general registers and two S entries of the
@@ -471,14 +471,15 @@ memory). A D register crossing into an unmapped page aborts at that page's start
 last guard of the instruction is the one of its second word (`IrBuilder.LoadWordPair`). The dirty mark covers the page after
 the marked one. After an abort in the middle of the instruction, what its own loads left in D registers and its stores in
 memory is UNKNOWN in the ARM ARM and the instruction runs again. `VITASHARP_NATIVE_VERIFY=1` does not log `StoreD`: it
-skips blocks with VSTM/VSTR of D registers while the key is on.
+skips blocks with VSTM/VSTR of D registers while it is on.
 
 Tests: `Arm64VfpDoublesUseOneAccessEach`, `Arm64WideVfpMatchesInterpreter`, `Arm64WideVfpDataAbortsMatchTheInterpreter`.
 Not measured on a device yet.
 
-## perf/bigjit-nflags (2026-12-13): guest flags in the host's NZCV (`VITASHARP_JIT_NFLAGS=1`)
+## perf/bigjit-nflags (2026-12-13): guest flags in the host's NZCV
 
-On by default on Android only (with `VITASHARP_JIT_SRA`, from which it is independent; `=0` turns it off); without it the code is the one described below, word by word
+On on Android only, with the static registers below (until 2026-12-14 with the keys `VITASHARP_JIT_NFLAGS` and
+`VITASHARP_JIT_SRA`); without it the code is the one described below, word by word
 (`Arm64DefaultCodeIsUnchanged` hashes 1522 blocks against the code of 69f0b92d6). Pinned counters only.
 
 **Why.** A guest compare at the end of a block cost a `cset` per flag and two `stp`, and the next block loaded the words
@@ -509,9 +510,9 @@ Device's mode (budget only), host instructions per iteration, default -> nflags 
 
 **References.** FEX keeps the x86 flags in NZCV between blocks; Box64's NATIVEFLAGS does it inside a block.
 
-## perf/bigjit-sra (2026-12-11): guest registers in host registers (`VITASHARP_JIT_SRA=1`)
+## perf/bigjit-sra (2026-12-11): guest registers in host registers
 
-On by default on Android only; without the key elsewhere, or with `=0`, every block is the code described below. Only with pinned counters
+On on Android only; elsewhere every block is the code described below. Only with pinned counters
 (the device's mode).
 
 **Why.** The code-quality table (`Arm64CodeQualityTable`) showed that a linked loop spends most of its host instructions
@@ -1142,12 +1143,8 @@ callouts in lock loops plus NEON callouts); IL 24.6. That regression is what the
 - `VITASHARP_NATIVE_TIERUP=0`: no IL tier-up.
 - `VITASHARP_NATIVE_A64_NOOPT=all|pin,backedge,fuse,pair,vcache,fpcr,fpcheck,dirty,lit`: ARM64 backend optimisations off
   (bisection on a device, see "perf/arm64-jit").
-- `VITASHARP_JIT_SRA=1`: ARM64 static registers, guest R0-R7 and R12-R14 kept in host registers between linked blocks (see
-  "perf/bigjit-sra"); default: on on Android, off elsewhere.
-- `VITASHARP_JIT_NFLAGS=1`: ARM64 guest flags kept in the host's NZCV between linked blocks (see "perf/bigjit-nflags");
-  default: on on Android, off elsewhere.
-- `VITASHARP_JIT_VFP64=1`: ARM64 one 64-bit guest access per D register of VLDM/VSTM/VLDR/VSTR (see
-  "perf/jitvfp64"); default: on on Android, off elsewhere.
+- The static registers, the guest flags in NZCV and the 64-bit VFP accesses have no key: on on Android, off elsewhere
+  (`Arm64Emitter.OnByDefault`); the tests set `StaticRegs`, `NativeFlags` and `WideVfp`.
 - `VITASHARP_NATIVE_VALIDATE=1`: validate IR of every block.
 - `VITASHARP_NATIVE_COUNTERS=1`: x64 blocks count executed VFP/NEON ops and conditional branches (PERF cycles lines).
 - `VITASHARP_NATIVE_CORPUS=file`: append every compiled block (for `CompileCostBenchmark`, read via `VITASHARP_BENCH_CORPUS`).
