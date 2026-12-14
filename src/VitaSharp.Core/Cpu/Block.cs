@@ -1153,6 +1153,10 @@ public sealed unsafe class BlockCache
         }
     }
 
+    /// <summary>Test point: called when a block that leaves the cache was seen without native code, before it is marked
+    /// (<see cref="Block.Invalidated"/>).</summary>
+    internal Action<Block>? NoCodeSeen { get; set; }
+
     /// <summary>A block left the cache: native exits linked to it must go back through the dispatcher. A block
     /// translated ahead that never ran gives its code back to the arena at once (it was never published).</summary>
     private static void Retire(Block b)
@@ -1162,13 +1166,16 @@ public sealed unsafe class BlockCache
             return;
         }
 
-        if (b.NativeEntry != 0)
+        bool codeSeen = b.NativeEntry != 0;
+        if (!codeSeen)
         {
-            Native.NativeRuntime.Unlink(b);
+            b.Owner?.NoCodeSeen?.Invoke(b);
         }
-        else
+
+        // also without code: a JIT worker may be installing it at this moment
+        if (Native.NativeRuntime.Unlink(b) && !codeSeen)
         {
-            b.Invalidated = true;
+            Interlocked.Increment(ref Native.NativeRuntime.RewrittenWhilePublished);
         }
     }
 

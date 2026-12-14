@@ -159,7 +159,7 @@ public sealed unsafe class NativeX64Compiler : IBlockCompiler
             .Select(i => $"{(Op)i} {hits[i] / 1000}K");
         long blocks = Math.Max(1, CompiledBlocks);
         return $"Native backend: {CodeBytes / 1024} KB code, {CompiledBlocks} blocks ({(double)CompiledGuestInstructions / blocks:F1} guest instructions, " +
-               $"{CodeBytes / blocks} bytes each), return stack: {ReturnStackCalls} calls, {ReturnStackReturns} returns; {NativeRuntime.Links} links ({NativeRuntime.Unlinks} undone), {NativeRuntime.TieredUp} blocks tiered up to IL, " +
+               $"{CodeBytes / blocks} bytes each), return stack: {ReturnStackCalls} calls, {ReturnStackReturns} returns; {NativeRuntime.Links} links ({NativeRuntime.Unlinks} undone), {NativeRuntime.RewrittenWhilePublished} blocks rewritten while published, {NativeRuntime.TieredUp} blocks tiered up to IL, " +
                $"static instructions inline {inl} / callout {call} ({100.0 * inl / Math.Max(1, inl + call):F1}% inline); top callouts: {string.Join(", ", top)}; " +
                $"executed callouts {hits.Sum() / 1000}K: {string.Join(", ", hot)}; by class: {string.Join(", ", CalloutClasses.Top(40))}{NativeRuntime.HotCodeText()}";
     }
