@@ -677,9 +677,11 @@ public sealed unsafe partial class NativeJitTests
     /// Blocks of the greatest length, with and without data abort guards (their exits are laid out after the block): longer
     /// than the one-instruction budget check reaches (32 KB) they are lowered with its long form, and with a budget that is
     /// spent at once and one that is not they end in the interpreter's state. The log has each block's length and whether
-    /// its short form could be encoded at all.
+    /// its short form could be encoded at all. One case compiles and runs for 15 s: under the coverage instrumentation it
+    /// passed the 10 minutes after which the run is taken for hung, so it is not part of that measurement.
     /// </summary>
     [Arm64SandboxTheory]
+    [Trait("Category", "Timing")]
     [InlineData("E0B44005", false)]                     // adcs r4, r4, r5
     [InlineData("E1901F9F,E1803F94", false)]            // ldrex r1, [r0]; strex r3, r4, [r0]
     [InlineData("E8B000FE,E240001C,E0D44001", false)]   // ldmia r0!, {r1-r7}; sub r0, r0, #28; sbcs r4, r4, r1
