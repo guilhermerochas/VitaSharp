@@ -238,8 +238,11 @@ public sealed unsafe class PrecompileGameplayPolicyTests(GuestMemoryFixture fixt
                 runs.Add(CodePrecompiler.Run(new BlockCache(), AddressSpace.Current, Seeds(code), null, null, 2, null, CancellationToken.None, budget: budget));
             }
 
-            Assert.True(SpinWait.SpinUntil(() => budget.Paced + budget.Waiting == threads, TimeSpan.FromMinutes(1)), "the threads did not all stop");
+            // a thread that takes a free slot counts as waiting for a moment, so the sum alone can be reached before the
+            // budget is spent: the state that stays is one thread waiting for the budget and the others for its slot
+            bool stopped = SpinWait.SpinUntil(() => budget.Paced == 1 && budget.Waiting == threads - 1, TimeSpan.FromMinutes(1));
             output.WriteLine(budget.Line());
+            Assert.True(stopped, $"{budget.Paced} threads wait for the budget and {budget.Waiting} for a slot");
             Assert.Equal(1, budget.Paced);
             Assert.Equal(threads - 1, budget.Waiting);
         }
