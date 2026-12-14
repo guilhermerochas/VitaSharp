@@ -833,7 +833,11 @@ adb shell (Get-Content -Raw tools\dev\android-data-root.txt).Trim()             
 ## Motion sensors and cameras
 
 Compiled into the app, not run on a device yet (item 11 of the list at the end). `GameSensors` (game process) owns both
-and follows the activity: listeners and cameras only between `onResume` and `onPause`.
+and follows the activity: listeners and cameras only between `onResume` and `onPause`. The motion listeners also follow
+the game (`MotionSensorSwitch`, `HostServices.MotionDemand`): registered while one of SceMotion's clients samples
+(`sceMotionStartSampling` to `sceMotionStopSampling`, as the console's sensors) and the player has not paused, the
+magnetometer only between `sceMotionMagnetometerOn` and `Off`; a loaded save state that samples turns them on. The F8
+report's `motion:` line ends with whether they are on and for whom.
 
 - **Motion** (`AndroidMotionSensors`, the core's `IMotionSource` through `AndroidMotion`): `TYPE_ACCELEROMETER` and
   `TYPE_GYROSCOPE` at `SENSOR_DELAY_GAME` on a `sensors` HandlerThread, each gyroscope event paired with the latest
@@ -850,7 +854,7 @@ and follows the activity: listeners and cameras only between `onResume` and `onP
   the session's earlier motion source (a hardware keyboard's tilt keys) drives the Vita, like the desktop where a
   controller's gyroscope wins over the keys. **Recentralizar movimento** (pause menu, while a sensor device is in use)
   makes the pose the phone is held in the Vita lying flat, screen up (the at-rest pose of the tilt keys); doing it with
-  the phone lying flat clears it.
+  the phone lying flat clears it. The sensors are off in the pause menu: the pose is the first one after it closes.
 - **Camera** (`AndroidCamera`, the core's `ICameraSource`): Camera2 with an `ImageReader` in `YUV_420_888`; Vita
   camera 0 (front) opens the phone's front camera, 1 (back) the back one (an external camera, then any, when one is
   missing). The capture size is the smallest covering the game's request with the closest aspect ratio, the AE
@@ -1512,9 +1516,9 @@ runs, Devious Dungeon 11.2 M); Devious Dungeon town 49.3-49.8 fps against 47.2-4
     cache (`<data>/shadercache/titles/<TITLEID>/astc`, at most 512 MB, `VITASHARP_ASTC_CACHE_MB`); `PERF gpu`'s
     renderings per scene and hoisted breaks, and the tile load/store counters in the device's profiler (Snapdragon
     Profiler / Arm Performance Studio: fewer GMEM loads and stores per frame than with `VITASHARP_SCENE_BREAKS=strict`).
-11. **Motion sensors and cameras** ([above](#motion-sensors-and-cameras)): the log's `Motion:` lines at start
-    (`Sensores do celular`, `phone sensors registered (<accelerometer>, <gyroscope>, rotation 90)`), then
-    `phone sensors drive the Vita's motion sensors` once the game samples. Axes, in a SceMotion game (Tearaway,
+11. **Motion sensors and cameras** ([above](#motion-sensors-and-cameras)): the log's `Motion:` line at start
+    (`Sensores do celular`), then, once the game samples and not before, `phone sensors registered (<accelerometer>,
+    <gyroscope>, rotation 90, magnetometer off)` and `phone sensors drive the Vita's motion sensors`. Axes, in a SceMotion game (Tearaway,
     Invizimals; also Devious Dungeon, God of War, Killzone import SceMotion): phone flat on the table = the game's at-rest
     view; raising the screen's top edge, lowering its right edge and turning the phone flat on the table each move the
     game the way a Vita would (not mirrored or swapped), the same after turning the phone over (ROTATION_270; the

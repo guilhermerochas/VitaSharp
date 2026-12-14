@@ -15,7 +15,10 @@
  * VLDM, NEON multiplications by a scalar and VSTM on matrices aligned to 4 bytes only, against the same product in C on
  * small integers (exact in single precision), and copies of 32 bytes with VLDM/VSTM at every word offset around a page
  * boundary, with the bytes next to the copy untouched.
+ * Code outside every module too (a block of sceKernelAllocMemBlockForVM, what a program's own translator writes): small
+ * functions that call each other, written, run, written again with other values and run again.
  */
+#include <psp2/kernel/sysmem.h>
 #include <psp2/kernel/threadmgr.h>
 
 #include "app.h"
@@ -273,6 +276,58 @@ static unsigned int copy_across_pages(void)
     return checksum;
 }
 
+#define WRITTEN_BLOCK (1024 * 1024)
+#define WRITTEN_FUNCTIONS 64
+
+/* Function i adds its value to r0 and goes on at function i + 1, the last one returns: ARM add and b, or add and bx lr. */
+static int write_functions(SceUID block, unsigned int *code, unsigned int firstValue)
+{
+    int result = sceKernelOpenVMDomain();
+    if (result < 0)
+    {
+        return result;
+    }
+
+    for (unsigned int i = 0; i < WRITTEN_FUNCTIONS; i++)
+    {
+        code[i * 4] = 0xE2800000u | (firstValue + i); /* add r0, r0, #value */
+        code[i * 4 + 1] = i + 1 < WRITTEN_FUNCTIONS ? 0xEA000001u : 0xE12FFF1Eu; /* b to the next one : bx lr */
+        code[i * 4 + 2] = 0xE12FFF1Eu;
+        code[i * 4 + 3] = 0xE12FFF1Eu;
+    }
+
+    sceKernelCloseVMDomain();
+    return sceKernelSyncVMDomain(block, code, WRITTEN_FUNCTIONS * 16);
+}
+
+static void check_written_code(void)
+{
+    SceUID block = sceKernelAllocMemBlockForVM("vstest_written", WRITTEN_BLOCK);
+    void *base = NULL;
+    unsigned int first = 0;
+    unsigned int second = 0;
+    int result = block < 0 ? block : sceKernelGetMemBlockBase(block, &base);
+    if (result >= 0)
+    {
+        unsigned int (*run)(unsigned int) = (unsigned int (*)(unsigned int))base;
+        result = write_functions(block, base, 1);
+        if (result >= 0)
+        {
+            first = run(0);
+            result = write_functions(block, base, 101);
+            second = result >= 0 ? run(0) : 0;
+        }
+    }
+
+    /* 1 + 2 + ... + 64, then 101 + 102 + ... + 164 */
+    result_check(AREA, "jit_state_code_outside_modules", first == 2080 && second == 8480,
+                 "0x%08X, sums %u and %u, expected 2080 and 8480", (unsigned int)result, first, second);
+    if (block >= 0)
+    {
+        sceKernelFreeMemBlockForVM(block);
+    }
+}
+
 static volatile unsigned int g_jitStateResults[2];
 static volatile int g_jitStateFlagResults[2];
 
@@ -330,4 +385,5 @@ void test_jit_state_run(void)
     int wrongValue = check_matrix_products();
     result_check(AREA, "jit_state_vfp_matrix_word_aligned", wrongValue == 0, "first wrong value %d (0: none)", wrongValue);
     check_mix("jit_state_vfp_copy_across_pages", copy_across_pages(), 0x953029D8u);
+    check_written_code();
 }

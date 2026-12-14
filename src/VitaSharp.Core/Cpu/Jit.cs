@@ -231,9 +231,9 @@ public static unsafe class Jit
     /// The most native code the ahead-of-time translation may keep in the arena (what ran and what waits to run), the
     /// rest being for the code the game compiles while it runs (a full arena would leave every later block
     /// interpreted): 128 MiB on a desktop (Assassin's Creed III: Liberation runs ~150k distinct blocks, ~48 MiB, in its
-    /// first minutes), 64 MiB on Android, where memory is shorter.
+    /// first minutes), 64 MiB on Android, where memory is shorter. Tests may lower it.
     /// </summary>
-    public static readonly long AheadBudget = DefaultAheadBudget(OperatingSystem.IsAndroid());
+    public static long AheadBudget = DefaultAheadBudget(OperatingSystem.IsAndroid());
 
     /// <summary>The most speculative code waiting to run (<see cref="SpeculativeBytes"/>): beyond it the
     /// precompilation evicts its oldest speculative blocks that never ran (<see cref="CodePrecompiler"/>), so the arena
@@ -314,6 +314,7 @@ public static unsafe class Jit
         }
 
         Interlocked.Add(ref AheadBytes, -size);
+        CodePrecompiler.RoomMade();
         Interlocked.Increment(ref EvictedBlocks);
         Interlocked.Add(ref EvictedBytes, size);
         if (entry != 0 && size > 0)

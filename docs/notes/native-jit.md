@@ -245,6 +245,15 @@ waited for by the one thread holding the single slot. Log/F8: `PERF precompile: 
 so far (B B allocated per block in steady state, W KB thread warm-up), M blocks left; ...; policy demand: ...` (or
 `policy budget: ...`, `policy full: ...`). Tests: `PrecompileGameplayPolicyTests`.
 
+**One run per block, and asleep at the limit (2026-12-14).** Each module loaded after the boot has its own run, and every
+run used to get every block the game reached (FIFA 13 on a phone: 76.7 thousand blocks, 312 thousand queue items in
+10 s). A block now goes only to the run of its module, or to the first run when it is outside every module. When the code
+translated ahead reaches `Jit.AheadBudget` (64 MB on Android, 128 MB elsewhere) with no guess left to evict, the
+background threads sleep until code is given back (`Jit.EvictAhead`), with the queue kept; before, they emptied it
+without translating (8.1 s of CPU in 10 s). Log: `JIT precompile: stopped, code translated ahead X of Y MB ...`, once per
+session; `PERF precompile` ends with the blocks queued, the MB and the limit, the threads asleep and the blocks left to
+the JIT. Tests: `PrecompileOwnerAndLimitTests`.
+
 **perf/fifajit1 (2026-12-11): covered blocks that ran before a load go to the demand too.** Only a block's first
 interpreted run sent it to the demand work (`CpuCore` `ExecCount == 1` -> `CodeCache.OnFirstRun`). After a save-state
 load that keeps the translations, the kept blocks with no code ran before the load: no first run is left, and the

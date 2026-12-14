@@ -25,15 +25,53 @@ public sealed partial class Sensors : HleModule
     long NowUs => (long)Emu.Kernel.ProcessTimeUs;
     void Poll() => _device.Poll(Emu.Host.Motion, NowUs);
 
-    [Hle] int sceMotionStartSampling() { if (_sampling) return ERR_ALREADY_SAMPLING; _sampling = true; return 0; }
-    [Hle] int sceMotionStopSampling() { if (!_sampling) return ERR_NOT_SAMPLING; _sampling = false; return 0; }
+    [Hle]
+    int sceMotionStartSampling()
+    {
+        if (_sampling)
+        {
+            return ERR_ALREADY_SAMPLING;
+        }
+
+        _sampling = true;
+        UpdateDemand();
+        return 0;
+    }
+
+    [Hle]
+    int sceMotionStopSampling()
+    {
+        if (!_sampling)
+        {
+            return ERR_NOT_SAMPLING;
+        }
+
+        _sampling = false;
+        UpdateDemand();
+        return 0;
+    }
+
     /// <summary>The current attitude becomes the origin (tilt from gravity, heading zero).</summary>
     [Hle] int sceMotionReset() { _device.Reset(); return 0; }
     // driver_us 3.74: the switch goes to the sensor driver (SceMotionDev) and is kept for GetMagnetometerState. With it
     // on and the host source's magnetometer giving a stable field, sceMotionGetState reports the NED matrix and STABLE
     // (MotionDevice.WriteState); without one, UNSTABLE and the NED matrix = the rotation matrix, as before
-    [Hle] int sceMotionMagnetometerOn() { _magnetometer = true; return 0; }
-    [Hle] int sceMotionMagnetometerOff() { _magnetometer = false; return 0; }
+    [Hle]
+    int sceMotionMagnetometerOn()
+    {
+        _magnetometer = true;
+        UpdateDemand();
+        return 0;
+    }
+
+    [Hle]
+    int sceMotionMagnetometerOff()
+    {
+        _magnetometer = false;
+        UpdateDemand();
+        return 0;
+    }
+
     [Hle] int sceMotionGetMagnetometerState() => _magnetometer ? 1 : 0;
     /// <summary>The library keeps the value it was given (any non-zero turns the correction on) and gives it back.</summary>
     [Hle]
@@ -305,7 +343,8 @@ public sealed partial class Sensors : HleModule
     /// <summary>
     /// The F8 capture's context.txt "motion:" line: the host source (live or at rest), sampling, the magnetometer
     /// switch, the field readings kept, whether the field is stable and its value (uT, the Vita's axes), the samples
-    /// taken, the magnetometer calibration version and how far each reader of the driver's records got.
+    /// taken, the magnetometer calibration version, how far each reader of the driver's records got, and whether the
+    /// host's sensors are on and for whom.
     /// </summary>
     public static string ContextLine(Emulator emu)
     {
@@ -346,6 +385,8 @@ public sealed partial class Sensors : HleModule
             }
         }
 
+        sb.Append(", ");
+        sb.Append(Emu.Host.MotionDemand.Describe());
         return sb.ToString();
     }
 

@@ -339,8 +339,54 @@ public sealed class CodePrecompiler
             }
         }
 
+        /// <summary>Blocks queued so far by the runs under this budget, translated or not (report time).</summary>
+        public long BlocksQueued
+        {
+            get
+            {
+                long queued = 0;
+                foreach (CodePrecompiler run in _runs.Keys)
+                {
+                    queued += run.KnownBlocks;
+                }
+
+                return queued;
+            }
+        }
+
+        private int _limitLogged;
+
+        internal void CountAsleep(int change)
+        {
+            Interlocked.Add(ref _asleepAtLimit, change);
+        }
+
+        internal void CountLeftToTheJit()
+        {
+            Interlocked.Increment(ref _leftToTheJit);
+        }
+
+        /// <summary>Says once per session that the background translation stopped, and why.</summary>
+        internal void LogLimit()
+        {
+            if (Interlocked.Exchange(ref _limitLogged, 1) == 0)
+            {
+                Util.Log.Info($"JIT precompile: stopped, {LimitText()} and no guess is left to give up; {Translated} blocks translated in the background, "
+                    + $"{BlocksLeft} left in the queue. The JIT compiles what the game reaches from here; the threads sleep until there is room");
+            }
+        }
+
+        /// <summary>The code translated ahead and its limit, in MB.</summary>
+        private static string LimitText() => FormattableString.Invariant(
+            $"code translated ahead {Volatile.Read(ref Jit.AheadBytes) / (1024.0 * 1024):F1} of {Jit.AheadBudget / (1024.0 * 1024):F1} MB");
+
         internal void Register(CodePrecompiler run)
         {
+            if (_runs.IsEmpty)
+            {
+                Volatile.Write(ref _limitLogged, 0); // a new session
+            }
+
             _runs.TryAdd(run, 0);
         }
 
@@ -444,7 +490,10 @@ public sealed class CodePrecompiler
                 GameplayPolicy.Demand => "policy demand: while the game runs, only the code it reaches and the blocks right after it",
                 GameplayPolicy.Budget => $"policy budget: allocation budget {BytesPerSecond / 1024} KB/s while the game runs, {Paced} threads waiting for it",
                 _ => "policy full: no allocation budget",
-            };
+            }
+            + $"; {BlocksQueued} blocks queued so far by {_runs.Count} runs; {LimitText()}"
+            + (AsleepAtLimit > 0 ? $": stopped at that limit, {AsleepAtLimit} threads asleep" : "")
+            + $", {LeftToTheJit} blocks the game reached left to the JIT there";
 
         public int Slots { get; }
 
@@ -490,6 +539,21 @@ public sealed class CodePrecompiler
         public long EmptySteps => Interlocked.Read(ref _emptySteps);
 
         private long _emptySteps;
+
+        /// <summary>Threads asleep now because the code translated ahead is at its limit (<see cref="Jit.AheadBudget"/>)
+        /// and no guess is left to give up.</summary>
+        public int AsleepAtLimit => Volatile.Read(ref _asleepAtLimit);
+
+        private int _asleepAtLimit;
+
+        /// <summary>Blocks the game reached while the threads slept at the limit: not queued, the JIT compiles them when
+        /// they get hot.</summary>
+        public long LeftToTheJit => Interlocked.Read(ref _leftToTheJit);
+
+        private long _leftToTheJit;
+
+        /// <summary>Called by a thread that found no room, right before it sleeps (tests: room made at that moment).</summary>
+        public Action? GoingToSleep { get; set; }
 
         internal void CountEmptyStep()
         {
@@ -542,6 +606,7 @@ public sealed class CodePrecompiler
     public void Stop()
     {
         _stop.Cancel();
+        WakeSleepers();
         _work.Release(64);
         _budget.Forget(this);
     }
@@ -572,6 +637,27 @@ public sealed class CodePrecompiler
             return queued;
         }
     }
+
+    /// <summary>Whether this run follows code at all (false: it only translates the blocks it was given).</summary>
+    internal bool FollowsCode => _follow != null;
+
+    /// <summary>Whether the code at <paramref name="pc"/> is in this run's modules.</summary>
+    internal bool Owns(uint pc) => _follow != null && _follow(pc);
+
+    /// <summary>The process's run that owns an address, null when none does (<see cref="CodeCache"/>). A block outside every
+    /// module goes to one run only, and what it leads to inside a module goes to that module's run.</summary>
+    internal Func<uint, CodePrecompiler?>? OwnerOf { get; set; }
+
+    /// <summary>The run that takes what a block the game reached leads to at <paramref name="pc"/>; null: none.</summary>
+    private CodePrecompiler? RunFor(uint pc) => _follow!(pc) ? this : OwnerOf?.Invoke(pc);
+
+    /// <summary>Blocks the game reached that were handed to this run (<see cref="Expand(Block, bool)"/>).</summary>
+    public long ReachedBlocks => Interlocked.Read(ref _reachedBlocks);
+
+    private long _reachedBlocks;
+
+    /// <summary>Blocks this run queued so far, translated or not.</summary>
+    public long KnownBlocks => Volatile.Read(ref _known);
 
     private static ulong Key(uint pc, bool thumb) => pc | (thumb ? 1ul << 32 : 0);
 
@@ -624,6 +710,14 @@ public sealed class CodePrecompiler
             return;
         }
 
+        // asleep at the limit: queued, the block would only wait there; the JIT compiles it when it gets hot
+        if (_budget.AsleepAtLimit > 0 && !Jit.ArenaHasRoomForAhead())
+        {
+            _budget.CountLeftToTheJit();
+            return;
+        }
+
+        Interlocked.Increment(ref _reachedBlocks);
         Interlocked.Increment(ref _outstanding[Levels]);
         _executed.Enqueue((block, interpreted));
         _work.Release();
@@ -767,6 +861,14 @@ public sealed class CodePrecompiler
             // the slot comes first: the thread that holds it is the one that waits for the allocation budget, the others
             // wait for the slot
             bool background = Volatile.Read(ref _foreground) == 0;
+            // the code translated ahead is at its limit and no guess is left to give up: work taken now would be looked at
+            // and dropped (8.1 s of CPU in 10 s of FIFA 13 on a phone), so the thread sleeps and the work stays queued
+            if (background && !RoomAhead())
+            {
+                SleepUntilRoom();
+                continue;
+            }
+
             if (background && !_budget.Enter(_stop.Token))
             {
                 break;
@@ -845,6 +947,53 @@ public sealed class CodePrecompiler
         catch (OperationCanceledException)
         {
             // Stop: the caller's loop ends
+        }
+    }
+
+    private static readonly object s_room = new();
+    private static int s_asleep;
+
+    /// <summary>Sleeps while the code translated ahead is at its limit, until <see cref="RoomMade"/> or <see cref="Stop"/>.
+    /// The thread counts itself asleep before it looks at the limit again, and room is made before that count is read: one
+    /// of the two always sees the other, so no wake is lost and no time limit is needed.</summary>
+    private void SleepUntilRoom()
+    {
+        _budget.GoingToSleep?.Invoke();
+        _budget.LogLimit();
+        lock (s_room)
+        {
+            Interlocked.Increment(ref s_asleep);
+            _budget.CountAsleep(1);
+            try
+            {
+                while (!_stop.IsCancellationRequested && !Jit.ArenaHasRoomForAhead())
+                {
+                    Monitor.Wait(s_room);
+                }
+            }
+            finally
+            {
+                _budget.CountAsleep(-1);
+                Interlocked.Decrement(ref s_asleep);
+            }
+        }
+    }
+
+    /// <summary>Code translated ahead was given back (<see cref="Jit.EvictAhead"/>): the threads asleep at the limit look
+    /// again.</summary>
+    internal static void RoomMade()
+    {
+        if (Volatile.Read(ref s_asleep) != 0)
+        {
+            WakeSleepers();
+        }
+    }
+
+    private static void WakeSleepers()
+    {
+        lock (s_room)
+        {
+            Monitor.PulseAll(s_room);
         }
     }
 
@@ -1000,7 +1149,7 @@ public sealed class CodePrecompiler
             return;
         }
 
-        Follow(block, exits, Priority.Frontier, 0, Priority.Running);
+        Follow(block, exits, Priority.Frontier, 0, Priority.Running, reached: true);
 
         // the rest of the function it is in (the exception index names the function starts)
         if (_functionStart?.Invoke(block.Start) is not { } start || start == 0)
@@ -1076,6 +1225,18 @@ public sealed class CodePrecompiler
         }
     }
 
+    /// <summary>Whether a block may be translated ahead now, after giving up guesses if the code is at its limit.</summary>
+    internal static bool RoomAhead()
+    {
+        if (Jit.ArenaHasRoomForAhead())
+        {
+            return true;
+        }
+
+        MakeRoom();
+        return Jit.ArenaHasRoomForAhead();
+    }
+
     /// <summary>The next speculative block to evict, in <see cref="EvictionOrder"/>; false when none is left.</summary>
     private static bool TakeWeakestGuess(out (Block Block, CodePrecompiler Run) guess)
     {
@@ -1107,9 +1268,9 @@ public sealed class CodePrecompiler
 
         foreach ((uint Pc, bool Thumb) exit in exits)
         {
-            if (_follow!(exit.Pc) && Add(exit, Priority.Running, NoFollow, demand: OnDemand))
+            if (RunFor(exit.Pc) is { } run && run.Add(exit, Priority.Running, NoFollow, demand: OnDemand))
             {
-                Interlocked.Increment(ref _found);
+                Interlocked.Increment(ref run._found);
             }
         }
     }
@@ -1149,7 +1310,9 @@ public sealed class CodePrecompiler
     /// guess (it ran), so not evicted either; a block evicted as a guess and then reached is translated once more.</summary>
     private const int Reached = -2;
 
-    private void Follow(Block block, List<(uint Pc, bool Thumb)> exits, Priority priority, int depth, Priority source)
+    /// <summary>Queues what <paramref name="block"/> leads to. <paramref name="reached"/>: the game ran it, so an exit into
+    /// another run's module goes to that run (<see cref="RunFor"/>).</summary>
+    private void Follow(Block block, List<(uint Pc, bool Thumb)> exits, Priority priority, int depth, Priority source, bool reached = false)
     {
         if (block.Insts.Length > 0 && ReturnsAfter(in block.Insts[^1]))
         {
@@ -1186,9 +1349,15 @@ public sealed class CodePrecompiler
                 exitPriority = Priority.Running;
             }
 
-            if (_follow!(exit.Pc) && Add(exit, exitPriority, exitDepth))
+            CodePrecompiler? run = _follow!(exit.Pc) ? this : null;
+            if (reached)
             {
-                Interlocked.Increment(ref _found);
+                run = RunFor(exit.Pc);
+            }
+
+            if (run != null && run.Add(exit, exitPriority, exitDepth))
+            {
+                Interlocked.Increment(ref run._found);
             }
         }
     }

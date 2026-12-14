@@ -136,6 +136,8 @@ public sealed class SensorMotionSource : IMotionSource
     private int _head, _count;
     private Vector3 _accel, _gravity, _field;
     private bool _hasAccel, _hasGyro;
+    /// <summary>The sensors are off; since they were, no accelerometer event came; a re-centre waits for it.</summary>
+    private bool _idle, _awaitingAccel, _recentrePending;
     private Quaternion _recentre = Quaternion.Identity;
     private volatile int _rotation;
 
@@ -164,6 +166,31 @@ public sealed class SensorMotionSource : IMotionSource
         }
     }
 
+    /// <summary>The sensors are off (nobody samples, paused, in the background). What they said before is old when they
+    /// come back: samples wait for a new acceleration, and a re-centre asked for meanwhile takes it.</summary>
+    public bool Idle
+    {
+        get
+        {
+            lock (_lock)
+            {
+                return _idle;
+            }
+        }
+        set
+        {
+            lock (_lock)
+            {
+                _idle = value;
+                if (value)
+                {
+                    _awaitingAccel = true;
+                    _field = Vector3.Zero;
+                }
+            }
+        }
+    }
+
     /// <summary>The re-centre rotation in use (identity = none).</summary>
     public Quaternion RecentreRotation
     {
@@ -182,8 +209,14 @@ public sealed class SensorMotionSource : IMotionSource
         lock (_lock)
         {
             _accel = ms2;
-            _gravity = _hasAccel ? Vector3.Lerp(_gravity, ms2, GravityAlpha) : ms2;
+            _gravity = _hasAccel && !_awaitingAccel ? Vector3.Lerp(_gravity, ms2, GravityAlpha) : ms2;
             _hasAccel = true;
+            _awaitingAccel = false;
+            if (_recentrePending)
+            {
+                _recentrePending = false;
+                RecentreToGravity();
+            }
         }
     }
 
@@ -203,7 +236,7 @@ public sealed class SensorMotionSource : IMotionSource
         lock (_lock)
         {
             _hasGyro = true;
-            if (!_hasAccel)
+            if (!_hasAccel || _awaitingAccel)
             {
                 return;
             }
@@ -229,19 +262,30 @@ public sealed class SensorMotionSource : IMotionSource
         : AndroidMotionAxes.FromController(us, accel, gyro);
 
     /// <summary>The pose held now reads as the Vita lying flat, screen up, from the next sample on. Recentring while
-    /// the device lies flat clears it.</summary>
+    /// the device lies flat clears it. With the sensors off (the pause menu's action) it is the pose they first report
+    /// when they come back.</summary>
     public void Recenter()
     {
         lock (_lock)
         {
-            if (!_hasAccel)
+            if (_idle || _awaitingAccel)
             {
+                _recentrePending = true;
                 return;
             }
 
-            _recentre = AndroidMotionAxes.Recentre(Map(0, _gravity, Vector3.Zero).Acceleration);
-            Log.Info($"Motion: re-centred {Name} (gravity {Map(0, _gravity, Vector3.Zero).Acceleration:F2} G)");
+            if (_hasAccel)
+            {
+                RecentreToGravity();
+            }
         }
+    }
+
+    private void RecentreToGravity()
+    {
+        Vector3 pose = Map(0, _gravity, Vector3.Zero).Acceleration;
+        _recentre = AndroidMotionAxes.Recentre(pose);
+        Log.Info($"Motion: re-centred {Name} (gravity {pose:F2} G)");
     }
 
     /// <summary>Forgets the samples queued so far (a listener registered again after a pause).</summary>

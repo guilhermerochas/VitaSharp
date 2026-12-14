@@ -203,4 +203,11 @@ public static class HostThreads
     [DllImport("libc")] private static extern int pthread_set_qos_class_self_np(uint qosClass, int relativePriority);
     [DllImport("libc", SetLastError = true)] private static extern int setpriority(int which, uint who, int prio);
     [DllImport("libc", SetLastError = true)] private static extern int getpriority(int which, uint who);
+
+    /// <summary>Starts a host thread that serves every process until the app ends. It belongs to none: the address space
+    /// of the guest thread that needed it first does not flow into it (Memory.AddressSpace).</summary>
+    internal static void StartProcessWide(Thread thread)
+    {
+        thread.UnsafeStart(); // without the starter's execution context, which carries the address space
+    }
 }

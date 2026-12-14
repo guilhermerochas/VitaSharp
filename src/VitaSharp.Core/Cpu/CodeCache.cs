@@ -195,6 +195,7 @@ public sealed class CodeCache
     private (uint Start, uint End)[] _examined = [];
 
     private int _regionsPending;
+    private int _regionNumber;
 
     /// <summary>Whether code outside the modules becomes code regions (<see cref="Util.EnvVars.CodeCacheHeapRegions"/>=0: no, for A/B).</summary>
     private static readonly bool s_heapRegionsOn = Environment.GetEnvironmentVariable(Util.EnvVars.CodeCacheHeapRegions) != "0";
@@ -239,6 +240,46 @@ public sealed class CodeCache
     /// save-state load otherwise waits for the JIT's threshold (64 runs and 2000 instructions on ARM64).</summary>
     internal static int CoveredDemandRunsOf(bool phone) => phone ? 2 : 0;
 
+    /// <summary>The run whose modules hold the code at <paramref name="pc"/> (the newest: a module may take the addresses of
+    /// an unloaded one), null when none does.</summary>
+    private CodePrecompiler? OwnerOf(uint pc)
+    {
+        CodePrecompiler[] runs = Volatile.Read(ref _active);
+        for (int i = runs.Length - 1; i >= 0; i--)
+        {
+            if (runs[i].Owns(pc))
+            {
+                return runs[i];
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// Hands a block the game reached to one run: its module's, or the first one that follows code when it is outside
+    /// every module. There is a run per module loaded after the boot, and each used to get every block: FIFA 13 on a
+    /// phone queued 312 thousand items for 76.7 thousand blocks in 10 s, and spent 8.1 s of CPU in the next 10 s
+    /// without translating one.
+    /// </summary>
+    private void HandToOneRun(Block block, bool interpreted)
+    {
+        CodePrecompiler? run = OwnerOf(block.Start);
+        if (run == null)
+        {
+            foreach (CodePrecompiler candidate in Volatile.Read(ref _active))
+            {
+                if (candidate.FollowsCode)
+                {
+                    run = candidate;
+                    break;
+                }
+            }
+        }
+
+        run?.Expand(block, interpreted);
+    }
+
     /// <summary>
     /// The interpreter ran a block with no compiled code again (<see cref="BlockCache.CoveredDemandRuns"/> runs or more,
     /// once per load): when a record covers it, it goes to the demand work as at its first run (<see cref="OnFirstRun"/>).
@@ -261,24 +302,18 @@ public sealed class CodeCache
             block.FirstRan = Jit.NextUse();
         }
 
-        foreach (CodePrecompiler run in Volatile.Read(ref _active))
-        {
-            run.Expand(block, interpreted: true);
-        }
+        HandToOneRun(block, interpreted: true);
     }
 
-    /// <summary>A block's compiled code ran for the first time: the runs widen their frontier around it.</summary>
+    /// <summary>A block's compiled code ran for the first time: its run widens its frontier around it.</summary>
     private void OnFirstUse(Block block)
     {
         CheckCovered(block);
-        foreach (CodePrecompiler run in Volatile.Read(ref _active))
-        {
-            run.Expand(block);
-        }
+        HandToOneRun(block, interpreted: false);
     }
 
     /// <summary>The interpreter ran a block for the first time: its order of first use is taken (it is recorded even if
-    /// it never gets hot, <see cref="Block.FirstRan"/>) and the runs widen their frontier around it too.</summary>
+    /// it never gets hot, <see cref="Block.FirstRan"/>) and its run widens its frontier around it too.</summary>
     private void OnFirstRun(Block block)
     {
         if (block.FirstRan == 0)
@@ -287,10 +322,7 @@ public sealed class CodeCache
         }
 
         CheckCovered(block);
-        foreach (CodePrecompiler run in Volatile.Read(ref _active))
-        {
-            run.Expand(block, interpreted: true);
-        }
+        HandToOneRun(block, interpreted: true);
     }
 
     private static bool InRanges((uint Start, uint End)[] ranges, uint pc)
@@ -357,13 +389,13 @@ public sealed class CodeCache
         {
             if (found != null && found.Size > MaxHeapRegionBytes)
             {
-                Util.Log.Info($"Code cache: code runs in {found.Name} at 0x{start:X8} ({found.Size >> 20} MB), larger than a code region ({MaxHeapRegionBytes >> 20} MB): not recorded");
+                Util.Log.Info($"Code cache: code runs outside the modules at 0x{start:X8} ({found.Size >> 20} MB), larger than a code region ({MaxHeapRegionBytes >> 20} MB): not recorded");
             }
 
             return;
         }
 
-        ThreadPool.UnsafeQueueUserWorkItem(static work => work.Cache.HeapRegionFound(work.Name, work.Start, work.Size, work.Space), (Cache: this, found!.Name, Start: start, found.Size, Space: space), preferLocal: false);
+        ThreadPool.UnsafeQueueUserWorkItem(static work => work.Cache.HeapRegionFound(work.Start, work.Size, work.Space), (Cache: this, Start: start, found!.Size, Space: space), preferLocal: false);
     }
 
     /// <summary>Whether [start, end) overlaps a record's range (a memory block holding part of a module stays out).</summary>
@@ -390,8 +422,10 @@ public sealed class CodeCache
     /// later session whose bytes differ (another build of the library, another load address with relocated text) gets
     /// another hash and finds nothing.
     /// </summary>
-    private void HeapRegionFound(string name, uint address, uint size, AddressSpace? space)
+    private void HeapRegionFound(uint address, uint size, AddressSpace? space)
     {
+        // by number and hash: a memory block's name can be a third-party module's file or a name it chose
+        string name = $"code region {Interlocked.Increment(ref _regionNumber)}";
         try
         {
             using AddressSpace.Activation activation = AddressSpace.Use(space);
@@ -415,7 +449,7 @@ public sealed class CodeCache
                 recorded = record?.SavedCount ?? 0;
             }
 
-            Util.Log.Info($"Code cache: code region {name} at 0x{address:X8} ({size / 1024} KB, hash {region.ImageHash:x16}): {recorded} recorded blocks");
+            Util.Log.Info($"Code cache: {name} at 0x{address:X8} ({size / 1024} KB, hash {region.ImageHash:x16}): {recorded} recorded blocks");
             // the blocks that ran there before it was found are no longer outside the records
             foreach (Block block in _code.Blocks)
             {
@@ -427,7 +461,7 @@ public sealed class CodeCache
         }
         catch (Exception e) when (e is not OutOfMemoryException)
         {
-            Util.Log.Warn($"Code cache: code region {name} at 0x{address:X8} not recorded: {e.Message}");
+            Util.Log.Warn($"Code cache: {name} at 0x{address:X8} not recorded: {e.Message}");
         }
         finally
         {
@@ -700,6 +734,7 @@ public sealed class CodeCache
         }
 
         var run = CodePrecompiler.Run(_code, AddressSpace.Current, seeds, follow, waitFor, workers, progress, cancel, functionStart, pointersOf);
+        run.OwnerOf = OwnerOf; // before it is handed its first block
         bool stopNow;
         lock (_lock)
         {
@@ -955,7 +990,7 @@ public sealed class CodeCache
 
             missed++;
             LoadedModule? owner = Array.Find(modules, m => CodePrecompiler.InCode(m, block.Start));
-            string name = owner?.Name ?? $"(outside the modules: {OutsideName(block)})";
+            string name = owner?.DisplayName ?? $"(outside the modules: {OutsideName(block)})";
             byModule[name] = byModule.GetValueOrDefault(name) + 1;
             // queued: the analysis found it, the game got there first; else no analysis reached it
             bool queued = runs.Any(run => run.Queued(block.Start, block.Thumb));
@@ -1247,11 +1282,12 @@ public sealed class CodeCache
         return $"arena {arena.Used / (1024.0 * 1024):F1} MB used, {arena.FreeBytes / (1024.0 * 1024):F1} MB of it free for reuse";
     }
 
-    /// <summary>The guest memory block holding code outside every module (diagnostics).</summary>
+    /// <summary>The guest memory block holding code outside every module (diagnostics), by its place: its name can be a
+    /// third-party module's.</summary>
     private static string OutsideName(Block block)
     {
         using AddressSpace.Activation activation = AddressSpace.Use(block.Owner?.Space ?? AddressSpace.Current);
-        return GuestMemory.Instance?.FindBlock(block.Start)?.Name ?? "?";
+        return GuestMemory.Instance?.FindBlock(block.Start) is { } found ? $"memory at 0x{found.Address:X8}, {found.Size / 1024} KB" : "?";
     }
 
     private static string PreviousInstruction(Block block)
@@ -1320,7 +1356,7 @@ public sealed class CodeCache
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
-            Util.Log.Warn($"Code cache: could not save {record.Module.Name}: {e.Message}");
+            Util.Log.Warn($"Code cache: could not save {record.Module.DisplayName}: {e.Message}");
         }
     }
 }

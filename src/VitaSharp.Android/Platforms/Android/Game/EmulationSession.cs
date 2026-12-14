@@ -310,6 +310,9 @@ public sealed partial class EmulationSession : IDisposable
         _emu.Host.TextInput = keyboard;
     }
 
+    /// <summary>Which SceMotion clients sample now (the phone's sensors follow it).</summary>
+    public VitaSharp.Core.Host.MotionDemand MotionDemand => _emu.Host.MotionDemand;
+
     /// <summary>The phone's (or a controller's) motion sensors for SceMotion and, for SceCamera, what Ajustes chose for
     /// each Vita camera (the phone's camera of that side, a picture, nothing) and the microphone, as the desktop's options
     /// (GameSensors). The motion source set before (the keyboard's tilt keys) becomes the fallback.</summary>

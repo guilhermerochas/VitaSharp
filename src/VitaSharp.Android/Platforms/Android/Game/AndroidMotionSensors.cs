@@ -83,8 +83,8 @@ public sealed class DisplayRotationTracker : Java.Lang.Object, DisplayManager.ID
 /// <summary>
 /// The SensorManager side of SceMotion: TYPE_ACCELEROMETER + TYPE_GYROSCOPE at SENSOR_DELAY_GAME, of the phone or of a
 /// controller (InputDevice.getSensorManager, Android 12+), feeding a <see cref="SensorMotionSource"/> on a "sensors"
-/// thread; registered while the activity is in the foreground (<see cref="Resume"/> / <see cref="Pause"/>). The
-/// fused orientation the game reads comes from the core's MotionFusion, as on the desktop, so
+/// thread; registered while the game samples them, in the foreground and not paused (<see cref="MotionSensorSwitch"/>),
+/// the magnetometer only while the game has it on. The fused orientation the game reads comes from the core's MotionFusion, as on the desktop, so
 /// TYPE_GAME_ROTATION_VECTOR is not needed (the Vita reports raw sensors plus its own fusion).
 /// </summary>
 public sealed class AndroidMotionSensors : IDisposable
@@ -94,9 +94,13 @@ public sealed class AndroidMotionSensors : IDisposable
     readonly Handler _handler;
     readonly DisplayRotationTracker _display;
     readonly AndroidMotion _motion;
+    readonly MotionSensorSwitch _switch;
+    /// <summary>Guards the listener and the source: the activity, the "sensors" thread and the controller events use them.</summary>
+    readonly object _registration = new();
     Listener? _listener;
+    SensorManager? _manager;
     int _controllerId = -1;
-    bool _resumed, _disposed;
+    bool _resumed, _disposed, _on, _magnetometer;
 
     public AndroidMotionSensors(Activity activity, string? setting)
     {
@@ -109,6 +113,7 @@ public sealed class AndroidMotionSensors : IDisposable
         _motion = new AndroidMotion(AndroidMotionModes.Resolve(setting, phone != null));
         Log.Info($"Motion: {AndroidMotionModes.Label(_motion.Mode)} (setting '{setting}', phone sensors {(phone != null ? "yes" : "no")})");
         _display.Changed += r => { if (_motion.Sensors is { } s) s.DisplayRotation = r; };
+        _switch = new MotionSensorSwitch(Apply, update => _handler.Post(update));
         if (_motion.Mode == AndroidMotionMode.Controller)
             AppServices.Gamepads.DevicesChanged += OnControllersChanged;
     }
@@ -146,20 +151,50 @@ public sealed class AndroidMotionSensors : IDisposable
         return null;
     }
 
-    /// <summary>OnResume: registers the listeners.</summary>
+    /// <summary>Follows the session's SceMotion: the listeners are registered while one of its clients samples.</summary>
+    public void Attach(VitaSharp.Core.Host.MotionDemand demand) => _switch.Attach(demand);
+
+    /// <summary>OnResume: picks the device; its listeners are registered if the game samples.</summary>
     public void Resume()
     {
         if (_disposed)
+        {
             return;
+        }
+
         _resumed = true;
-        Register();
+        lock (_registration)
+        {
+            PickSource();
+        }
+
+        _switch.SetForeground(true);
     }
 
     /// <summary>OnPause: unregisters them (no sensor work while the game is in the background).</summary>
     public void Pause()
     {
         _resumed = false;
-        Unregister();
+        _switch.SetForeground(false);
+    }
+
+    /// <summary>The switch's decision.</summary>
+    void Apply(bool on, bool magnetometer)
+    {
+        lock (_registration)
+        {
+            _on = on;
+            _magnetometer = magnetometer;
+            Unregister();
+            if (on)
+            {
+                Register();
+            }
+            else
+            {
+                Log.Info("Motion: sensors off (the game does not sample them, is paused or is in the background)");
+            }
+        }
     }
 
     /// <summary>The re-centre action: the pose the phone (or controller) is held in now is the Vita lying flat.</summary>
@@ -169,17 +204,29 @@ public sealed class AndroidMotionSensors : IDisposable
     {
         if (!_resumed || _disposed)
             return;
-        var c = ControllerSensors();
-        if ((c?.Id ?? -1) == _controllerId)
-            return;
-        Unregister();
-        Register();
+        lock (_registration)
+        {
+            var c = ControllerSensors();
+            if ((c?.Id ?? -1) == _controllerId)
+            {
+                return;
+            }
+
+            Unregister();
+            PickSource();
+            if (_on)
+            {
+                Register();
+            }
+        }
     }
 
-    void Register()
+    /// <summary>Picks the device (the phone, or the controller connected now) and its source, with no listener yet.</summary>
+    void PickSource()
     {
         if (_listener != null || _motion.Mode == AndroidMotionMode.Off)
             return;
+        _manager = null;
         SensorManager? sm;
         SensorMotionSource source;
         if (_motion.Mode == AndroidMotionMode.Phone)
@@ -187,7 +234,7 @@ public sealed class AndroidMotionSensors : IDisposable
             sm = PhoneSensors();
             if (sm == null)
                 return;
-            source = _motion.Sensors ?? new SensorMotionSource(SensorFrame.Phone, "phone sensors");
+            source = _motion.Sensors ?? new SensorMotionSource(SensorFrame.Phone, "phone sensors") { Idle = true };
         }
         else
         {
@@ -200,26 +247,38 @@ public sealed class AndroidMotionSensors : IDisposable
             }
             sm = c.Value.Sm;
             // another controller: a fresh history (its own re-centre)
-            source = _controllerId == c.Value.Id && _motion.Sensors != null ? _motion.Sensors : new SensorMotionSource(SensorFrame.Controller, $"controller '{c.Value.Name}'");
+            source = _controllerId == c.Value.Id && _motion.Sensors != null ? _motion.Sensors : new SensorMotionSource(SensorFrame.Controller, $"controller '{c.Value.Name}'") { Idle = true };
             _controllerId = c.Value.Id;
         }
         source.DisplayRotation = _display.Rotation;
-        source.Clear();
         _motion.Sensors = source;
+        _manager = sm;
+    }
+
+    void Register()
+    {
+        if (_listener != null || _manager is not { } sm || _motion.Sensors is not { } source)
+        {
+            return;
+        }
+
+        source.DisplayRotation = _display.Rotation;
+        source.Clear();
+        source.Idle = false;
         var accel = sm.GetDefaultSensor(SensorType.Accelerometer)!;
         var gyro = sm.GetDefaultSensor(SensorType.Gyroscope)!;
         var listener = new Listener(source);
         bool ok = sm.RegisterListener(listener, accel, SensorDelay.Game, _handler)
                   & sm.RegisterListener(listener, gyro, SensorDelay.Game, _handler);
-        // the magnetometer, when the device has one (SceMotion's NED matrix and field stability)
-        if (sm.GetDefaultSensor(SensorType.MagneticField) is { } magnetometer)
+        // the magnetometer, when the game has it on and the device has one (SceMotion's NED matrix and field stability)
+        if (_magnetometer && sm.GetDefaultSensor(SensorType.MagneticField) is { } magnetometer)
         {
             sm.RegisterListener(listener, magnetometer, SensorDelay.Game, _handler);
         }
 
         _listener = listener;
         listener.Manager = sm;
-        Log.Info($"Motion: {source.Name} registered ({accel.Name}, {gyro.Name}, rotation {_display.Rotation * 90}){(ok ? "" : ", a listener was refused")}");
+        Log.Info($"Motion: {source.Name} registered ({accel.Name}, {gyro.Name}, rotation {_display.Rotation * 90}, magnetometer {(_magnetometer ? "on" : "off")}){(ok ? "" : ", a listener was refused")}");
     }
 
     void Unregister()
@@ -228,6 +287,11 @@ public sealed class AndroidMotionSensors : IDisposable
         _listener = null;
         if (l == null)
             return;
+        if (_motion.Sensors is { } source)
+        {
+            source.Idle = true;
+        }
+
         try
         {
             l.Manager?.UnregisterListener(l);
@@ -245,7 +309,7 @@ public sealed class AndroidMotionSensors : IDisposable
             return;
         _disposed = true;
         AppServices.Gamepads.DevicesChanged -= OnControllersChanged;
-        Unregister();
+        _switch.Dispose();
         _display.Dispose();
         _thread.QuitSafely();
     }
