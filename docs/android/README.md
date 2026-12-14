@@ -389,7 +389,7 @@ The game process places its hot threads itself (`Platforms/Android/Game/GamePerf
   `vkQueuePresentKHR` may block until the GPU finished the image before; on a thread and a device queue of their own the
   presents hold no submit of the next frame. A device with no queue to spare presents from the GPU worker, as with `0`.
 - **The turn of a thread that waits for a core** (off by default, `VITASHARP_SCHED_STARVED_PICK=1`): a guest
-  thread that the Vita would be running, in line for an emulated core for 2 ms, takes the one of a thread the Vita would
+  thread of several cores that the Vita would be running, in line for one for 2 ms, takes the one of a thread the Vita would
   not be running (a game's file thread behind its render and job threads: voices that ran out of data).
 - **GXM scene recorder on the fast cores** (off by default, `VITASHARP_ANDROID_GXM_THREAD`): `=big` moves the guest
   thread that began the last GXM scene (often a game's render job thread, not its main thread) to the fast cluster as
