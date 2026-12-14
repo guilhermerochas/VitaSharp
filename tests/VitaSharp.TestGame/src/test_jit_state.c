@@ -324,7 +324,7 @@ static void check_written_code(void)
                  "0x%08X, sums %u and %u, expected 2080 and 8480", (unsigned int)result, first, second);
     if (block >= 0)
     {
-        sceKernelFreeMemBlockForVM(block);
+        sceKernelFreeMemBlock(block);
     }
 }
 
