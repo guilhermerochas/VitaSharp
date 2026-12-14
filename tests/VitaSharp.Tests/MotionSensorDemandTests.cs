@@ -71,7 +71,7 @@ public sealed class MotionSensorDemandTests(GuestMemoryFixture fixture) : IDispo
         Assert.True(Demand.Active);
     }
 
-    /// <summary>VITASHARP_IDLE_SAVINGS=0: on in the foreground though nobody asks, as before.</summary>
+    /// <summary>Without VITASHARP_IDLE_SAVINGS=1 they are on in the foreground though nobody asks.</summary>
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
@@ -154,6 +154,7 @@ public sealed class MotionSensorDemandTests(GuestMemoryFixture fixture) : IDispo
     [Fact]
     public void TheSwitchFollowsTheGameTheForegroundAndThePause()
     {
+        using var switches = new PrecompileSwitches(on: true);
         var applied = new List<(bool On, bool Magnetometer)>();
         using var sensors = new MotionSensorSwitch((on, magnetometer) => applied.Add((on, magnetometer)));
         sensors.SetForeground(true);

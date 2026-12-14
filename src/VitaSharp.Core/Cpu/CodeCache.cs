@@ -295,7 +295,7 @@ public sealed class CodeCache
 
     /// <summary>
     /// The interpreter ran a block with no compiled code again (<see cref="BlockCache.CoveredDemandRuns"/> runs or more,
-    /// once per load): when a record covers it, the game is running it now, so it goes straight to the JIT workers
+    /// once per load): when a record covers it, the game is running it now. With <see cref="GameFirst"/> it goes straight to the JIT workers
     /// (<see cref="Jit.Request"/>), ahead of every guess and whatever the limit of the code translated ahead. As one more
     /// item of the background's queue it waited behind up to 1.2 million others (FIFA 13 on a phone, first minute: no
     /// block came out for 10 s), and at the limit it was dropped. What follows it is queued once its code runs
@@ -329,8 +329,8 @@ public sealed class CodeCache
         }
     }
 
-    /// <summary>Off with <see cref="Util.EnvVars.JitGameFirst"/>=0 (tests switch it).</summary>
-    internal static bool GameFirst { get; set; } = Environment.GetEnvironmentVariable(Util.EnvVars.JitGameFirst)?.Trim() != "0";
+    /// <summary>On only with <see cref="Util.EnvVars.JitGameFirst"/>=1 (tests switch it).</summary>
+    internal static bool GameFirst { get; set; } = Util.IdleSavings.AskedFor(Environment.GetEnvironmentVariable(Util.EnvVars.JitGameFirst));
 
     /// <summary>A block's compiled code ran for the first time: its run widens its frontier around it.</summary>
     private void OnFirstUse(Block block)

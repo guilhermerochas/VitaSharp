@@ -13,8 +13,12 @@ namespace VitaSharp.Tests;
 /// dropped. The order is forced by events: no result depends on how long something takes.
 /// </summary>
 [Collection("guest")]
-public sealed class PrecompileGameRequestTests(GuestMemoryFixture fixture)
+public sealed class PrecompileGameRequestTests(GuestMemoryFixture fixture) : IDisposable
 {
+    private readonly PrecompileSwitches _switches = new(on: true);
+
+    public void Dispose() => _switches.Dispose();
+
     private static readonly TimeSpan s_limit = TimeSpan.FromMinutes(1);
     private const int Blocks = 64;
 
@@ -146,26 +150,43 @@ public sealed class PrecompileGameRequestTests(GuestMemoryFixture fixture)
         }, blocks => Assert.All(blocks, block => Assert.NotEqual(0, block.JitState))); // and is translated afterwards, as before
     }
 
-    /// <summary>VITASHARP_JIT_GAME_FIRST=0: the block waits with the guesses, as before.</summary>
+    /// <summary>Without VITASHARP_JIT_GAME_FIRST=1 the block waits with the guesses.</summary>
     [Fact]
     public void WithTheSwitchOffTheGamesBlockWaitsInTheBackgroundsQueue()
     {
         const int Asked = 40;
-        bool before = CodeCache.GameFirst;
-        try
+        using var off = new PrecompileSwitches(on: false);
+        WithTheBackgroundHeld((cache, blocks) =>
         {
-            CodeCache.GameFirst = false;
-            WithTheBackgroundHeld((cache, blocks) =>
+            cache.CoveredDemand!(blocks[Asked]);
+            Assert.True(Jit.WaitIdle(s_limit), "the JIT workers did not end");
+            Assert.Equal(0, blocks[Asked].JitState);
+        }, blocks => Assert.NotEqual(0, blocks[Asked].JitState));
+    }
+
+    /// <summary>Without it the arena is as before too: no end kept for the game, and no guess gives its code up.</summary>
+    [Fact]
+    public void WithTheSwitchOffTheGuessesKeepTheirCodeAndTheWholeArena()
+    {
+        WithTheJit(() =>
+        {
+            using var off = new PrecompileSwitches(on: false);
+            Assert.True(Jit.LeavesRoomForRequests(0));
+            uint code = WriteBlocks();
+            var cache = new BlockCache();
+            Block[] guesses = Guesses(cache, code);
+            Block asked = cache.Get(code + 16, false);
+            asked.JitState = 1;
+            int tries = 0;
+            Jit.CompileOnWorker(asked, _ =>
             {
-                cache.CoveredDemand!(blocks[Asked]);
-                Assert.True(Jit.WaitIdle(s_limit), "the JIT workers did not end");
-                Assert.Equal(0, blocks[Asked].JitState);
-            }, blocks => Assert.NotEqual(0, blocks[Asked].JitState));
-        }
-        finally
-        {
-            CodeCache.GameFirst = before;
-        }
+                tries++;
+                throw new OutOfMemoryException("JIT code arena full");
+            });
+            Assert.Equal(1, tries);
+            Assert.Equal(3, asked.JitState);
+            Assert.All(guesses, guess => Assert.Equal(Jit.AheadPending, guess.JitState));
+        });
     }
 
     [Fact]

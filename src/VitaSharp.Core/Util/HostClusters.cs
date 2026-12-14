@@ -33,7 +33,7 @@ public static class HostClusters
     /// <summary>Sampling period of the timer.</summary>
     public const int SampleMs = 1000;
 
-    /// <summary>The time between samples in effect: 200 ms with <see cref="EnvVars.IdleSavings"/>=0.</summary>
+    /// <summary>The time between samples in effect: 200 ms without <see cref="EnvVars.IdleSavings"/>=1.</summary>
     private static int PeriodMs => IdleSavings.Enabled ? SampleMs : 200;
 
     private static readonly object s_lock = new();

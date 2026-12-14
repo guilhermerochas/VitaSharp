@@ -226,8 +226,8 @@ public static unsafe class Jit
     /// <summary>The code a request takes back from the guesses each time it finds the arena full.</summary>
     private const int GivenUpPerRequest = 64 << 10;
 
-    /// <summary>Compiles a block the game asked for; with the arena full, guesses that never ran give up their code and
-    /// the block goes there. It ends: each new try needs a guess that was given up.</summary>
+    /// <summary>Compiles a block the game asked for; with the arena full and <see cref="CodeCache.GameFirst"/>, guesses that
+    /// never ran give up their code and the block goes there. It ends: each new try needs a guess that was given up.</summary>
     private static void CompileGivingUpGuesses(Block b, Action<Block> compile)
     {
         while (true)
@@ -239,7 +239,7 @@ public static unsafe class Jit
             }
             catch (OutOfMemoryException)
             {
-                if (!CodePrecompiler.GiveUpGuesses(GivenUpPerRequest))
+                if (!CodeCache.GameFirst || !CodePrecompiler.GiveUpGuesses(GivenUpPerRequest))
                 {
                     throw;
                 }
@@ -291,11 +291,11 @@ public static unsafe class Jit
 
     public static long DefaultSpeculativeBudget(bool android) => android ? 24L << 20 : 64L << 20;
 
-    /// <summary>The end of the code arena, kept for the blocks the game asks for.</summary>
+    /// <summary>The end of the code arena, kept for the blocks the game asks for (<see cref="CodeCache.GameFirst"/>).</summary>
     internal const long ArenaKeptForRequests = 32L << 20;
 
     /// <summary>Whether the ahead-of-time translation may place code with <paramref name="arenaLeft"/> bytes of the arena left.</summary>
-    internal static bool LeavesRoomForRequests(long arenaLeft) => arenaLeft > ArenaKeptForRequests;
+    internal static bool LeavesRoomForRequests(long arenaLeft) => !CodeCache.GameFirst || arenaLeft > ArenaKeptForRequests;
 
     /// <summary>Bytes of the code arena never used, or given back. The code of an ended game stays in the arena, though it
     /// no longer counts in <see cref="AheadBytes"/>.</summary>

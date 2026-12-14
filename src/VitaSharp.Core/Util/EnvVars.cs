@@ -403,13 +403,15 @@ public static class EnvVars
     /// pin, backedge, fuse, pair, vcache, fpcr, fpcheck, dirty, lit, patch, cond, stub, succ, count, fence, group, fpentry,
     /// packed, chain, vlazy, assoc, scache, guard, rsb, sdirect, abase; see Arm64Emitter.A64Opt and docs/notes/native-jit.md).</summary>
     public const string NativeA64NoOpt = "VITASHARP_NATIVE_A64_NOOPT";
-    /// <summary>0 (A/B): a block the game runs again without code waits in the background translation's queue, behind the
-    /// guesses, as before; by default it goes straight to the JIT workers (Cpu/CodeCache.cs, Jit.Request). Only where
-    /// BlockCache.CoveredDemandRuns is set (the phone). The log's PERF jit requests line counts the requests.</summary>
+    /// <summary>1 (A/B; default: off): a block the game runs again without code goes straight to the JIT workers
+    /// (Cpu/CodeCache.cs, Jit.Request; only where BlockCache.CoveredDemandRuns is set, the phone) instead of waiting in the
+    /// background translation's queue behind the guesses, the guesses leave the code arena's last 32 MB to the game, and
+    /// with the arena full they give their code up to it. The log's PERF jit requests line counts the requests.</summary>
     public const string JitGameFirst = "VITASHARP_JIT_GAME_FIRST";
-    /// <summary>0 (A/B): the work without use comes back (Util/IdleSavings.cs): every background translation run gets every
-    /// block and looks at its queue also with the translated code at its limit, the phone's motion sensors stay on while
-    /// the game is in the foreground, and the core meter opens its files at each sample, five times a second.</summary>
+    /// <summary>1 (A/B; default: off): less work without use (Util/IdleSavings.cs): a block goes to one background
+    /// translation run instead of all, the runs sleep with the translated code at its limit, the phone's motion sensors are
+    /// on only while the game samples them instead of always in the foreground, and the core meter keeps its files open and
+    /// samples once a second instead of five times.</summary>
     public const string IdleSavings = "VITASHARP_IDLE_SAVINGS";
     /// <summary>1 (A/B; default: off): ARM64 backend puts each block's executed part next to those of the blocks the guest
     /// reached around the same time, and its cold paths (exits to the dispatcher, abort exits, literals) apart from them

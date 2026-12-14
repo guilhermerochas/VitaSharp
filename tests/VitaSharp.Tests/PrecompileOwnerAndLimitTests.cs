@@ -13,8 +13,12 @@ namespace VitaSharp.Tests;
 /// A block goes to one run, and at the limit the threads sleep, with the queue kept, until there is room.
 /// </summary>
 [Collection("guest")]
-public sealed class PrecompileOwnerAndLimitTests(GuestMemoryFixture fixture, ITestOutputHelper output)
+public sealed class PrecompileOwnerAndLimitTests(GuestMemoryFixture fixture, ITestOutputHelper output) : IDisposable
 {
+    private readonly PrecompileSwitches _switches = new(on: true);
+
+    public void Dispose() => _switches.Dispose();
+
     private static readonly TimeSpan s_limit = TimeSpan.FromMinutes(1);
 
     /// <summary>Where the block under test is in each module: nothing the analysis reaches leads there.</summary>

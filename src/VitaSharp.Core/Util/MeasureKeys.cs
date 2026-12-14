@@ -67,7 +67,7 @@ public static class MeasureKeys
             + $", {EnvVars.JitCodeStore} {(running ? State(Cpu.CodeStore.Enabled) : "no ARM64 code")}";
     }
 
-    /// <summary>The keys that turn off what is on by default on every system: the old behaviour next to the new one in a
+    /// <summary>The keys of the CPU work that act on every system: the old behaviour next to the new one in a
     /// build.</summary>
     private static string BatchKeys() =>
         $", {EnvVars.IdleSavings} {State(IdleSavings.Enabled)}"
