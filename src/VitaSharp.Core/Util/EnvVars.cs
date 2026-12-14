@@ -433,6 +433,9 @@ public static class EnvVars
     /// <summary>1 (measurement, wrong picture): vertex and index ranges are uploaded once and never again
     /// (VulkanRenderer.MeasureGeometry.cs).</summary>
     public const string MeasureGeometryOnce = "VITASHARP_MEASURE_GEOMETRY_ONCE";
+
+    /// <summary>Measurement builds only: the internal resolution, over the one saved for the game.</summary>
+    public const string MeasureResScale = "VITASHARP_MEASURE_RES_SCALE";
     /// <summary>1: vkQueuePresentKHR runs on a thread of its own, off the GPU worker (VulkanRenderer.PresentThread.cs);
     /// queue: on that thread and on a device queue of its own, so a present that blocks holds no submit. Default off.</summary>
     public const string PresentThread = "VITASHARP_PRESENT_THREAD";
