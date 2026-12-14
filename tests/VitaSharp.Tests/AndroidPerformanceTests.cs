@@ -243,6 +243,29 @@ public sealed class AndroidPerformanceTests : IDisposable
         Assert.Equal(0x7FUL, oneSeven.MaskOf(Placement.Mid));
     }
 
+    /// <summary>With one fast core, the thread that records the scenes does not share it with the main thread and the GC
+    /// pacer only: it may run on the mid cores too, or on every core when there are none. The main thread recording them
+    /// itself has the fast core, as before.</summary>
+    [Theory]
+    [InlineData(PlacementPolicy.System)]
+    [InlineData(PlacementPolicy.Fit)]
+    [InlineData(PlacementPolicy.Share)]
+    public void OneFastCoreIsNotTheOnlyOneOfTheSceneRecorder(PlacementPolicy policy)
+    {
+        ThreadSample[] threads = [Guest(1, 0.9), Guest(11, 0.6), new(9, ThreadKind.Gpu, "GPU worker", 0.5, 9)];
+        var midCores = new ThreadPlacementPlanner(OnePlusThreePlusFour(), policy: policy, gpuSubmitterOnFastCores: true);
+        Assert.Equal(0xF0UL, midCores.MaskOf(midCores.Plan(threads, gpuSubmitterTid: 11).Placements[11]));
+        Assert.Equal(0x80UL, midCores.MaskOf(midCores.Plan(threads, gpuSubmitterTid: 1).Placements[1]));
+
+        CpuTopology oneSeven = CpuTopology.Build(Enumerable.Range(0, 8).Select(i => (i, i == 7 ? 2_800_000L : 2_000_000L, 0)));
+        var noMidCores = new ThreadPlacementPlanner(oneSeven, policy: policy, gpuSubmitterOnFastCores: true);
+        Assert.Equal(0xFFUL, noMidCores.MaskOf(noMidCores.Plan(threads, gpuSubmitterTid: 11).Placements[11]));
+
+        // two fast cores: nothing changes
+        var twoFastCores = new ThreadPlacementPlanner(HelioG99(), policy: policy, gpuSubmitterOnFastCores: true);
+        Assert.Equal(0xC0UL, twoFastCores.MaskOf(twoFastCores.Plan(threads, gpuSubmitterTid: 11).Placements[11]));
+    }
+
     [Fact]
     public void ShaderWorkersUseTheFastCoresWhileTheyAreIdle()
     {
