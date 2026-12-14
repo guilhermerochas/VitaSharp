@@ -20,6 +20,7 @@ public sealed class GeometrySnapshotAllocationTests(GuestMemoryFixture fixture) 
     private const int IndicesPerDraw = 6;
     private const int VerticesPerDraw = 4;
     private const ushort Stride = 16;
+    private const int SettleRounds = 16;
     private readonly HleHarness _h = new(fixture, "geometry-snapshot-alloc");
 
     public void Dispose() => _h.Dispose();
@@ -86,10 +87,22 @@ public sealed class GeometrySnapshotAllocationTests(GuestMemoryFixture fixture) 
         List<DrawCommand> large = Draws(200);
         TakeAndRelease(large, out _); // warm-up: the thread's lists grow to the largest scene once, and the pool
         TakeAndRelease(small, out _); // has arrays of both sizes
-        long smallBytes = TakeAndRelease(small, out int smallRanges);
-        long largeBytes = TakeAndRelease(large, out int largeRanges);
-        Assert.Equal(4, smallRanges); // a draw's indices and vertices merge into one range
-        Assert.Equal(200, largeRanges);
+        long smallBytes = 0;
+        long largeBytes = 0;
+        // the pool is the process's: a smaller snapshot another test left there grows once when it is picked, so the
+        // rounds go on until one takes both scenes without allocating; a Take that allocates every time never has one
+        for (int round = 0; round < SettleRounds; round++)
+        {
+            smallBytes = TakeAndRelease(small, out int smallRanges);
+            largeBytes = TakeAndRelease(large, out int largeRanges);
+            Assert.Equal(4, smallRanges); // a draw's indices and vertices merge into one range
+            Assert.Equal(200, largeRanges);
+            if (smallBytes == 0 && largeBytes == 0)
+            {
+                break;
+            }
+        }
+
         Assert.Equal(0, smallBytes);
         Assert.Equal(0, largeBytes);
     }
