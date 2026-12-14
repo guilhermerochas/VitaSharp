@@ -377,6 +377,11 @@ public sealed class GpuDumpTests(GuestMemoryFixture fixture) : IDisposable
         var all = new MemoryStream();
         while (reader.Next())
         {
+            if (reader.Kind == GpuDumpRecord.Idle)
+            {
+                continue; // the queue ran empty between two commands: how fast the host submitted them, not their contents
+            }
+
             all.WriteByte((byte)reader.Kind);
             if (reader.Kind == GpuDumpRecord.Memory)
             {
