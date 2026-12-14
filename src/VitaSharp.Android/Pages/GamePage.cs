@@ -1,7 +1,6 @@
 using VitaSharp.Core.Localization;
 using MauiReactor;
 using MauiReactor.Shapes;
-using VitaSharp.Android.Game;
 using VitaSharp.Android.Services;
 using VitaSharp.Android.Ui;
 using VitaSharp.Core.Hle.Np;
@@ -114,7 +113,7 @@ public sealed class GamePage : Screen<GameState, GameProps>
                         ).Spacing(6).VCenter().GridColumn(1).Margin(16, 0, 0, 0)
                     ).Padding(20, 16, 20, 0),
                     Grid("Auto", "*,Auto",
-                        PrimaryButton(Loc.Get("MPlay"), () => GameActivity.Launch(MainActivity.Current!, g.TitleId)),
+                        PrimaryButton(Loc.Get("MPlay"), () => StartGame(g.TitleId)),
                         IconButton("\u22EF", More, 54).GridColumn(1).Margin(12, 0, 0, 0)
                     ).Padding(20, 18, 20, 0),
                     Grid("Auto", "*,*,*",
@@ -263,7 +262,7 @@ public sealed class GamePage : Screen<GameState, GameProps>
             if (slot.CanLoad)
             {
                 int number = slot.Slot;
-                card = card.OnTapped(() => GameActivity.Launch(MainActivity.Current!, g.TitleId, loadSlot: number));
+                card = card.OnTapped(() => StartGame(g.TitleId, number));
             }
 
             cells.Add(card);

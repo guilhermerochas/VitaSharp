@@ -4120,4 +4120,49 @@ Copiar: a pasta antiga fica como está. Mover: cada arquivo sai da pasta antiga 
   <data name="VideoLibraryAdd" xml:space="preserve">
     <value>Incluir no app Vídeos</value>
   </data>
+  <data name="MPowerSavingOn" xml:space="preserve">
+    <value>A economia de bateria está ligada. O jogo pode ficar lento.</value>
+  </data>
+  <data name="MPowerSavingOpen" xml:space="preserve">
+    <value>Abrir ajustes de bateria</value>
+  </data>
+  <data name="MPowerSavingPlay" xml:space="preserve">
+    <value>Jogar assim mesmo</value>
+  </data>
+  <data name="MPowerSavingMute" xml:space="preserve">
+    <value>Jogar e não mostrar de novo</value>
+  </data>
+  <data name="MPowerSavingManual" xml:space="preserve">
+    <value>Abra as configurações do celular e desligue a economia de bateria.</value>
+  </data>
+  <data name="MHeatMessage" xml:space="preserve">
+    <value>O celular reduziu a velocidade, provavelmente porque esquentou.</value>
+  </data>
+  <data name="MHeatMessageOff" xml:space="preserve">
+    <value>Para desligar este aviso: Ajustes do app &gt; Desempenho</value>
+  </data>
+  <data name="MGameModeBattery" xml:space="preserve">
+    <value>O modo de jogo do celular está economizando bateria. O jogo pode ficar lento.</value>
+  </data>
+  <data name="MGameModeWhere" xml:space="preserve">
+    <value>Onde mudar</value>
+  </data>
+  <data name="MGameModeManual" xml:space="preserve">
+    <value>No painel de jogos ou nos ajustes de jogos do celular, escolha o modo padrão ou desempenho para o VitaSharp.</value>
+  </data>
+  <data name="MPowerSavingNotice" xml:space="preserve">
+    <value>Aviso de economia de bateria</value>
+  </data>
+  <data name="MPowerSavingNoticeDetail" xml:space="preserve">
+    <value>Antes do jogo, quando o celular está economizando bateria</value>
+  </data>
+  <data name="MHeatNotice" xml:space="preserve">
+    <value>Aviso de celular quente</value>
+  </data>
+  <data name="MHeatNoticeDetail" xml:space="preserve">
+    <value>No máximo uma vez por dia, quando o calor deixa um jogo lento</value>
+  </data>
+  <data name="MMakerModeHint" xml:space="preserve">
+    <value>Alguns celulares têm um modo desempenho ou acelerador de jogos próprio. Ele pode deixar os jogos mais rápidos.</value>
+  </data>
 </root>

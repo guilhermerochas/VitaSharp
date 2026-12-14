@@ -825,7 +825,7 @@ public sealed partial class GpuQueue : IDisposable
     /// <see cref="SceneGateTimeoutMs"/>.</summary>
     private void WaitSceneGate(DrawCommand d, SceneGate gate)
     {
-        long ti = FrameLedger.Now();
+        long ti = FrameLedger.GpuIdleBegins();
         uint before = s_gateCheck ? CopyAndHash(d) : 0, atSceneEnd = before;
         bool ended = false, sceneSeen = gate.SceneEnded;
         int timeoutMs = SceneGateTimeoutMs;
@@ -861,7 +861,7 @@ public sealed partial class GpuQueue : IDisposable
             }
         }
         EndWorkerWait();
-        FrameLedger.AddSince(FrameLedger.Cat.GpuIdle, ti);
+        FrameLedger.GpuIdleEnds(ti);
         if (s_gateCheck)
         {
             long held = ++_gateHeld;
@@ -1097,7 +1097,7 @@ public sealed partial class GpuQueue : IDisposable
                     }
                     GpuDumpRecorder.Current?.AfterIdle(this);
                     int idleWakeMs = _held.Count > 0 ? HeldWakeMs : Backend?.IdleWakeMs ?? 50;
-                    long ti = FrameLedger.Now();
+                    long ti = FrameLedger.GpuIdleBegins();
                     if (s_lightSignals)
                     {
                         // announce the sleep, then look once more: a submit after the flag is set releases the semaphore
@@ -1109,7 +1109,7 @@ public sealed partial class GpuQueue : IDisposable
                         }
 
                         Interlocked.Exchange(ref _workerSleeping, 0);
-                        FrameLedger.AddSince(FrameLedger.Cat.GpuIdle, ti);
+                        FrameLedger.GpuIdleEnds(ti);
                         if (!_queue.TryDequeue(out cmd))
                         {
                             continue;
@@ -1118,7 +1118,7 @@ public sealed partial class GpuQueue : IDisposable
                     else
                     {
                         bool got = _available.Wait(idleWakeMs);
-                        FrameLedger.AddSince(FrameLedger.Cat.GpuIdle, ti);
+                        FrameLedger.GpuIdleEnds(ti);
                         if (!got || !_queue.TryDequeue(out cmd))
                         {
                             continue;

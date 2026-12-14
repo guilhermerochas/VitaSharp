@@ -333,6 +333,13 @@ the GPU dump's compressors and writer (a capture recording, `Gpu/GpuDumpRecorder
 emulation was paused (a capture being saved, the frontend away), kept out of the game's `gc`. The three are FrameLedger
 categories too, so the PROFILE lines and the per-frame ledger show them by name.
 
+After the causes the line says what the emulated card, the GPU and the game's threads did in the interval, e.g.
+`; card: 16 device reads, 1.05 MB, 158 ms of device time; GPU worker busy 12 ms, GPU 9 ms (work finished in the interval);
+threads: main (presents) waited 160 ms (longest 158 ms in sceKernelWaitSema), loader waited 2 ms and 157 ms for the card;
+14 threads waited all of it`. A long interval that is mostly `for the card` is the game's own loading at the Vita memory
+card's speed, not a host cost. `GPU worker busy` is the interval less the worker's waits for commands, the open one
+included. The periodic summary has the storage totals (`storage: ...`) too.
+
 ## Hang / stall watchdog (always on)
 
 Checked once per second. When no frame was presented for 5 s (after the first frame), no frame at all 20 s after the

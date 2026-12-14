@@ -6,6 +6,7 @@ using VitaSharp.Core.Host;
 using VitaSharp.Core.Util;
 using VitaSharp.Core.Firmware;
 using VitaSharp.Mobile.Core.Firmware;
+using VitaSharp.Mobile.Core.Performance;
 using VitaSharp.Mobile.Core.Settings;
 
 namespace VitaSharp.Android.Pages;
@@ -82,7 +83,7 @@ public sealed class SettingsView : Screen<SettingsState>
                             Navigation?.PushAsync<FirmwarePage>();
                             return;
                         }
-                        Game.GameActivity.Launch(MainActivity.Current!, Game.GameActivity.SystemTitleId);
+                        StartGame(Game.GameActivity.SystemTitleId);
                     }, detail: Loc.Get("MShellDetail")),
                     Divider(),
                     Row(Loc.Get("StartupView"), SettingsChoices.LabelOf(StartupViews.Choices, p.StartupView),
@@ -139,6 +140,11 @@ public sealed class SettingsView : Screen<SettingsState>
                     Divider(),
                     ToggleRow(Loc.Get("MShowFps"), p.ShowFps, v => Change(x => x.ShowFps = v)),
                     Divider(),
+                    ToggleRow(Loc.Get("MPowerSavingNotice"), p.PowerSavingNotice, v => Change(x => x.PowerSavingNotice = v),
+                        detail: Loc.Get("MPowerSavingNoticeDetail")),
+                    Divider(),
+                    ToggleRow(Loc.Get("MHeatNotice"), p.HeatNotice, SetHeatNotice, detail: Loc.Get("MHeatNoticeDetail")),
+                    Divider(),
                     ToggleRow(Loc.Get("FastShaders"), p.FastShaderCompile, v => Change(x => x.FastShaderCompile = v),
                         detail: Loc.Get("FastShadersDetail")),
                     Divider(),
@@ -161,6 +167,8 @@ public sealed class SettingsView : Screen<SettingsState>
                     Divider(),
                     Row(Loc.Get("MGpuInfo"), null, () => Navigation?.PushAsync<GpuInfoPage>())
                 ),
+                // off until a maker's own performance mode is measured to help
+                PowerSavingNotice.MakerModeHint(PowerSavingNotice.MakerModeHelps) is { } makerMode ? Note(makerMode) : null,
                 SectionTitle(Loc.Get("MNetworkPsn")),
                 Card(
                     Row(Loc.Get("MPsnAndNetwork"), p.Network.PsnSignedIn ? p.Network.PsnOnlineId : Loc.Get("MSignedOut"),
@@ -390,6 +398,13 @@ public sealed class SettingsView : Screen<SettingsState>
         context.StartActivity(intent);
         Log.Info("Language changed: restarting the app");
         global::Android.OS.Process.KillProcess(global::Android.OS.Process.MyPid());
+    }
+
+    // turned on again, the message may show in the next game
+    void SetHeatNotice(bool on)
+    {
+        AppServices.Prefs.HeatNoticeShownAt = null;
+        Change(preferences => preferences.HeatNotice = on);
     }
 
     void Change(Action<AppPreferences> change)

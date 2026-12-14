@@ -239,7 +239,7 @@ public sealed class LibraryView : Screen<LibraryState>
                     Navigation?.PushAsync<FirmwarePage>();
                     return;
                 }
-                GameActivity.Launch(MainActivity.Current!, GameActivity.SystemTitleId);
+                StartGame(GameActivity.SystemTitleId);
             });
     }
 
@@ -311,7 +311,7 @@ public sealed class LibraryView : Screen<LibraryState>
 
     void OpenGame(GameEntry g) => Navigation?.PushAsync<GamePage, GameProps>(p => p.TitleId = g.TitleId);
 
-    static void Play(GameEntry g) => GameActivity.Launch(MainActivity.Current!, g.TitleId);
+    void Play(GameEntry g) => StartGame(g.TitleId);
 
     async void InstallGame()
     {

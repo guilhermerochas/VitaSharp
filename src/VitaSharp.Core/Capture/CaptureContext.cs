@@ -22,6 +22,10 @@ public static class CaptureContext
     /// moved), lines of context.txt (<see cref="CpuPlacementReport"/>); null: the front-end does not place threads.</summary>
     public static Func<IReadOnlyList<string>>? HostCpuPlacement { get; set; }
 
+    /// <summary>What holds the host back and what its player was told (Android: battery saver, heat, allowed clocks,
+    /// notices shown), a line of context.txt and of the session report; null: the front-end does not look.</summary>
+    public static Func<string>? HostLimitsInfo { get; set; }
+
     /// <summary>What the Vita's rear camera shows when it is not a webcam or a picture (the "Ambiente AR virtual" of
     /// "Ativar cartas VR": background, cards on the table, the virtual Vita's pose), a line of context.txt; null: the
     /// camera keeps its own setting.</summary>
@@ -222,6 +226,11 @@ public static class CaptureContext
         if (HostClockCaps.Current?.Describe() is { Length: > 0 } clockCaps)
         {
             sb.AppendLine(clockCaps);
+        }
+
+        if (HostLimitsInfo?.Invoke() is { Length: > 0 } hostLimits)
+        {
+            sb.AppendLine(hostLimits);
         }
 
         // waiting for the player, loading or busy (Input/InputWaitMonitor.cs): report.txt's "Screen state"

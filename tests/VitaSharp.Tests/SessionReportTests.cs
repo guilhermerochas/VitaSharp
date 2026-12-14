@@ -36,6 +36,7 @@ public sealed class SessionReportTests(GuestMemoryFixture fixture)
             Assert.StartsWith("PERF periodic summary: frame ", periodic[0]);
             Assert.Contains(periodic, l => l.StartsWith("  GPU commands: submitted ", StringComparison.Ordinal));
             Assert.Contains(periodic, l => l.StartsWith("PERF cpu ", StringComparison.Ordinal));
+            Assert.Contains(periodic, l => l.StartsWith("  storage: ", StringComparison.Ordinal));
             Assert.DoesNotContain(periodic, l => l.StartsWith("Stopping.", StringComparison.Ordinal));
             // no part of the summary threw (its error line names the exception); the PERF exceptions line is the count
             // of the process's managed throws, which the periodic summary carries

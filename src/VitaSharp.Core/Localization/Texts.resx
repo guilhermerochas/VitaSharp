@@ -4120,4 +4120,49 @@ Copy: the old folder stays as it is. Move: each file leaves the old folder after
   <data name="VideoLibraryAdd" xml:space="preserve">
     <value>Add to Videos</value>
   </data>
+  <data name="MPowerSavingOn" xml:space="preserve">
+    <value>Battery saver is on. The game may run slowly.</value>
+  </data>
+  <data name="MPowerSavingOpen" xml:space="preserve">
+    <value>Open battery settings</value>
+  </data>
+  <data name="MPowerSavingPlay" xml:space="preserve">
+    <value>Play anyway</value>
+  </data>
+  <data name="MPowerSavingMute" xml:space="preserve">
+    <value>Play and don't show again</value>
+  </data>
+  <data name="MPowerSavingManual" xml:space="preserve">
+    <value>Open your phone's settings and turn off battery saver.</value>
+  </data>
+  <data name="MHeatMessage" xml:space="preserve">
+    <value>Your phone has slowed down, probably because it is hot.</value>
+  </data>
+  <data name="MHeatMessageOff" xml:space="preserve">
+    <value>To turn this notice off: the app's Settings &gt; Performance</value>
+  </data>
+  <data name="MGameModeBattery" xml:space="preserve">
+    <value>The phone's game mode is saving battery. The game may run slowly.</value>
+  </data>
+  <data name="MGameModeWhere" xml:space="preserve">
+    <value>Where to change it</value>
+  </data>
+  <data name="MGameModeManual" xml:space="preserve">
+    <value>In the phone's game panel or game settings, choose the standard or the performance mode for VitaSharp.</value>
+  </data>
+  <data name="MPowerSavingNotice" xml:space="preserve">
+    <value>Battery saver notice</value>
+  </data>
+  <data name="MPowerSavingNoticeDetail" xml:space="preserve">
+    <value>Before a game, when the phone is saving battery</value>
+  </data>
+  <data name="MHeatNotice" xml:space="preserve">
+    <value>Hot phone notice</value>
+  </data>
+  <data name="MHeatNoticeDetail" xml:space="preserve">
+    <value>At most once a day, when heat slows a game down</value>
+  </data>
+  <data name="MMakerModeHint" xml:space="preserve">
+    <value>Some phones have their own performance mode or game booster. It can make games faster.</value>
+  </data>
 </root>

@@ -176,6 +176,7 @@ public static class SessionReport
         Add(() => GpuLines(emu));
         Add(() => s_periodicWindow.Line(VitaSharp.Core.Hle.Modules.Display.FramesPresented) is { } window ? [window] : []);
         Add(AudioDiagnostics.SummaryLines);
+        Add(() => IoTiming.SummaryLines().Select(line => "  " + line));
         Add(() => [GuestClock.LagLine()]);
         Add(() => [VitaSharp.Core.Kernel.WorkClock.Line()]);
         Add(VitaSharp.Core.Hle.Modules.Ngs.PerfLines);
@@ -590,6 +591,11 @@ public static class SessionReport
         if (HostClockCaps.Current?.Describe() is { Length: > 0 } clockCaps)
         {
             yield return clockCaps;
+        }
+
+        if (VitaSharp.Core.Capture.CaptureContext.HostLimitsInfo?.Invoke() is { Length: > 0 } hostLimits)
+        {
+            yield return hostLimits;
         }
 
         yield return $"PERF sched: core acquires that waited {VitaSharp.Core.Kernel.Scheduler.AcquireBlocked / (double)frames:F1}/frame, re-waits after a wake without a core {VitaSharp.Core.Kernel.Scheduler.AcquireRewaits / (double)frames:F1}/frame; blocking syscall host waits {VitaSharp.Core.Kernel.Wait.BlockingWaits / (double)frames:F1}/frame, wake-up latencies {VitaSharp.Core.Kernel.Wait.Latencies / (double)frames:F1}/frame; calls that waited for their waker {VitaSharp.Core.Kernel.GuestThread.WakerWaits / (double)frames:F1}/frame ({VitaSharp.Core.Kernel.GuestThread.WakerWaitTimeouts} hit the limit, {VitaSharp.Core.Kernel.GuestThread.WakerCyclesReleased} rings of threads waiting for each other undone)";

@@ -461,6 +461,7 @@ public static class Runner
         // --cpu=native|il|interp selects the CPU backend (default: VITASHARP_CPU, else the best one the host supports)
         (bool ShaderCache, bool Code) bootWait = BootWaitOpts(options);
         VitaSharp.Core.Boot.BootProgress.Report(VitaSharp.Core.Boot.BootStep.Firmware);
+        FirmwareLibraries.Prepare(Program.FsRoot);
         using var emu = new Emulator(new EmulatorOptions
         {
             FsRoot = Program.FsRoot,
