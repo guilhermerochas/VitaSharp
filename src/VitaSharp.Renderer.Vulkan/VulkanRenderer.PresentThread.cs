@@ -45,7 +45,7 @@ public sealed unsafe partial class VulkanRenderer
     /// <summary>Read per renderer (not static): tests compare the modes in one process.</summary>
     private readonly PresentMode _presentMode = PresentModeAsked();
     /// <summary>Tests: runs where vkQueuePresentKHR would block, with the queue's lock held.</summary>
-    internal Action? PresentCallForTests;
+    internal Action? PresentCallForTests { get; set; }
 
     internal VkCore CoreForTests => _core;
 

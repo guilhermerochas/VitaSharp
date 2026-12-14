@@ -134,10 +134,10 @@ public sealed class VulkanRendererOptions
     /// <summary>Tests: changes what the driver says of the window's surface, at every place the renderer asks (a turned
     /// phone display on the software driver). Here and not in the renderer: its constructor asks already, and the renderer
     /// that replaces it gets the same options. Null (the default): what the driver says.</summary>
-    internal Func<Silk.NET.Vulkan.SurfaceCapabilitiesKHR, Silk.NET.Vulkan.SurfaceCapabilitiesKHR>? SurfaceCapabilitiesForTests;
+    internal Func<Silk.NET.Vulkan.SurfaceCapabilitiesKHR, Silk.NET.Vulkan.SurfaceCapabilitiesKHR>? SurfaceCapabilitiesForTests { get; set; }
     /// <summary>Tests: changes the result of every acquire and present (VK_SUBOPTIMAL_KHR, which the software driver never
     /// returns). Null (the default): the driver's.</summary>
-    internal Func<Silk.NET.Vulkan.Result, Silk.NET.Vulkan.Result>? SwapchainResultForTests;
+    internal Func<Silk.NET.Vulkan.Result, Silk.NET.Vulkan.Result>? SwapchainResultForTests { get; set; }
 
     /// <summary>Destroys the device, surface and swapchain the last disposed renderer kept for a next one (the session
     /// ends): call it once no renderer of these options will be made again.</summary>

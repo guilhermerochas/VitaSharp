@@ -458,7 +458,7 @@ public sealed class ThreadPlacementTests
     [Fact]
     public void WithASingleFastCoreTheGcPacerTakesItWithoutMovingTheOthers()
     {
-        CpuTopology topology = CpuTopology.Build(Enumerable.Range(0, 8).Select(i => i < 7 ? (i, 2_000_000L, 400) : (i, 2_800_000L, 1024)));
+        var topology = CpuTopology.Build(Enumerable.Range(0, 8).Select(i => i < 7 ? (i, 2_000_000L, 400) : (i, 2_800_000L, 1024)));
         var with = new ThreadPlacementPlanner(topology);
         var without = new ThreadPlacementPlanner(topology);
         for (int step = 0; step < 3; step++)

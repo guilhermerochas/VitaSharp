@@ -1,5 +1,5 @@
-using System.Runtime.InteropServices;
 using Silk.NET.Vulkan;
+using System.Runtime.InteropServices;
 using VitaSharp.Core.Util;
 using Buffer = Silk.NET.Vulkan.Buffer;
 

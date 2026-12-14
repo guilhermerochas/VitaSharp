@@ -60,7 +60,7 @@ internal static class DrawStageStats
     private const int Row = 2 + Stages;
 
     /// <summary>Not readonly: tests switch it.</summary>
-    internal static bool Enabled = Environment.GetEnvironmentVariable(EnvVars.DrawStages) != "0";
+    internal static bool Enabled { get; set; } = Environment.GetEnvironmentVariable(EnvVars.DrawStages) != "0";
 
     private static readonly long[] s_counters = new long[2 * Row];
     private static readonly object s_windowLock = new();

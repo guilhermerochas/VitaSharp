@@ -5,7 +5,7 @@ namespace VitaSharp.Tests;
 /// <summary>The clock a warm phone still allows its cores (Util/HostClockCaps.cs): each step down or up is told once.</summary>
 public sealed class HostClockCapsTests : IDisposable
 {
-    private static readonly DateTime At = new(2026, 12, 13, 22, 5, 7);
+    private static readonly DateTime s_at = new(2026, 12, 13, 22, 5, 7);
 
     private readonly string _root = Path.Combine(Path.GetTempPath(), "vitasharp-clockcaps-" + Guid.NewGuid().ToString("N"));
 
@@ -31,10 +31,10 @@ public sealed class HostClockCapsTests : IDisposable
     public void AStepIsToldOnceWithItsGroup()
     {
         var caps = new HostClockCaps(_root);
-        Assert.Null(caps.Poll(At));
+        Assert.Null(caps.Poll(s_at));
         Policy("policy6", 2200000, 1500000);
-        Assert.Equal("PERF clock cap: policy6 2200 -> 1500 MHz (of 2200)", caps.Poll(At));
-        Assert.Null(caps.Poll(At.AddSeconds(1)));
+        Assert.Equal("PERF clock cap: policy6 2200 -> 1500 MHz (of 2200)", caps.Poll(s_at));
+        Assert.Null(caps.Poll(s_at.AddSeconds(1)));
         Assert.Equal("PERF clock caps: policy0 2000 of 2000 MHz, policy6 1500 of 2200 MHz; 1 changes: 22:05:07 policy6 2200 -> 1500 MHz", caps.Describe());
     }
 
@@ -44,7 +44,7 @@ public sealed class HostClockCapsTests : IDisposable
         var caps = new HostClockCaps(_root);
         Policy("policy0", 2000000, 1800000);
         Policy("policy6", 2200000, 1800000);
-        Assert.Equal("PERF clock cap: policy0 2000 -> 1800 MHz (of 2000), policy6 2200 -> 1800 MHz (of 2200)", caps.Poll(At));
+        Assert.Equal("PERF clock cap: policy0 2000 -> 1800 MHz (of 2000), policy6 2200 -> 1800 MHz (of 2200)", caps.Poll(s_at));
     }
 
     [Fact]
@@ -53,18 +53,18 @@ public sealed class HostClockCapsTests : IDisposable
         var caps = new HostClockCaps(_root);
         string path = Path.Combine(_root, "policy6", "scaling_max_freq");
         File.Delete(path);
-        Assert.Null(caps.Poll(At));
+        Assert.Null(caps.Poll(s_at));
         File.WriteAllText(path, "not a number");
-        Assert.Null(caps.Poll(At));
+        Assert.Null(caps.Poll(s_at));
         Policy("policy6", 2200000, 2200000);
-        Assert.Null(caps.Poll(At));
+        Assert.Null(caps.Poll(s_at));
     }
 
     [Fact]
     public void AHostWithoutTheFilesSaysNothing()
     {
         var caps = new HostClockCaps(Path.Combine(_root, "none"));
-        Assert.Null(caps.Poll(At));
+        Assert.Null(caps.Poll(s_at));
         Assert.Equal("", caps.Describe());
     }
 
@@ -75,7 +75,7 @@ public sealed class HostClockCapsTests : IDisposable
         for (int step = 0; step < 100; step++)
         {
             Policy("policy6", 2200000, step % 2 == 0 ? 1500000 : 1800000);
-            Assert.NotNull(caps.Poll(At.AddSeconds(step)));
+            Assert.NotNull(caps.Poll(s_at.AddSeconds(step)));
         }
 
         string line = caps.Describe();

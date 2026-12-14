@@ -257,7 +257,7 @@ public sealed class AndroidPerformanceTests : IDisposable
         Assert.Equal(0xF0UL, midCores.MaskOf(midCores.Plan(threads, gpuSubmitterTid: 11).Placements[11]));
         Assert.Equal(0x80UL, midCores.MaskOf(midCores.Plan(threads, gpuSubmitterTid: 1).Placements[1]));
 
-        CpuTopology oneSeven = CpuTopology.Build(Enumerable.Range(0, 8).Select(i => (i, i == 7 ? 2_800_000L : 2_000_000L, 0)));
+        var oneSeven = CpuTopology.Build(Enumerable.Range(0, 8).Select(i => (i, i == 7 ? 2_800_000L : 2_000_000L, 0)));
         var noMidCores = new ThreadPlacementPlanner(oneSeven, policy: policy, gpuSubmitterOnFastCores: true);
         Assert.Equal(0xFFUL, noMidCores.MaskOf(noMidCores.Plan(threads, gpuSubmitterTid: 11).Placements[11]));
 
