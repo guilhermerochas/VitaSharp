@@ -242,7 +242,7 @@ public static class FirmwareInstaller
             }
         }
 
-        FirmwareLibraries.Forget(fsRoot);
+        ForgetModules(fsRoot);
         Log.Info($"firmware: uninstalled from {fsRoot} ({(removed.Count == 0 ? "nothing installed" : string.Join(", ", removed))})");
         return removed;
     }
@@ -668,6 +668,7 @@ public static class FirmwareInstaller
     {
         FirmwareLibraries.Forget(fsRoot);
         FirmwareUserImage.Forget(fsRoot);
+        FirmwareKernelImage.Forget(fsRoot);
     }
 
     /// <summary>Moves a staged partition into place. Replace: the old folder (or a link standing for it) goes away
