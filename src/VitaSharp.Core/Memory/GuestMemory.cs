@@ -359,6 +359,11 @@ public sealed unsafe partial class GuestMemory : IDisposable
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static T Read<T>(uint addr) where T : unmanaged => Unsafe.ReadUnaligned<T>(Base + addr);
 
+    /// <summary>A read through <paramref name="memory"/>, the <see cref="Base"/> its caller took once: code that reads
+    /// many words in a row looks the thread's space up one time (a thread-static lookup once a second space exists).</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static T ReadAt<T>(byte* memory, uint addr) where T : unmanaged => Unsafe.ReadUnaligned<T>(memory + addr);
+
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static void Write<T>(uint addr, T value) where T : unmanaged
     {

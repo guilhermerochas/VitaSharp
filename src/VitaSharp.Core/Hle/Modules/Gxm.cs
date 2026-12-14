@@ -2787,21 +2787,24 @@ public sealed partial class Gxm : HleModule
     }
 
     /// <summary>The uniform buffers and textures an immediate draw uses (see <see cref="DrawImmediate"/>).</summary>
-    internal static void ImmediateDrawState(GxmContext c, out uint[] vUbs, out uint[] fUbs, out GxmTextureDesc[] vTex, out GxmTextureDesc[] fTex)
+    internal static unsafe void ImmediateDrawState(GxmContext c, out uint[] vUbs, out uint[] fUbs, out GxmTextureDesc[] vTex, out GxmTextureDesc[] fTex)
     {
         vUbs = c.VertexUniformBuffers; fUbs = c.FragmentUniformBuffers;
         vTex = c.VertexTextures; fTex = c.FragmentTextures;
-        if (c.PrecomputedVertexState != 0)
+        byte* memory = GuestMemory.Base;
+        uint vertexState = GuestMemory.ReadAt<uint>(memory, c.Handle + GxmContext.PrecomputedVertexStateOffset);
+        uint fragmentState = GuestMemory.ReadAt<uint>(memory, c.Handle + GxmContext.PrecomputedFragmentStateOffset);
+        if (vertexState != 0)
         {
             vUbs = c.PreVertexUbs; vTex = c.PreVertexTextures;
             c.VertexUniformBuffers.CopyTo(vUbs, 0); c.VertexTextures.CopyTo(vTex, 0);
-            ReadStateArrays(c.PrecomputedVertexState, vUbs, vTex);
+            ReadStateArrays(memory, vertexState, vUbs, vTex);
         }
-        if (c.PrecomputedFragmentState != 0)
+        if (fragmentState != 0)
         {
             fUbs = c.PreFragmentUbs; fTex = c.PreFragmentTextures;
             c.FragmentUniformBuffers.CopyTo(fUbs, 0); c.FragmentTextures.CopyTo(fTex, 0);
-            ReadStateArrays(c.PrecomputedFragmentState, fUbs, fTex);
+            ReadStateArrays(memory, fragmentState, fUbs, fTex);
         }
     }
 
@@ -2979,16 +2982,24 @@ public sealed partial class Gxm : HleModule
     [Hle(Cost = HleCost.UserCall)] void sceGxmSetPrecomputedVertexState(uint ctx, uint state) { if (Ctx(ctx) is { } c) c.PrecomputedVertexState = state; }
     [Hle(Cost = HleCost.UserCall)] void sceGxmSetPrecomputedFragmentState(uint ctx, uint state) { if (Ctx(ctx) is { } c) c.PrecomputedFragmentState = state; }
 
-    static void ReadStateArrays(uint state, uint[] ubs, GxmTextureDesc[] tex)
+    /// <param name="memory">The thread's <see cref="GuestMemory.Base"/>, looked up once per draw.</param>
+    static unsafe void ReadStateArrays(byte* memory, uint state, uint[] ubs, GxmTextureDesc[] tex)
     {
-        uint t = GuestMemory.R32(state + 4), tc = GuestMemory.Read<ushort>(state + 8);
-        uint b = GuestMemory.R32(state + 12), bc = GuestMemory.Read<ushort>(state + 10);
-        for (uint i = 0; i < Math.Min(tc, 16u); i++) tex[i] = GxmTextureDesc.Read(t + i * 16);
-        for (uint i = 0; i < Math.Min(bc, 15u); i++) ubs[i] = GuestMemory.R32(b + i * 4);
+        uint textures = GuestMemory.ReadAt<uint>(memory, state + 4), textureCount = GuestMemory.ReadAt<ushort>(memory, state + 8);
+        uint buffers = GuestMemory.ReadAt<uint>(memory, state + 12), bufferCount = GuestMemory.ReadAt<ushort>(memory, state + 10);
+        for (uint i = 0; i < Math.Min(textureCount, 16u); i++)
+        {
+            tex[i] = GuestMemory.ReadAt<GxmTextureDesc>(memory, textures + i * 16);
+        }
+
+        for (uint i = 0; i < Math.Min(bufferCount, 15u); i++)
+        {
+            ubs[i] = GuestMemory.ReadAt<uint>(memory, buffers + i * 4);
+        }
     }
 
     [Hle]
-    int sceGxmDrawPrecomputed(uint ctx, uint draw)
+    unsafe int sceGxmDrawPrecomputed(uint ctx, uint draw)
     {
         GuestThread.NoteGpuDraw(); // the watchdog tells a drawing thread from a spinning one
         var c = Ctx(ctx);
@@ -2996,30 +3007,33 @@ public sealed partial class Gxm : HleModule
         if (!c.Deferred && !c.InScene) return ERR_NOT_WITHIN_SCENE;
         DrawStageTimer timer = DrawStageStats.Begin(precomputed: true);
         c.SyncGuestState(); // programs and state written by guest code
+        byte* memory = GuestMemory.Base; // looked up once: a draw reads ~20 words of guest memory here
+        uint vertexState = GuestMemory.ReadAt<uint>(memory, c.Handle + GxmContext.PrecomputedVertexStateOffset);
+        uint fragmentState = GuestMemory.ReadAt<uint>(memory, c.Handle + GxmContext.PrecomputedFragmentStateOffset);
         var vp = c.VertexProgram; var fp = c.FragmentProgram;
         // per-context scratch copies (Draw copies them into the pooled command): no arrays cloned per draw
         var vUbs = c.PreVertexUbs; var fUbs = c.PreFragmentUbs;
         c.VertexUniformBuffers.CopyTo(vUbs, 0); c.FragmentUniformBuffers.CopyTo(fUbs, 0);
         var vTex = c.PreVertexTextures; var fTex = c.PreFragmentTextures;
         c.VertexTextures.CopyTo(vTex, 0); c.FragmentTextures.CopyTo(fTex, 0);
-        if (c.PrecomputedVertexState != 0)
+        if (vertexState != 0)
         {
-            vp = _vertexPrograms.GetValueOrDefault(GuestMemory.R32(c.PrecomputedVertexState)) ?? vp;
-            ReadStateArrays(c.PrecomputedVertexState, vUbs, vTex);
+            vp = _vertexPrograms.GetValueOrDefault(GuestMemory.ReadAt<uint>(memory, vertexState)) ?? vp;
+            ReadStateArrays(memory, vertexState, vUbs, vTex);
         }
-        if (c.PrecomputedFragmentState != 0)
+        if (fragmentState != 0)
         {
-            fp = _fragmentPrograms.GetValueOrDefault(GuestMemory.R32(c.PrecomputedFragmentState)) ?? fp;
-            ReadStateArrays(c.PrecomputedFragmentState, fUbs, fTex);
+            fp = _fragmentPrograms.GetValueOrDefault(GuestMemory.ReadAt<uint>(memory, fragmentState)) ?? fp;
+            ReadStateArrays(memory, fragmentState, fUbs, fTex);
         }
-        var dvp = _vertexPrograms.GetValueOrDefault(GuestMemory.R32(draw));
+        var dvp = _vertexPrograms.GetValueOrDefault(GuestMemory.ReadAt<uint>(memory, draw));
         if (dvp != null) vp = dvp;
         var streams = c.StreamScratch; // per context, copied into the pooled draw command
         Array.Clear(streams);
-        uint sp = GuestMemory.R32(draw + 8), sc = Math.Min(GuestMemory.Read<ushort>(draw + 12), (ushort)16);
-        for (uint i = 0; i < sc; i++) streams[i] = GuestMemory.R32(sp + i * 4);
-        return Draw(c, vp, fp, vUbs, fUbs, vTex, fTex, streams, GuestMemory.R32(draw + 4), GuestMemory.R32(draw + 16),
-            GuestMemory.R32(draw + 20), GuestMemory.R32(draw + 24), GuestMemory.R32(draw + 28), ref timer);
+        uint sp = GuestMemory.ReadAt<uint>(memory, draw + 8), sc = Math.Min(GuestMemory.ReadAt<ushort>(memory, draw + 12), (ushort)16);
+        for (uint i = 0; i < sc; i++) streams[i] = GuestMemory.ReadAt<uint>(memory, sp + i * 4);
+        return Draw(c, vp, fp, vUbs, fUbs, vTex, fTex, streams, GuestMemory.ReadAt<uint>(memory, draw + 4), GuestMemory.ReadAt<uint>(memory, draw + 16),
+            GuestMemory.ReadAt<uint>(memory, draw + 20), GuestMemory.ReadAt<uint>(memory, draw + 24), GuestMemory.ReadAt<uint>(memory, draw + 28), ref timer);
     }
 
     // =========================================================== programs

@@ -275,6 +275,59 @@ public sealed class GxmGuestBindingsTests : IDisposable
         Assert.Equal(0x81002200u, guest2.FragmentUbs[7]);
     }
 
+    /// <summary>sceGxmDrawPrecomputed: the streams come from the precomputed draw, the uniform buffers and textures from the
+    /// precomputed states up to their counts, and what they do not have from the context's bindings.</summary>
+    [Fact]
+    public void APrecomputedDrawSeesItsStatesAndTheContextBindingsPastTheirCounts()
+    {
+        Scene s = Setup();
+        uint ctx = Context();
+        uint draw = _harness.Alloc(0x20), streams = _harness.Alloc(8);
+        uint vertexState = _harness.Alloc(0x10), vertexExtra = _harness.Alloc(0x80);
+        uint fragmentState = _harness.Alloc(0x10), fragmentExtra = _harness.Alloc(0x80);
+        uint kept = Texture(0x77);
+        GuestMemory.W32(draw, s.Vp);
+        GuestMemory.W32(draw + 8, streams);
+        GuestMemory.Write(draw + 12, (ushort)2);
+        GuestMemory.W32(draw + 20, s.Indices);
+        GuestMemory.W32(draw + 24, 3);
+        GuestMemory.W32(draw + 28, 1);
+        GuestMemory.W32(streams, 0x81003000);
+        GuestMemory.W32(streams + 4, 0x81003100);
+        (uint State, uint Program, uint Extra, uint Seed)[] states = [(vertexState, s.Vp, vertexExtra, 0x81004000), (fragmentState, s.Fp, fragmentExtra, 0x81005000)];
+        foreach ((uint state, uint program, uint extra, uint seed) in states)
+        {
+            GuestMemory.W32(state, program);
+            GuestMemory.W32(state + 4, extra);
+            GuestMemory.Write(state + 8, (ushort)1); // one texture
+            GuestMemory.Write(state + 10, (ushort)2); // two uniform buffers
+            GuestMemory.W32(state + 12, extra + 16);
+            for (uint offset = 0; offset < 24; offset += 4)
+            {
+                GuestMemory.W32(extra + offset, seed + offset);
+            }
+        }
+
+        Assert.Equal(0, Call(Gxm, "sceGxmBeginScene", ctx, 0u, s.Rt, 0u, 0u, s.Sync, s.Color, 0u));
+        Guest("sceGxmSetVertexUniformBuffer", ctx, 0, 0x81006000);
+        Guest("sceGxmSetVertexUniformBuffer", ctx, 2, 0x81006100);
+        Guest("sceGxmSetFragmentUniformBuffer", ctx, 2, 0x81006200);
+        Guest("sceGxmSetFragmentTexture", ctx, 1, kept);
+        Invoke(Gxm, "sceGxmSetPrecomputedVertexState", ctx, vertexState);
+        Invoke(Gxm, "sceGxmSetPrecomputedFragmentState", ctx, fragmentState);
+        Assert.Equal(0, Call(Gxm, "sceGxmDrawPrecomputed", ctx, draw));
+        Assert.Equal(0, Call(Gxm, "sceGxmEndScene", ctx, 0u, 0u));
+        Assert.Equal(0, Call(Gxm, "sceGxmFinish", ctx));
+        _harness.Emu.Gpu.WaitIdle();
+
+        Bindings drawn = Assert.Single(_rec.Draws);
+        Assert.Equal((0x81003000u, 0x81003100u, 0u), (drawn.Streams[0], drawn.Streams[1], drawn.Streams[2]));
+        Assert.Equal((0x81004010u, 0x81004014u, 0x81006100u), (drawn.VertexUbs[0], drawn.VertexUbs[1], drawn.VertexUbs[2]));
+        Assert.Equal((0x81005010u, 0x81005014u, 0x81006200u), (drawn.FragmentUbs[0], drawn.FragmentUbs[1], drawn.FragmentUbs[2]));
+        Assert.Equal(new GxmTextureDesc(0x81005000, 0x81005004, 0x81005008, 0x8100500C), drawn.FragmentTextures[0]);
+        Assert.Equal(GxmTextureDesc.Read(kept), drawn.FragmentTextures[1]);
+    }
+
     /// <summary>A call the C# setter refuses goes to it with its arguments untouched and returns its error; the binding
     /// it would have changed is left as it was.</summary>
     [Fact]
