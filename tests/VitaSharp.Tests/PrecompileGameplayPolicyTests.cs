@@ -120,6 +120,85 @@ public sealed unsafe class PrecompileGameplayPolicyTests(GuestMemoryFixture fixt
         }
     }
 
+    /// <summary>
+    /// The code cache's backlog, which the background does not take on demand, signalled its threads all the same: each
+    /// signal was a step that found nothing. Measured in FIFA 13 on a phone: a slow core at 80% for the first 75 s, with
+    /// windows of 10 s without one block translated.
+    /// </summary>
+    [Fact]
+    public void OnDemandTheBacklogDoesNotWakeTheBackground()
+    {
+        OnDemandRun(Blocks, (run, budget, cache, code) =>
+        {
+            Thread.Sleep(500);
+            run.Expand(cache.Get(code, false), interpreted: true);
+            Assert.True(SpinWait.SpinUntil(() => run.DemandIdle, TimeSpan.FromMinutes(1)), "the demand work did not end");
+            Thread.Sleep(200);
+            output.WriteLine(budget.Line());
+            Assert.Equal(2, budget.Translated);
+            Assert.InRange(budget.EmptySteps, 0, 20);
+            Assert.Contains($"{budget.EmptySteps} steps without work", budget.Line());
+        });
+    }
+
+    /// <summary>With nothing to do a thread sleeps instead of looking ten times per second (a wait on a semaphore spins
+    /// before it sleeps: with 22 threads, a fifth of a slow core for nothing).</summary>
+    [Fact]
+    public void OnDemandAnIdleBackgroundSleeps()
+    {
+        OnDemandRun(0, (_, budget, _, _) =>
+        {
+            Thread.Sleep(2000);
+            Assert.InRange(budget.EmptySteps, 0, 5);
+        });
+    }
+
+    /// <summary>The game's blocks wake a sleeping thread at once, every time: a lost wake would leave them to the JIT.</summary>
+    [Fact]
+    public void OnDemandEachReachedBlockWakesTheSleepingBackground()
+    {
+        OnDemandRun(Blocks, (run, budget, cache, code) =>
+        {
+            const int Rounds = Blocks / 4;
+            var time = System.Diagnostics.Stopwatch.StartNew();
+            for (int i = 0; i < Rounds; i++)
+            {
+                run.Expand(cache.Get(code + (uint)(i * 4) * 16, false), interpreted: true);
+                Assert.True(SpinWait.SpinUntil(() => run.DemandIdle, TimeSpan.FromMinutes(1)), "the demand work did not end");
+            }
+
+            output.WriteLine($"{time.ElapsedMilliseconds} ms; {budget.Line()}");
+            Assert.Equal(2 * Rounds, budget.Translated);
+            Assert.InRange(time.Elapsed.TotalSeconds, 0, 20); // a lost wake costs a second each
+        });
+    }
+
+    private void OnDemandRun(int backlog, Action<CodePrecompiler, CodePrecompiler.BackgroundBudget, BlockCache, uint> test)
+    {
+        if (!Supported)
+        {
+            return;
+        }
+
+        uint code = WriteChain();
+        using JitTestState.Scope jitOn = JitTestState.Enable();
+        string oldMode = Jit.Mode;
+        var budget = new CodePrecompiler.BackgroundBudget(1, CodePrecompiler.GameplayPolicy.Demand);
+        CodePrecompiler? run = null;
+        try
+        {
+            Assert.True(Jit.Select("native"));
+            var cache = new BlockCache();
+            run = CodePrecompiler.Run(cache, AddressSpace.Current, Seeds(code).Take(backlog), _ => true, null, 1, null, CancellationToken.None, budget: budget);
+            test(run, budget, cache, code);
+        }
+        finally
+        {
+            run?.Stop();
+            Jit.Select(oldMode);
+        }
+    }
+
     [Fact]
     public void ThreadWarmUpDoesNotSpendTheBudget()
     {

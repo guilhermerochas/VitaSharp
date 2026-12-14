@@ -438,7 +438,7 @@ public sealed class CodePrecompiler
         public string Line() =>
             $"PERF precompile: {Translated} blocks translated in the background so far ({BytesPerBlock} B allocated per block in steady state, "
             + $"{WarmUpBytes / 1024} KB thread warm-up), {BlocksLeft} blocks left; "
-            + $"{Busy} of {Slots} background slots busy now, {Waiting} threads waiting for one; "
+            + $"{Busy} of {Slots} background slots busy now, {Waiting} threads waiting for one, {EmptySteps} steps without work; "
             + Policy switch
             {
                 GameplayPolicy.Demand => "policy demand: while the game runs, only the code it reaches and the blocks right after it",
@@ -483,6 +483,17 @@ public sealed class CodePrecompiler
         public void Exit()
         {
             _slots.Release();
+        }
+
+        /// <summary>Times a background thread looked for work and found none it may take (PERF precompile line): with
+        /// nothing to do it must barely grow.</summary>
+        public long EmptySteps => Interlocked.Read(ref _emptySteps);
+
+        private long _emptySteps;
+
+        internal void CountEmptyStep()
+        {
+            Interlocked.Increment(ref _emptySteps);
         }
 
         internal void CountTranslated()
@@ -790,6 +801,11 @@ public sealed class CodePrecompiler
 
             if (!worked)
             {
+                if (background)
+                {
+                    _budget.CountEmptyStep();
+                }
+
                 _work.Wait(100);
             }
         }
