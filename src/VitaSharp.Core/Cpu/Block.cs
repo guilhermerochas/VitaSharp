@@ -171,6 +171,9 @@ public sealed unsafe class Block
     /// <summary>When it first ran, no record of the code cache covered the block (no module, no code region yet): its
     /// interpreted cycles count as "outside the code cache" in the F8 report (<see cref="CpuCore.InterpOutsideCycles"/>).</summary>
     public bool OutsideCodeCache;
+    /// <summary>The interpreter already sent the block to the background translation's demand work since the last load
+    /// (<see cref="BlockCache.CoveredDemand"/>); a load (<see cref="BlockCache.Revalidate"/>) clears it.</summary>
+    public bool DemandAsked;
     /// <summary>Exit link slots that jump into this block's native code (cleared on invalidation): the first
     /// <see cref="_linkedCount"/> entries. An array and a count, not a list: one object per linked block instead of two.</summary>
     internal nint[]? _linkedFrom;
@@ -1037,6 +1040,7 @@ public sealed unsafe class BlockCache
         {
             if (!block.Invalidated && CodeUnchanged(block))
             {
+                block.DemandAsked = false; // a kept block still without code goes to the demand once more after the load
                 unchanged.Add((block.Start, block.End));
                 if (block._deps != null)
                 {
@@ -1154,4 +1158,12 @@ public sealed unsafe class BlockCache
     /// may never get hot: an interpreted block calls and jumps to code that will): the precompilation widens its
     /// frontier there too, without waiting for the block to be compiled.</summary>
     public Action<Block>? FirstRun;
+
+    /// <summary>Called, once per load (<see cref="Block.DemandAsked"/>), when the interpreter runs a block with no
+    /// compiled code for the <see cref="CoveredDemandRuns"/>-th time or later (<see cref="CodeCache.CoveredDemandRuns"/>):
+    /// a block that ran before the code cache could send it to the background translation at its first run.</summary>
+    public Action<Block>? CoveredDemand;
+
+    /// <summary>Interpreted runs after which <see cref="CoveredDemand"/> is called (0: never).</summary>
+    public int CoveredDemandRuns;
 }

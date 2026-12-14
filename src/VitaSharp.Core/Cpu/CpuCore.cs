@@ -226,14 +226,17 @@ public sealed unsafe partial class CpuCore : IDisposable
     public readonly record struct PerfSample(long Frames, long BlockCycles, long BlocksExecuted, long ChargedCycles, long NativeTicks,
         long NativeHleTicks, long NativeEntries, long NativeReturnsUnlinked, long SimdOps, long CondBranches, long HostJitTicks = 0,
         long VectorInterpBlocks = 0, long VectorInterpCycles = 0, long VectorCodeBlocks = 0, long VectorCodeCycles = 0,
-        long InstructionsExecuted = 0)
+        long InstructionsExecuted = 0,
+        long InterpColdCycles = 0, long InterpOutsideCycles = 0, long InterpQueuedCycles = 0, long CoveredDemandBlocks = 0)
     {
         public static PerfSample operator -(PerfSample a, PerfSample b) => new(a.Frames - b.Frames, a.BlockCycles - b.BlockCycles,
             a.BlocksExecuted - b.BlocksExecuted, a.ChargedCycles - b.ChargedCycles, a.NativeTicks - b.NativeTicks,
             a.NativeHleTicks - b.NativeHleTicks, a.NativeEntries - b.NativeEntries, a.NativeReturnsUnlinked - b.NativeReturnsUnlinked,
             a.SimdOps - b.SimdOps, a.CondBranches - b.CondBranches, a.HostJitTicks - b.HostJitTicks,
             a.VectorInterpBlocks - b.VectorInterpBlocks, a.VectorInterpCycles - b.VectorInterpCycles,
-            a.VectorCodeBlocks - b.VectorCodeBlocks, a.VectorCodeCycles - b.VectorCodeCycles, a.InstructionsExecuted - b.InstructionsExecuted);
+            a.VectorCodeBlocks - b.VectorCodeBlocks, a.VectorCodeCycles - b.VectorCodeCycles, a.InstructionsExecuted - b.InstructionsExecuted,
+            a.InterpColdCycles - b.InterpColdCycles, a.InterpOutsideCycles - b.InterpOutsideCycles,
+            a.InterpQueuedCycles - b.InterpQueuedCycles, a.CoveredDemandBlocks - b.CoveredDemandBlocks);
     }
 
     private PerfSample _perfAtReport;
@@ -241,7 +244,8 @@ public sealed unsafe partial class CpuCore : IDisposable
     /// <summary>The counters now, totals since the thread started (<paramref name="frames"/>: frames presented so far).</summary>
     public PerfSample PerfTotals(long frames) => new(frames, BlockCycles, BlocksExecuted, ChargedCycles, NativeTicks, NativeHleTicks,
         NativeEntries, NativeReturnsUnlinked, SimdOps, CondBranches, Volatile.Read(ref HostJitTicks),
-        VectorInterpBlocks, VectorInterpCycles, VectorCodeBlocks, VectorCodeCycles, InstructionsExecuted);
+        VectorInterpBlocks, VectorInterpCycles, VectorCodeBlocks, VectorCodeCycles, InstructionsExecuted,
+        InterpColdCycles, InterpOutsideCycles, InterpQueuedCycles, CoveredDemandBlocks);
 
     /// <summary>
     /// The counters since the previous call (the first call: since the thread started). The periodic PERF cycles lines
@@ -668,6 +672,10 @@ public sealed unsafe partial class CpuCore : IDisposable
     /// </summary>
     public long InterpColdCycles, InterpOutsideCycles, InterpQueuedCycles;
 
+    /// <summary>Blocks with no compiled code this thread sent to the demand work after their first run
+    /// (<see cref="BlockCache.CoveredDemand"/>: covered code that ran before a load or before the code cache).</summary>
+    public long CoveredDemandBlocks;
+
     /// <summary>Blocks translated ahead that this thread was the first to run: from the code cache's records (an earlier
     /// session ran them, <see cref="CodePrecompiler.Priority.Cached"/>) and from the analysis or the frontier. The
     /// GAPTRACE lines and the F8 thread descriptions show them next to the interpreted cycles: a first job that
@@ -718,7 +726,7 @@ public sealed unsafe partial class CpuCore : IDisposable
 
     /// <summary>"cold/outside/queued/vector-pending" interpreted cycles (F8 thread descriptions, GAPTRACE).</summary>
     public string DescribeInterpretedReasons() =>
-        $"interpreted-why=[below-threshold {InterpColdCycles}, outside-code-cache {InterpOutsideCycles}, queued {InterpQueuedCycles}, vector-pending {VectorInterpCycles}] blocks-from-code-cache={CachedBlocksActivated} other-ahead={AheadBlocksActivated}";
+        $"interpreted-why=[below-threshold {InterpColdCycles}, outside-code-cache {InterpOutsideCycles}, queued {InterpQueuedCycles}, vector-pending {VectorInterpCycles}] blocks-from-code-cache={CachedBlocksActivated} other-ahead={AheadBlocksActivated} sent-to-demand={CoveredDemandBlocks}";
 
     /// <summary>Process-wide totals of <see cref="NativeCycles"/>, <see cref="IlCycles"/> and
     /// <see cref="InterpCycles"/> (all guest threads, also the ones that ended): [native, il, interp].</summary>
@@ -1107,6 +1115,15 @@ public sealed unsafe partial class CpuCore : IDisposable
                     else if (b.ExecCount == 1 && b.JitState == 0 && _cache.FirstRun is { } firstRun)
                     {
                         firstRun(b); // racy on purpose: a second call only repeats the frontier's dedup
+                    }
+                    else if (b.JitState == 0 && !b.DemandAsked && !b.OutsideCodeCache && _cache.CoveredDemand is { } coveredDemand
+                        && b.ExecCount >= _cache.CoveredDemandRuns)
+                    {
+                        // a block that ran before the load (or before the code cache) has no first run left: covered code
+                        // goes to the demand work now instead of waiting for the JIT's threshold (CodeCache.OnCoveredDemand)
+                        b.DemandAsked = true;
+                        CoveredDemandBlocks++;
+                        coveredDemand(b);
                     }
                     else if (b.JitState == Jit.AheadPending)
                     {
