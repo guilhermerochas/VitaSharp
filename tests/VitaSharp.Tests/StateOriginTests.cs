@@ -66,8 +66,8 @@ public sealed class StateOriginTests(GuestMemoryFixture fixture)
         Assert.Contains(StateOrigin.FourBitOrderWarning, StateOrigin.Describe(Header(StateOrigin.FourBitOrderFixedUtc.AddSeconds(-1)), "slot1.vss"), StringComparison.Ordinal);
         Assert.DoesNotContain(StateOrigin.FourBitOrderWarning, StateOrigin.Describe(Header(StateOrigin.FourBitOrderFixedUtc), "slot1.vss"), StringComparison.Ordinal);
         // a state of the version before the U5U6U5 and U1U5U5U5 orders were kept, then one after
-        Assert.Contains("U5U6U5", StateOrigin.Describe(Header(new DateTime(2026, 12, 14, 12, 0, 0, DateTimeKind.Utc)), "slot1.vss"), StringComparison.Ordinal);
-        Assert.DoesNotContain("WARNING", StateOrigin.Describe(Header(new DateTime(2026, 12, 20, 0, 0, 0, DateTimeKind.Utc)), "slot1.vss"), StringComparison.Ordinal);
+        Assert.Contains("U5U6U5", StateOrigin.Describe(Header(StateOrigin.FiveBitOrderFixedUtc.AddMinutes(-1)), "slot1.vss"), StringComparison.Ordinal);
+        Assert.DoesNotContain("WARNING", StateOrigin.Describe(Header(StateOrigin.FiveBitOrderFixedUtc), "slot1.vss"), StringComparison.Ordinal);
     }
 
     /// <summary>A session that started by itself, then one loaded from a new state, then from the same state dated before
