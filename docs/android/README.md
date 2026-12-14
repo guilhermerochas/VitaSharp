@@ -442,8 +442,7 @@ The decisions are in `VitaSharp.Mobile.Core/Performance` (`PowerSavingNotice`, `
   limit was in force in this game and the notices shown;
   `Battery saver notice shown: ...` is in `app.log`.
 - Not used: the performance game mode (measured on the test phone: no gain), a maker's own settings keys (below), and the
-  background data and battery restrictions, which do not apply to the app in front. The hint about a maker's own
-  performance mode is written and off (`PowerSavingNotice.MakerModeHelps`) until it is measured.
+  background data and battery restrictions, which do not apply to the app in front.
 - A maker's key in `Settings.Secure`/`System`: Android 12+ throws a `SecurityException` for a key that the `Settings`
   classes define without `@Readable` (or with a lower `maxTargetSdk`); a key they do not define counts as readable and gives
   its value, or null when absent (`SettingsProvider.checkReadableAnnotation`). A maker can add its keys to those classes, and

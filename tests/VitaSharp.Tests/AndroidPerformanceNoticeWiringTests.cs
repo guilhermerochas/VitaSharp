@@ -15,7 +15,7 @@ public sealed class AndroidPerformanceNoticeWiringTests
     private static readonly string[] s_texts =
     [
         "MPowerSavingOn", "MPowerSavingOpen", "MPowerSavingPlay", "MPowerSavingMute", "MPowerSavingManual", "MHeatMessage", "MHeatMessageOff",
-        "MGameModeBattery", "MGameModeWhere", "MGameModeManual", "MPowerSavingNotice", "MPowerSavingNoticeDetail", "MHeatNotice", "MHeatNoticeDetail", "MMakerModeHint",
+        "MGameModeBattery", "MGameModeWhere", "MGameModeManual", "MPowerSavingNotice", "MPowerSavingNoticeDetail", "MHeatNotice", "MHeatNoticeDetail",
     ];
 
     private static string Source(params string[] parts) => File.ReadAllText(Path.Combine([Root(), "src", "VitaSharp.Android", .. parts]));

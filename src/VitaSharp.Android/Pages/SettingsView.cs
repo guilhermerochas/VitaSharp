@@ -6,7 +6,6 @@ using VitaSharp.Core.Host;
 using VitaSharp.Core.Util;
 using VitaSharp.Core.Firmware;
 using VitaSharp.Mobile.Core.Firmware;
-using VitaSharp.Mobile.Core.Performance;
 using VitaSharp.Mobile.Core.Settings;
 
 namespace VitaSharp.Android.Pages;
@@ -167,8 +166,6 @@ public sealed class SettingsView : Screen<SettingsState>
                     Divider(),
                     Row(Loc.Get("MGpuInfo"), null, () => Navigation?.PushAsync<GpuInfoPage>())
                 ),
-                // off until a maker's own performance mode is measured to help
-                PowerSavingNotice.MakerModeHint(PowerSavingNotice.MakerModeHelps) is { } makerMode ? Note(makerMode) : null,
                 SectionTitle(Loc.Get("MNetworkPsn")),
                 Card(
                     Row(Loc.Get("MPsnAndNetwork"), p.Network.PsnSignedIn ? p.Network.PsnOnlineId : Loc.Get("MSignedOut"),

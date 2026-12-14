@@ -4162,7 +4162,4 @@ Copy: the old folder stays as it is. Move: each file leaves the old folder after
   <data name="MHeatNoticeDetail" xml:space="preserve">
     <value>At most once a day, when heat slows a game down</value>
   </data>
-  <data name="MMakerModeHint" xml:space="preserve">
-    <value>Some phones have their own performance mode or game booster. It can make games faster.</value>
-  </data>
 </root>
