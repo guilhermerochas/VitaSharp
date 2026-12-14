@@ -9,10 +9,48 @@ namespace VitaSharp.Renderer.Vulkan;
 /// on with the next frame; the next acquire, a swapchain change, a device wait or the renderer's end first wait for it.
 /// The queue is shared by both threads, so every vkQueueSubmit/vkQueuePresentKHR holds <see cref="_queueLock"/>; the
 /// swapchain is never used by both at once (the acquire waits for the present). Off by default.
+/// <para>
+/// VITASHARP_PRESENT_THREAD=queue: the same, on a queue of its own (<see cref="VkCore.TryGetPresentQueue"/>). Android
+/// takes the image at once and then, still inside vkQueuePresentKHR, may wait until the GPU finished the image queued
+/// before it (BufferQueueProducer, "Throttling EGL Production"): two flips close together kept the GPU worker asleep
+/// there for 12-15 ms with the next frame's work already queued (FIFA 13 on a Helio G99: 4.4-5.5 ms
+/// per flip, and most of its frames of three vblanks). On the renderer's own queue the present thread would hold the
+/// queue's lock all that time and the next submit would wait just the same; and the fence that goes with an image would
+/// also cover what was submitted on that queue before the present. A device with no queue to spare presents from the
+/// worker, as without the key.
+/// </para>
 /// </summary>
 public sealed unsafe partial class VulkanRenderer
 {
-    private static readonly bool s_presentThreadOn = Environment.GetEnvironmentVariable(EnvVars.PresentThread) == "1";
+    /// <summary>Where the presents are made: the GPU worker, a thread on the renderer's queue, or one on its own.</summary>
+    internal enum PresentMode
+    {
+        Worker, Thread, Queue
+    }
+
+    internal static PresentMode PresentModeFrom(string? value) => value?.Trim() switch
+    {
+        "1" => PresentMode.Thread,
+        "queue" => PresentMode.Queue,
+        _ => PresentMode.Worker,
+    };
+
+    /// <summary>Read per renderer (not static): tests compare the modes in one process.</summary>
+    private readonly PresentMode _presentMode = PresentModeFrom(Environment.GetEnvironmentVariable(EnvVars.PresentThread));
+    /// <summary>Tests: runs where vkQueuePresentKHR would block, with the queue's lock held.</summary>
+    internal Action? PresentCallForTests;
+
+    internal VkCore CoreForTests => _core;
+
+    internal long PresentsOnOwnQueue => _presentsOnOwnQueue;
+
+    /// <summary>The queue of the present that is pending, and what its users lock.</summary>
+    private Queue _pendingQueue;
+    private object _pendingQueueLock = new();
+    /// <summary>Presents made on a queue of their own, and the time inside vkQueuePresentKHR (PERF sync).</summary>
+    private long _presentsOnOwnQueue, _presentCalls, _presentCallTicks, _presentCallMaxTicks, _presentCallsOver2Ms;
+    /// <summary>Time the worker waited for a present in flight (the next acquire, a surface change).</summary>
+    private long _presentDrainTicks;
 
     /// <summary>The queue's external synchronization (vkQueueSubmit on the worker, vkQueuePresentKHR on the present thread).</summary>
     private readonly object _queueLock = new();
@@ -24,13 +62,13 @@ public sealed unsafe partial class VulkanRenderer
     private Silk.NET.Vulkan.Semaphore _pendingWait;
 
     /// <summary>Hands the present to the present thread (starting it the first time); the caller holds _presentLock.</summary>
-    private void QueuePresentAsync(uint index, Silk.NET.Vulkan.Semaphore wait)
+    private void QueuePresentAsync(Queue queue, object queueLock, uint index, Silk.NET.Vulkan.Semaphore wait)
     {
         if (_presentThread == null)
         {
             _presentThread = new Thread(PresentLoop) { IsBackground = true, Name = "VitaSharp present" };
             _presentThread.Start();
-            Log.Info($"{EnvVars.PresentThread}: vkQueuePresentKHR runs on its own thread");
+            Log.Info($"{EnvVars.PresentThread}: vkQueuePresentKHR runs on its own thread, on {(_presentMode == PresentMode.Queue ? "a queue of its own" : "the renderer's queue")}");
         }
         lock (_presentSlot)
         {
@@ -39,6 +77,8 @@ public sealed unsafe partial class VulkanRenderer
                 Monitor.Wait(_presentSlot);
             }
 
+            _pendingQueue = queue;
+            _pendingQueueLock = queueLock;
             _pendingSwapchain = _swapchain;
             _pendingIndex = index;
             _pendingWait = wait;
@@ -57,17 +97,44 @@ public sealed unsafe partial class VulkanRenderer
 
         lock (_presentSlot)
         {
+            if (!_presentPending)
+            {
+                return;
+            }
+
+            long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
             while (_presentPending)
             {
                 Monitor.Wait(_presentSlot);
             }
+
+            _presentDrainTicks += System.Diagnostics.Stopwatch.GetTimestamp() - t0;
         }
+    }
+
+    private void NotePresentCall(long ticks)
+    {
+        _presentCalls++;
+        _presentCallTicks += ticks;
+        _presentCallMaxTicks = Math.Max(_presentCallMaxTicks, ticks);
+        if (Ms(ticks) > 2)
+        {
+            _presentCallsOver2Ms++;
+        }
+    }
+
+    private string PresentCallReport()
+    {
+        double calls = Math.Max(1, _presentCalls);
+        return $"; vkQueuePresentKHR {Ms(_presentCallTicks) / calls:F3} ms each ({_presentCalls} calls, {_presentCallsOver2Ms} over 2 ms, max {Ms(_presentCallMaxTicks):F1}; mode {_presentMode}, {_presentsOnOwnQueue} on a queue of their own, worker waited {Ms(_presentDrainTicks) / calls:F3} ms each for one in flight)";
     }
 
     private void PresentLoop()
     {
         while (true)
         {
+            Queue queue;
+            object queueLock;
             SwapchainKHR swapchainKHR;
             uint index;
             Silk.NET.Vulkan.Semaphore wait;
@@ -83,13 +150,15 @@ public sealed unsafe partial class VulkanRenderer
                     return;
                 }
 
+                queue = _pendingQueue;
+                queueLock = _pendingQueueLock;
                 swapchainKHR = _pendingSwapchain;
                 index = _pendingIndex;
                 wait = _pendingWait;
             }
             try
             {
-                PresentNow(swapchainKHR, index, wait);
+                PresentNow(queue, queueLock, swapchainKHR, index, wait);
             }
             catch (Exception e)
             {

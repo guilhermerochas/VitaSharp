@@ -247,6 +247,7 @@ public sealed unsafe partial class VulkanRenderer
         sb.Append(TexSetReuseReport());
         sb.Append(KeptTexSetReport());
         sb.Append(BlockedCallersReport());
+        sb.Append(PresentCallReport());
         sb.Append(RetireWatchReport());
         return sb.ToString();
     }

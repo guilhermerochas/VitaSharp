@@ -99,6 +99,27 @@ public sealed unsafe class VkCore : IDisposable
     /// <summary>Held around every submit on <see cref="SecondaryQueue"/> (the GE).</summary>
     public readonly object SecondaryQueueLock = new();
 
+    /// <summary>The queue the present thread presents on, so that a present that blocks keeps no submit of the renderer
+    /// waiting: the family's third queue, or its second one while nobody else submits there. False: there is none now,
+    /// and presents go to <see cref="Queue"/>.</summary>
+    public bool TryGetPresentQueue(out Queue queue, out object queueLock)
+    {
+        if (_thirdQueue.Handle != 0)
+        {
+            (queue, queueLock) = (_thirdQueue, _thirdQueueLock);
+            return true;
+        }
+
+        (queue, queueLock) = (SecondaryQueue, SecondaryQueueLock);
+        return HasSecondaryQueue && Volatile.Read(ref _users) == 1;
+    }
+
+    /// <summary>Tests: the software drivers have one queue.</summary>
+    internal void SetPresentQueueForTests(Queue queue) => _thirdQueue = queue;
+
+    private Queue _thirdQueue;
+    private readonly object _thirdQueueLock = new();
+
     /// <summary>The users of the device past its creator (<see cref="AddUser"/>): <see cref="Dispose"/> destroys it
     /// once the last one is done.</summary>
     private int _users = 1;
@@ -124,7 +145,10 @@ public sealed unsafe class VkCore : IDisposable
     {
         lock (SecondaryQueueLock)
         {
-            Vk.DeviceWaitIdle(Device);
+            lock (_thirdQueueLock)
+            {
+                Vk.DeviceWaitIdle(Device);
+            }
         }
     }
 
@@ -593,9 +617,10 @@ public sealed unsafe class VkCore : IDisposable
         }
 
         // a second queue of the family when it has one: the GE of the PSP compat core submits there, never on the
-        // queue of the GXM renderer and its present thread (GeVulkanRasterizerDevice)
-        uint queueCount = Math.Min(2u, families[QueueFamily].QueueCount);
-        float* prio = stackalloc float[] { 1.0f, 1.0f };
+        // queue of the GXM renderer and its present thread (GeVulkanRasterizerDevice); a third one for the presents
+        // (TryGetPresentQueue)
+        uint queueCount = Math.Min(3u, families[QueueFamily].QueueCount);
+        float* prio = stackalloc float[] { 1.0f, 1.0f, 1.0f };
         var qci = new DeviceQueueCreateInfo { SType = StructureType.DeviceQueueCreateInfo, QueueFamilyIndex = QueueFamily, QueueCount = queueCount, PQueuePriorities = prio };
 
         HashSet<string> devExts = DeviceExtensions(Physical);
@@ -872,6 +897,12 @@ public sealed unsafe class VkCore : IDisposable
         {
             Vk.GetDeviceQueue(Device, QueueFamily, 1, out SecondaryQueue);
         }
+
+        if (queueCount > 2)
+        {
+            Vk.GetDeviceQueue(Device, QueueFamily, 2, out _thirdQueue);
+        }
+
         if (present)
         {
             Vk.TryGetDeviceExtension(Instance, Device, out KhrSwapchain khrSwapchain);

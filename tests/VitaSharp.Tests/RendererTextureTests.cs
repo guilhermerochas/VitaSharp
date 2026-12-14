@@ -145,7 +145,8 @@ public sealed class RendererTextureTests(GuestMemoryFixture fx)
 
         /// <summary>One scene per group of textures, each drawn once, and a present after each scene.</summary>
         /// <param name="finish">false: returns once everything is submitted, without waiting for the GPU (sceGxmFinish)</param>
-        public int Run(int group, bool finish = true)
+        /// <param name="present">false: the scenes only</param>
+        public int Run(int group, bool finish = true, bool present = true)
         {
             int frames = 0;
             for (int start = 0; start < Textures.Count; start += group)
@@ -163,7 +164,11 @@ public sealed class RendererTextureTests(GuestMemoryFixture fx)
                     Assert.Equal(0, Call(_g, "sceGxmDraw", Ctx, 0u, 0u, Idx, 3u));
                 }
                 Assert.Equal(0, Call(_g, "sceGxmEndScene", Ctx, 0u, 0u));
-                _h.Emu.Gpu.Submit(new PresentCommand { Frame = new DisplayFrame(Data, W, W, H, DisplayPixelFormat.A8B8G8R8) });
+                if (present)
+                {
+                    _h.Emu.Gpu.Submit(new PresentCommand { Frame = new DisplayFrame(Data, W, W, H, DisplayPixelFormat.A8B8G8R8) });
+                }
+
                 frames++;
             }
             if (finish)

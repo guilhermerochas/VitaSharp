@@ -266,18 +266,25 @@ public sealed unsafe partial class VulkanRenderer
 
     private void PresentSwapchain(uint index, Silk.NET.Vulkan.Semaphore wait)
     {
-        if (s_presentThreadOn)
+        // VulkanRenderer.PresentThread.cs
+        if (_presentMode == PresentMode.Queue && _core.TryGetPresentQueue(out Queue queue, out object queueLock))
         {
-            QueuePresentAsync(index, wait); // VulkanRenderer.PresentThread.cs
+            _presentsOnOwnQueue++;
+            QueuePresentAsync(queue, queueLock, index, wait);
+        }
+        else if (_presentMode == PresentMode.Thread)
+        {
+            QueuePresentAsync(_core.Queue, _queueLock, index, wait);
         }
         else
         {
-            PresentNow(_swapchain, index, wait);
+            PresentNow(_core.Queue, _queueLock, _swapchain, index, wait);
         }
     }
 
-    /// <summary>vkQueuePresentKHR (the GPU worker, or the present thread with VITASHARP_PRESENT_THREAD=1).</summary>
-    private void PresentNow(SwapchainKHR swapchainKHR, uint index, Silk.NET.Vulkan.Semaphore wait)
+    /// <summary>vkQueuePresentKHR (the GPU worker, or the present thread with VITASHARP_PRESENT_THREAD). The lock is the
+    /// queue's external synchronization.</summary>
+    private void PresentNow(Queue queue, object queueLock, SwapchainKHR swapchainKHR, uint index, Silk.NET.Vulkan.Semaphore wait)
     {
         var pi = new PresentInfoKHR
         {
@@ -289,9 +296,12 @@ public sealed unsafe partial class VulkanRenderer
             PImageIndices = &index,
         };
         Result r;
-        lock (_queueLock)
+        lock (queueLock)
         {
-            r = _core.SwapchainExt!.QueuePresent(_core.Queue, in pi);
+            long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+            PresentCallForTests?.Invoke();
+            r = _core.SwapchainExt!.QueuePresent(queue, in pi);
+            NotePresentCall(System.Diagnostics.Stopwatch.GetTimestamp() - t0);
         }
 
         NoteSwapchainResult("vkQueuePresentKHR", r);
