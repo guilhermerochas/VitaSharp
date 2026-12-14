@@ -22,7 +22,9 @@ public static class ShaderOptions
     public const ulong SplitUniformSlots = 1ul << 8;
     public const ulong VectorLoads = 1ul << 9;
     public const ulong FaceRegister = 3ul << 10;
-    public const ulong PixelPositionRegisters = 1ul << 12;
+    // bit 12 is retired: it meant the pixel-position registers read with byte 0 for every component (Killzone's light
+    // classes in the wrong tiles); a pack record with it predates the bit below and only those shaders are rebuilt
+    public const ulong PixelPositionRegisters = 1ul << 14;
 
     /// <summary>Every field of the option word, with its name.</summary>
     public static readonly (ulong Mask, string Name)[] All =
@@ -37,6 +39,7 @@ public static class ShaderOptions
         (SplitUniformSlots, nameof(SplitUniformSlots)),
         (VectorLoads, nameof(VectorLoads)),
         (FaceRegister, nameof(FaceRegister)),
+        (PixelPositionRegisters, nameof(PixelPositionRegisters)),
     ];
 
     [ThreadStatic]

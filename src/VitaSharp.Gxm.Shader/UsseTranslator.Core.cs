@@ -241,6 +241,9 @@ public sealed partial class UsseTranslator
     /// program runs without it. A subset of <see cref="Warnings"/>, kept apart so tools can tell a missing instruction
     /// from a degraded operand (the shader corpus verdict).</summary>
     public readonly HashSet<string> UnsupportedInstructions = new();
+    /// <summary>The global registers (special bank with 0x40) the program reads, by number (log and F8 line:
+    /// <see cref="GlobalRegisters.Describe"/>).</summary>
+    public readonly SortedSet<int> GlobalRegistersRead = new();
 
     /// <summary>Records an instruction the translator does not implement (a warning and an unsupported instruction).</summary>
     private void Unsupported(string what)
@@ -643,6 +646,44 @@ public sealed partial class UsseTranslator
         return v;
     }
 
+    /// <summary>
+    /// Component <paramref name="component"/> of a 32-bit global register with the uint value <paramref name="value"/>,
+    /// read as the operand's type: the same bits a component has in a word of the other banks. Killzone Mercenary's
+    /// luminance pass packs byte 1 of G43 (the tile's y); byte 0 for every component put its light classes in the
+    /// wrong tiles. That the byte selects the tile's y is proven by that game; the other types follow the register
+    /// layout of the other banks and are ASSUMED, not checked on a Vita.
+    /// <para>Also ASSUMED: a component past the register's 32 bits (a 16-bit z, a 32-bit y) reads the register again.
+    /// The shader says so in a warning; what the console reads there is not known.</para>
+    /// </summary>
+    private string PixelRegisterComponent(in Operand op, string value, int component)
+    {
+        int perRegister = op.Type switch
+        {
+            DataType.UInt8 or DataType.Int8 or DataType.O8 => 4,
+            DataType.C10 => 3,
+            DataType.UInt16 or DataType.Int16 or DataType.F16 => 2,
+            _ => 1,
+        };
+        if (component >= perRegister)
+        {
+            Warnings.Add($"Global register {op.Num}: component {component} as {op.Type} lies past its 32 bits (read from its start)");
+            component %= perRegister;
+        }
+
+        return op.Type switch
+        {
+            DataType.UInt32 => value,
+            DataType.Int32 => $"int({value})",
+            DataType.F16 => $"unpackHalf2x16({value}).{Comps[component]}",
+            DataType.UInt16 => $"bitfieldExtract({value}, {16 * component}, 16)",
+            DataType.Int16 => $"bitfieldExtract(int({value}), {16 * component}, 16)",
+            DataType.UInt8 or DataType.O8 => $"bitfieldExtract({value}, {8 * component}, 8)",
+            DataType.Int8 => $"bitfieldExtract(int({value}), {8 * component}, 8)",
+            DataType.C10 => $"unpackC10(uintBitsToFloat({value})).{Comps[component]}",
+            _ => $"uintBitsToFloat({value})",
+        };
+    }
+
     /// <summary>Port of Vita3K utils::load.</summary>
     public Val Load(Operand op, int destMask, int shift = 0)
     {
@@ -745,6 +786,7 @@ public sealed partial class UsseTranslator
         bool indexed = op.Bank is Bank.Indexed1 or Bank.Indexed2;
         if (op.Bank == Bank.Global && op.Num == 16 && !_program.IsVertex && ShaderGenerator.FaceRegister != ShaderGenerator.FaceRegisterMode.Zero)
         {
+            GlobalRegistersRead.Add(op.Num);
             // G16 in a fragment program: the facing of the primitive. The two-sided lighting of Zero Time Dilemma's
             // HemiRimBump/toon materials tests its low 16 bits (VTST G16 != 0) and negates the normal when it is zero,
             // which points at non-zero on front faces (checked against a real Vita, with culling on). In draws without
@@ -772,11 +814,39 @@ public sealed partial class UsseTranslator
 
             return ApplyModifiers(Compose(cs, kind), op.Flags);
         }
+        if (op.Bank == Bank.Global && !_program.IsVertex && GlobalRegisters.PixelPositionValue(op.Num) is { } pixelValue
+            && ShaderGenerator.PixelPositionRegisters)
+        {
+            // G23/G24/G43 in a fragment program: where the pixel is (GlobalRegisters). Killzone Mercenary's luminance
+            // pass stores each pixel's four words at (tile * 16 + offset in the tile) of its buffers; read as 0, every
+            // pixel stored to the first one and the tone map that follows got a wrong exposure (a dark game).
+            GlobalRegistersRead.Add(op.Num);
+            if (op.Type == DataType.O8)
+            {
+                kind = 'u'; // raw bytes, as from any other bank
+            }
+
+            var pixelComponents = new List<string>();
+            for (int i = 0; i < 4; i++)
+            {
+                if ((destMask & (1 << i)) != 0)
+                {
+                    pixelComponents.Add(op.Swizzle[i] >= Sw.Zero ? ConstOf(op.Swizzle[i], kind) : PixelRegisterComponent(op, pixelValue, (int)op.Swizzle[i]));
+                }
+            }
+
+            return ApplyModifiers(Compose(pixelComponents, kind), op.Flags);
+        }
         if (op.Bank == Bank.Immediate || (!indexed && BankName(op.Bank) == ""))
         {
             if (op.Bank != Bank.Immediate)
             {
                 Warnings.Add($"load from unsupported bank {op.Bank} register {op.Num}");
+            }
+
+            if (op.Bank == Bank.Global)
+            {
+                GlobalRegistersRead.Add(op.Num);
             }
 
             int imm = op.Bank == Bank.Immediate ? op.Num : 0;
@@ -1177,7 +1247,11 @@ public sealed partial class UsseTranslator
                 r.Bank = Bank.FpConstant;
             }
         }
-        if (r.Bank != Bank.FpInternal && r.Bank != Bank.FpConstant && r.Bank != Bank.Immediate && SecondProgram)
+        // a secondary program reads the pixel-position registers too (Killzone Mercenary's luminance pass takes the tile
+        // from G43 there): they stay global registers; the others keep the secondary-attribute mapping
+        bool pixelRegister = r.Bank == Bank.Global && !_program.IsVertex && GlobalRegisters.PixelPositionValue(r.Num) != null
+            && ShaderGenerator.PixelPositionRegisters;
+        if (r.Bank != Bank.FpInternal && r.Bank != Bank.FpConstant && r.Bank != Bank.Immediate && SecondProgram && !pixelRegister)
         {
             r.Bank = Bank.SecAttr;
         }

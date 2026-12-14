@@ -224,7 +224,7 @@ public sealed unsafe partial class VulkanRenderer
             (ulong Hash, ulong hintKey) key = (program.Hash, hintKey);
             try
             {
-                ModuleEntry? moduleEntry = r.LoadPackedShader(program.Hash, hintKey, program.IsVertex);
+                ModuleEntry? moduleEntry = r.LoadPackedShader(program.Hash, hintKey, program.IsVertex, program, () => hints);
                 if (moduleEntry == null)
                 {
                     moduleEntry = r.TranslateAndCompile(program, hintKey, hints, background: true);

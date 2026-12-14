@@ -258,6 +258,9 @@ public static class EnvVars
     public const string Ffmpeg = "VITASHARP_FFMPEG";
     public const string FuzzIter = "VITASHARP_FUZZ_ITER";
     public const string G16 = Gxm.Shader.ShaderEnvVars.G16;
+    /// <summary>0 (A/B): fragment programs read the pixel-position global registers G23/G24/G43 as 0, as before
+    /// (Gxm.Shader GlobalRegisters).</summary>
+    public const string GlobalPixel = Gxm.Shader.ShaderEnvVars.GlobalPixel;
     public const string GeneratorVersionSalt = Gxm.Shader.ShaderEnvVars.GeneratorVersionSalt;
     public const string GlfwPlatform = "VITASHARP_GLFW_PLATFORM";
     public const string GpuDumpAt = "VITASHARP_GPU_DUMP_AT";

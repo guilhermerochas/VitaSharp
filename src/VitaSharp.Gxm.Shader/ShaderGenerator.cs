@@ -279,11 +279,11 @@ public sealed class GeneratedShader
     public HashSet<string> Warnings { get; set; } = new();
     /// <summary>The warnings that name an instruction the translator does not implement (a subset of <see cref="Warnings"/>).</summary>
     public HashSet<string> UnsupportedInstructions { get; } = new();
+    /// <summary>The global registers the program reads (<see cref="GlobalRegisters"/>), by number.</summary>
+    public SortedSet<int> GlobalRegistersRead { get; } = new();
     /// <summary>The program stores to memory through a mapped slot: its mapped-memory buffer is writable, and the
     /// renderer keeps what it wrote (vertex streams read later in the frame come from there).</summary>
     public bool WritesMemory { get; set; }
-    /// <summary>The global registers the program reads (<see cref="GlobalRegisters"/>), by number.</summary>
-    public SortedSet<int> GlobalRegistersRead { get; } = new();
     /// <summary>The <see cref="ShaderOptions"/> fields the translation read: the only process-wide options this
     /// shader's GLSL can depend on (a shader cache keys it by their values, <see cref="OptionValues"/>).</summary>
     public ulong OptionsRead { get; set; }
@@ -514,16 +514,6 @@ public static class ShaderGenerator
     /// Tearaway's paper (cull none) picks its second set of colours when it is zero: the sun's rays get the Vita's dark
     /// torn edges with 0 and a green outline with the facing. Debug: VITASHARP_G16=front-always (the
     /// facing in every draw)|zero|back. Part of the cache key of the fragment shaders that read G16.</summary>
-    /// <summary>A fragment program reads the pixel position from the global registers G23/G24/G43 (not yet: they
-    /// read 0).</summary>
-    public static bool PixelPositionRegisters
-    {
-        get => false;
-        internal set
-        {
-        }
-    }
-
     public static FaceRegisterMode FaceRegister
     {
         get
@@ -540,6 +530,22 @@ public static class ShaderGenerator
         "back" => FaceRegisterMode.Back,
         _ => FaceRegisterMode.Front,
     };
+
+    /// <summary>A fragment program reads the pixel position from the global registers G23/G24/G43 (default on,
+    /// <see cref="GlobalRegisters"/>); VITASHARP_GLOBAL_PIXEL=0 reads them as 0, as before (A/B). Part of the cache key
+    /// of the fragment shaders that read them only.</summary>
+    public static bool PixelPositionRegisters
+    {
+        get
+        {
+            ShaderOptions.NoteRead(ShaderOptions.PixelPositionRegisters);
+            return s_pixelPositionRegisters;
+        }
+        // tests: the VITASHARP_GLOBAL_PIXEL=0 translation without a new process
+        internal set => s_pixelPositionRegisters = value;
+    }
+
+    private static bool s_pixelPositionRegisters = Environment.GetEnvironmentVariable(ShaderEnvVars.GlobalPixel) != "0";
 
     /// <summary>How the GXM far plane (z &lt;= w after the depth transform) is clipped. The near plane is clipped by the
     /// hardware (the renderer no longer enables depth clamp: VkCore.DepthClamp), so the far clip here is redundant with
@@ -929,7 +935,8 @@ float packC10(vec3 c) {
         | (options.UncheckedUniformLoads ? ShaderOptions.UncheckedUniformLoads : 0)
         | (options.SplitUniformSlots ? ShaderOptions.SplitUniformSlots : 0)
         | (options.VectorLoads ? ShaderOptions.VectorLoads : 0)
-        | (ulong)s_faceRegister << 10;
+        | (ulong)s_faceRegister << 10
+        | (s_pixelPositionRegisters ? ShaderOptions.PixelPositionRegisters : 0);
 
     /// <summary>GLSL and metadata of a program translated with the process default options, with the options its
     /// translation read (<see cref="GeneratedShader.OptionsRead"/>). Thread-safe: the reads are recorded per thread.</summary>
@@ -1465,6 +1472,8 @@ float packC10(vec3 c) {
             result.UnsupportedInstructions.Add(w);
         }
 
+        result.GlobalRegistersRead.UnionWith(t.GlobalRegistersRead);
+
         string glsl = sb.ToString();
         // RelaxHalf only changes shaders with half values (unpacked halves, a half/8-bit colour output)
         if (MayRelaxHalf(glsl) && RelaxHalfPrecision)
@@ -1497,6 +1506,7 @@ float packC10(vec3 c) {
         dst.UniformBuffers.AddRange(src.UniformBuffers);
         dst.Textures.AddRange(src.Textures);
         dst.UnsupportedInstructions.UnionWith(src.UnsupportedInstructions);
+        dst.GlobalRegistersRead.UnionWith(src.GlobalRegistersRead);
         foreach (KeyValuePair<int, int> uniformWord in src.UniformWordOffsets)
         {
             dst.UniformWordOffsets[uniformWord.Key] = uniformWord.Value;
