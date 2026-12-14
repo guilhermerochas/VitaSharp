@@ -142,15 +142,26 @@ public static unsafe class Jit
 
     public static void Enqueue(Block b)
     {
+        Request(b);
+    }
+
+    /// <summary>The game needs <paramref name="b"/> now: it goes to the JIT workers, whose queue holds only such blocks;
+    /// false when it is queued, compiled or translated ahead already (one translation, whoever asks).</summary>
+    public static bool Request(Block b)
+    {
         if (!Enabled || Interlocked.CompareExchange(ref b.JitState, 1, 0) != 0)
         {
-            return;
+            return false;
         }
 
         Interlocked.Increment(ref s_inFlight);
         EnsureWorkers();
         s_queue.Add(b);
+        return true;
     }
+
+    /// <summary>The compile workers of the process.</summary>
+    internal static int WorkerCount => Math.Clamp(Environment.ProcessorCount / 4, 1, 3);
 
     /// <summary>Host priority of the compile workers: the guest threads' (never below it, since a guest thread
     /// interprets a hot block until a worker compiled it; see <see cref="Util.HostThreads"/>).</summary>
@@ -163,8 +174,7 @@ public static unsafe class Jit
             return;
         }
 
-        int n = Math.Clamp(Environment.ProcessorCount / 4, 1, 3);
-        for (int i = 0; i < n; i++)
+        for (int i = 0; i < WorkerCount; i++)
         {
             var t = new Thread(() =>
             {
@@ -247,6 +257,12 @@ public static unsafe class Jit
     public static long DefaultAheadBudget(bool android) => android ? 64L << 20 : 128L << 20;
 
     public static long DefaultSpeculativeBudget(bool android) => android ? 24L << 20 : 64L << 20;
+
+    /// <summary>The end of the code arena, kept for the blocks the game asks for.</summary>
+    internal const long ArenaKeptForRequests = 32L << 20;
+
+    /// <summary>Whether the ahead-of-time translation may place code with <paramref name="arenaLeft"/> bytes of the arena left.</summary>
+    internal static bool LeavesRoomForRequests(long arenaLeft) => true;
 
     /// <summary>Whether ahead-of-time translation may still use the native code arena (<see cref="AheadBudget"/>).</summary>
     public static bool ArenaHasRoomForAhead() => Volatile.Read(ref AheadBytes) < AheadBudget;

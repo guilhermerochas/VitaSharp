@@ -1115,6 +1115,11 @@ public sealed unsafe class BlockCache
         }
     }
 
+    /// <summary>The process ended: its code translated ahead no longer counts in <see cref="Jit.AheadBytes"/>.</summary>
+    internal void ForgetAhead()
+    {
+    }
+
     /// <summary>A block left the cache: native exits linked to it must go back through the dispatcher. A block
     /// translated ahead that never ran gives its code back to the arena at once (it was never published).</summary>
     private static void Retire(Block b)

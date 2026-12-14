@@ -700,6 +700,11 @@ public sealed unsafe partial class CpuCore : IDisposable
         }
     }
 
+    /// <summary>Host ticks this thread spent outside translated code: between blocks (look-up, linking, decoding) and in
+    /// the interpreter; HLE calls, waits and pacing sleeps apart. Measured on one dispatcher turn in
+    /// <see cref="OutsideSampleEvery"/> and scaled back.</summary>
+    public long OutsideDispatchTicks, OutsideInterpretTicks;
+
     private long _flushedNative, _flushedIl, _flushedInterp;
 
     /// <summary>Counts an interpreted ordinary block's cycles by its reason (<see cref="InterpColdCycles"/>).</summary>
@@ -817,6 +822,11 @@ public sealed unsafe partial class CpuCore : IDisposable
     /// was a few percent of a phone core when HLE calls enter and leave native code hundreds of thousands of times a
     /// second); <see cref="NativeTicks"/> is scaled back.</summary>
     private const int NativeTimingSample = 16;
+
+    /// <summary>One dispatcher turn in this many is timed for <see cref="OutsideInterpretTicks"/> while the phase profile is
+    /// off (prime, as <see cref="PhaseProfile.DefaultSampleEvery"/>). Cost: a countdown per turn and three or four clock
+    /// reads per 61 turns, ~2 ns a turn by count; nothing inside translated code, nothing on the managed heap.</summary>
+    internal const int OutsideSampleEvery = 61;
     private int _nativeEntries;
 
     public ExitReason Run()
