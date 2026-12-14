@@ -330,14 +330,29 @@ public sealed partial class GameActivity : Activity, ISurfaceHolderCallback, Inp
     void ApplySurfaceSize(SurfaceView v)
     {
         string? asked = System.Environment.GetEnvironmentVariable(EnvVars.AndroidSurfaceSize);
-        if (v.Holder is not { } holder || !SurfaceBufferSize.TryChoose(asked, v.Width, v.Height, out int w, out int h))
+        if (v.Holder is not { } holder)
         {
+            return;
+        }
+
+        if (!SurfaceBufferSize.TryChoose(asked, v.Width, v.Height, out int w, out int h))
+        {
+            if (_surfaceSizeSet != (0, 0))
+            {
+                // the view got lower than the asked height: the buffers of the view before have another aspect
+                _surfaceSizeSet = (0, 0);
+                MeasureKeys.SurfaceSize = null;
+                holder.SetSizeFromLayout();
+                Log.Info($"Game surface buffers of the view's own size again ({v.Width}x{v.Height})");
+            }
+
             return;
         }
 
         if (_surfaceSizeSet == (w, h))
             return;
         _surfaceSizeSet = (w, h);
+        MeasureKeys.SurfaceSize = $"{w}x{h}";
         holder.SetFixedSize(w, h);
         Log.Info($"Game surface buffers {w}x{h} (view {v.Width}x{v.Height}, {EnvVars.AndroidSurfaceSize}={asked})");
     }

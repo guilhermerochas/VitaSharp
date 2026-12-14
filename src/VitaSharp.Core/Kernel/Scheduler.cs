@@ -838,7 +838,6 @@ public static partial class Scheduler
     /// <summary>Forgets all core bookkeeping (process exec after every thread has exited).</summary>
     public static void Reset()
     {
-        ForgetCoreLosses();
         foreach (Pool? pool in new[] { s_app, s_sys })
         {
             lock (pool.L)

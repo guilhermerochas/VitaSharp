@@ -62,6 +62,12 @@ public readonly record struct PlacementStepRecord(int Step, int Tid, string Name
 public sealed record PlacementPlan(IReadOnlyDictionary<int, Placement> Placements, int[] HotTids, int MainTid, int GpuTid, bool ShadersOnBig, int GcTid = 0)
 {
     public static readonly PlacementPlan None = new(new Dictionary<int, Placement>(), [], 0, 0, false);
+
+    /// <summary>The thread placed as the GXM scenes' recorder (0: none), and where it goes once another one records.</summary>
+    public int RecorderTid { get; init; }
+
+    /// <summary>See <see cref="RecorderTid"/>.</summary>
+    public Placement RecorderOtherwise { get; init; }
 }
 
 /// <summary>
@@ -314,9 +320,17 @@ public sealed class ThreadPlacementPlanner
         bool pinHot = Policy != PlacementPolicy.System;
         Placement hotPlacement = pinHot ? Placement.Big : Placement.All;
 
+        int recorder = 0;
+        Placement recorderOtherwise = Placement.Unchanged;
         var hot = new List<int>();
         if (_main != 0)
         {
+            if (GpuSubmitterOnFastCores && _main == gpuSubmitterTid)
+            {
+                recorder = _main;
+                recorderOtherwise = hotPlacement;
+            }
+
             // the recorder may be the busiest guest thread itself (FIFA 13's RenderThread)
             hot.Add(_main);
             placements[_main] = GpuSubmitterOnFastCores && _main == gpuSubmitterTid ? GpuSubmitterPlacement(_main) : hotPlacement;
@@ -342,6 +356,17 @@ public sealed class ThreadPlacementPlanner
             {
                 // under every policy: with PlacementPolicy.System (the phone's default) the hot placement is every core,
                 // which undid the move to the fast cores at the next step, so the switch had no effect
+                recorder = g.Tid;
+                recorderOtherwise = Placement.NotBig;
+                if (busy && hot.Count < slots)
+                {
+                    recorderOtherwise = hotPlacement;
+                }
+                else if (busy && Policy is PlacementPolicy.Share or PlacementPolicy.System)
+                {
+                    recorderOtherwise = Placement.All;
+                }
+
                 hot.Add(g.Tid);
                 placements[g.Tid] = GpuSubmitterPlacement(g.Tid);
             }
@@ -381,6 +406,11 @@ public sealed class ThreadPlacementPlanner
             {
                 placements[tid] = Placement.All;
             }
+
+            if (recorderOtherwise == Placement.NotBig)
+            {
+                recorderOtherwise = Placement.All;
+            }
         }
 
         foreach (ThreadSample t in threads)
@@ -408,7 +438,11 @@ public sealed class ThreadPlacementPlanner
         _misfits.Clear();
         _misfits.UnionWith(misfits);
         Remember(placements);
-        return new PlacementPlan(placements, hot.ToArray(), _main, gpu.Tid, _shadersOnBig, gc.Tid);
+        return new PlacementPlan(placements, hot.ToArray(), _main, gpu.Tid, _shadersOnBig, gc.Tid)
+        {
+            RecorderTid = recorder,
+            RecorderOtherwise = recorderOtherwise,
+        };
     }
 
     /// <summary>The main thread: the busiest guest thread (the first one until there are loads), kept until another one

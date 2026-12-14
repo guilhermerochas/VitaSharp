@@ -18,6 +18,29 @@ public sealed unsafe partial class VulkanRenderer
     /// swapchain would not change that, so SUBOPTIMAL is ignored (OUT_OF_DATE and resizes still recreate it).</summary>
     private bool _suboptimalExpected;
 
+    private const string FirstSwapchain = "the renderer's first";
+    private const string WindowChanged = "the window changed";
+    private const string NewSurface = "a new surface";
+    private const string StaleSize = "the surface's size was not the window's yet";
+    private const string SuboptimalResult = "SUBOPTIMAL";
+    private const string OutOfDateResult = "OUT_OF_DATE";
+
+    /// <summary>Why the next swapchain is due; of two reasons at once, the last one.</summary>
+    private volatile string _swapchainReason = FirstSwapchain;
+    private int _swapchainsMade;
+    private string? _swapchainLine;
+
+    /// <summary>For context.txt and report.txt of a capture: a swapchain is made with the GPU idle, so many of them are
+    /// hitches, and the reason says whose.</summary>
+    public string? SwapchainLine => Volatile.Read(ref _swapchainLine);
+
+    /// <summary>A new swapchain before the next frame. Any thread.</summary>
+    private void RequestSwapchain(string reason)
+    {
+        _swapchainReason = reason;
+        Volatile.Write(ref _swapchainDirty, true);
+    }
+
     /// <summary>What the surface is now: the only place that asks the driver.</summary>
     private Result ReadSurfaceCapabilities(out SurfaceCapabilitiesKHR capabilities)
     {
@@ -50,6 +73,7 @@ public sealed unsafe partial class VulkanRenderer
 
     private bool CreateSwapchainCore()
     {
+        string reason = _swapchainReason;
         KhrSurface khrSurface = _core.SurfaceExt!;
         KhrSwapchain khrSwapchain = _core.SwapchainExt!;
         ReadSurfaceCapabilities(out SurfaceCapabilitiesKHR caps);
@@ -161,12 +185,36 @@ public sealed unsafe partial class VulkanRenderer
         _swapFormat = chosen.Format;
         string presentation = DescribePresentation(orientation, caps.CurrentTransform);
         Volatile.Write(ref _presentationLine, presentation);
-        Log.Info($"Swapchain {extent.Width}x{extent.Height} {chosen.Format} {mode} ({ic} images): {presentation}");
+        Volatile.Write(ref _presentTurn, DescribeTurn(orientation.Rotation, caps.CurrentTransform));
+        _swapchainsMade++;
+        Volatile.Write(ref _swapchainLine, $"{_swapchainsMade} made, the last one: {reason}");
+        Log.Info($"Swapchain {extent.Width}x{extent.Height} {chosen.Format} {mode} ({ic} images): {presentation}; {reason}");
+        if ((uint)w != caps.CurrentExtent.Width || (uint)h != caps.CurrentExtent.Height)
+        {
+            CheckSurfaceSize(caps.CurrentExtent);
+        }
+
         return true;
     }
 
+    /// <summary>
+    /// The surface did not have the window's size when it was read. Android's keeps the size of the last present or
+    /// connection, so right after a resize it may still be the old one; making the swapchain connected again, and the
+    /// surface knows the new size now. No SUBOPTIMAL comes for a size (AOSP libvulkan swapchain.cpp), so nothing else
+    /// would ask again. A surface that merely counts in another way (the panel's orientation) says the same as before.
+    /// </summary>
+    private void CheckSurfaceSize(Extent2D used)
+    {
+        Result result = ReadSurfaceCapabilities(out SurfaceCapabilitiesKHR capabilities);
+        Extent2D now = capabilities.CurrentExtent;
+        if (result == Result.Success && (now.Width != used.Width || now.Height != used.Height))
+        {
+            RequestSwapchain(StaleSize);
+        }
+    }
+
     /// <summary>The window changed: a new swapchain before the next frame. Any thread.</summary>
-    public void NotifyResized() => Volatile.Write(ref _swapchainDirty, true);
+    public void NotifyResized() => RequestSwapchain(WindowChanged);
 
     private readonly object _presentLock = new();
 
@@ -209,6 +257,7 @@ public sealed unsafe partial class VulkanRenderer
             DestroySwapchain();
             _core.ReplaceSurface(surface);
             _options.Surface = surface;
+            _swapchainReason = NewSurface;
             CreateSwapchain();
             Log.Info("Presentation surface attached");
         }
@@ -237,7 +286,7 @@ public sealed unsafe partial class VulkanRenderer
         NoteSwapchainResult("vkAcquireNextImageKHR", r);
         if (r is Result.ErrorOutOfDateKhr)
         {
-            _swapchainDirty = true;
+            RequestSwapchain(OutOfDateResult);
             return false;
         }
         if (r is not (Result.Success or Result.SuboptimalKhr))
@@ -247,7 +296,7 @@ public sealed unsafe partial class VulkanRenderer
 
         if (r == Result.SuboptimalKhr && SuboptimalNeedsNewSwapchain())
         {
-            _swapchainDirty = true;
+            RequestSwapchain(SuboptimalResult);
         }
 
         return true;
@@ -388,9 +437,13 @@ public sealed unsafe partial class VulkanRenderer
         }
 
         NoteSwapchainResult("vkQueuePresentKHR", r);
-        if (r == Result.ErrorOutOfDateKhr || (r == Result.SuboptimalKhr && SuboptimalNeedsNewSwapchain()))
+        if (r == Result.ErrorOutOfDateKhr)
         {
-            _swapchainDirty = true;
+            RequestSwapchain(OutOfDateResult);
+        }
+        else if (r == Result.SuboptimalKhr && SuboptimalNeedsNewSwapchain())
+        {
+            RequestSwapchain(SuboptimalResult);
         }
     }
 
@@ -414,6 +467,7 @@ public sealed unsafe partial class VulkanRenderer
     {
         DestroyRotatedFramebuffers();
         Volatile.Write(ref _presentationLine, null);
+        Volatile.Write(ref _presentTurn, null);
         if (_swapchain.Handle != 0)
         {
             _core.SwapchainExt!.DestroySwapchain(_dev, _swapchain, null);

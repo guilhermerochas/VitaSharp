@@ -115,6 +115,11 @@ internal static class DrawStageStats
         {
             long calls = now[row] - last[row], timed = now[row + 1] - last[row + 1];
             double perFrame = calls / (double)Math.Max(frames, 1);
+            if (calls > 0 && timed <= 0)
+            {
+                return $"{name} {perFrame:F0} calls/frame, none timed";
+            }
+
             double toMicroseconds = 1e6 / Stopwatch.Frequency / Math.Max(timed, 1);
             double total = 0;
             var stages = new System.Text.StringBuilder();

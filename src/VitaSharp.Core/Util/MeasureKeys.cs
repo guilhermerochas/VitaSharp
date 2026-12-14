@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Runtime.InteropServices;
 using VitaSharp.Core.Cpu.Backends;
 using VitaSharp.Core.Cpu.Native;
@@ -9,8 +10,17 @@ namespace VitaSharp.Core.Util;
 /// The "PERF measure keys" line (periodic summary, end of run): the state of every A/B key of this measurement build,
 /// read from what the running program uses (not from the environment), so a log says which side of the comparison it is.
 /// </summary>
-internal static class MeasureKeys
+public static class MeasureKeys
 {
+    private static volatile string? s_surfaceSize;
+
+    /// <summary>The size the Android activity gave the game surface's buffers; null: the window's own.</summary>
+    public static string? SurfaceSize
+    {
+        get => s_surfaceSize;
+        set => s_surfaceSize = value;
+    }
+
     /// <summary>The line for the running program. The ARM64 code's keys are known once its runtime exists.</summary>
     /// <param name="backend">The graphics backend, which knows where its presents went (null: none).</param>
     public static string Line(IGpuBackend? backend)
@@ -21,6 +31,7 @@ internal static class MeasureKeys
         return Format(stubs?.StaticRegs, stubs?.NativeFlags, GeometrySnapshot.VectorIndexScan, Hle.Modules.Gxm.UbReuse,
             GpuQueue.s_prefetchOnWorkerKey, Hle.HleGuestCode.ContextBindings,
             GeometrySnapshot.PageCopies, stubs == null ? null : NativeArm64Compiler.WideVfp)
+            + MeasurementKeys(backend)
             + HostThreadKeys(backend?.PresentPath, GpuSubmitterThread.Changed != null, Kernel.Scheduler.StarvedPick, Kernel.Scheduler.CoreAffinity);
     }
 
@@ -33,6 +44,17 @@ internal static class MeasureKeys
         return $", {EnvVars.PresentThread} {presentPath ?? "no present yet"}{Asked(EnvVars.PresentThread)}"
             + $", {EnvVars.AndroidGxmThread} {(recorderOnFastCores ? "big" : "off")}{Asked(EnvVars.AndroidGxmThread)}"
             + $", {EnvVars.SchedStarvedPick} {starved}{Asked(EnvVars.SchedStarvedPick)}";
+    }
+
+    /// <summary>The keys of a measurement run, as <see cref="HostThreadKeys"/>: the internal resolution is the renderer's
+    /// own, so one chosen in the menu later shows next to the one asked for.</summary>
+    private static string MeasurementKeys(IGpuBackend? backend)
+    {
+        string scale = backend == null ? "no renderer" : string.Create(CultureInfo.InvariantCulture, $"{backend.InternalScale:0.##}x");
+        return $", {EnvVars.PresentPrerotate} {backend?.PresentTurn ?? "no window"}{Asked(EnvVars.PresentPrerotate)}"
+            + $", {EnvVars.MeasureGeometryOnce} {State(backend?.GeometryOnce ?? false)}{Asked(EnvVars.MeasureGeometryOnce)}"
+            + $", {EnvVars.AndroidSurfaceSize} {SurfaceSize ?? "the window's own"}{Asked(EnvVars.AndroidSurfaceSize)}"
+            + $", {EnvVars.MeasureResScale} {scale}{Asked(EnvVars.MeasureResScale)}";
     }
 
     private static string Asked(string key)

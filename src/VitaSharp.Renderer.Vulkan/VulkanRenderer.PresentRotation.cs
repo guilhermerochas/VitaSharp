@@ -221,6 +221,25 @@ void main() {
     /// <summary>How the frames reach the display, for the log and context.txt of a capture; null without a window.</summary>
     public string? PresentationLine => Volatile.Read(ref _presentationLine);
 
+    private string? _presentTurn;
+
+    public string? PresentTurn => Volatile.Read(ref _presentTurn);
+
+    private string DescribeTurn(PresentRotation rotation, SurfaceTransformFlagsKHR surfaceTransform)
+    {
+        if (!_presentPrerotate)
+        {
+            return "off";
+        }
+
+        if (rotation != PresentRotation.None)
+        {
+            return $"on, {(int)rotation} degrees";
+        }
+
+        return surfaceTransform == SurfaceTransformFlagsKHR.IdentityBitKhr ? "off: the display is not turned" : "off: not a plain turn";
+    }
+
     /// <summary>The text of <see cref="PresentationLine"/>.</summary>
     internal static string DescribePresentation(in PresentOrientation orientation, SurfaceTransformFlagsKHR surfaceTransform)
     {

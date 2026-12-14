@@ -53,9 +53,11 @@ public static class NativeThread
     /// an ended thread's id, even under the same name. 0: never registered.</summary>
     internal static long Registration(int id) => s_registrations.GetValueOrDefault(id);
 
+    /// <summary>Registers the calling thread's name, without a role.</summary>
     public static void Register(string name)
     {
         int id = CurrentId();
+        Roles.TryRemove(id, out _); // an ended thread's, whose id this one has now
         Names[id] = name;
         s_registrations[id] = Interlocked.Increment(ref s_registrationCount);
     }
@@ -83,17 +85,18 @@ public static class NativeThread
         Present,
     }
 
-    /// <summary>OS thread id to role, for the threads registered with <see cref="Register(string, Role)"/>. Entries
-    /// are never removed: users check that the thread still exists.</summary>
+    /// <summary>OS thread id to role, for the threads registered with <see cref="Register(string, Role)"/>. An
+    /// ended thread's entry stays until a thread with the same id registers: users check that the thread still
+    /// exists.</summary>
     public static readonly ConcurrentDictionary<int, Role> Roles = new();
 
     /// <summary>Registers the calling thread's name and role.</summary>
     public static void Register(string name, Role role)
     {
         int id = CurrentId();
+        Roles[id] = role; // before the name: who goes through the names finds this thread's role
         Names[id] = name;
         s_registrations[id] = Interlocked.Increment(ref s_registrationCount);
-        Roles[id] = role;
         try
         {
             Registered?.Invoke(id, role);

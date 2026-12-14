@@ -102,6 +102,7 @@ public sealed partial class GamePerformance : IDisposable
         else if (gxmBig)
         {
             GpuSubmitterThread.Changed = OnGpuSubmitterChanged;
+            VitaSharp.Core.EmulationPause.Changed += OnPauseChanged;
         }
     }
 
@@ -119,6 +120,7 @@ public sealed partial class GamePerformance : IDisposable
     /// default 50 us makes every short nanosleep late, and these threads no longer spin to make up for it).</summary>
     void OnRegistered(int tid, NativeThread.Role role)
     {
+        _placement?.Forget(tid); // the id may be an ended thread's: this one has the cores of the thread that made it
         if (role is not (NativeThread.Role.Guest or NativeThread.Role.Gpu))
             return;
         try
@@ -392,9 +394,19 @@ public sealed partial class GamePerformance : IDisposable
         _ => AdpfReport.Cpu,
     };
 
+    /// <summary>The game goes on after a pause: the app may have been in the background, and Android moving the process to
+    /// another cpuset and back undoes the threads' masks. The next step gives them again.</summary>
+    void OnPauseChanged(bool paused)
+    {
+        if (!paused)
+        {
+            _placement!.ForgetAll();
+        }
+    }
+
     /// <summary>On the guest thread that began a GXM scene after another thread did
-    /// (<see cref="EnvVars.AndroidGxmThread"/>=big): that thread to the fast cores now, the previous recorder back to
-    /// the cores of the other guest threads (unless it is the main thread). At most a few calls per frame.</summary>
+    /// (<see cref="EnvVars.AndroidGxmThread"/>=big): that thread to the fast cores now; the previous recorder leaves them
+    /// when it has recorded nothing for a while (<see cref="RecorderPlacement"/>).</summary>
     void OnGpuSubmitterChanged(int tid, int previous)
     {
         _placement!.RecorderChanged(tid, previous, Stopwatch.GetTimestamp());
@@ -411,6 +423,8 @@ public sealed partial class GamePerformance : IDisposable
         {
             GpuSubmitterThread.Changed = null;
         }
+
+        VitaSharp.Core.EmulationPause.Changed -= OnPauseChanged;
 
         if (_planner != null && VitaSharp.Core.Capture.CaptureContext.HostCpuPlacement == PlacementLines)
         {

@@ -387,8 +387,10 @@ The game process places its hot threads itself (`Platforms/Android/Game/GamePerf
   ones. For games whose main thread waits for its job threads.
 - **GXM scene recorder on the fast cores** (A/B, off by default): `VITASHARP_ANDROID_GXM_THREAD=big` moves the guest
   thread that began the last GXM scene (often a game's render job thread, not its main thread) to the fast cluster as
-  soon as it changes, and the previous one back; the log says `GXM scenes recorded on thread N: moved to ...`, and
-  `PERF scene recorder` how many times a second it changes and between which threads.
+  soon as it changes. The previous one leaves the fast cores after 100 ms without a scene, to the cores its load gives
+  it, so threads that take the scenes in turns cost no system call per scene; the log says `GXM scenes recorded on thread N: moved to ...`, and
+  `PERF scene recorder` how many times a second it changes and between which threads, how many system calls that took
+  and how long each, and how many placement steps came with the recorder before.
 - **Detailed log for a whole run (developers)**: `VITASHARP_DEBUG_MODE=1` in `config/env.txt` keeps the detailed log
   on from the start (as `--debug-mode` / the variable on desktop). There is no setting for it: for the player the
   detailed log is part of the pause menu's **Gravar tudo**, on while it records or keeps its pre-recording.

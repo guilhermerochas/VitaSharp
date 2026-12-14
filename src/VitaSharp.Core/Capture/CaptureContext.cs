@@ -110,6 +110,9 @@ public static class CaptureContext
     internal const string ResolutionPrefix = "gpu: internal resolution ";
     internal const string PresentationPrefix = "gpu: presentation ";
 
+    /// <summary>Prefix of context.txt's line of the swapchains made (<see cref="Gpu.IGpuBackend.SwapchainLine"/>).</summary>
+    internal const string SwapchainPrefix = "gpu: swapchain ";
+
     /// <summary>context.txt's lines of this session's host fault data aborts (<see cref="Cpu.Native.HostFaultLedger"/>).</summary>
     internal const string HostFaultPrefix = "host-faults: ";
 
@@ -197,7 +200,7 @@ public static class CaptureContext
     private static readonly GpuSubmitterThread.ReportWindow s_recorderWindow = new();
 
     /// <summary>The first words of the lines <see cref="HostThreadLines"/> picks.</summary>
-    private static readonly string[] s_hostThreadPrefixes = ["PERF measure keys: ", "PERF scene recorder ", "PERF clusters ", "PERF core line: "];
+    private static readonly string[] s_hostThreadPrefixes = ["PERF clock caps: ", "PERF measure keys: ", "PERF scene recorder ", "PERF clusters ", "PERF core line: "];
 
     /// <summary>The lines of a section of context.txt that say which side of each key ran and how the threads got their
     /// cores: report.txt's "Host threads and keys".</summary>
@@ -324,6 +327,11 @@ public static class CaptureContext
         if (emu.Gpu.Backend?.PresentationLine is { } presentation)
         {
             sb.AppendLine(PresentationPrefix + presentation);
+        }
+
+        if (emu.Gpu.Backend?.SwapchainLine is { } swapchain)
+        {
+            sb.AppendLine(SwapchainPrefix + swapchain);
         }
 
         // how the previous session died, if it did (Util/NativeCrashRecord.cs): report.txt's "Previous session"

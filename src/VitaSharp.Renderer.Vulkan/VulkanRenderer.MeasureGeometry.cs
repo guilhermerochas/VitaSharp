@@ -12,6 +12,9 @@ namespace VitaSharp.Renderer.Vulkan;
 public sealed unsafe partial class VulkanRenderer
 {
     private static readonly bool s_geometryOnce = Environment.GetEnvironmentVariable(Core.Util.EnvVars.MeasureGeometryOnce) == "1";
+
+    public bool GeometryOnce => s_geometryOnce;
+
     private const ulong OnceChunkBytes = 32ul << 20;
     /// <summary>Left free at the end of a chunk: an old index may point past the end of its vertices.</summary>
     private const ulong OnceChunkTail = 2ul << 20;

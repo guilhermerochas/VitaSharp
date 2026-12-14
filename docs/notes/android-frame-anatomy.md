@@ -408,7 +408,8 @@ The PERF lines show the effect: the renderer line has the held-scene geometry up
 overflow chunks per frame; `PERF worker` (VITASHARP_WORKER_PROF=1) has the worker's CPU outside Execute; `PERF clusters`
 (Linux/Android) gives, per busy thread, the share of its CPU on each core cluster and the clock it ran at, then how long
 it was ready without a core and how many times it got one; the present thread and the one that waited the longest are
-always there. `PERF measure keys` ends with the state in effect of `VITASHARP_PRESENT_THREAD`,
+always there. `PERF measure keys` ends with the state in effect of `VITASHARP_PRESENT_PREROTATE`,
+`VITASHARP_MEASURE_GEOMETRY_ONCE`, `VITASHARP_ANDROID_SURFACE_SIZE`, `VITASHARP_MEASURE_RES_SCALE`, `VITASHARP_PRESENT_THREAD`,
 `VITASHARP_ANDROID_GXM_THREAD` and `VITASHARP_SCHED_STARVED_PICK` (and the value asked for), and `PERF scene recorder`
 has the changes of the thread that records the scenes per second and the last eight. An F8 capture has the four lines in
 `report.txt`, "Host threads and keys at the stop".

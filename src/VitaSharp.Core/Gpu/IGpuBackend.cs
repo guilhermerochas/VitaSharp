@@ -38,6 +38,16 @@ public interface IGpuBackend : IDisposable
     /// <summary>How the frames reach the display (swapchain size and transform); null without a window.</summary>
     string? PresentationLine => null;
 
+    /// <summary>How many swapchains this backend made and why the last one; null before the first.</summary>
+    string? SwapchainLine => null;
+
+    /// <summary>The turn the backend gives the presented picture (VITASHARP_PRESENT_PREROTATE), as it is and not as it
+    /// was asked for; null without a window.</summary>
+    string? PresentTurn => null;
+
+    /// <summary>VITASHARP_MEASURE_GEOMETRY_ONCE is in effect: the picture is wrong, for a measurement.</summary>
+    bool GeometryOnce => false;
+
     /// <summary>Where the last present was made (the GPU worker, a thread of its own, a queue of its own), as it was and
     /// not as it was asked for; null before the first one and without a window.</summary>
     string? PresentPath => null;

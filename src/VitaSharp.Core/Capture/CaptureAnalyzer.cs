@@ -2241,6 +2241,13 @@ public static class CaptureAnalyzer
             o.Add("  presentation: " + presentation[CaptureContext.PresentationPrefix.Length..]);
         }
 
+        // the stop's: it has the ones made during the recording
+        if ((stop.FirstOrDefault(l => l.StartsWith(CaptureContext.SwapchainPrefix, StringComparison.Ordinal))
+                ?? start.FirstOrDefault(l => l.StartsWith(CaptureContext.SwapchainPrefix, StringComparison.Ordinal))) is { } swapchain)
+        {
+            o.Add("  swapchain: " + swapchain[CaptureContext.SwapchainPrefix.Length..]);
+        }
+
         // what the capture's save state (state_start.vss) was saved with: a state that does not load on another
         // computer is explained from the report alone
         if (start.FirstOrDefault(l => l.StartsWith(CaptureContext.StateSetupPrefix, StringComparison.Ordinal)) is { } setup)

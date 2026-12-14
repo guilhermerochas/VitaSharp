@@ -35,7 +35,23 @@ public static partial class Scheduler
     public static long LongestLowPriorityWaitMicroseconds;
 
     /// <summary><see cref="StarvedPick"/> for a value of <see cref="EnvVars.SchedStarvedPick"/> (null: unset).</summary>
-    internal static bool StarvedPickFrom(string? value) => value == "1";
+    internal static bool StarvedPickFrom(string? value) => value?.Trim() == "1";
+
+    /// <summary>A session starts, maybe in the process of the one before (Android, libretro): the waits in its report are
+    /// its own. Not for another executable in the same session (<see cref="Reset"/>).</summary>
+    internal static void NewSession()
+    {
+        lock (s_app.L)
+        {
+            StarvedPicks = 0;
+            WaitsOver2Ms = 0;
+            WaitsOver10Ms = 0;
+            WaitsOver28Ms = 0;
+            LongestLowPriorityWaitMicroseconds = 0;
+        }
+
+        ForgetCoreLosses();
+    }
 
     /// <summary>The session report's line about waits for an emulated core.</summary>
     internal static string StarvedLine()

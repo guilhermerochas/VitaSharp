@@ -28,7 +28,7 @@ public sealed unsafe partial class VulkanRenderer
         Worker, Thread, Queue
     }
 
-    internal static PresentMode PresentModeFrom(string? value) => value?.Trim() switch
+    internal static PresentMode PresentModeFrom(string? value) => value?.Trim().ToLowerInvariant() switch
     {
         "1" => PresentMode.Thread,
         "queue" => PresentMode.Queue,

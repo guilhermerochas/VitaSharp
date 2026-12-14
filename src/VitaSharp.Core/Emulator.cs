@@ -166,6 +166,8 @@ public sealed partial class Emulator : IDisposable
         StartupMeter.Current.Begin(EmulationPause.ActiveHostTicks);
         // ... and where that time went by kind of work (the PERF boot phases line at the first frame)
         BootPhases.Begin();
+        // the waits for an emulated core of the session before, in the same process, are not this one's
+        VitaSharp.Core.Kernel.Scheduler.NewSession();
         // the PERF exceptions line counts every managed throw of the process (an exception as control flow on a hot path)
         FirstChanceExceptions.Install();
         // the "waiting for input" lines name the title in front of this emulator's system

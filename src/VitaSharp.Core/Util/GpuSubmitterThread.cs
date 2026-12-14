@@ -11,7 +11,7 @@ namespace VitaSharp.Core.Util;
 /// Android app listens to <see cref="Changed"/> to move that thread to the fast cores at once
 /// (<c>VITASHARP_ANDROID_GXM_THREAD=big</c>, Mobile.Core Performance/ThreadPlacement.cs). With no listener a scene
 /// costs one field read. The changes are counted and the last ones kept for the "PERF scene recorder" line of the log
-/// and of the F8 capture (<see cref="ReportWindow"/>): each one costs two sched_setaffinity calls, and no other line
+/// and of the F8 capture (<see cref="ReportWindow"/>): each one may cost sched_setaffinity calls, and no other line
 /// tells a game that changes recorder at every scene from one that never does.
 /// </summary>
 public static class GpuSubmitterThread
@@ -25,6 +25,7 @@ public static class GpuSubmitterThread
     private static readonly object s_lock = new();
     private static readonly Change[] s_last = new Change[KeptChanges];
     private static long s_changes, s_refused, s_session;
+    private static long s_moves, s_moveTicks, s_latePlans;
     private static long s_sessionStart = Stopwatch.GetTimestamp();
 
     private static int s_current;
@@ -88,6 +89,25 @@ public static class GpuSubmitterThread
         }
     }
 
+    /// <summary>A change of recorder made the system call that sets a thread's cores: how long it took. No allocation.</summary>
+    public static void NoteMove(long ticks)
+    {
+        lock (s_lock)
+        {
+            s_moves++;
+            s_moveTicks += ticks;
+        }
+    }
+
+    /// <summary>A placement step had worked out its plan for the recorder before the current one.</summary>
+    public static void NoteLatePlan()
+    {
+        lock (s_lock)
+        {
+            s_latePlans++;
+        }
+    }
+
     /// <summary>Forgets the recorder and the counts (a new session, which may be in the same process; tests).</summary>
     public static void Reset()
     {
@@ -97,6 +117,9 @@ public static class GpuSubmitterThread
             Array.Clear(s_last);
             s_changes = 0;
             s_refused = 0;
+            s_moves = 0;
+            s_moveTicks = 0;
+            s_latePlans = 0;
             s_session++;
             s_sessionStart = Stopwatch.GetTimestamp();
         }
@@ -138,6 +161,12 @@ public static class GpuSubmitterThread
                 if (s_refused > 0)
                 {
                     line.Append(CultureInfo.InvariantCulture, $", {s_refused} refused by the system");
+                }
+
+                if (s_moves > 0 || s_latePlans > 0)
+                {
+                    double microseconds = s_moveTicks * 1e6 / Stopwatch.Frequency / Math.Max(1, s_moves);
+                    line.Append(CultureInfo.InvariantCulture, $"; cores set by {s_moves} calls in the session ({microseconds:F1} us each), {s_latePlans} plans came late");
                 }
 
                 long kept = Math.Min(s_changes, KeptChanges);
