@@ -151,6 +151,7 @@ public sealed class SessionCaptureControlTests(GuestMemoryFixture fixture) : IDi
         IRandomHook? random = CaptureHooks.Random;
         EventInfo loaded = typeof(SaveStates).GetEvent(nameof(SaveStates.Loaded))!;
         Delegate[] before = LoadedHandlers();
+        Delegate[] restoredBefore = Handlers(nameof(SaveStates.Restored));
         SessionCaptureControl.Playback? pb = null;
         try
         {
@@ -164,6 +165,22 @@ public sealed class SessionCaptureControlTests(GuestMemoryFixture fixture) : IDi
             Assert.False(pb.Input.Active); // nothing plays before the state is loaded
             Assert.Equal(Core.Host.ControllerState.Neutral, pb.Input.GetController(0));
 
+            // another emulator of the process loads a state: not this re-run's (its call trace would stay on for good)
+            var other = (Emulator)System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(typeof(Emulator));
+            foreach (Delegate d in Handlers(nameof(SaveStates.Restored)).Except(restoredBefore).Concat(LoadedHandlers().Except(before)))
+            {
+                ((Action<Emulator>)d)(other);
+            }
+
+            Assert.False(HleCallTrace.Active);
+            Assert.False(pb.Input.Active);
+
+            foreach (Delegate d in Handlers(nameof(SaveStates.Restored)).Except(restoredBefore))
+            {
+                ((Action<Emulator>)d)(_harness.Emu);
+            }
+
+            Assert.True(HleCallTrace.Active); // the calls from the state on, before the game runs again
             foreach (Delegate d in LoadedHandlers().Except(before))
             {
                 ((Action<Emulator>)d)(_harness.Emu); // what SaveStates.Load raises once the state is in
@@ -185,13 +202,22 @@ public sealed class SessionCaptureControlTests(GuestMemoryFixture fixture) : IDi
                 loaded.RemoveEventHandler(null, d);
             }
 
+            foreach (Delegate d in Handlers(nameof(SaveStates.Restored)).Except(restoredBefore))
+            {
+                SaveStates.Restored -= (Action<Emulator>)d;
+            }
+
+            HleCallTrace.End();
+
             _harness.Emu.Host.Input = hostInput;
             CaptureHooks.Random = random;
         }
     }
 
-    private static Delegate[] LoadedHandlers() =>
-        (typeof(SaveStates).GetField(nameof(SaveStates.Loaded), BindingFlags.Static | BindingFlags.NonPublic)!.GetValue(null) as Delegate)?.GetInvocationList() ?? [];
+    private static Delegate[] LoadedHandlers() => Handlers(nameof(SaveStates.Loaded));
+
+    private static Delegate[] Handlers(string name) =>
+        (typeof(SaveStates).GetField(name, BindingFlags.Static | BindingFlags.NonPublic)!.GetValue(null) as Delegate)?.GetInvocationList() ?? [];
 
     /// <summary>A capture of five presented frames, as F8 leaves it (without states).</summary>
     private string RecordOriginal()

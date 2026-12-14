@@ -373,9 +373,21 @@ sealed class SessionCaptureControl : IDisposable
             var control = new SessionCaptureControl(emu, ro, renderer, options.Where(o => !o.StartsWith("--capture-preroll")).ToArray(), null, null,
                 new SessionCaptureOptions { Root = root, SetPresentTap = null!, StartState = false, GpuDump = options.Contains("--rerun-gpu-dump"), Zip = false, Files = false, KeepCallTrace = true, StopHint = "re-run" });
             // every HLE call from the state on: the trace starts while the load still holds the game
-            SaveStates.Restored += _ => HleCallTrace.Begin();
-            SaveStates.Loaded += _ =>
+            // (only this emulator's loads: the events are the process's, and a trace begun for another one never ended)
+            SaveStates.Restored += restored =>
             {
+                if (ReferenceEquals(restored, emu))
+                {
+                    HleCallTrace.Begin();
+                }
+            };
+            SaveStates.Loaded += loadedEmulator =>
+            {
+                if (!ReferenceEquals(loadedEmulator, emu))
+                {
+                    return;
+                }
+
                 long firstFlip = SaveStates.FramesPresentedAtLastLoad;
                 input.Activate(fromUs);
                 control.Capture.Start("re-run", limit: false);
