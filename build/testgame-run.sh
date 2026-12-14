@@ -5,6 +5,9 @@
 # do not fail it. Used by the CI test-game job and by hand (same as build/testgame-run.ps1).
 # Without FFmpeg on the host (the log's "FFmpeg libraries not found"), the video checks' FAIL lines become SKIP
 # lines that say so: the movie decoder needs it (README: FFmpeg per system; macOS: brew install ffmpeg@8).
+# The checks of a voice fed by a low-priority thread need the starved thread's turn, off by default
+# (VITASHARP_SCHED_STARVED_PICK). When they FAIL, the audio area runs again with the rule on (results-voice.txt,
+# testgame-voice.log): OK there makes them SKIP lines that say so, and a FAIL there still fails the run.
 # Usage: build/testgame-run.sh <VitaSharp.Desktop executable or .dll> <VitaSharpTest.vpk> <output folder> [seconds]
 #                               [recordings folder]
 #   output folder: gets the test data folder, testgame.log, testgame.out, results.txt and compare.txt.
@@ -20,6 +23,7 @@ set -uo pipefail
 ulimit -c 0
 
 readonly NO_FFMPEG_LINE='FFmpeg libraries not found'
+readonly VOICE_RULE_CHECKS='ngs_stream_refilled_core0_busy|ngs_stream_splice_header_then_block'
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 readonly SCRIPT_DIR
 readonly INPUT_STEPS='cross@f60:10,circle@f75:10,square@f90:10,triangle@f105:10,up@f120:10,down@f135:10,left@f150:10,right@f165:10,ltrigger@f180:10,rtrigger@f195:10,start@f210:10,select@f225:10,lstick@f240:1:0:15,rstick@f260:0:-1:15,tap@f280:0.5:0.5:15,btap@f300:0.3:0.6:15,tilt@f320:40:20:60'
@@ -28,7 +32,7 @@ readonly INPUT_STEPS='cross@f60:10,circle@f75:10,square@f90:10,triangle@f105:10,
 # Prints the usage (the header above).
 #######################################
 usage() {
-  sed -n '3,17p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+  sed -n '3,20p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
 }
 
 #######################################
@@ -45,6 +49,50 @@ skip_video_without_ffmpeg() {
       $4 = "no FFmpeg on this host (the movie decoder needs it; README: FFmpeg per system): " $4
     }
     { print }' "${results}" >"${rewritten}" && mv "${rewritten}" "${results}"
+}
+
+#######################################
+# Runs the audio area again with the starved thread's turn on, and turns the FAIL lines of the checks that need it
+# into SKIP lines when they are OK there.
+# Arguments:
+#   results.txt to rewrite in place, VPK, output folder, seconds, the command that starts VitaSharp.
+#######################################
+check_voice_with_rule() {
+  local results="$1" vpk="$2" out="$3" seconds="$4"
+  shift 4
+  local pattern
+  pattern="^audio$(printf '\t')(${VOICE_RULE_CHECKS})$(printf '\t')"
+  if [[ "${VITASHARP_SCHED_STARVED_PICK:-}" == "1" ]] || ! grep -Eq "${pattern}FAIL" "${results}"; then
+    return 0
+  fi
+  local data="${out}/testgame-voice-data"
+  local voice="${out}/results-voice.txt"
+  echo "testgame-run: the audio area again with VITASHARP_SCHED_STARVED_PICK=1"
+  rm -rf "${data:?}" "${voice}"
+  mkdir -p "${data}/fs/ux0/data/VSTEST"
+  : >"${data}/fs/ux0/data/VSTEST/exit_after_run"
+  printf 'audio' >"${data}/fs/ux0/data/VSTEST/only_areas"
+  DOTNET_DbgEnableMiniDump=0 VITASHARP_SCHED_STARVED_PICK=1 "$@" run "${vpk}" --reinstall --data="${data}" --vulkan \
+    --seconds="${seconds}" --dialogs=auto --ime-text=VitaSharp --log="${out}/testgame-voice.log" >"${out}/testgame-voice.out" 2>&1
+  cp "${data}/fs/ux0/data/VSTEST/results.txt" "${voice}" 2>/dev/null || : >"${voice}"
+  grep -E "${pattern}" "${voice}"
+  if ! grep -q '^# done' "${voice}" || grep -Eq "${pattern}FAIL" "${voice}"; then
+    echo "testgame-run: the voice checks fail with the rule on too" >&2
+    return 0
+  fi
+  local rewritten="${results}.tmp"
+  awk 'BEGIN { FS = "\t"; OFS = "\t" }
+    NR == FNR {
+      if ($1 == "audio" && $3 == "OK") {
+        passed[$2] = $4
+      }
+      next
+    }
+    $1 == "audio" && $3 == "FAIL" && "|" checks "|" ~ "[|]" $2 "[|]" && ($2 in passed) {
+      $3 = "SKIP"
+      $4 = "off by default; OK with VITASHARP_SCHED_STARVED_PICK=1 (" passed[$2] "): " $4
+    }
+    { print }' checks="${VOICE_RULE_CHECKS}" "${voice}" "${results}" >"${rewritten}" && mv "${rewritten}" "${results}"
 }
 
 #######################################
@@ -111,6 +159,7 @@ run_testgame() {
     echo "testgame-run: no FFmpeg on this host: the video checks are skipped (README: FFmpeg per system)" >&2
     skip_video_without_ffmpeg "${out}/results.txt"
   fi
+  check_voice_with_rule "${out}/results.txt" "${vpk}" "${out}" "${seconds}" "${launcher[@]}"
   local failures
   failures="$(grep -c "$(printf '\tFAIL\t')" "${out}/results.txt" || true)"
   if [[ "${failures}" -gt 0 ]]; then

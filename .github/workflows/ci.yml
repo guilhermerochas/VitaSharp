@@ -261,6 +261,8 @@ jobs:
             testgame-results/results.txt
             testgame-results/testgame.log
             testgame-results/testgame.out
+            testgame-results/results-voice.txt
+            testgame-results/testgame-voice.log
 
   # Line coverage of the Category!=Slow suite (build/coverage.ps1), reported only: no minimum fails the job (the
   # minimums in build/coverage-gate.txt are for a local run with --gate). Windows, where the measured values come from:
