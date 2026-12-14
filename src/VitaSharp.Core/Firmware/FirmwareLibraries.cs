@@ -172,6 +172,9 @@ public sealed class FirmwareLibraries
     /// <summary>The module exporting <paramref name="library"/> (first one in <see cref="ModuleFiles"/> order).</summary>
     public Module? Provider(string library) => _byLibrary.GetValueOrDefault(library);
 
+    /// <summary>The F8 capture's line on the index.</summary>
+    public static string CaptureLine(string fsRoot) => "";
+
     private FirmwareLibraries(string fsRoot)
     {
         string cacheFile = Path.Combine(fsRoot, CacheFileName);
