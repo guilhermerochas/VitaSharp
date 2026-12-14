@@ -226,7 +226,7 @@ public sealed class RendererColorSurfaceComponentTests(GuestMemoryFixture fx)
         Near(zero, Channel(alphaOnly, 2), 0, "R000 blue");
     }
 
-    private const uint U5U6U5 = 0x30000000; // SCE_GXM_COLOR_FORMAT_U5U6U5_BGR
+    private const uint U5U6U5 = 0x30100000; // SCE_GXM_COLOR_FORMAT_U5U6U5_RGB, the order R5G6B5 holds
 
     /// <summary>
     /// The F8 capture's (and --trace-draws') targets.txt shows a one-channel target's host format and the value its

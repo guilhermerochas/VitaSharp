@@ -14,7 +14,7 @@ namespace VitaSharp.Tests;
 /// rest of the session (Killzone: Mercenary's HUD texts, red only, in U4U4U4U4_ABGR): while the renderer lives the sample
 /// comes from its image, after a state load it comes from the guest memory the state kept. Until 7de661f50 (03/12/2026)
 /// the four U4U4U4U4 orders were all stored as RGBA on the GPUs that render 4-bit formats, so the texts vanished at the
-/// first load. Each surface is drawn once, the state is saved, the memory is overwritten, the state is loaded with
+/// first load; the U5U6U5 and U1U5U5U5 orders were all stored as RGB and ARGB on every GPU until 14/12/2026. Each surface is drawn once, the state is saved, the memory is overwritten, the state is loaded with
 /// another renderer, and the bytes it brings back and a texture of the surface's own order show the glyph.
 /// </summary>
 [Collection("guest")]
@@ -28,9 +28,7 @@ public sealed class SaveStateSurfaceOrderTests(GuestMemoryFixture fixture, ITest
 
     /// <summary>A 16-bit surface format of gxm.h, the texture format with the same fields, and the bits its red field
     /// takes (the name lists the fields from the top bits down).</summary>
-    /// <param name="Open">the renderer still stores this order as another one (every U5U6U5 as RGB, every U1U5U5U5 as
-    /// ARGB): what it gives is written to the test's output, not asserted</param>
-    private sealed record Surface(string Name, uint ColorFormat, uint TextureFormat, ushort RedBits, bool Open = false);
+    private sealed record Surface(string Name, uint ColorFormat, uint TextureFormat, ushort RedBits);
 
     private static readonly Surface[] s_surfaces =
     [
@@ -38,12 +36,12 @@ public sealed class SaveStateSurfaceOrderTests(GuestMemoryFixture fixture, ITest
         new("U4U4U4U4_ARGB", 0x50100000, (uint)TexBase.U4U4U4U4 | 1 << 12, 0x0F00),
         new("U4U4U4U4_RGBA", 0x50200000, (uint)TexBase.U4U4U4U4 | 2 << 12, 0xF000),
         new("U4U4U4U4_BGRA", 0x50300000, (uint)TexBase.U4U4U4U4 | 3 << 12, 0x00F0),
-        new("U5U6U5_BGR", 0x30000000, (uint)TexBase.U5U6U5, 0x001F, Open: true),
+        new("U5U6U5_BGR", 0x30000000, (uint)TexBase.U5U6U5, 0x001F),
         new("U5U6U5_RGB", 0x30100000, (uint)TexBase.U5U6U5 | 1 << 12, 0xF800),
-        new("U1U5U5U5_ABGR", 0x40000000, (uint)TexBase.U1U5U5U5, 0x001F, Open: true),
+        new("U1U5U5U5_ABGR", 0x40000000, (uint)TexBase.U1U5U5U5, 0x001F),
         new("U1U5U5U5_ARGB", 0x40100000, (uint)TexBase.U1U5U5U5 | 1 << 12, 0x7C00),
-        new("U5U5U5U1_RGBA", 0x40200000, (uint)TexBase.U1U5U5U5 | 2 << 12, 0xF800, Open: true),
-        new("U5U5U5U1_BGRA", 0x40300000, (uint)TexBase.U1U5U5U5 | 3 << 12, 0x003E, Open: true),
+        new("U5U5U5U1_RGBA", 0x40200000, (uint)TexBase.U1U5U5U5 | 2 << 12, 0xF800),
+        new("U5U5U5U1_BGRA", 0x40300000, (uint)TexBase.U1U5U5U5 | 3 << 12, 0x003E),
     ];
 
     /// <summary>On the machine's GPU: Intel renders ARGB, RGBA and BGRA of the 4-bit orders itself, NVIDIA none.</summary>
@@ -98,7 +96,7 @@ public sealed class SaveStateSurfaceOrderTests(GuestMemoryFixture fixture, ITest
                 Assert.Equal(0, Call(gxm, "sceGxmTextureInitLinear", view, pixels[index], s_surfaces[index].TextureFormat, Size, Size, 1u));
                 DrawScene(gxm, workload, workload.Color, workload.Verts, view);
                 uint before = Sampled(workload.Data, 3, Size - 3);
-                Assert.True(s_surfaces[index].Open || before >= 0xFD, $"{s_surfaces[index].Name}: red is 0x{before:X2} in the session that drew the glyph");
+                Assert.True(before >= 0xFD, $"{s_surfaces[index].Name}: red is 0x{before:X2} in the session that drew the glyph");
             }
 
             SaveStates.Save(harness.Emu, state, timeoutMs: 60_000);
@@ -118,13 +116,12 @@ public sealed class SaveStateSurfaceOrderTests(GuestMemoryFixture fixture, ITest
             for (int index = 0; index < s_surfaces.Length; index++)
             {
                 Surface surface = s_surfaces[index];
-                var wrong = new List<string>();
                 // what the state kept: the glyph's pixel (bottom left) and one outside it (top right)
                 ushort inside = GuestMemory.Read<ushort>(pixels[index] + ((Size - 4) * Size + 3) * 2);
                 ushort outside = GuestMemory.Read<ushort>(pixels[index] + (4 * Size + 60) * 2);
                 if (inside != surface.RedBits || outside != 0)
                 {
-                    wrong.Add($"{surface.Name}: the state has 0x{inside:X4} in the glyph and 0x{outside:X4} outside; gxm.h gives 0x{surface.RedBits:X4} and 0x0000");
+                    failures.Add($"{surface.Name}: the state has 0x{inside:X4} in the glyph and 0x{outside:X4} outside; gxm.h gives 0x{surface.RedBits:X4} and 0x0000");
                 }
 
                 Assert.Equal(0, Call(gxm, "sceGxmTextureInitLinear", texture, pixels[index], surface.TextureFormat, Size, Size, 1u));
@@ -133,16 +130,7 @@ public sealed class SaveStateSurfaceOrderTests(GuestMemoryFixture fixture, ITest
                 uint around = Sampled(workload.Data, 61, 5);
                 if (shown < 0xFD || around > 2)
                 {
-                    wrong.Add($"{surface.Name}: sampled after the load, red is 0x{shown:X2} in the glyph and 0x{around:X2} outside; drawn 0xFF and 0x00");
-                }
-
-                if (surface.Open)
-                {
-                    output.WriteLine("open: " + (wrong.Count == 0 ? $"{surface.Name} is right now: assert it" : string.Join("; ", wrong)));
-                }
-                else
-                {
-                    failures.AddRange(wrong);
+                    failures.Add($"{surface.Name}: sampled after the load, red is 0x{shown:X2} in the glyph and 0x{around:X2} outside; drawn 0xFF and 0x00");
                 }
             }
 

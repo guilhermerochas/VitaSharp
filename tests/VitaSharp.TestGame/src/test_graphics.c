@@ -1934,12 +1934,18 @@ static const GlyphSurfaceCase GLYPH_SURFACE_CASES[] = {
     {"surface_u4_argb", SCE_GXM_COLOR_FORMAT_U4U4U4U4_ARGB, SCE_GXM_TEXTURE_FORMAT_U4U4U4U4_ARGB, 0x0F00u},
     {"surface_u4_rgba", SCE_GXM_COLOR_FORMAT_U4U4U4U4_RGBA, SCE_GXM_TEXTURE_FORMAT_U4U4U4U4_RGBA, 0xF000u},
     {"surface_u4_bgra", SCE_GXM_COLOR_FORMAT_U4U4U4U4_BGRA, SCE_GXM_TEXTURE_FORMAT_U4U4U4U4_BGRA, 0x00F0u},
+    {"surface_u565_bgr", SCE_GXM_COLOR_FORMAT_U5U6U5_BGR, SCE_GXM_TEXTURE_FORMAT_U5U6U5_BGR, 0x001Fu},
+    {"surface_u565_rgb", SCE_GXM_COLOR_FORMAT_U5U6U5_RGB, SCE_GXM_TEXTURE_FORMAT_U5U6U5_RGB, 0xF800u},
+    {"surface_u1555_abgr", SCE_GXM_COLOR_FORMAT_U1U5U5U5_ABGR, SCE_GXM_TEXTURE_FORMAT_U1U5U5U5_ABGR, 0x001Fu},
+    {"surface_u1555_argb", SCE_GXM_COLOR_FORMAT_U1U5U5U5_ARGB, SCE_GXM_TEXTURE_FORMAT_U1U5U5U5_ARGB, 0x7C00u},
+    {"surface_u5551_rgba", SCE_GXM_COLOR_FORMAT_U5U5U5U1_RGBA, SCE_GXM_TEXTURE_FORMAT_U5U5U5U1_RGBA, 0xF800u},
+    {"surface_u5551_bgra", SCE_GXM_COLOR_FORMAT_U5U5U5U1_BGRA, SCE_GXM_TEXTURE_FORMAT_U5U5U5U1_BGRA, 0x003Eu},
 };
 
 #define GLYPH_SAMPLES 3
 
 /*
- * A 4-bit surface drawn once and sampled from then on, as Killzone: Mercenary keeps its HUD texts: a red rectangle
+ * A 16-bit surface drawn once and sampled from then on, as Killzone: Mercenary keeps its HUD texts: a red rectangle
  * with alpha 0 is the glyph. The word in memory has red where the format names it (_draw: a save state keeps that
  * word, and after a load the texture is read from it), and three later scenes that write only red show the glyph and
  * nothing around it (_kept).
