@@ -1,7 +1,11 @@
+using System.Globalization;
+using System.Text;
+
 namespace VitaSharp.Core.Util;
 
 /// <summary>
-/// Frame-boundary young collections (A/B, <c>VITASHARP_GC_PACE=&lt;KB&gt;</c>, off by default): once that much managed
+/// Frame-boundary young collections (<c>VITASHARP_GC_PACE=&lt;KB&gt;</c>; on Android <see cref="AndroidDefaultKb"/> by
+/// default, off elsewhere, 0 turns them off): once that much managed
 /// memory was allocated since the last gen0 collection, the next present wakes a thread of its own that runs the gen0
 /// collection (<see cref="GC.Collect(int, GCCollectionMode, bool)"/>, forced, blocking) right after the frame was handed
 /// to the GPU, before the gen0 budget runs out on whatever thread allocates next.
@@ -36,6 +40,12 @@ public static class GcPacer
     private static long s_pacedPauseTicks;
     private static int s_lastPacedThreadId;
     private static long s_lastRequestMs = long.MinValue / 2;
+
+    // since the previous PERF gc window line
+    private static int s_windowCollections;
+    private static long s_windowPromotedBytes;
+    private static long s_windowLongestTicks;
+    private static ulong s_windowCores;
 
     /// <summary>The shortest time between two requests (tests change it).</summary>
     internal static long MinIntervalMs { get; set; } = 500;
@@ -104,6 +114,87 @@ public static class GcPacer
         EnsureThread().Set();
     }
 
+    /// <summary>The default on Android, below its gen0 budget (GCgen0size 4 MB). Measured on a phone with two fast cores
+    /// (up to 13/12/2026, the same title starting, same heap size): 63 ms per collection in 105 sessions without it, 26 ms
+    /// in 35 with it; the longest pause of a window, median, 105 to 49 ms. Not measured with a single fast core.</summary>
+    internal const long AndroidDefaultKb = 3072;
+
+    /// <summary>The threshold in KB for a value of <see cref="EnvVars.GcPace"/> (null or not a number: the default).</summary>
+    internal static long ThresholdKb(string? value, bool android)
+    {
+        if (long.TryParse(value, out long kb))
+        {
+            return Math.Max(0, kb);
+        }
+
+        return android ? AndroidDefaultKb : 0;
+    }
+
+    /// <summary>What the frame-boundary collections of a window did (pure, unit-tested); empty without any.</summary>
+    internal static string Detail(int collections, long promotedBytes, long longestPauseTicks, ulong cores, Func<int, long> coreMaxKhz)
+    {
+        if (collections <= 0)
+        {
+            return "";
+        }
+
+        CultureInfo inv = CultureInfo.InvariantCulture;
+        var detail = new StringBuilder();
+        detail.Append(inv, $"; frame-boundary GCs promoted {promotedBytes / 1024 / collections} KB each on average, the longest {longestPauseTicks / (double)TimeSpan.TicksPerMillisecond:F1} ms");
+        if (cores == 0)
+        {
+            return detail.ToString();
+        }
+
+        detail.Append(", on cores");
+        for (int core = 0; core < 64; core++)
+        {
+            if ((cores & (1ul << core)) == 0)
+            {
+                continue;
+            }
+
+            detail.Append(inv, $" {core}");
+            long khz = coreMaxKhz(core);
+            if (khz > 0)
+            {
+                detail.Append(inv, $" (max {khz / 1000} MHz)");
+            }
+        }
+
+        return detail.ToString();
+    }
+
+    /// <summary>For the PERF gc window line: <see cref="Detail"/> since the previous call.</summary>
+    internal static string TakeDetail()
+    {
+        int collections = Interlocked.Exchange(ref s_windowCollections, 0);
+        long promoted = Interlocked.Exchange(ref s_windowPromotedBytes, 0);
+        long longest = Interlocked.Exchange(ref s_windowLongestTicks, 0);
+        ulong cores = Interlocked.Exchange(ref s_windowCores, 0);
+        return Detail(collections, promoted, longest, cores, HostThreadPlacement.MaxClockKhz);
+    }
+
+    /// <summary>On the pacer's thread, right after its collection: what it promoted, how long it paused and the core it
+    /// ran on (the thread's last core: it has not slept since).</summary>
+    private static void Note(long pauseTicks)
+    {
+        GCMemoryInfo young = GC.GetGCMemoryInfo(GCKind.Ephemeral);
+        int core = HostThreadPlacement.Core(NativeThread.CurrentId());
+        Interlocked.Add(ref s_windowPromotedBytes, young.PromotedBytes);
+        if (pauseTicks > Interlocked.Read(ref s_windowLongestTicks))
+        {
+            Interlocked.Exchange(ref s_windowLongestTicks, pauseTicks);
+        }
+
+        if (core is >= 0 and < 64)
+        {
+            Interlocked.Or(ref s_windowCores, 1ul << core);
+        }
+
+        Interlocked.Increment(ref s_windowCollections);
+    }
+
     private static long Threshold()
     {
         long threshold = Interlocked.Read(ref s_thresholdBytes);
@@ -112,7 +203,7 @@ public static class GcPacer
             return threshold;
         }
 
-        long kb = long.TryParse(Environment.GetEnvironmentVariable(EnvVars.GcPace), out long value) ? Math.Max(0, value) : 0;
+        long kb = ThresholdKb(Environment.GetEnvironmentVariable(EnvVars.GcPace), OperatingSystem.IsAndroid());
         Interlocked.CompareExchange(ref s_thresholdBytes, kb * 1024, -1);
         return Interlocked.Read(ref s_thresholdBytes);
     }
@@ -157,7 +248,9 @@ public static class GcPacer
             wake.WaitOne();
             long pauseBefore = GC.GetTotalPauseDuration().Ticks;
             GC.Collect(0, GCCollectionMode.Forced, blocking: true);
-            Interlocked.Add(ref s_pacedPauseTicks, GC.GetTotalPauseDuration().Ticks - pauseBefore);
+            long pause = GC.GetTotalPauseDuration().Ticks - pauseBefore;
+            Interlocked.Add(ref s_pacedPauseTicks, pause);
+            Note(pause);
             Volatile.Write(ref s_lastPacedThreadId, Environment.CurrentManagedThreadId);
             Interlocked.Increment(ref s_pacedCollections);
             Volatile.Write(ref s_pending, 0);

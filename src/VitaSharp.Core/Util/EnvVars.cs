@@ -866,7 +866,7 @@ public static class EnvVars
     /// EventListener, Native AOT only with EventSourceSupport). Default off: the listener costs allocations of the
     /// runtime's own event dispatch.</summary>
     public const string GcTrace = "VITASHARP_GC_TRACE";
-    /// <summary>A/B, off by default: =&lt;KB&gt; (e.g. 3072, below the gen0 budget) runs the young collection on a thread of
+    /// <summary>=&lt;KB&gt; (below the gen0 budget; default: 3072 on Android, 0 = off elsewhere) runs the young collection on a thread of
     /// its own right after a present once that much was allocated since the last one, instead of on whichever thread
     /// crosses the budget (a nice-10 precompile thread or a guest thread on a slow core; Util/GcPacer.cs). The PERF gc
     /// window line splits these collections' pauses from the others.</summary>

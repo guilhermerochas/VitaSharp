@@ -452,6 +452,28 @@ public sealed class ThreadPlacementTests
         }
     }
 
+    /// <summary>A phone with a single fast core: the collections run there too, and the threads that already had it, the
+    /// main thread and the GPU worker, are placed as without the pacer.</summary>
+    [Fact]
+    public void WithASingleFastCoreTheGcPacerTakesItWithoutMovingTheOthers()
+    {
+        CpuTopology topology = CpuTopology.Build(Enumerable.Range(0, 8).Select(i => i < 7 ? (i, 2_000_000L, 400) : (i, 2_800_000L, 1024)));
+        var with = new ThreadPlacementPlanner(topology);
+        var without = new ThreadPlacementPlanner(topology);
+        for (int step = 0; step < 3; step++)
+        {
+            PlacementPlan a = with.Plan(MatchWithHelpers(gcLoad: 0));
+            PlacementPlan b = without.Plan(MatchWithHelpers(gcLoad: -1));
+            Assert.Equal(0x80UL, with.MaskOf(a.Placements[GcTid]));
+            Assert.Equal(b.MainTid, a.MainTid);
+            Assert.Equal(b.HotTids, a.HotTids.Where(t => t != GcTid).ToArray());
+            foreach ((int tid, Placement placement) in b.Placements)
+            {
+                Assert.Equal(placement, a.Placements[tid]);
+            }
+        }
+    }
+
     [Fact]
     public void WithOneKindOfCoreTheGcPacerIsLeftAlone()
     {

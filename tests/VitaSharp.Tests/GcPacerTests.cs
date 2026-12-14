@@ -141,6 +141,26 @@ public sealed class GcPacerTests : IDisposable
             + "; at the frame boundary (VITASHARP_GC_PACE) 20 GCs, 10.0 ms per GC; on the thread that crossed the gen0 budget 4 GCs, 52.0 ms per GC", line);
     }
 
+    /// <summary>The log and the F8 report say what the frame-boundary collections promoted, the longest of them and the
+    /// cores they ran on: a slow core doubles the pause of the same work.</summary>
+    [Fact]
+    public void TheGcWindowNamesTheWorkAndTheCoresOfTheFrameBoundaryCollections()
+    {
+        string detail = GcPacer.Detail(4, 8L << 20, 31 * TimeSpan.TicksPerMillisecond, (1ul << 2) | (1ul << 6), static core => core == 6 ? 2_200_000 : 0);
+
+        Assert.Equal("; frame-boundary GCs promoted 2048 KB each on average, the longest 31.0 ms, on cores 2 6 (max 2200 MHz)", detail);
+    }
+
+    /// <summary>Where the system does not tell the core, the line does not invent one; without collections it says
+    /// nothing.</summary>
+    [Fact]
+    public void TheGcWindowDetailLeavesOutWhatIsNotKnown()
+    {
+        Assert.Equal("; frame-boundary GCs promoted 512 KB each on average, the longest 2.5 ms",
+            GcPacer.Detail(1, 512 * 1024, 25 * TimeSpan.TicksPerMillisecond / 10, 0, static _ => 0));
+        Assert.Equal("", GcPacer.Detail(0, 0, 0, 0, static _ => 0));
+    }
+
     private static void Churn(int bytes)
     {
         for (int done = 0; done < bytes; done += 1024)

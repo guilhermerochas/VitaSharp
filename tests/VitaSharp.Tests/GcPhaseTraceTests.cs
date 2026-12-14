@@ -225,6 +225,38 @@ public sealed partial class GcPhaseTraceTests
         aggregator.OnEvent(GcPhaseTrace.Aggregator.GcRestartEeEnd, 50 * Ms, 9, s_restart);
     }
 
+    /// <summary>On the Native AOT runtime (10.0.9) the listener gets the event's own id where the thread id belongs: the
+    /// line named 'host#35' and 'host#9' (GCTriggered and GCSuspendEEBegin) in every session, with any thread collecting.
+    /// Such an id is no thread.</summary>
+    [Fact]
+    public void AnEventIdInPlaceOfTheThreadIdIsNoThread()
+    {
+        const long Ms = TimeSpan.TicksPerMillisecond;
+        foreach (bool triggered in new[] { true, false })
+        {
+            var aggregator = new GcPhaseTrace.Aggregator(4);
+            if (triggered)
+            {
+                aggregator.OnEvent(GcPhaseTrace.Aggregator.GcTriggered, 0, GcPhaseTrace.Aggregator.GcTriggered, s_triggered);
+            }
+
+            aggregator.OnEvent(GcPhaseTrace.Aggregator.GcSuspendEeBegin, 0, GcPhaseTrace.Aggregator.GcSuspendEeBegin, s_suspend);
+            aggregator.OnEvent(GcPhaseTrace.Aggregator.GcSuspendEeEnd, 1 * Ms, 8, s_restart);
+            aggregator.OnEvent(GcPhaseTrace.Aggregator.GcStart, 1 * Ms, 1, s_start[0]);
+            aggregator.OnEvent(GcPhaseTrace.Aggregator.GcEnd, 4 * Ms, 2, s_end[0]);
+            aggregator.OnEvent(GcPhaseTrace.Aggregator.GcRestartEeEnd, 5 * Ms, 3, s_restart);
+
+            int thread = -1;
+            aggregator.TakeWindow((records, _) =>
+            {
+                thread = Assert.Single(records).TriggerThreadId;
+                return "";
+            });
+
+            Assert.Equal(0, thread);
+        }
+    }
+
     /// <summary>The F8 capture's report names the last PERF gc phases line next to the hitches.</summary>
     [Fact]
     public void TheCaptureReportCarriesTheLastGcPhasesLine()

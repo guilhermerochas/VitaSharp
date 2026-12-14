@@ -82,8 +82,9 @@ public static class GcWindow
         double longestMs = TimeSpan.FromTicks(Interlocked.Exchange(ref s_longestFramePauseTicks, 0)).TotalMilliseconds;
         double youngMs = TimeSpan.FromTicks(Interlocked.Exchange(ref s_longestYoungTicks, 0)).TotalMilliseconds;
         double gen2FrameMs = TimeSpan.FromTicks(Interlocked.Exchange(ref s_longestGen2FrameTicks, 0)).TotalMilliseconds;
+        string paced = GcPacer.TakeDetail();
         string? line = s_previous is { } before && now.Frame > before.Frame
-            ? Format(before, now, longestMs) + Kinds(youngMs, gen2FrameMs, LastGen2(GCKind.FullBlocking), LastGen2(GCKind.Background))
+            ? Format(before, now, longestMs) + paced + Kinds(youngMs, gen2FrameMs, LastGen2(GCKind.FullBlocking), LastGen2(GCKind.Background))
             : null;
         s_previous = now;
         return line;

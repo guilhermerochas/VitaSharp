@@ -350,6 +350,11 @@ public static class GcPhaseTrace
         public void OnEvent(int eventId, long ticks, long osThreadId, IReadOnlyList<object?>? payload)
         {
             Interlocked.Increment(ref _events);
+            if (osThreadId == eventId)
+            {
+                osThreadId = 0; // Native AOT (10.0.9) hands the event id over as the thread id
+            }
+
             switch (eventId)
             {
                 case GcTriggered:
