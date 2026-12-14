@@ -519,7 +519,7 @@ public sealed class GeometrySnapshotDeltaTests : IDisposable
                 {
                     uint count = seen - back;
                     uint copy = CopiedWord(snapshot, buffer + (count % Pages) * Page);
-                    if (copy < count)
+                    if ((int)(copy - count) < 0) // older than the count, also across 2^32
                     {
                         missed = $"kick {kick}: count {count} was stored before it, its copy has {copy}";
                     }
