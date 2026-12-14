@@ -35,6 +35,9 @@ public interface IGpuBackend : IDisposable
     /// exist only at one scale.</summary>
     float InternalScale => 1f;
 
+    /// <summary>How the frames reach the display (swapchain size and transform); null without a window.</summary>
+    string? PresentationLine => null;
+
     /// <summary>The backend was installed on <paramref name="queue"/> (lets <see cref="Idle"/> notice newly queued work).</summary>
     void Attach(GpuQueue queue)
     {

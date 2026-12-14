@@ -49,26 +49,16 @@ public sealed unsafe partial class VulkanRenderer
             : modes.Contains(PresentModeKHR.ImmediateKhr) ? PresentModeKHR.ImmediateKhr : PresentModeKHR.FifoKhr;
 
         (int w, int h) = _options.Surface!.FramebufferSize;
-        Extent2D extent = caps.CurrentExtent.Width != uint.MaxValue ? caps.CurrentExtent
+        Extent2D surfaceExtent = caps.CurrentExtent.Width != uint.MaxValue ? caps.CurrentExtent
             : new Extent2D((uint)Math.Clamp(w, (int)caps.MinImageExtent.Width, (int)caps.MaxImageExtent.Width),
                            (uint)Math.Clamp(h, (int)caps.MinImageExtent.Height, (int)caps.MaxImageExtent.Height));
         // Android reports the display's rotation as currentTransform (ROTATE_90 for a landscape app on a portrait
-        // phone), with currentExtent possibly in the display's native orientation. The blit is not pre-rotated, so the
-        // swapchain asks for IDENTITY (the compositor rotates) with the extent in the window's orientation (the
-        // front-end's FramebufferSize). Desktop surfaces are always IDENTITY: nothing changes there.
-        SurfaceTransformFlagsKHR transform = caps.CurrentTransform;
-        _suboptimalExpected = false;
-        if (transform != SurfaceTransformFlagsKHR.IdentityBitKhr && (caps.SupportedTransforms & SurfaceTransformFlagsKHR.IdentityBitKhr) != 0)
-        {
-            if ((transform & (SurfaceTransformFlagsKHR.Rotate90BitKhr | SurfaceTransformFlagsKHR.Rotate270BitKhr)) != 0
-                && w > 0 && h > 0 && (w > h) != (extent.Width > extent.Height))
-            {
-                extent = new Extent2D(extent.Height, extent.Width);
-            }
-
-            transform = SurfaceTransformFlagsKHR.IdentityBitKhr;
-            _suboptimalExpected = true;
-        }
+        // phone). By default the swapchain asks for IDENTITY in the window's orientation and the compositor rotates;
+        // with VITASHARP_PRESENT_PREROTATE the renderer does (VulkanRenderer.PresentRotation.cs). Desktop surfaces are
+        // always IDENTITY: nothing changes there.
+        PresentOrientation orientation = PresentRotationMath.Choose(caps.CurrentTransform, caps.SupportedTransforms, surfaceExtent, w, h, _presentPrerotate);
+        Extent2D extent = orientation.Image;
+        _suboptimalExpected = orientation.SuboptimalExpected;
         if (extent.Width == 0 || extent.Height == 0)
         {
             if (!_swapchainZeroLogged)
@@ -102,7 +92,7 @@ public sealed unsafe partial class VulkanRenderer
             ImageArrayLayers = 1,
             ImageUsage = ImageUsageFlags.TransferDstBit | ImageUsageFlags.ColorAttachmentBit,
             ImageSharingMode = SharingMode.Exclusive,
-            PreTransform = transform,
+            PreTransform = orientation.PreTransform,
             // opaque everywhere on desktop; Android surfaces typically only offer INHERIT
             CompositeAlpha = (caps.SupportedCompositeAlpha & CompositeAlphaFlagsKHR.OpaqueBitKhr) != 0 ? CompositeAlphaFlagsKHR.OpaqueBitKhr
                 : (caps.SupportedCompositeAlpha & CompositeAlphaFlagsKHR.InheritBitKhr) != 0 ? CompositeAlphaFlagsKHR.InheritBitKhr
@@ -114,6 +104,7 @@ public sealed unsafe partial class VulkanRenderer
         khrSwapchain.CreateSwapchain(_dev, in ci, null, out _swapchain).Ok("vkCreateSwapchainKHR");
         if (old.Handle != 0)
         {
+            DestroyRotatedFramebuffers();
             khrSwapchain.DestroySwapchain(_dev, old, null);
         }
 
@@ -133,11 +124,15 @@ public sealed unsafe partial class VulkanRenderer
             _vk.CreateSemaphore(_dev, in sci, null, out Silk.NET.Vulkan.Semaphore s).Ok("vkCreateSemaphore");
             _swapDone.Add(s);
         }
-        _swapExtent = extent;
+        _swapExtent = orientation.Window;
+        _swapImageExtent = orientation.Image;
+        _swapRotation = orientation.Rotation;
+        _swapSurfaceTransform = caps.CurrentTransform;
         _swapFormat = chosen.Format;
         _swapchainDirty = false;
-        Log.Info($"Swapchain {extent.Width}x{extent.Height} {chosen.Format} {mode} ({ic} images)"
-            + (_suboptimalExpected ? $", IDENTITY on a {caps.CurrentTransform} surface (the compositor rotates)" : ""));
+        string presentation = DescribePresentation(orientation, caps.CurrentTransform);
+        Volatile.Write(ref _presentationLine, presentation);
+        Log.Info($"Swapchain {extent.Width}x{extent.Height} {chosen.Format} {mode} ({ic} images): {presentation}");
     }
 
     public void NotifyResized() => _swapchainDirty = true;
@@ -214,7 +209,7 @@ public sealed unsafe partial class VulkanRenderer
             return false;
         }
 
-        if (r == Result.SuboptimalKhr && !_suboptimalExpected)
+        if (r == Result.SuboptimalKhr && SuboptimalNeedsNewSwapchain())
         {
             _swapchainDirty = true;
         }
@@ -225,6 +220,34 @@ public sealed unsafe partial class VulkanRenderer
     private void BlitToSwapchain(RenderTarget src, uint w, uint h, uint index)
     {
         Image dst = _swapImages[index];
+        (ImageLayout layout, PipelineStageFlags stage, AccessFlags access) = RecordWindowImage(src, w, h, dst, index);
+        Barrier(dst, layout, ImageLayout.PresentSrcKhr, ImageAspectFlags.ColorBit,
+            stage, PipelineStageFlags.BottomOfPipeBit, access, 0);
+    }
+
+    /// <summary>The frame and the overlays into the window's image <paramref name="dst"/>; returns how the image was left
+    /// (its layout and its last writes).</summary>
+    private (ImageLayout Layout, PipelineStageFlags Stage, AccessFlags Access) RecordWindowImage(RenderTarget src, uint w, uint h, Image dst, uint index)
+    {
+        if (_swapRotation != PresentRotation.None)
+        {
+            DrawRotatedFrame(src, w, h, dst, index); // VulkanRenderer.PresentRotation.cs
+            if (!AnyOverlayShown)
+            {
+                if (_sideTex.Handle != 0)
+                {
+                    DestroySideTexture();
+                }
+
+                return (ImageLayout.ColorAttachmentOptimal, PipelineStageFlags.ColorAttachmentOutputBit, AccessFlags.ColorAttachmentWriteBit);
+            }
+
+            Barrier(dst, ImageLayout.ColorAttachmentOptimal, ImageLayout.TransferDstOptimal, ImageAspectFlags.ColorBit,
+                PipelineStageFlags.ColorAttachmentOutputBit, PipelineStageFlags.TransferBit, AccessFlags.ColorAttachmentWriteBit, AccessFlags.TransferWriteBit);
+            DrawOverlay(dst);
+            return (ImageLayout.TransferDstOptimal, PipelineStageFlags.TransferBit, AccessFlags.TransferWriteBit);
+        }
+
         Barrier(dst, ImageLayout.Undefined, ImageLayout.TransferDstOptimal, ImageAspectFlags.ColorBit,
             PipelineStageFlags.TransferBit, PipelineStageFlags.TransferBit, 0, AccessFlags.TransferWriteBit);
         var clear = new ClearColorValue(0, 0, 0, 1);
@@ -260,8 +283,7 @@ public sealed unsafe partial class VulkanRenderer
         Barrier(src.Image, ImageLayout.General, ImageLayout.General, ImageAspectFlags.ColorBit,
             PipelineStageFlags.TransferBit, PipelineStageFlags.ColorAttachmentOutputBit | PipelineStageFlags.FragmentShaderBit | PipelineStageFlags.TransferBit, 0, 0);
         DrawOverlay(dst);
-        Barrier(dst, ImageLayout.TransferDstOptimal, ImageLayout.PresentSrcKhr, ImageAspectFlags.ColorBit,
-            PipelineStageFlags.TransferBit, PipelineStageFlags.BottomOfPipeBit, AccessFlags.TransferWriteBit, 0);
+        return (ImageLayout.TransferDstOptimal, PipelineStageFlags.TransferBit, AccessFlags.TransferWriteBit);
     }
 
     private void PresentSwapchain(uint index, Silk.NET.Vulkan.Semaphore wait)
@@ -322,7 +344,7 @@ public sealed unsafe partial class VulkanRenderer
         }
 
         NoteSwapchainResult("vkQueuePresentKHR", r);
-        if (r == Result.ErrorOutOfDateKhr || (r == Result.SuboptimalKhr && !_suboptimalExpected))
+        if (r == Result.ErrorOutOfDateKhr || (r == Result.SuboptimalKhr && SuboptimalNeedsNewSwapchain()))
         {
             _swapchainDirty = true;
         }
@@ -346,6 +368,8 @@ public sealed unsafe partial class VulkanRenderer
 
     private void DestroySwapchain()
     {
+        DestroyRotatedFramebuffers();
+        Volatile.Write(ref _presentationLine, null);
         if (_swapchain.Handle != 0)
         {
             _core.SwapchainExt!.DestroySwapchain(_dev, _swapchain, null);

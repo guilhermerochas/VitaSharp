@@ -108,6 +108,7 @@ public static class CaptureContext
 
     /// <summary>Prefix of context.txt's internal resolution line.</summary>
     internal const string ResolutionPrefix = "gpu: internal resolution ";
+    internal const string PresentationPrefix = "gpu: presentation ";
 
     /// <summary>context.txt's lines of this session's host fault data aborts (<see cref="Cpu.Native.HostFaultLedger"/>).</summary>
     internal const string HostFaultPrefix = "host-faults: ";
@@ -304,6 +305,12 @@ public static class CaptureContext
         }
         // the internal resolution (report.txt's "Where"): a picture problem may exist only at one scale
         sb.AppendLine(ResolutionLine(emu.Gpu.Backend?.InternalScale ?? 1f));
+        // who turns the picture on a turned display: a slow or wrong picture may be the presentation's
+        if (emu.Gpu.Backend?.PresentationLine is { } presentation)
+        {
+            sb.AppendLine(PresentationPrefix + presentation);
+        }
+
         // how the previous session died, if it did (Util/NativeCrashRecord.cs): report.txt's "Previous session"
         foreach (string previous in NativeCrashRecord.PreviousSessionLines)
         {

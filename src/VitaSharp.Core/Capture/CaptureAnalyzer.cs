@@ -2225,6 +2225,11 @@ public static class CaptureAnalyzer
             o.Add("  internal resolution: " + resolution);
         }
 
+        if (start.FirstOrDefault(l => l.StartsWith(CaptureContext.PresentationPrefix, StringComparison.Ordinal)) is { } presentation)
+        {
+            o.Add("  presentation: " + presentation[CaptureContext.PresentationPrefix.Length..]);
+        }
+
         // what the capture's save state (state_start.vss) was saved with: a state that does not load on another
         // computer is explained from the report alone
         if (start.FirstOrDefault(l => l.StartsWith(CaptureContext.StateSetupPrefix, StringComparison.Ordinal)) is { } setup)

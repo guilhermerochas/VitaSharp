@@ -450,6 +450,19 @@ public sealed class SessionCaptureTests : IDisposable
         Assert.DoesNotContain("internal resolution", CaptureAnalyzer.Analyze(dir, quiet: true));
     }
 
+    /// <summary>The report says who turns the picture on a turned display (the renderer or the system's compositor).</summary>
+    [Fact]
+    public void Analyzer_reports_how_the_frames_reach_the_display()
+    {
+        const string Line = "1080x2400 images, window 2400x1080, preTransform Rotate90BitKhr, surface Rotate90BitKhr: turned 90 degrees by the renderer";
+        string dir = SimpleCapture("presentation", 60);
+        string context = Path.Combine(dir, "context.txt");
+        File.WriteAllText(context, "[start of the recording]\nwhere: game PCSE00053 'X' in front\n" + CaptureContext.PresentationPrefix + Line + "\n");
+        Assert.Contains("  presentation: " + Line + "\n", CaptureAnalyzer.Analyze(dir, quiet: true).Replace("\r\n", "\n"));
+        File.WriteAllText(context, "[start of the recording]\nwhere: game PCSE00053 'X' in front\n");
+        Assert.DoesNotContain("  presentation: ", CaptureAnalyzer.Analyze(dir, quiet: true));
+    }
+
     /// <summary>A port that is simply idle between short sounds (the shell's UI sounds) drains its host queue: that
     /// is not an underrun; a port that keeps outputting grains on time and still runs dry is.</summary>
     [Fact]

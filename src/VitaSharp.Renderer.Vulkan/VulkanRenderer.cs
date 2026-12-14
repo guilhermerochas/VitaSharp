@@ -3279,6 +3279,8 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
             _vk.DestroyImage(_dev, depthTarget.Image, null);
         }
         DestroyOverlay();
+        DestroyRotatedFramebuffers();
+        DestroyRotatedPipeline();
         if (_splashRt is { } splash)
         {
             _vk.DestroyImageView(_dev, splash.View, null);

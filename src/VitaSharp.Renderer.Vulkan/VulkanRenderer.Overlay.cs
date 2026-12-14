@@ -13,7 +13,13 @@ namespace VitaSharp.Renderer.Vulkan;
 /// </summary>
 public sealed unsafe partial class VulkanRenderer
 {
-    private sealed record OverlayImage(byte[] Bgra, int Width, int Height);
+    private sealed record OverlayImage(byte[] Bgra, int Width, int Height)
+    {
+        /// <summary>The same pixels turned for a turned swapchain (VulkanRenderer.PresentRotation.cs), and by how much.</summary>
+        public OverlayImage? Turned { get; set; }
+
+        public PresentRotation TurnedBy { get; set; }
+    }
 
     private OverlayImage? _overlay, _centerOverlay, _statusOverlay, _sideOverlay;
     private readonly (Buffer Buffer, DeviceMemory Memory, nint Mapped, ulong Size)[] _overlayBufs = new (Buffer, DeviceMemory, nint, ulong)[s_framesInFlight];
@@ -76,7 +82,8 @@ public sealed unsafe partial class VulkanRenderer
         {
             // translucent: blended over the game (VulkanRenderer.SideOverlay.cs)
             (int sx, int sy) = SideOverlayOrigin(side.Width, side.Height, (int)_swapExtent.Width, (int)_swapExtent.Height);
-            BlendSideOverlay(dst, _swapFormat, _swapExtent.Width, _swapExtent.Height, side, sx, sy);
+            MapOverlay(ref side, ref sx, ref sy);
+            BlendSideOverlay(dst, _swapFormat, _swapImageExtent.Width, _swapImageExtent.Height, side, sx, sy);
         }
         else if (_sideTex.Handle != 0)
         {
@@ -93,7 +100,9 @@ public sealed unsafe partial class VulkanRenderer
 
     private void CopyOverlay(Image dst, OverlayImage overlayImage, (Buffer Buffer, DeviceMemory Memory, nint Mapped, ulong Size)[] bufs, int x, int y)
     {
-        int w = Math.Min(overlayImage.Width, (int)_swapExtent.Width - x), h = Math.Min(overlayImage.Height, (int)_swapExtent.Height - y);
+        MapOverlay(ref overlayImage, ref x, ref y);
+        int w = Math.Min(overlayImage.Width, (int)_swapImageExtent.Width - x);
+        int h = Math.Min(overlayImage.Height, (int)_swapImageExtent.Height - y);
         if (w <= 0 || h <= 0)
         {
             return;

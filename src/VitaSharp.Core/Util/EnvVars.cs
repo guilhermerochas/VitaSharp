@@ -436,6 +436,11 @@ public static class EnvVars
     /// <summary>1: vkQueuePresentKHR runs on a thread of its own, off the GPU worker (VulkanRenderer.PresentThread.cs);
     /// queue: on that thread and on a device queue of its own, so a present that blocks holds no submit. Default off.</summary>
     public const string PresentThread = "VITASHARP_PRESENT_THREAD";
+
+    /// <summary>1: on a turned display (a landscape game on a portrait phone) the swapchain has the panel's orientation
+    /// and the renderer draws the frame turned, instead of the system's compositor (VulkanRenderer.PresentRotation.cs).
+    /// Default off.</summary>
+    public const string PresentPrerotate = "VITASHARP_PRESENT_PREROTATE";
     /// <summary>A deferred single-sampled scene rendering is begun over the tiles its draws can write (the union of their
     /// region clips and viewports) instead of the whole surface, so a tiler loads and stores only those tiles
     /// (post-processing passes into regions of one surface; VulkanRenderer.Tiler.cs). Default on for tile-based GPUs
