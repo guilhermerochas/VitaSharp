@@ -39,6 +39,24 @@ public sealed class HostClockCapsTests : IDisposable
     }
 
     [Fact]
+    public void TheSharesAreThoseOfTheFastestCores()
+    {
+        Policy("policy6", 2200000, 1100000); // the phone was warm before the session
+        var caps = new HostClockCaps(_root);
+        Assert.Equal((1.0, 0.5), caps.FastestShares());
+        Policy("policy6", 2200000, 2200000);
+        caps.Poll(s_at);
+        Assert.Equal((1.0, 1.0), caps.FastestShares());
+        Policy("policy0", 2000000, 1000000); // only the slow cores
+        caps.Poll(s_at);
+        Assert.Equal((1.0, 1.0), caps.FastestShares());
+        Policy("policy6", 2200000, 1100000);
+        caps.Poll(s_at);
+        Assert.Equal((0.5, 0.5), caps.FastestShares());
+        Assert.Equal((1.0, 1.0), new HostClockCaps(Path.Combine(_root, "none")).FastestShares());
+    }
+
+    [Fact]
     public void GroupsThatChangeTogetherShareALine()
     {
         var caps = new HostClockCaps(_root);

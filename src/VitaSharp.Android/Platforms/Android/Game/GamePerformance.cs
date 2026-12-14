@@ -56,6 +56,7 @@ public sealed partial class GamePerformance : IDisposable
     long _lastGpuBusy = -1, _lastFrameStart = -1;
     int _steps;
     readonly HostClockCaps _clockCaps = new();
+    readonly HeatNotice _heat;
     List<ThreadSample> _lastSamples = [];
     PlacementPlan _lastPlan = PlacementPlan.None;
     readonly Dictionary<int, double> _fastCoreLoads = new();
@@ -63,12 +64,18 @@ public sealed partial class GamePerformance : IDisposable
     /// <summary>The game's frame rate changed (on the presenting guest thread): the display refresh rate to ask for.</summary>
     public event Action<float>? FrameRateChanged;
 
+    /// <summary>The message that heat slows the game down is due (on the placement timer's thread).</summary>
+    public event Action? HeatNoticeDue;
+
     /// <summary>The current display refresh rate wish (60 until the game shows a lower rate).</summary>
     public float RefreshRate => _rate.RefreshRate;
 
-    public GamePerformance(Context context)
+    public GamePerformance(Context context, HeatNotice heat)
     {
         _context = context;
+        _heat = heat;
+        _heat.BeginSession();
+        VitaSharp.Core.Capture.CaptureContext.HostLimitsInfo = _heat.Describe;
         _enabled = !IsOff(System.Environment.GetEnvironmentVariable(EnvVars.AndroidAffinity));
         HostTuning.AvoidBusyWaits = true;
         _report = ParseReport(System.Environment.GetEnvironmentVariable(EnvVars.AndroidAdpf));
@@ -154,6 +161,11 @@ public sealed partial class GamePerformance : IDisposable
             {
                 Log.Info(capLine);
             }
+
+            if (step % 2 == 0)
+            {
+                SampleLimits(step);
+            }
         }
         catch (Exception e)
         {
@@ -214,6 +226,27 @@ public sealed partial class GamePerformance : IDisposable
         catch (Exception e)
         {
             Fail("step", $"CPU placement step failed: {e}");
+        }
+    }
+
+    /// <summary>Every 2 s on the placement timer, after the clock caps were read: whether heat slows the game down
+    /// (<see cref="HeatNotice"/>). The battery saver and the thermal status are asked every 10 s. Counters that exist
+    /// already; no game thread does or waits for anything.</summary>
+    void SampleLimits(int step)
+    {
+        if (step % 10 == 0)
+        {
+            _gameState.PollLimits();
+        }
+
+        (double ofSession, double ofHardware) = _clockCaps.FastestShares();
+        var sample = new HeatSample(Stopwatch.GetTimestamp() / (double)Stopwatch.Frequency, Display.FramesShown, _rate.RefreshRate,
+            ofSession, ofHardware, _gameState.ThermalStatus, _gameState.PowerSaving, VitaSharp.Core.EmulationPause.IsPaused);
+        bool enabled = AppServices.Prefs.HeatNotice && HeatNotice.Rested(AppServices.Prefs.HeatNoticeShownAt, DateTime.UtcNow);
+        if (_heat.Sample(sample, enabled, DateTime.Now))
+        {
+            LogcatSink.Notice("Heat notice shown. " + _heat.Describe());
+            HeatNoticeDue?.Invoke();
         }
     }
 
@@ -429,6 +462,11 @@ public sealed partial class GamePerformance : IDisposable
         if (_planner != null && VitaSharp.Core.Capture.CaptureContext.HostCpuPlacement == PlacementLines)
         {
             VitaSharp.Core.Capture.CaptureContext.HostCpuPlacement = null;
+        }
+
+        if (VitaSharp.Core.Capture.CaptureContext.HostLimitsInfo == _heat.Describe)
+        {
+            VitaSharp.Core.Capture.CaptureContext.HostLimitsInfo = null;
         }
 
         if (Display.Presented == OnFrame)

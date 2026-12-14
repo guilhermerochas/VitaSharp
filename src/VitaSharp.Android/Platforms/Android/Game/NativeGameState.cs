@@ -28,6 +28,7 @@ public sealed class NativeGameState
     int _mode = -1;
     int _loading = -1;
     float _headroom = float.NaN;
+    bool? _powerSaving;
     bool _failed;
     readonly bool _enabled = System.Environment.GetEnvironmentVariable(EnvVars.AndroidGameState)?.Trim() is "1" or "on" or "true" or "yes";
 
@@ -40,6 +41,34 @@ public sealed class NativeGameState
 
     /// <summary>The current game mode is battery (or the ADPF session should otherwise prefer efficiency).</summary>
     public bool PreferPowerEfficiency => _enabled && _mode == 3; // GameManager.GAME_MODE_BATTERY
+
+    /// <summary>The phone was told to save battery: the battery saver or the battery game mode; null when neither is on
+    /// and the saver is unknown.</summary>
+    public bool? PowerSaving => _mode == 3 ? true : _powerSaving; // GameManager.GAME_MODE_BATTERY
+
+    /// <summary>The thermal status of the last <see cref="PollLimits"/> (0 before API 29).</summary>
+    public int ThermalStatus { get; private set; }
+
+    /// <summary>Reads the battery saver (it can turn itself on while the game runs) and the thermal status.</summary>
+    public void PollLimits()
+    {
+        if (_power == null)
+        {
+            return;
+        }
+
+        if (OperatingSystem.IsAndroidVersionAtLeast(29))
+        {
+            ThermalStatus = (int)_power.CurrentThermalStatus;
+        }
+
+        bool saving = _power.IsPowerSaveMode;
+        if (saving != _powerSaving)
+        {
+            _powerSaving = saving;
+            Log.Info($"Android battery saver: {(saving ? "on" : "off")}");
+        }
+    }
 
     /// <summary>Reads the game mode; true when it changed (the first read counts as a change).</summary>
     public bool PollMode()

@@ -54,6 +54,17 @@ public sealed class AppPreferences
     public string GpuProfile { get; set; } = "";
     public bool VSync { get; set; } = true;
     public bool ShowFps { get; set; }
+    /// <summary>"Aviso de economia de bateria": before a game, while the phone saves battery
+    /// (Performance.PowerSavingNotice). "Do not show again" in the notice turns it off.</summary>
+    public bool PowerSavingNotice { get; set; } = true;
+    /// <summary>The battery saver notice was answered and the saver was not seen off since. In the file because Android may
+    /// end the screens' process while a game runs, and every game would ask again.</summary>
+    public bool PowerSavingAnswered { get; set; }
+    /// <summary>"Aviso de celular quente": at most once a day, when heat slows a game down (Performance.HeatNotice).</summary>
+    public bool HeatNotice { get; set; } = true;
+    /// <summary>When that message was last shown (UTC), which keeps the next games quiet for a while; null: never, or the
+    /// player changed the switch since.</summary>
+    public DateTime? HeatNoticeShownAt { get; set; }
     /// <summary>The emulator option "Ativar Plugins do Kernel": the plugins of ur0:tai / ux0:tai config.txt load (off:
     /// the pure firmware, no plugin).</summary>
     public bool KernelPlugins { get; set; }

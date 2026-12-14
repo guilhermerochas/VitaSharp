@@ -417,6 +417,38 @@ The game process places its hot threads itself (`Platforms/Android/Game/GamePerf
   in the file: `ADPF: hint session for threads ...` (with the device's preferred update rate), `ADPF/placement: hot
   threads ...` at each change of the hot set, `Game frame rate: 30 fps`.
 
+## Performance notices
+
+What slows the phone down is told to the player, briefly and seldom; the app never changes an option of the phone.
+The decisions are in `VitaSharp.Mobile.Core/Performance` (`PowerSavingNotice`, `HeatNotice`), tests
+`PerformanceNoticesTests`, `PerformanceNoticeLimitsTests`, `PerformanceNoticeCaptureTests`,
+`AndroidPerformanceNoticeWiringTests`. No permission is needed.
+
+- **Before a game**, while the battery saver is on (`PowerManager.isPowerSaveMode`, also while charging and when the phone
+  turned it on by itself): open the battery settings, play anyway, or play and do not show again. Once answered it stays
+  quiet until the saver was seen off (the answer is in `app.json`: Android may end the screens' process during a game).
+  The battery **game mode** (API 31+) asks too, with its own text; no system screen leads to it, so the app says where it
+  is. The settings open with `ACTION_BATTERY_SAVER_SETTINGS`, which a phone may not have;
+  then `ACTION_POWER_USAGE_SUMMARY`, then the settings' first page, then a text that says where the option is. A start
+  from a shortcut, from adb or at the app's opening asks nothing.
+- **During a game**, at most once in 24 h, when heat slows it down: for 20 s in a row the system holds the fast cores back (the allowed clock
+  below 90% of the session's highest, or below 90% of their maximum with a thermal status of at least moderate, or a
+  severe status) and the game shows less than 95% of its own rate and of the best rate it kept in this session with the
+  cores free. Pauses, loading, short dips and the battery saver do not count. The message takes no focus and no touch and
+  pauses nothing.
+- **Switches**: **Ajustes > Desempenho** has both; the battery saver's list also has "Do not show again".
+- **Cost**: one sample every 2 s on the placement timer, nothing per frame and nothing on a game thread.
+- **Log and F8**: `PERF limits:` (every 30 s in the log, and in `context.txt`) has each signal, how long each
+  limit was in force in this game and the notices shown;
+  `Battery saver notice shown: ...` is in `app.log`.
+- Not used: the performance game mode (measured on the test phone: no gain), a maker's own settings keys (below), and the
+  background data and battery restrictions, which do not apply to the app in front. The hint about a maker's own
+  performance mode is written and off (`PowerSavingNotice.MakerModeHelps`) until it is measured.
+- A maker's key in `Settings.Secure`/`System`: Android 12+ throws a `SecurityException` for a key that the `Settings`
+  classes define without `@Readable` (or with a lower `maxTargetSdk`); a key they do not define counts as readable and gives
+  its value, or null when absent (`SettingsProvider.checkReadableAnnotation`). A maker can add its keys to those classes, and
+  adb reads as the shell, which skips the check, so a value seen with adb does not prove that the app can read it.
+
 ## Frame pacing
 
 - **Swapchain**: FIFO with VSync on (the default, Ajustes/Detalhes), 3 images on Android (`max(minImageCount, 3)`; the

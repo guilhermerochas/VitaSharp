@@ -1,4 +1,4 @@
-<!-- pair: user-guide.md sha256=ac38bc64083013294cfa25e4df407e5ddae24285c439c1822e3a1b7d58dc316a -->
+<!-- pair: user-guide.md sha256=50dda7fe7ab99867f7f81c698c0f51fa9d375e9ef90f45382a60e59dabc7311a -->
 # Guia do usuário
 
 [English](user-guide.md) | **Português**
@@ -336,6 +336,10 @@ tela, resolução interna, MSAA, taxa de quadros, pré-gravação), **Recentrali
 tudo** grava o mesmo relatório de bug do F8 do desktop (save state, entrada, GPU dump, quadros, áudio e log detalhado) em
 `captures/` até **Parar gravação**; **Marcar o problema** marca o momento. Envie o `.zip` como em
 [Relatar um bug](../README.pt-BR.md#relatar-um-bug) no README.
+
+**Quando o celular deixa o jogo lento.** Com a economia de bateria ligada, o app avisa antes do jogo e pode abrir os
+ajustes de bateria do celular. Se o calor deixar o jogo lento, uma mensagem pequena avisa, no máximo uma vez por dia e
+sem pausar. **Ajustes > Desempenho** desliga e liga cada aviso.
 
 **Estados e gravações na página do jogo.** Os detalhes do jogo mostram os 6 slots com a imagem e a data; tocar num
 slot abre o jogo já carregando aquele estado (como o `--load-state` do desktop; com o jogo aberto, carrega nele). Logo

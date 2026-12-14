@@ -1,7 +1,10 @@
 using VitaSharp.Core.Localization;
 using MauiReactor;
 using MauiReactor.Shapes;
+using VitaSharp.Android.Game;
+using VitaSharp.Android.Services;
 using VitaSharp.Core.Util;
+using VitaSharp.Mobile.Core.Performance;
 using VitaSharp.Mobile.Core.Settings;
 
 namespace VitaSharp.Android.Ui;
@@ -169,6 +172,80 @@ public abstract class Screen<TState, TProps> : Component<TState, TProps>
             return null;
         return await page.DisplayPromptAsync(title, message, Loc.Get("MOk"), Loc.Get("MCancel"), initialValue: initial,
             keyboard: password ? Keyboard.Default : Keyboard.Text);
+    }
+
+    // ------------------------------------------------------------------ starting a game
+
+    /// <summary>Starts a game (or the Vita's system) from a page, after the battery saver notice when it is due
+    /// (<see cref="PowerSavingNotice"/>). A phone that does not tell, or a notice that fails, never holds the start
+    /// back.</summary>
+    protected async void StartGame(string titleId, int loadSlot = 0)
+    {
+        if (MainActivity.Current is not { } activity || activity.PowerSaving.Asking)
+        {
+            return;
+        }
+
+        bool? saving = PhonePower.IsPowerSaving(activity);
+        bool batteryMode = PhonePower.IsBatteryGameMode(activity);
+        bool answered = AppServices.Prefs.PowerSavingAnswered;
+        bool ask = PowerSavingNotice.ShouldAsk(saving, batteryMode, AppServices.Prefs);
+        if (answered != AppServices.Prefs.PowerSavingAnswered)
+        {
+            AppServices.SavePrefs();
+        }
+
+        string told = saving == true || batteryMode ? "battery saver notice not shown" : "";
+        if (ask && ContainerPage != null)
+        {
+            switch (await AskPowerSaving(activity.PowerSaving, saving == true))
+            {
+                case PowerSavingAnswer.OpenSettings:
+                    if (saving != true)
+                    {
+                        await Alert(Loc.Get("MPowerSavingNotice"), Loc.Get("MGameModeManual"));
+                    }
+                    else if (!PhonePower.OpenSettings(activity))
+                    {
+                        await Alert(Loc.Get("MPowerSavingNotice"), Loc.Get("MPowerSavingManual"));
+                    }
+
+                    return;
+                case PowerSavingAnswer.Cancel:
+                    return;
+                default:
+                    told = "battery saver notice shown";
+                    break;
+            }
+        }
+
+        GameActivity.Launch(activity, titleId, loadSlot: loadSlot, told: told);
+    }
+
+    /// <summary>The notice: a list, so touch and a controller both pick an answer, which is saved.</summary>
+    async Task<PowerSavingAnswer> AskPowerSaving(PowerSavingNotice notice, bool saver)
+    {
+        notice.Begin();
+        string? choice;
+        try
+        {
+            choice = await Choose(PowerSavingNotice.Title(saver), PowerSavingNotice.Choices(saver));
+        }
+        catch (Exception e)
+        {
+            Log.Warn($"Battery saver notice: {e}");
+            notice.End(null, AppServices.Prefs);
+            return PowerSavingAnswer.Play;
+        }
+
+        PowerSavingAnswer answer = notice.End(choice, AppServices.Prefs);
+        Log.Info($"Battery saver notice shown: {choice ?? "closed"}");
+        if (choice != null)
+        {
+            AppServices.SavePrefs();
+        }
+
+        return answer;
     }
 
     /// <summary>Runs work off the UI thread and reports failures in a dialog (and the log).</summary>

@@ -1,4 +1,4 @@
-<!-- pair: user-guide.pt-BR.md sha256=cf644278c66800d872fd6a94714899af1edcf56232671468385b9745f4b2086f -->
+<!-- pair: user-guide.pt-BR.md sha256=da75f76593683ab734774a3ea435f230fbaed3e7279bb17562ad217492e40c1c -->
 # User guide
 
 **English** | [Português](user-guide.pt-BR.md)
@@ -331,6 +331,10 @@ touch, on-screen controls, internal resolution, MSAA, frame rate, pre-recording)
 jogo**. **Gravar tudo** records the same bug report as the desktop's F8 (save state, input, GPU dump, frames, audio and
 detailed log) into `captures/` until **Parar gravação**; **Marcar o problema** marks the moment. Send the `.zip` as in the
 README's [Report a bug](../README.md#report-a-bug).
+
+**When the phone slows the game down.** With the battery saver on, the app says so before the game and can open the
+phone's battery settings. If heat slows the game down, a small message says it, at most once a day and without
+pausing. **Ajustes > Desempenho** turns each notice off and on.
 
 **States and recordings on the game page.** The game's details show the 6 slots with their picture and date; tapping a
 slot opens the game already loading that state (as the desktop's `--load-state`; with the game open, it loads into

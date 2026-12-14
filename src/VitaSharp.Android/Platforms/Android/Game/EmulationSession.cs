@@ -76,7 +76,7 @@ public sealed partial class EmulationSession : IDisposable
     /// <summary>Thread placement, ADPF and the game's frame rate (for the display refresh rate).</summary>
     public GamePerformance Performance { get; }
 
-    public EmulationSession(GameEntry game, AndroidInput input, string rpcnPassword, int startSlot = 0)
+    public EmulationSession(GameEntry game, AndroidInput input, string rpcnPassword, VitaSharp.Mobile.Core.Performance.HeatNotice heat, int startSlot = 0)
     {
         _game = game;
         _startSlot = GameStates.LaunchSlot(startSlot);
@@ -118,7 +118,7 @@ public sealed partial class EmulationSession : IDisposable
         HostThreads.Enabled = true;
         VitaSharp.Core.Gpu.ShaderCacheLoad.Reset(); // a "Cancelar" of an earlier session in this process does not carry over
         VitaSharp.Core.Cpu.CodePrecompileLog.Reset();
-        Performance = new GamePerformance(AppServices.AppContext);
+        Performance = new GamePerformance(AppServices.AppContext, heat);
         // VITASHARP_NET_ALLOW in env.txt limits real internet to those hosts (the desktop's --net-allow)
         var (psn, net, rpcn) = prefs.Network.ToOptions(rpcnPassword, Environment.GetEnvironmentVariable(EnvVars.NetAllow));
         // the game screen's loading screen (GameActivity.LoadingScreen.cs) follows these steps, as the desktop's does

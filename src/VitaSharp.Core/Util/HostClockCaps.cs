@@ -18,6 +18,7 @@ public sealed class HostClockCaps
         public string CapPath = "";
         public string Name = "";
         public long Highest;
+        public long HighestCap;
         public long Cap;
     }
 
@@ -43,7 +44,7 @@ public sealed class HostClockCaps
             long cap = Read(capPath);
             if (highest > 0 && cap > 0)
             {
-                _groups.Add(new Group { CapPath = capPath, Name = Path.GetFileName(policy), Highest = highest, Cap = cap });
+                _groups.Add(new Group { CapPath = capPath, Name = Path.GetFileName(policy), Highest = highest, HighestCap = cap, Cap = cap });
             }
         }
     }
@@ -71,6 +72,7 @@ public sealed class HostClockCaps
 
                 string step = $"{group.Name} {Megahertz(group.Cap)} -> {Megahertz(cap)} MHz";
                 group.Cap = cap;
+                group.HighestCap = Math.Max(group.HighestCap, cap);
                 text ??= new StringBuilder("PERF clock cap: ");
                 if (text[^1] != ' ')
                 {
@@ -88,6 +90,26 @@ public sealed class HostClockCaps
         }
 
         return text?.ToString();
+    }
+
+    /// <summary>How much of their speed the fastest cores (the highest own maximum), which run the game's busiest threads,
+    /// may use since the last <see cref="Poll"/>: as a share of their highest cap since this object was made, and of their
+    /// own maximum. 1 when the host tells none.</summary>
+    public (double OfSession, double OfHardware) FastestShares()
+    {
+        lock (_lock)
+        {
+            Group? fastest = null;
+            foreach (Group group in _groups)
+            {
+                if (fastest == null || group.Highest > fastest.Highest)
+                {
+                    fastest = group;
+                }
+            }
+
+            return fastest == null ? (1, 1) : (fastest.Cap / (double)fastest.HighestCap, fastest.Cap / (double)fastest.Highest);
+        }
     }
 
     /// <summary>The report's line: each group's cap now and the last steps; empty when the host tells none.</summary>

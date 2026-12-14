@@ -72,8 +72,11 @@ public sealed partial class GameActivity : Activity, ISurfaceHolderCallback, Inp
     /// <summary>The save state slot (1-6) the game opens in: a slot tapped on the game page, the desktop's --load-state.</summary>
     public const string ExtraLoadSlot = "loadSlot";
 
+    /// <summary>What the screens told the player before this start, for the log and the F8 capture.</summary>
+    public const string ExtraTold = "told";
+
     /// <summary>Starts a game from the UI process; <paramref name="loadSlot"/> 1-6 opens it already in that save state.</summary>
-    public static void Launch(Context context, string titleId, bool wakeScreen = false, int loadSlot = 0)
+    public static void Launch(Context context, string titleId, bool wakeScreen = false, int loadSlot = 0, string told = "")
     {
         var intent = new Intent(context, typeof(GameActivity));
         intent.PutExtra(ExtraTitleId, titleId);
@@ -86,6 +89,11 @@ public sealed partial class GameActivity : Activity, ISurfaceHolderCallback, Inp
         if (slot > 0)
         {
             intent.PutExtra(ExtraLoadSlot, slot);
+        }
+
+        if (told.Length > 0)
+        {
+            intent.PutExtra(ExtraTold, told);
         }
         if (context is not Activity)
             intent.AddFlags(ActivityFlags.NewTask);
@@ -243,7 +251,9 @@ public sealed partial class GameActivity : Activity, ISurfaceHolderCallback, Inp
         string password = await AppServices.RpcnPasswordAsync();
         try
         {
-            _session = new EmulationSession(game, _input!, password, loadSlot);
+            string told = Intent?.GetStringExtra(ExtraTold) is { Length: > 0 } before ? ", " + before : "";
+            _heat.AtStart = $"started {PhonePower.ChargeState(this)}{told}";
+            _session = new EmulationSession(game, _input!, password, _heat, loadSlot);
         }
         catch (Exception e)
         {
@@ -263,6 +273,7 @@ public sealed partial class GameActivity : Activity, ISurfaceHolderCallback, Inp
         // the emulated system rebooted: the same title boots again on this screen, as the console's boot runs again
         _session.Rebooted += () => RunOnUiThread(() => Reboot(game));
         _displayTuning = GameDisplayTuning.Start(this, _view!, _session.Performance);
+        _session.Performance.HeatNoticeDue += OnHeatNoticeDue;
         _session.TrophyUnlocked += e => RunOnUiThread(() => ShowTrophy(e));
         // "Gravar tudo": started, saving, saved (with the folder), failed
         _session.CaptureStatus += s => RunOnUiThread(() => Toast.MakeText(this, s, ToastLength.Long)?.Show());

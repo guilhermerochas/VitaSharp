@@ -5,6 +5,7 @@ using Android.OS;
 using Android.Views;
 using VitaSharp.Android.Services;
 using VitaSharp.Mobile.Core.Input;
+using VitaSharp.Mobile.Core.Performance;
 
 namespace VitaSharp.Android;
 
@@ -16,6 +17,10 @@ namespace VitaSharp.Android;
 public sealed class MainActivity : MauiAppCompatActivity
 {
     public static MainActivity? Current { get; private set; }
+
+    /// <summary>The notice before a game. The activity's own: a list that Android closes with its activity never answers,
+    /// and "Play" must work on the next one.</summary>
+    public PowerSavingNotice PowerSaving { get; } = new();
 
     /// <summary>Set on a second instance that only hands its intent to the first one and closes.</summary>
     bool _duplicate;
