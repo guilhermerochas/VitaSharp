@@ -371,6 +371,248 @@ public sealed class SchedulerStarvedPickTests : IDisposable
         JoinAll(render, job, secondJob, file);
     }
 
+    /// <summary>A thread the console would run takes its core at once from a runner the console would not, also one of a
+    /// higher priority, and the two do not go on taking it from each other.</summary>
+    [Fact]
+    public void AWokenThreadTakesTheCoreOfTheSecondThreadOfABusyCore()
+    {
+        ManualResetEventSlim check = Gate(), otherCheck = Gate(), end = Gate();
+        GuestRun render = Runner("render", 94, Core0, check, end);
+        GuestRun other = Runner("other", 95, Core0, otherCheck, end);
+        GuestRun file = Runner("file", 158, AnyCore, check, end);
+        GuestRun main = InLine("main", 96, Core1, end);
+        SetWait(main, starved: false);
+        Assert.False(Scheduler.ShouldYield(render.Thread));
+        Assert.True(Scheduler.ShouldYield(other.Thread));
+        Assert.False(Scheduler.ShouldYield(file.Thread));
+        otherCheck.Set();
+        Until(() => _order.Contains("main"), "main to run");
+        Until(() => Scheduler.IsWaitingForCore(other.Thread), "the other thread in line");
+        Assert.All([render, main, file], runner => Assert.False(Scheduler.ShouldYield(runner.Thread))); // settled
+        check.Set();
+        end.Set();
+        JoinAll(render, other, file, main);
+    }
+
+    /// <summary>A second thread of a busy core waits, as on the console: neither main nor the file thread leaves for
+    /// it.</summary>
+    [Fact]
+    public void AWokenThreadTheConsoleWouldNotRunTakesNoCore()
+    {
+        ManualResetEventSlim check = Gate(), end = Gate();
+        GuestRun render = Runner("render", 94, Core0, check, end);
+        GuestRun main = Runner("main", 96, Core1, check, end);
+        GuestRun file = Runner("file", 158, AnyCore, check, end);
+        GuestRun other = InLine("other", 95, Core0, end);
+        SetWait(other, starved: false);
+        Assert.All([render, main, file], runner => Assert.False(Scheduler.ShouldYield(runner.Thread)));
+        check.Set();
+        end.Set();
+        JoinAll(render, main, file, other);
+    }
+
+    /// <summary>The turn a runner of several cores gives to an equal stays with the equal, not with a second thread of a
+    /// busy core.</summary>
+    [Fact]
+    public void TheTurnOfARunnerOfSeveralCoresGoesToItsEqual()
+    {
+        Scheduler.EqualPrioritySlicing = true;
+        ManualResetEventSlim check = Gate(), fileCheck = Gate(), end = Gate();
+        GuestRun render = Runner("render", 94, Core0, check, end);
+        GuestRun main = Runner("main", 96, Core1, check, end);
+        GuestRun file = Runner("file", 158, AnyCore, fileCheck, end);
+        GuestRun other = InLine("other", 95, Core0, end);
+        GuestRun loader = InLine("loader", 158, AnyCore, end);
+        SetWait(other, starved: false);
+        SetWait(loader, starved: false);
+        fileCheck.Set();
+        Until(() => !_order.IsEmpty, "a thread to take the file thread's turn");
+        Assert.Equal("loader", _order.First());
+        check.Set();
+        end.Set();
+        JoinAll(render, main, file, other, loader);
+    }
+
+    /// <summary>A low-priority thread that loses its core and waits is in the report, with the thread that took it.</summary>
+    [Fact]
+    public void ALostCoreIsReported()
+    {
+        ManualResetEventSlim check = Gate(), end = Gate();
+        GuestRun render = Runner("render", 94, Core0, end, end);
+        GuestRun main = Runner("main", 96, Core1, end, end);
+        GuestRun loader = Runner("loader of the report", 158, AnyCore, check, end);
+        GuestRun job = _h.Start(_ => end.Wait(), "job", 97, Core2);
+        Until(() => Scheduler.IsWaitingForCore(job.Thread), "the job thread in line");
+        check.Set();
+        Until(() => Scheduler.IsWaitingForCore(loader.Thread), "the loader in line");
+        Until(() => Volatile.Read(ref loader.Thread.InLineSince) != 0, "the loader's wait to count");
+        Thread.Sleep(5); // a wait over the reported 1 ms; longer on a busy host changes nothing
+        end.Set();
+        JoinAll(render, main, loader, job);
+        Assert.Contains($"loader of the report 0x{loader.Thread.Uid:X} to 0x{job.Thread.Uid:X} ", Scheduler.CoreLossLine());
+    }
+
+    /// <summary>Only a starved thread, and the one a starved turn goes to, keep their core by the rule: a job thread that
+    /// merely found a core free gives it to the render thread that outranks it, whatever the rule did before.</summary>
+    [Fact]
+    public void AThreadThatFoundAFreeCoreIsNotProtected()
+    {
+        ManualResetEventSlim renderCheck = Gate(), renderSleep = Gate(), renderWake = Gate(), fileEnd = Gate(), end = Gate();
+        GuestRun render = _h.Start(
+            th =>
+            {
+                _order.Enqueue("render first");
+                renderCheck.Wait();
+                Scheduler.Yield(th);
+                _order.Enqueue("render again");
+                renderSleep.Wait();
+                using (Scheduler.Block())
+                {
+                    _order.Enqueue("render asleep");
+                    renderWake.Wait();
+                }
+
+                _order.Enqueue("render awake");
+                end.Wait();
+            },
+            "render",
+            94,
+            Core0);
+        Until(() => _order.Contains("render first"), "render to take a core");
+        GuestRun main = Runner("main", 96, Core1, end, end);
+        GuestRun file = _h.Start(_ => fileEnd.Wait(), "file", 158, AnyCore);
+        GuestRun sound = _h.Start(
+            _ =>
+            {
+                _order.Enqueue("sound");
+                end.Wait();
+            },
+            "sound",
+            93,
+            Core0);
+        Until(() => Scheduler.IsWaitingForCore(sound.Thread), "the sound thread in line");
+        renderCheck.Set();
+        Until(() => _order.Contains("sound"), "the sound thread to run");
+        fileEnd.Set();
+        Until(() => _order.Contains("render again"), "render on the file thread's core");
+        renderSleep.Set();
+        Until(() => _order.Contains("render asleep"), "render to sleep");
+        ManualResetEventSlim jobCheck = Gate();
+        GuestRun job = Runner("job", 97, Core2, jobCheck, end);
+        renderWake.Set();
+        Until(() => Scheduler.IsWaitingForCore(render.Thread), "render in line");
+        Assert.True(Scheduler.ShouldYield(job.Thread));
+        jobCheck.Set();
+        Until(() => _order.Contains("render awake"), "render on the job thread's core");
+        end.Set();
+        JoinAll(render, main, file, sound, job);
+    }
+
+    /// <summary>A thread that takes a runner's core by priority is an ordinary runner, also when the one that left kept its
+    /// core by the rule: the thread that outranks it takes the place, as when it had found the core free.</summary>
+    [Fact]
+    public void AThreadThatTookItsCoreByPriorityIsNotProtected()
+    {
+        ManualResetEventSlim fileCheck = Gate(), end = Gate();
+        GuestRun render = Runner("render", 94, Core0, end, end);
+        GuestRun main = Runner("main", 96, Core1, end, end);
+        GuestRun file = Runner("file", 158, AnyCore, fileCheck, end);
+        GuestRun job = InLine("job", 97, Core2, end);
+        SetWait(job, starved: false);
+        fileCheck.Set();
+        Until(() => _order.Contains("job"), "the job thread on the file thread's core");
+        GuestRun other = InLine("other", 95, Core0, end);
+        SetWait(other, starved: false);
+        Assert.True(Scheduler.ShouldYield(job.Thread));
+        end.Set();
+        JoinAll(render, main, file, job, other);
+    }
+
+    /// <summary>A runner of several cores gives its turn to an equal that can take it, not to one whose only core is busy:
+    /// it would take its own core again, at every check.</summary>
+    [Theory]
+    [InlineData(true, Core0, false)]
+    [InlineData(true, AnyCore, true)]
+    [InlineData(false, Core0, true)]
+    public void ARunnerOfSeveralCoresLeavesOnlyForAnEqualThatTakesItsTurn(bool key, int equal, bool leaves)
+    {
+        Scheduler.StarvedPick = key;
+        Scheduler.EqualPrioritySlicing = true;
+        ManualResetEventSlim end = Gate();
+        GuestRun render = Runner("render", 94, Core0, end, end);
+        GuestRun main = Runner("main", 96, Core1, end, end);
+        GuestRun file = Runner("file", 158, AnyCore, end, end);
+        GuestRun loader = InLine("loader", 158, equal, end);
+        SetWait(loader, starved: false);
+        Assert.Equal(leaves, Scheduler.ShouldYield(file.Thread));
+        end.Set();
+        JoinAll(render, main, file, loader);
+    }
+
+    /// <summary>The turn given to an equal is no lost core: such turns, one after the other, would push the real ones out
+    /// of the report.</summary>
+    [Fact]
+    public void ATurnGivenToAnEqualIsNotReportedAsALostCore()
+    {
+        Scheduler.EqualPrioritySlicing = true;
+        ManualResetEventSlim fileCheck = Gate(), end = Gate();
+        GuestRun render = Runner("render", 94, Core0, end, end);
+        GuestRun main = Runner("main", 96, Core1, end, end);
+        GuestRun file = Runner("giver of a turn", 158, AnyCore, fileCheck, end);
+        GuestRun loader = InLine("loader", 158, AnyCore, end);
+        SetWait(loader, starved: false);
+        fileCheck.Set();
+        Until(() => _order.Contains("loader"), "the loader to take the turn");
+        Until(() => Volatile.Read(ref file.Thread.InLineSince) != 0, "the giver's wait to count");
+        Thread.Sleep(5); // a wait over the reported 1 ms; longer on a busy host changes nothing
+        end.Set();
+        JoinAll(render, main, file, loader);
+        Assert.DoesNotContain("giver of a turn", Scheduler.CoreLossLine());
+    }
+
+    /// <summary>Two cores in a mask are several: the runner keeps its core while the mask names them, and no longer from
+    /// the moment it names one.</summary>
+    [Fact]
+    public void TheProtectionOfARunnerOfTwoCoresEndsWithItsMask()
+    {
+        ManualResetEventSlim end = Gate();
+        GuestRun render = Runner("render", 94, Core0, end, end);
+        GuestRun main = Runner("main", 96, Core1, end, end);
+        GuestRun file = Runner("file", 158, Core1 | Core2, end, end);
+        GuestRun sound = InLine("sound", 93, Core0, end);
+        SetWait(sound, starved: false);
+        Assert.False(Scheduler.ShouldYield(file.Thread));
+        Assert.True(Scheduler.ShouldYield(render.Thread));
+        file.Thread.Affinity = Core2;
+        Scheduler.AffinityChanged(file.Thread);
+        Assert.True(Scheduler.ShouldYield(file.Thread));
+        Assert.False(Scheduler.ShouldYield(render.Thread));
+        end.Set();
+        JoinAll(render, main, file, sound);
+    }
+
+    /// <summary>The whole hand-over: the woken sound thread runs on its core, the render thread it took it from waits in
+    /// line, and the file thread keeps its own core all along.</summary>
+    [Fact]
+    public void TheWokenThreadRunsWhileTheRunnerOfSeveralCoresGoesOn()
+    {
+        ManualResetEventSlim renderCheck = Gate(), end = Gate();
+        GuestRun render = Runner("render", 94, Core0, renderCheck, end);
+        GuestRun main = Runner("main", 96, Core1, end, end);
+        GuestRun file = Runner("file", 158, AnyCore, end, end);
+        GuestRun sound = InLine("sound", 93, Core0, end);
+        SetWait(sound, starved: false);
+        renderCheck.Set();
+        Until(() => _order.Contains("sound"), "the sound thread to run");
+        Until(() => Scheduler.IsWaitingForCore(render.Thread), "the render thread in line");
+        SetWait(render, starved: false);
+        Assert.False(Scheduler.ShouldYield(file.Thread));
+        Assert.False(Scheduler.IsWaitingForCore(file.Thread));
+        Assert.False(Scheduler.ShouldYield(sound.Thread));
+        end.Set();
+        JoinAll(render, main, file, sound);
+    }
+
     /// <summary>The key is off unless it is 1, and off the rule never asks a runner for its core.</summary>
     [Fact]
     public void ByDefaultAStarvedThreadKeepsWaiting()
