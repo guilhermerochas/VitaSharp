@@ -93,7 +93,7 @@ public sealed class Arm64Assembler
     private int HostLiteral(ulong address, RelocationKind kind, ushort index)
     {
         int known = _literals.Count;
-        int literal = Literal(address, 0, false, GuestUse);
+        int literal = Literal(address, 0, false, HostUse + (int)kind);
         if (literal == known)
         {
             _hostLiterals.Add((literal, kind, index));

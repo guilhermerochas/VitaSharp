@@ -31,7 +31,7 @@ namespace VitaSharp.Core.Cpu;
 /// </summary>
 public sealed class CodeStore : IDisposable
 {
-    /// <summary>The most one module's file holds: the blocks this session ran go in first.</summary>
+    /// <summary>The most one module's files hold: the blocks this session ran go in first.</summary>
     public const long MaxFileBytes = 96L << 20;
 
     /// <summary>The most the folder holds: the files used longest ago go first.</summary>
@@ -40,8 +40,17 @@ public sealed class CodeStore : IDisposable
     /// <summary>The most one session keeps in its temporary file.</summary>
     private const long MaxJournalBytes = 256L << 20;
 
-    /// <summary>A file is written again while the game runs only for this many new blocks, or a 20th of what it has.</summary>
+    /// <summary>A file is added while the game runs only for this many new blocks, or a 20th of what the module has.</summary>
     private const int MinNewBlocks = 256;
+
+    /// <summary>The most one save writes for a module while the game runs; the rest waits for the next one.</summary>
+    private const long MaxRunningWriteBytes = 8L << 20;
+
+    /// <summary>With this many files the end of the process joins a module's files in one.</summary>
+    private const int MaxParts = 8;
+
+    /// <summary>With this many files no more are added while the game runs.</summary>
+    private const int MaxPartsWhileRunning = 24;
 
     /// <summary>On with <see cref="EnvVars.JitCodeStore"/>=1 (tests may change it).</summary>
     public static bool Enabled { get; set; } = Environment.GetEnvironmentVariable(EnvVars.JitCodeStore)?.Trim() == "1";
@@ -61,21 +70,30 @@ public sealed class CodeStore : IDisposable
     private static readonly long[] s_files = new long[(int)CodeStoreFileState.Damaged + 1];
     private static long s_otherAddress, s_filesBytes;
     private static long s_installed, s_installedBytes, s_openTicks, s_readTicks, s_installTicks;
-    private static long s_kept, s_keptBytes, s_changedMeanwhile, s_writtenBlocks, s_writtenBytes, s_writeTicks;
+    private static long s_kept, s_keptBytes, s_changedMeanwhile, s_writtenBlocks, s_writtenBytes, s_writeTicks, s_slowestWrite, s_writes;
 
-    /// <summary>A loaded module and its file.</summary>
-    private sealed class StoredModule(LoadedModule module, ulong identity, string path, (uint Start, uint End)[] ranges)
+    /// <summary>One file of a module: what one save wrote.</summary>
+    private sealed record StoredPart(CodeStoreFile File, string Path);
+
+    /// <summary>A loaded module and its files.</summary>
+    private sealed class StoredModule(LoadedModule module, ulong identity, (uint Start, uint End)[] ranges)
     {
         public LoadedModule Module { get; } = module;
         public ulong Identity { get; } = identity;
-        public string Path { get; } = path;
 
-        private CodeStoreFile? _file;
+        /// <summary>The number of the next file.</summary>
+        public uint NextPart { get; set; }
 
-        public CodeStoreFile? File
+        /// <summary>Files that cannot be used (another build, other options, damaged): deleted once there is a new one.</summary>
+        public List<string> Unusable { get; } = [];
+
+        private StoredPart[] _parts = [];
+
+        /// <summary>The files, the newest first (copied on write).</summary>
+        public StoredPart[] Parts
         {
-            get => Volatile.Read(ref _file);
-            set => Volatile.Write(ref _file, value);
+            get => Volatile.Read(ref _parts);
+            set => Volatile.Write(ref _parts, value);
         }
 
         public bool Contains(uint pc)
@@ -162,7 +180,9 @@ public sealed class CodeStore : IDisposable
         $"{(ulong)Arm64Emitter.Opts:x}|{Arm64Emitter.MaxTempRegisters}|{stubs.PinnedCounters}|{stubs.PatchLinks}|{stubs.NoBlockCounts}|{stubs.TwoWayDispatch}"
         + $"|{stubs.StaticRegs}|{stubs.NativeFlags}|{stubs.DispatchTable != 0}|{stubs.CodeBase != 0}|{NativeRuntime.NoLink}|{NativeArm64Compiler.WideVfp}|{NativeArm64Compiler.HleCallouts}"
         + $"|{ArmFrontend.InlineVmsr}|{DirtyPages.Enabled}|{Environment.GetEnvironmentVariable(EnvVars.NativeNoinline)}"
-        + $"|{Environment.GetEnvironmentVariable(EnvVars.NativeVcvtFixed)}|{Environment.GetEnvironmentVariable(EnvVars.DataAbortFaults)}";
+        + $"|{Environment.GetEnvironmentVariable(EnvVars.NativeVcvtFixed)}|{Environment.GetEnvironmentVariable(EnvVars.DataAbortFaults)}"
+        // a block kept without a tier-up counter would never go to the next backend where there is one
+        + $"|{NativeX64Compiler.TierUp}|{Jit.Chain.Contains(IlJitCompiler.Instance)}";
 
     /// <summary>What can change while the process runs and changes the code: how data aborts are found (bits 0-1: not at
     /// all, a guard per access, host faults) and whether the guest space wraps at its top (bit 2).</summary>
@@ -193,8 +213,8 @@ public sealed class CodeStore : IDisposable
         return HashOf(text.ToString());
     }
 
-    /// <summary>A module was loaded or a code region placed: its file is opened. The same image at another address has a
-    /// file of its own, since the code has the guest's addresses in it.</summary>
+    /// <summary>A module was loaded or a code region placed: its files are opened. The same image at another address has
+    /// files of its own, since the code has the guest's addresses in it.</summary>
     public void Open(LoadedModule module)
     {
         long began = Stopwatch.GetTimestamp();
@@ -205,9 +225,8 @@ public sealed class CodeStore : IDisposable
             ranges.Add((segment.Address, segment.Address + segment.Size));
         }
 
-        string path = Path.Combine(_directory, $"{module.ImageHash:x16}-{identity:x16}{CodeStoreFile.Extension}");
-        var stored = new StoredModule(module, identity, path, [.. ranges]);
-        OpenFile(stored, count: true);
+        var stored = new StoredModule(module, identity, [.. ranges]);
+        OpenFiles(stored);
         lock (_lock)
         {
             Volatile.Write(ref _modules, [.. _modules, stored]);
@@ -227,31 +246,65 @@ public sealed class CodeStore : IDisposable
         }
     }
 
-    private void OpenFile(StoredModule stored, bool count)
+    /// <summary>How the names of a module's files begin; the file's number follows.</summary>
+    private static string PrefixOf(StoredModule stored) => $"{stored.Module.ImageHash:x16}-{stored.Identity:x16}-";
+
+    private void OpenFiles(StoredModule stored)
     {
-        CodeStoreFile? file = CodeStoreFile.Open(stored.Path, Key, stored.Identity, out CodeStoreFileState state);
-        stored.File = file;
-        if (!count)
+        string prefix = PrefixOf(stored);
+        var found = new List<(uint Number, string Path)>();
+        bool otherAddress = false;
+        try
         {
-            return;
+            if (Directory.Exists(_directory))
+            {
+                foreach (string path in Directory.GetFiles(_directory, $"{stored.Module.ImageHash:x16}-*{CodeStoreFile.Extension}"))
+                {
+                    string name = Path.GetFileNameWithoutExtension(path);
+                    if (!name.StartsWith(prefix, StringComparison.Ordinal))
+                    {
+                        otherAddress = true;
+                    }
+                    else if (uint.TryParse(name.AsSpan(prefix.Length), NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out uint number)
+                        && number < uint.MaxValue)
+                    {
+                        found.Add((number, path));
+                    }
+                }
+            }
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            Log.WarnOnce("code-store-folder", $"Code store: the folder cannot be read: {e.GetType().Name}"); // the module loads without it
         }
 
-        Interlocked.Increment(ref s_files[(int)state]);
-        if (file != null)
+        found.Sort(static (left, right) => right.Number.CompareTo(left.Number));
+        stored.NextPart = found.Count > 0 ? found[0].Number + 1 : 0;
+        var parts = new List<StoredPart>(found.Count);
+        foreach ((_, string path) in found)
         {
+            CodeStoreFile? file = CodeStoreFile.Open(path, Key, stored.Identity, out CodeStoreFileState state);
+            Interlocked.Increment(ref s_files[(int)state]);
+            if (file == null)
+            {
+                stored.Unusable.Add(path);
+                Log.Info($"Code store: a file of {stored.Module.ImageHash:x16} is not used ({state}): its code is translated again");
+                continue;
+            }
+
             Interlocked.Add(ref s_filesBytes, file.Length);
-            MarkUsed(stored.Path);
+            MarkUsed(path);
+            parts.Add(new StoredPart(file, path));
         }
-        else if (state == CodeStoreFileState.Missing)
+
+        stored.Parts = [.. parts];
+        if (found.Count == 0)
         {
-            if (Directory.Exists(_directory) && Directory.EnumerateFiles(_directory, $"{stored.Module.ImageHash:x16}-*{CodeStoreFile.Extension}").Any())
+            Interlocked.Increment(ref s_files[(int)CodeStoreFileState.Missing]);
+            if (otherAddress)
             {
                 Interlocked.Increment(ref s_otherAddress);
             }
-        }
-        else
-        {
-            Log.Info($"Code store: the file of {stored.Module.ImageHash:x16} is not used ({state}): its code is translated again");
         }
     }
 
@@ -268,7 +321,7 @@ public sealed class CodeStore : IDisposable
         }
     }
 
-    /// <summary>A module is unloaded: what it ran is written first.</summary>
+    /// <summary>A module is unloaded: what it ran is written first. On the guest's thread, so only what is new.</summary>
     public void Close(LoadedModule module)
     {
         lock (_saveLock)
@@ -279,14 +332,27 @@ public sealed class CodeStore : IDisposable
                 return;
             }
 
-            SaveModule(stored, RanBlocks(), final: true);
+            if (Volatile.Read(ref _journal) is { } journal)
+            {
+                SaveModule(stored, journal, journal.Snapshot(), RanBlocks(), final: true, join: false);
+            }
+
             lock (_lock)
             {
                 Volatile.Write(ref _modules, Array.FindAll(_modules, candidate => candidate != stored));
             }
 
-            stored.File?.Dispose();
-            stored.File = null;
+            CloseFiles(stored);
+        }
+    }
+
+    private static void CloseFiles(StoredModule stored)
+    {
+        StoredPart[] parts = stored.Parts;
+        stored.Parts = [];
+        foreach (StoredPart part in parts)
+        {
+            part.File.Dispose();
         }
     }
 
@@ -312,7 +378,7 @@ public sealed class CodeStore : IDisposable
     /// </summary>
     internal bool TryRead(Block block, StoredCode code)
     {
-        if (ModuleOf(block.Start)?.File is not { } file)
+        if (ModuleOf(block.Start)?.Parts is not { Length: > 0 } parts)
         {
             return false; // no file: nothing is refused
         }
@@ -320,7 +386,23 @@ public sealed class CodeStore : IDisposable
         byte mode = ModeOf(_code);
         long began = Stopwatch.GetTimestamp();
         byte[] buffer = t_record ?? [];
-        CodeStoreRead read = file.Read(KeyOf(block.Start, block.Thumb, mode), ref buffer, out int length);
+        ulong key = KeyOf(block.Start, block.Thumb, mode);
+        CodeStoreRead read = CodeStoreRead.Missing;
+        int length = 0;
+        foreach (StoredPart part in parts)
+        {
+            CodeStoreRead now = part.File.Read(key, ref buffer, out length);
+            if (now != CodeStoreRead.Missing)
+            {
+                read = now;
+            }
+
+            if (now == CodeStoreRead.Found)
+            {
+                break;
+            }
+        }
+
         t_record = buffer;
         bool whole = read == CodeStoreRead.Found && code.Read(buffer.AsSpan(0, length))
             && code.Start == block.Start && code.Thumb == block.Thumb && code.Mode == mode;
@@ -398,16 +480,22 @@ public sealed class CodeStore : IDisposable
             using AddressSpace.Activation activation = AddressSpace.Use(_code.Space ?? AddressSpace.Current);
             foreach (CodeDependency dependency in dependencies)
             {
-                // from the memory, not from the block in the cache: that one can be from before a rewrite whose
-                // invalidation already passed, and be about to leave the cache (BlockCache.Get)
+                // the block in the cache first: a save state load decides by it whether the code made from it stays
+                // (BlockCache.Revalidate), so it must be the one the stored code was made from
+                if (decodeInCache)
+                {
+                    Block cached = _code.Get(dependency.Start, dependency.Thumb);
+                    if (cached.End != dependency.End || cached._encodingFingerprint != dependency.Fingerprint)
+                    {
+                        return false;
+                    }
+                }
+
+                // and the memory: the block in the cache can be from before a rewrite whose invalidation already
+                // passed, and be about to leave the cache (BlockCache.Get)
                 if (BlockBuilder.FingerprintOf(BlockBuilder.Decode(dependency.Start, dependency.Thumb, 0)) != dependency.Fingerprint)
                 {
                     return false;
-                }
-
-                if (decodeInCache)
-                {
-                    _code.Get(dependency.Start, dependency.Thumb);
                 }
             }
 
@@ -501,13 +589,20 @@ public sealed class CodeStore : IDisposable
         return ran;
     }
 
-    /// <summary>Writes the files of the modules with enough new blocks; with <paramref name="final"/>, with any. On the
-    /// caller's thread: the code cache's timer, or the end of the process.</summary>
+    /// <summary>Writes a new file for each module with enough new blocks; with <paramref name="final"/>, with any. Only the
+    /// new blocks are written: the files that are there are not copied or closed, except to join many of them at the end of
+    /// the process. On the caller's thread: the code cache's timer, or the end of the process.</summary>
     public void Save(bool final)
     {
         lock (_saveLock)
         {
-            if (_disposed)
+            if (_disposed || Volatile.Read(ref _journal) is not { } journal)
+            {
+                return; // nothing was translated
+            }
+
+            KeyValuePair<ulong, CodeStoreJournal.Entry>[] records = journal.Snapshot(); // one copy for all the modules
+            if (records.Length < (final ? 1 : MinNewBlocks))
             {
                 return;
             }
@@ -515,89 +610,148 @@ public sealed class CodeStore : IDisposable
             HashSet<uint> ran = RanBlocks();
             foreach (StoredModule module in Volatile.Read(ref _modules))
             {
-                SaveModule(module, ran, final);
+                SaveModule(module, journal, records, ran, final, join: final);
             }
         }
     }
 
-    private void SaveModule(StoredModule module, HashSet<uint> ran, bool final)
+    /// <param name="module">The module.</param>
+    /// <param name="journal">This session's records.</param>
+    /// <param name="records">The records in it now.</param>
+    /// <param name="ran">The blocks that ran (<see cref="RanBlocks"/>).</param>
+    /// <param name="final">Write however few there are.</param>
+    /// <param name="join">The old files may be copied into the new one (no game waits for it).</param>
+    private void SaveModule(StoredModule module, CodeStoreJournal journal, KeyValuePair<ulong, CodeStoreJournal.Entry>[] records, HashSet<uint> ran, bool final,
+        bool join)
     {
-        if (Volatile.Read(ref _journal) is not { } journal)
-        {
-            return; // nothing was translated
-        }
-
         var added = new List<KeyValuePair<ulong, CodeStoreJournal.Entry>>();
-        foreach (KeyValuePair<ulong, CodeStoreJournal.Entry> record in journal.Snapshot())
+        long addedBytes = 0;
+        foreach (KeyValuePair<ulong, CodeStoreJournal.Entry> record in records)
         {
             uint address = (uint)record.Key;
             if (ran.Contains(address) && module.Contains(address & ~1u))
             {
                 added.Add(record);
+                addedBytes += record.Value.Length;
             }
         }
 
-        CodeStoreFile? old = module.File;
-        if (added.Count == 0 || (!final && added.Count < Math.Max(MinNewBlocks, (old?.Count ?? 0) / 20)))
+        StoredPart[] old = module.Parts;
+        int oldBlocks = 0;
+        long oldBytes = 0;
+        foreach (StoredPart part in old)
+        {
+            oldBlocks += part.File.Count;
+            oldBytes += part.File.Length;
+        }
+
+        if (added.Count == 0 || (!final && (old.Length >= MaxPartsWhileRunning || added.Count < Math.Max(MinNewBlocks, oldBlocks / 20))))
         {
             return;
         }
 
+        bool whole = join && old.Length > 0 && (old.Length >= MaxParts - 1 || oldBytes + addedBytes > MaxFileBytes);
+        long room = whole ? MaxFileBytes : Math.Min(MaxFileBytes - oldBytes, final ? MaxFileBytes : MaxRunningWriteBytes);
         long began = Stopwatch.GetTimestamp();
         try
         {
+            string path = Path.Combine(_directory, $"{PrefixOf(module)}{module.NextPart:x8}{CodeStoreFile.Extension}");
             using var writer = new CodeStoreFile.Writer(_directory, Key, module.Identity);
             var taken = new HashSet<ulong>(added.Count);
+            var written = new List<KeyValuePair<ulong, CodeStoreJournal.Entry>>(added.Count);
             byte[] buffer = new byte[16 * 1024];
             foreach (KeyValuePair<ulong, CodeStoreJournal.Entry> record in added)
             {
-                if (Fits(writer, record.Value.Length) && journal.Read(record.Value, ref buffer))
+                if (!Fits(writer, record.Value.Length, room))
                 {
-                    writer.Add(record.Key, buffer.AsSpan(0, record.Value.Length));
+                    continue; // stays in the journal
                 }
 
-                taken.Add(record.Key);
+                if (journal.Read(record.Value, ref buffer))
+                {
+                    writer.Add(record.Key, buffer.AsSpan(0, record.Value.Length));
+                    taken.Add(record.Key);
+                }
+
+                written.Add(record); // also one the disk does not give back
             }
 
-            if (old != null)
+            if (whole)
             {
-                CopyOld(old, writer, taken, ran, ranNow: true, ref buffer);
-                CopyOld(old, writer, taken, ran, ranNow: false, ref buffer);
+                foreach (StoredPart part in old)
+                {
+                    CopyOld(part.File, writer, taken, ran, ranNow: true, ref buffer);
+                }
+
+                foreach (StoredPart part in old)
+                {
+                    CopyOld(part.File, writer, taken, ran, ranNow: false, ref buffer);
+                }
             }
 
-            // closed first: Windows does not replace an open file. Blocks prepared meanwhile find no file
-            module.File = null;
-            old?.Dispose();
-            try
+            if (writer.Count == 0)
             {
-                writer.Commit(module.Path);
-                journal.Forget(added);
-                Interlocked.Add(ref s_writtenBlocks, writer.Count);
-                Interlocked.Add(ref s_writtenBytes, writer.Length);
-            }
-            finally
-            {
-                OpenFile(module, count: false);
+                return;
             }
 
-            LimitFolder(_directory, MaxFolderBytes, module.Path);
+            writer.Commit(path);
+            module.NextPart++;
+            journal.Forget(written);
+            Interlocked.Add(ref s_writtenBlocks, writer.Count);
+            Interlocked.Add(ref s_writtenBytes, writer.Length);
+            Interlocked.Increment(ref s_writes);
+            if (CodeStoreFile.Open(path, Key, module.Identity, out _) is { } file)
+            {
+                // the new file is there before the old ones go: a block prepared meanwhile always finds one
+                var newest = new StoredPart(file, path);
+                module.Parts = whole ? [newest] : [newest, .. old];
+                if (whole)
+                {
+                    foreach (StoredPart part in old)
+                    {
+                        part.File.Dispose();
+                        DeleteFile(part.Path);
+                    }
+                }
+            }
+
+            module.Unusable.ForEach(DeleteFile);
+            module.Unusable.Clear();
+            LimitFolder(_directory, MaxFolderBytes, PrefixOf(module));
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
             Log.WarnOnce("code-store-write", $"Code store: a file was not written: {e.GetType().Name}");
         }
 
-        Interlocked.Add(ref s_writeTicks, Stopwatch.GetTimestamp() - began);
+        long ticks = Stopwatch.GetTimestamp() - began;
+        Interlocked.Add(ref s_writeTicks, ticks);
+        if (ticks > Volatile.Read(ref s_slowestWrite))
+        {
+            Volatile.Write(ref s_slowestWrite, ticks); // statistics only
+        }
     }
 
-    private static bool Fits(CodeStoreFile.Writer writer, int length) => writer.Length + length + 64 <= MaxFileBytes;
+    private static void DeleteFile(string path)
+    {
+        try
+        {
+            File.Delete(path);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            // another process has it open: it goes with the next join or with LimitFolder
+        }
+    }
 
-    /// <summary>Copies the old file's blocks that ran in this session, or the ones that did not.</summary>
+    private static bool Fits(CodeStoreFile.Writer writer, int length, long room) => writer.Length + length + 64 <= room;
+
+    /// <summary>Copies an old file's blocks that ran in this session, or the ones that did not, unless a newer file had them.</summary>
     private static void CopyOld(CodeStoreFile old, CodeStoreFile.Writer writer, HashSet<ulong> taken, HashSet<uint> ran, bool ranNow, ref byte[] buffer)
     {
         foreach (ulong key in old.Keys)
         {
-            if (taken.Contains(key) || ran.Contains((uint)key) != ranNow || !Fits(writer, old.LengthOf(key)))
+            if (taken.Contains(key) || ran.Contains((uint)key) != ranNow || !Fits(writer, old.LengthOf(key), MaxFileBytes))
             {
                 continue;
             }
@@ -605,12 +759,13 @@ public sealed class CodeStore : IDisposable
             if (old.Read(key, ref buffer, out int length) == CodeStoreRead.Found)
             {
                 writer.Add(key, buffer.AsSpan(0, length)); // a damaged one is left out
+                taken.Add(key);
             }
         }
     }
 
-    /// <summary>Deletes the files used longest ago until the folder holds <paramref name="maxBytes"/>; never
-    /// <paramref name="keep"/>.</summary>
+    /// <summary>Deletes the files used longest ago until the folder holds <paramref name="maxBytes"/>; never the ones
+    /// whose name begins with <paramref name="keep"/>'s.</summary>
     internal static void LimitFolder(string directory, long maxBytes, string keep)
     {
         FileInfo[] files = new DirectoryInfo(directory).GetFiles("*" + CodeStoreFile.Extension);
@@ -623,7 +778,7 @@ public sealed class CodeStore : IDisposable
                 return;
             }
 
-            if (file.Name == Path.GetFileName(keep))
+            if (file.Name.StartsWith(Path.GetFileName(keep), StringComparison.Ordinal))
             {
                 continue;
             }
@@ -652,7 +807,17 @@ public sealed class CodeStore : IDisposable
                 return;
             }
 
-            foreach (string path in Directory.GetFiles(directory))
+            string[] paths = [];
+            try
+            {
+                paths = Directory.GetFiles(directory);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                // the process starts without it
+            }
+
+            foreach (string path in paths)
             {
                 if (path.EndsWith(CodeStoreFile.TemporaryExtension, StringComparison.Ordinal) || path.EndsWith(CodeStoreJournal.Extension, StringComparison.Ordinal))
                 {
@@ -685,8 +850,7 @@ public sealed class CodeStore : IDisposable
             journal?.Dispose();
             foreach (StoredModule module in Volatile.Read(ref _modules))
             {
-                module.File?.Dispose();
-                module.File = null;
+                CloseFiles(module);
             }
         }
     }
@@ -721,7 +885,12 @@ public sealed class CodeStore : IDisposable
         text.Append(CultureInfo.InvariantCulture, $"translated although there was a file: {s_refused[(int)Refusal.NotKept]} not in it, {s_refused[(int)Refusal.GuestCode]} other guest code, ");
         text.Append(CultureInfo.InvariantCulture, $"{s_refused[(int)Refusal.Dependency]} other code after them, {s_refused[(int)Refusal.Rewritten]} rewritten meanwhile, {s_refused[(int)Refusal.Damaged]} damaged; ");
         text.Append(CultureInfo.InvariantCulture, $"{s_kept} translated blocks kept ({s_keptBytes / Mb:F1} MB), {s_changedMeanwhile} not kept (guest code changed meanwhile); ");
-        text.Append(CultureInfo.InvariantCulture, $"files written: {s_writtenBlocks} blocks, {s_writtenBytes / Mb:F1} MB, {s_writeTicks / perMs:F0} ms");
+        text.Append(CultureInfo.InvariantCulture, $"{s_writes} files written: {s_writtenBlocks} blocks, {s_writtenBytes / Mb:F1} MB, {s_writeTicks / perMs:F0} ms (slowest {s_slowestWrite / perMs:F0} ms)");
+        if (BuildIdentity() == 0)
+        {
+            text.Append("; off: this build has no identity");
+        }
+
         return text.ToString();
     }
 }

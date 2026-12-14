@@ -852,7 +852,7 @@ public sealed unsafe partial class Arm64Emitter
                 StorePc(p);
             }
 
-            assembler.LdrLit(X16, (ulong)slot);
+            LoadSlotAddress(slot);
             assembler.B(_slotPath);
         }
         foreach ((int label, nint slot, uint? pc) in _coldExits)
@@ -863,7 +863,7 @@ public sealed unsafe partial class Arm64Emitter
                 StorePc(p);
             }
 
-            assembler.LdrLit(X16, (ulong)slot);
+            LoadSlotAddress(slot);
             assembler.B(_tail);
         }
         if (_slotPathUsed)
@@ -925,8 +925,22 @@ public sealed unsafe partial class Arm64Emitter
 
     private void JumpTo(ulong target)
     {
-        _assembler.LdrLit(X16, target);
+        _assembler.LdrLit(X16, target, target == _rt.Epilogue ? RelocationKind.Epilogue : RelocationKind.Unknown);
         _assembler.Br(X16);
+    }
+
+    /// <summary>x16 = the address of an exit's link slot.</summary>
+    private void LoadSlotAddress(nint slot)
+    {
+        long word = _slotBase == null ? -1 : (nint*)slot - _slotBase;
+        if (word is >= 0 and <= ushort.MaxValue)
+        {
+            _assembler.LdrLit(X16, (ulong)slot, RelocationKind.Slot, (ushort)word);
+        }
+        else
+        {
+            _assembler.LdrLit(X16, (ulong)slot);
+        }
     }
 
     // ------------------------------------------------------------------ operand helpers
@@ -2118,12 +2132,12 @@ public sealed unsafe partial class Arm64Emitter
                         _coldExits.Add((ret, slot, coldPc ? x.Imm : (uint?)null));
                         return;
                     }
-                    assembler.LdrLit(X16, (ulong)slot);
+                    LoadSlotAddress(slot);
                     assembler.LdrX(X17, X16, 0);
                     assembler.Cbz(X17, ret2, true);
                     assembler.Br(X17);
                     assembler.Bind(ret);
-                    assembler.LdrLit(X16, (ulong)slot);
+                    LoadSlotAddress(slot);
                     assembler.Bind(ret2);
                     assembler.StrX(X16, State, s_offLastExitSlot);
                     JumpTo(_rt.Epilogue);
@@ -2137,7 +2151,7 @@ public sealed unsafe partial class Arm64Emitter
                 if (_pin)
                 {
                     // the slot address first (it is also the return path's LastExitSlot), the link target load early
-                    assembler.LdrLit(X16, (ulong)slot);
+                    LoadSlotAddress(slot);
                     EmitAccounting();
                     assembler.LdrX(X17, X16, 0);
                     if (_stub)
@@ -2170,12 +2184,12 @@ public sealed unsafe partial class Arm64Emitter
                 }
                 EmitAccounting();
                 WindowChecks(ret, linkBreak);
-                assembler.LdrLit(X16, (ulong)slot);
+                LoadSlotAddress(slot);
                 assembler.LdrX(X17, X16, 0);
                 assembler.Cbz(X17, ret, true);
                 assembler.Br(X17);
                 assembler.Bind(ret);
-                assembler.LdrLit(X16, (ulong)slot);
+                LoadSlotAddress(slot);
                 ExitSlot();
                 return;
             }
@@ -2245,7 +2259,7 @@ public sealed unsafe partial class Arm64Emitter
                         }
                         BranchCompare(assembler, _nativeFlags, X4, X1, ifEqual: false, ret, X2);
                         assembler.Bind(hit);
-                        assembler.LdrLit(_scratchA, _rt.CodeBase);
+                        assembler.LdrLit(_scratchA, _rt.CodeBase, RelocationKind.CodeBase);
                         assembler.Add(_scratchA, _scratchA, X4, Shift.Lsr, 32, x: true);
                         assembler.Br(_scratchA);
                         assembler.Bind(ret);
@@ -2400,7 +2414,7 @@ public sealed unsafe partial class Arm64Emitter
         assembler.MovImm(X1, op);
         assembler.MovImm(X2, ins);
         assembler.MovImm(X3, pc);
-        assembler.LdrLit(X16, _rt.Callout);
+        assembler.LdrLit(X16, _rt.Callout, RelocationKind.Callout);
         assembler.Blr(X16);
         if (_sra)
         {
@@ -2922,7 +2936,7 @@ public sealed unsafe partial class Arm64Emitter
     private void GenPointer(int addr)
     {
         _assembler.Ubfx(X2, addr, 3, 12); // (addr >> 3) & (ExclusiveStripes - 1)
-        _assembler.LdrLit(X3, s_gensBase);
+        _assembler.LdrLit(X3, s_gensBase, RelocationKind.ExclusiveTable);
         _assembler.Add(X3, X3, X2, Shift.Lsl, 2, x: true);
     }
 

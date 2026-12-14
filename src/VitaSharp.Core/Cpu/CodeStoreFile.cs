@@ -272,12 +272,21 @@ public sealed class CodeStoreFile : IDisposable
         private long _length = HeaderBytes;
 
         public Writer(string directory, in CodeStoreKey key, ulong module)
+            : this(directory, key, module, static path => new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.Read, 256 * 1024))
+        {
+        }
+
+        /// <param name="directory">Where the file goes.</param>
+        /// <param name="key">What it is made by and for.</param>
+        /// <param name="module">The module image and its addresses.</param>
+        /// <param name="open">Creates the temporary file (tests: one whose disk is full).</param>
+        internal Writer(string directory, in CodeStoreKey key, ulong module, Func<string, FileStream> open)
         {
             _key = key;
             _module = module;
             Directory.CreateDirectory(directory);
             TemporaryPath = Path.Combine(directory, $"{Environment.ProcessId:x}-{Interlocked.Increment(ref s_sequence):x}{TemporaryExtension}");
-            _stream = new FileStream(TemporaryPath, FileMode.Create, FileAccess.Write, FileShare.Read, 256 * 1024);
+            _stream = open(TemporaryPath);
             _stream.Write(stackalloc byte[HeaderBytes]); // zeros until Commit: no magic
         }
 
@@ -342,7 +351,15 @@ public sealed class CodeStoreFile : IDisposable
         /// <summary>Closes the file; without <see cref="Commit"/> the temporary file goes.</summary>
         public void Dispose()
         {
-            _stream?.Dispose();
+            try
+            {
+                _stream?.Dispose(); // writes what its buffer still has: fails again on a full disk
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                // the handle is closed all the same, and the file goes below: its space is what the disk lacks
+            }
+
             _stream = null;
             try
             {

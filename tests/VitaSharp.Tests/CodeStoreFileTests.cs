@@ -156,6 +156,31 @@ public sealed class CodeStoreFileTests : IDisposable
         Assert.Empty(Directory.GetFiles(_directory, "*" + CodeStoreFile.TemporaryExtension));
     }
 
+    /// <summary>A file on a full disk: what is buffered cannot be written, not even when it is closed.</summary>
+    private sealed class FullDiskStream(string path) : FileStream(path, FileMode.Create, FileAccess.Write, FileShare.Read)
+    {
+        protected override void Dispose(bool disposing)
+        {
+            base.Dispose(disposing);
+            if (disposing)
+            {
+                throw new IOException("No space left on device");
+            }
+        }
+    }
+
+    /// <summary>A save that fails on a full disk leaves nothing there: every save would leave one more file.</summary>
+    [Fact]
+    public void AFullDiskLeavesNoTemporaryFile()
+    {
+        using (var writer = new CodeStoreFile.Writer(_directory, s_key, Module, static path => new FullDiskStream(path)))
+        {
+            writer.Add(16, Record(1));
+        }
+
+        Assert.Empty(Directory.GetFiles(_directory));
+    }
+
     [Fact]
     public void TheFolderKeepsTheFilesUsedLast()
     {

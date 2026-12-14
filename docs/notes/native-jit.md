@@ -184,9 +184,11 @@ one `.vsjn` file per module image and load address, in `<internal>/cache/codesto
   memory, after registering them as dependencies. Any difference: the block is translated.
 - **Not kept**: blocks that did not run, short-vector expansions, blocks with a tier-up counter, code outside the modules and
   code regions, and blocks whose translation saw an invalidation.
-- **Writing**: records go to a temporary file on pool threads; the module files are written by the code cache's timer (every
-  2 minutes, with 256 new blocks or 5% more) and at the end, to a temporary name and then renamed. Limits: 96 MB per file,
-  256 MB for the folder (the files used longest ago go first).
+- **Writing**: records go to a temporary file on pool threads. A module has several files, read from the newest to the
+  oldest: the code cache's timer (every 2 minutes, with 256 new blocks or 5% more) adds one with the new blocks only, at most
+  8 MB, and does not touch the others. Unloading a module adds one on the guest's thread, with all that is new. The end of the
+  process writes the rest and, with 8 files or more than 96 MB, joins them in one. Each is written to a temporary name and then
+  renamed. Limits: 96 MB per module, 256 MB for the folder (the files used longest ago go first).
 - **Log and F8**: "code store:" in the CPU backend report (installed, translated and why, ms, MB) and the key in "PERF measure
   keys".
 
