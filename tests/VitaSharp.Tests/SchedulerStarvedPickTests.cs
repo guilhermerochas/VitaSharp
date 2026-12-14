@@ -282,6 +282,72 @@ public sealed class SchedulerStarvedPickTests : IDisposable
         JoinAll(render, job, secondJob, file, loader);
     }
 
+    /// <summary>A thread of several cores that runs already keeps its core when it wakes a thread pinned to another
+    /// one's core: on the console the woken thread takes the place of the one on its own core. FIFA 13's file thread
+    /// signals the sound thread of core 0 between a clip's header and its first block: losing its core there, the voice
+    /// saw one without the other and repeated its ring for good.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ARunnerOfSeveralCoresKeepsItsCoreFromAThreadPinnedToAnotherOnes(bool key)
+    {
+        Scheduler.StarvedPick = key;
+        ManualResetEventSlim check = Gate(), end = Gate();
+        GuestRun render = Runner("render", 94, Core0, check, end);
+        GuestRun main = Runner("main", 96, Core1, check, end);
+        GuestRun file = Runner("file", 158, AnyCore, check, end);
+        GuestRun sound = InLine("sound", 93, Core0, end);
+        SetWait(sound, starved: false);
+        Assert.Equal(key, Scheduler.ShouldYield(render.Thread));
+        Assert.False(Scheduler.ShouldYield(main.Thread));
+        Assert.Equal(!key, Scheduler.ShouldYield(file.Thread));
+        check.Set();
+        end.Set();
+        JoinAll(render, main, file, sound);
+    }
+
+    /// <summary>It leaves its core when the console would take it too: the third core's own thread wakes; and games
+    /// that give every thread every core, or no mask, keep strict priority.</summary>
+    [Theory]
+    [InlineData(Core0, Core1, AnyCore, Core2)]
+    [InlineData(AnyCore, AnyCore, AnyCore, AnyCore)]
+    [InlineData(0, 0, 0, 0)]
+    [InlineData(0, 0, AnyCore, 0)]
+    [InlineData(Core0, Core1, Core2, AnyCore)]
+    public void TheLowestRunnerLeavesWhenTheConsoleWouldTakeItsCoreToo(int first, int second, int low, int woken)
+    {
+        ManualResetEventSlim check = Gate(), end = Gate();
+        GuestRun render = Runner("render", 94, first, check, end);
+        GuestRun main = Runner("main", 96, second, check, end);
+        GuestRun file = Runner("file", 158, low, check, end);
+        GuestRun job = InLine("job", 97, woken, end);
+        SetWait(job, starved: false);
+        Assert.False(Scheduler.ShouldYield(render.Thread));
+        Assert.False(Scheduler.ShouldYield(main.Thread));
+        Assert.True(Scheduler.ShouldYield(file.Thread));
+        check.Set();
+        end.Set();
+        JoinAll(render, main, file, job);
+    }
+
+    /// <summary>A pinned runner is not protected: waiting for its own core with another one busy on lower work is what
+    /// the masks cost (FIFA 13 went from 38 to 19 frames/s with them on).</summary>
+    [Fact]
+    public void APinnedLowPriorityRunnerStillGivesItsCore()
+    {
+        ManualResetEventSlim check = Gate(), end = Gate();
+        GuestRun render = Runner("render", 94, Core0, check, end);
+        GuestRun main = Runner("main", 96, Core1, check, end);
+        GuestRun loader = Runner("loader", 158, Core2, check, end);
+        GuestRun sound = InLine("sound", 93, Core0, end);
+        SetWait(sound, starved: false);
+        Assert.False(Scheduler.ShouldYield(render.Thread));
+        Assert.True(Scheduler.ShouldYield(loader.Thread));
+        check.Set();
+        end.Set();
+        JoinAll(render, main, loader, sound);
+    }
+
     /// <summary>The rule looks at the cores at every check of every thread: it allocates nothing.</summary>
     [Fact]
     public void TheRuleAllocatesNothing()
