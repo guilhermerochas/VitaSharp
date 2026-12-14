@@ -472,24 +472,28 @@ public sealed class GeometrySnapshotDeltaTests : IDisposable
 
     /// <summary>
     /// Stores running against sweeps and kicks: a word published before a kick is in its copy. The writer stores a count
-    /// into every page in turn and publishes it after; the kick reads the published count first.
+    /// into every page in turn and publishes it after; the kick reads the published count first. A fast core stores over a
+    /// billion counts a second, so the count passes 2^32 during the kicks: the second case does it at once.
     /// </summary>
-    [Fact]
-    public void StoresConcurrentWithSweepsAreNotMissed()
+    [Theory]
+    [InlineData(8u)]
+    [InlineData(uint.MaxValue - 5_000_000)]
+    public void StoresConcurrentWithSweepsAreNotMissed(uint firstCount)
     {
         const uint Pages = 8;
         uint buffer = Buffer(Pages, 15);
-        for (uint page = 0; page < Pages; page++)
+        for (uint back = 1; back <= Pages; back++)
         {
-            GuestMemory.Write(buffer + page * Page, 0u);
+            uint count = firstCount - back;
+            GuestMemory.Write(buffer + (count % Pages) * Page, count);
         }
 
         List<DrawCommand> scene = [Draw(buffer, Pages * Page)];
-        uint published = 0;
+        uint published = firstCount - 1;
         bool stop = false;
         var writer = new Thread(() =>
         {
-            for (uint count = 1; !Volatile.Read(ref stop); count++)
+            for (uint count = firstCount; !Volatile.Read(ref stop); count++)
             {
                 GuestMemory.Write(buffer + (count % Pages) * Page, count);
                 Volatile.Write(ref published, count);
@@ -511,7 +515,7 @@ public sealed class GeometrySnapshotDeltaTests : IDisposable
             {
                 uint seen = Volatile.Read(ref published);
                 GeometrySnapshot snapshot = GeometrySnapshot.Take(scene)!;
-                for (uint back = 0; back < Pages && back < seen; back++)
+                for (uint back = 0; back < Pages; back++)
                 {
                     uint count = seen - back;
                     uint copy = CopiedWord(snapshot, buffer + (count % Pages) * Page);
