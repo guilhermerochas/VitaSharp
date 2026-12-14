@@ -294,6 +294,7 @@ public sealed partial class GeometrySnapshot
             return null;
         }
 
+        TestAfterIndexSearch?.Invoke();
         ranges.Sort(static (a, b) => a.Start.CompareTo(b.Start));
         foreach ((uint start, uint end) in ranges)
         {

@@ -29,6 +29,24 @@ public sealed partial class GpuQueue
         set => _prefetchOnWorker = value;
     }
 
+    /// <summary>VITASHARP_PREFETCH_SETTLED=1: what every queue starts with (<see cref="SkipSettledPrefetches"/>).</summary>
+    internal static readonly bool s_skipSettledKey = Environment.GetEnvironmentVariable(EnvVars.PrefetchSettled)?.Trim() == "1";
+
+    private volatile bool _skipSettledPrefetches = s_skipSettledKey;
+
+    /// <summary>Worker mode: the repeats of a combination that is settled (<see cref="PrefetchRequests.Settle"/>) are not
+    /// handed to the worker (tests switch it).</summary>
+    internal bool SkipSettledPrefetches
+    {
+        get => _skipSettledPrefetches;
+        set => _skipSettledPrefetches = value;
+    }
+
+    private static long s_settledSkips;
+
+    /// <summary>Repeated draws not prefetched again so far.</summary>
+    internal static long SettledSkips => Interlocked.Read(ref s_settledSkips);
+
     /// <summary>Commands left for the worker to prefetch, in submission order (worker mode).</summary>
     private readonly ConcurrentQueue<GpuCommand> _prefetchPending = new();
 
@@ -148,6 +166,6 @@ public sealed partial class GpuQueue
         string mode = s_prefetchWorkerMode ? "repeated draws on the GPU worker" : "every command on the game's threads";
         return $"PERF prefetch (shaders and pipelines of submitted commands): on the game's threads {Interlocked.Read(ref s_guestPrefetchTicks) * toMs:F3} ms/frame " +
             $"({Interlocked.Read(ref s_guestPrefetches) * perFrame:F0} calls/frame, timed 1 in {GuestPrefetchSample}), on the GPU worker {Interlocked.Read(ref s_workerPrefetchTicks) * toMs:F3} ms/frame " +
-            $"({Interlocked.Read(ref s_workerPrefetches) * perFrame:F0} calls/frame) ({mode})";
+            $"({Interlocked.Read(ref s_workerPrefetches) * perFrame:F0} calls/frame) ({mode}); repeats skipped {SettledSkips * perFrame:F0}/frame ({EnvVars.PrefetchSettled} {(s_skipSettledKey ? "on" : "off")})";
     }
 }

@@ -956,6 +956,25 @@ void gfx_draw_color_buffer(const ColorVertex *deviceVertices, int count, SceGxmP
     draw_sequential(primitive, count);
 }
 
+void gfx_draw_color_indexed(const ColorVertex *deviceVertices, const uint16_t *indices, int count,
+                            SceGxmPrimitiveType primitive)
+{
+    SceGxmFragmentProgram *fragment = fragment_program(FRAGMENT_COLOR, g_blend, g_target.msaa);
+    if (count <= 0 || fragment == NULL)
+    {
+        return;
+    }
+    sceGxmSetVertexProgram(g_context, g_colorVertexProgram);
+    sceGxmSetFragmentProgram(g_context, fragment);
+    set_identity_wvp(g_colorWvpParam);
+    sceGxmSetVertexStream(g_context, 0, deviceVertices);
+    int result = sceGxmDraw(g_context, primitive, SCE_GXM_INDEX_FORMAT_U16, indices, (unsigned int)count);
+    if (result < 0)
+    {
+        log_line("gfx: sceGxmDraw failed: 0x%08X", (unsigned int)result);
+    }
+}
+
 SceGxmFragmentProgram *gfx_custom_fragment_program(const SceGxmProgram *program, const char *name,
                                                    SceGxmOutputRegisterFormat outputFormat)
 {

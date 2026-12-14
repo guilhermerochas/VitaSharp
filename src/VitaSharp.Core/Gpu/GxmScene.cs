@@ -337,7 +337,7 @@ public sealed class SceneGate
 /// One draw call. Instances are pooled by <see cref="GpuQueue"/> (thousands per frame); the uniform data lives in a
 /// shared arena slice, so readers must use the uniform spans, never the arrays directly.
 /// </summary>
-public sealed class DrawCommand : GpuCommand
+public sealed partial class DrawCommand : GpuCommand
 {
     public GxmVertexProgram VertexProgram = null!;
     public GxmFragmentProgram FragmentProgram = null!;
@@ -463,6 +463,7 @@ public sealed class DrawCommand : GpuCommand
         VisAddress = 0;
         VisIncrement = false;
         InstanceCount = 1;
+        ForgetIndexRange();
         if (Geometry is { } geometry)
         {
             Geometry = null;

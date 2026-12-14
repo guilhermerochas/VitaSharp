@@ -378,6 +378,10 @@ public static class EnvVars
     /// <summary>=off: the GPU queue releases its semaphore and pulses its progress monitor for every command, as before
     /// (Gpu/GpuQueue.LightSignals; default: only a sleeping worker or a waiting thread is signalled).</summary>
     public const string GpuQueueLight = "VITASHARP_GPU_QUEUE_LIGHT";
+    /// <summary>=1, where the GPU worker prefetches (the phone): a repeated draw stops being prefetched on the GPU worker once its
+    /// combination was prefetched there with no shader left to compile, so nothing pending can be pulled forward by
+    /// another repeat (Gpu/GpuQueue.Prefetch.cs). Default: off. The log's PERF prefetch line counts the repeats skipped.</summary>
+    public const string PrefetchSettled = "VITASHARP_PREFETCH_SETTLED";
     /// <summary>=0: one process's GPU scene at a time (the others' submissions wait); default: processes sharing the GPU
     /// (the shell and an application) keep a scene open each and the backend interleaves their renderings
     /// (Gpu/GpuQueue.InterleaveScenes).</summary>
@@ -558,6 +562,10 @@ public static class EnvVars
 
 
     public const string Texdirty = "VITASHARP_TEXDIRTY";
+    /// <summary>=1 (diagnostic): the PERF texhash line, why the renderer hashed each texture's memory again (first time,
+    /// page written, only an edge page, grace sweep, forced, no tracking...), the bytes and how many were uploaded
+    /// (Gpu/TextureCheckStats.cs). Default: off.</summary>
+    public const string TexhashStats = "VITASHARP_TEXHASH_STATS";
     /// <summary>=0: vertex and index data are uploaded for every draw (no cached copies of unchanged ranges).</summary>
     public const string VertexCache = "VITASHARP_VERTEX_CACHE";
     /// <summary>1: vertex/index ranges below 16 KB are cached too, sub-allocated from large buffers (VulkanRenderer.VertexCache.cs).</summary>
@@ -606,6 +614,11 @@ public static class EnvVars
     /// copy arrays above 8 MB dropped when their draws ran. Default: each free snapshot keeps its copy array and a kick
     /// takes the one that fits best (no new array once the pool holds the largest scenes in flight).</summary>
     public const string GxmPool = "VITASHARP_GXM_POOL";
+    /// <summary>=1: the lowest and highest index that the kick of a held scene finds for each draw go with the draw, and the
+    /// GPU worker does not read its indices again, unless their pages may have been written around the kick
+    /// (Gpu/GeometrySnapshot.IndexRange.cs; needs the copy of written pages only, which the phone has). Default: off.
+    /// The log's PERF index range line says how many draws took each path.</summary>
+    public const string IndexRangeCarry = "VITASHARP_INDEX_RANGE_CARRY";
     /// <summary>=all (A/B): a uniform buffer's copy stops at any bound buffer address after it, also at indices the
     /// program does not read (default: only the program's own buffers bound the copy).</summary>
     public const string UbClamp = "VITASHARP_UB_CLAMP";

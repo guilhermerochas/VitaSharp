@@ -590,6 +590,7 @@ public static class SessionReport
         yield return VitaSharp.Core.Gpu.DrawCopyStats.Line(frames);
         yield return VitaSharp.Core.Gpu.DrawStageStats.Line(frames);
 
+        yield return VitaSharp.Core.Gpu.IndexRangeStats.Line(frames);
         // scenes into a buffer still displayed: the worker waits for its release, and draws kicked meanwhile read a copy
         // of their geometry; both reuse their objects (a count that keeps growing means something allocates per scene)
         yield return $"PERF held scenes: {VitaSharp.Core.Gpu.GeometrySnapshot.Taken / (double)frames:F2} geometry snapshots/frame ({VitaSharp.Core.Gpu.GeometrySnapshot.CopiedBytes / 1024.0 / frames:F0} KB/frame copied), {VitaSharp.Core.Gpu.GeometrySnapshot.Made} snapshot objects and {VitaSharp.Core.Hle.Modules.Gxm.DisplayWaitsMade} display waits made in all (reused once passed); {VitaSharp.Core.Gpu.GeometrySnapshot.PoolText()}; {VitaSharp.Core.Gpu.GeometrySnapshot.PageText(frames)}";

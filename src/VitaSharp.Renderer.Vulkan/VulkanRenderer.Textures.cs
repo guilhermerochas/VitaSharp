@@ -56,6 +56,12 @@ public sealed unsafe partial class VulkanRenderer
     private long _sweptFrame = -1;
     private long _sweepTicks;
 
+    /// <summary>VITASHARP_TEXHASH_STATS: why each texture was hashed (null: not counted; tests set it before the first
+    /// draw).</summary>
+    internal TextureCheckStats? TextureChecks { get; set; } = TextureCheckStats.Enabled ? new TextureCheckStats() : null;
+
+    private string TextureCheckReport() => TextureChecks is { } checks ? "\n" + checks.Line(FrameCount) : "";
+
     /// <summary>Folds the CPU/HLE page dirty table into page versions, once per frame (GPU worker thread).</summary>
     private void SweepDirtyPages()
     {
@@ -71,7 +77,7 @@ public sealed unsafe partial class VulkanRenderer
     }
 
     /// <summary>One-line texture cache report: how much guest memory was re-hashed per frame and how much was skipped.</summary>
-    public string? Report() => TextureCacheReport() + "\n" + GpuTimeReport() + (PassTimeReport() is { } passTimes ? "\n" + passTimes : "") + "\n" + SyncReport() + ReplayReport() + DrawRingReport() + NanReport() + "\n" + VramReport() + ResScaleReport() + MobileReport() + WorkerProfReport();
+    public string? Report() => TextureCacheReport() + TextureCheckReport() + "\n" + GpuTimeReport() + (PassTimeReport() is { } passTimes ? "\n" + passTimes : "") + "\n" + SyncReport() + ReplayReport() + DrawRingReport() + NanReport() + "\n" + VramReport() + ResScaleReport() + MobileReport() + WorkerProfReport();
 
     public string TextureCacheReport()
     {

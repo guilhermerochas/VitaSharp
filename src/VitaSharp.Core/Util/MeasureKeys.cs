@@ -24,6 +24,7 @@ public static class MeasureKeys
     {
         return Format(GcPacer.ThresholdInEffectKb)
             + MeasurementKeys(backend)
+            + WorkerKeys()
             + HostThreadKeys(backend?.PresentPath, GpuSubmitterThread.Changed != null, Kernel.Scheduler.StarvedPick, Kernel.Scheduler.CoreAffinity);
     }
 
@@ -47,6 +48,14 @@ public static class MeasureKeys
             + $", {EnvVars.AndroidSurfaceSize} {SurfaceSize ?? "the window's own"}{Asked(EnvVars.AndroidSurfaceSize)}"
             + $", {EnvVars.MeasureResScale} {scale}{Asked(EnvVars.MeasureResScale)}";
     }
+
+    /// <summary>The keys of the GPU worker's work for each draw.</summary>
+    private static string WorkerKeys() =>
+        $", {EnvVars.PrefetchSettled} {State(GpuQueue.s_skipSettledKey)}"
+            + $", {EnvVars.IndexRangeCarry} {State(GeometrySnapshot.CarryIndexRanges)}"
+            + $", {EnvVars.TexhashStats} {State(TextureCheckStats.Enabled)}";
+
+    private static string State(bool on) => on ? "on" : "off";
 
     private static string Asked(string key)
     {
