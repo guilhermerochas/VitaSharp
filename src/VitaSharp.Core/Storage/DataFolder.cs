@@ -80,6 +80,10 @@ public static class DataFolder
     /// the data folder (Android: the app's internal storage); null: both in the data folder.</summary>
     public static (string ShaderCache, string CodeCache)? Caches { get; set; }
 
+    /// <summary>What the last move of old caches out of the data folder did or why it stopped, set by such a front-end
+    /// (no path in it); empty: nothing to say.</summary>
+    public static string CachesMove { get; set; } = "";
+
     /// <summary>The F8 capture's line on where the caches are, with the data folder as &lt;data&gt; and any other place as
     /// &lt;internal&gt; (never a path).</summary>
     public static string CacheLine()
@@ -89,7 +93,7 @@ public static class DataFolder
             return "caches: shader cache <data>/shadercache, code cache <data>/codecache";
         }
 
-        return $"caches: shader cache {Placeholder(caches.ShaderCache)}, code cache {Placeholder(caches.CodeCache)}";
+        return $"caches: shader cache {Placeholder(caches.ShaderCache)}, code cache {Placeholder(caches.CodeCache)}" + (CachesMove.Length > 0 ? "; " + CachesMove : "");
     }
 
     /// <summary>A cache folder named by its place: under the data folder as &lt;data&gt;/..., else &lt;internal&gt;/... (the last

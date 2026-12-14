@@ -223,11 +223,14 @@ public sealed class DataFolderTests : IDisposable
             string line = DataFolder.CacheLine();
             Assert.Equal("caches: shader cache <data>/shadercache, code cache <internal>/cache/codecache", line);
             Assert.DoesNotContain(_root, line);
+            DataFolder.CachesMove = "stopped: why";
+            Assert.Equal(line + "; stopped: why", DataFolder.CacheLine());
         }
         finally
         {
             DataFolder.Active = before;
             DataFolder.Caches = beforeCaches;
+            DataFolder.CachesMove = "";
         }
     }
 
