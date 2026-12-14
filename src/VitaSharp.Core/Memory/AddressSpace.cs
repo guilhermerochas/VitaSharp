@@ -74,12 +74,12 @@ public sealed unsafe class AddressSpace
     [ThreadStatic] private static AddressSpace? t_current;
 
     /// <summary>The space the calling host thread works in (the first process's when it chose none).</summary>
-    public static AddressSpace? Current => t_current ?? GuestMemory.Instance?.Primary;
+    public static AddressSpace? Current => (GuestMemory.s_everyThreadsBase != null ? null : t_current) ?? GuestMemory.Instance?.Primary;
 
     private static void SetThread(AddressSpace? addressSpace)
     {
         t_current = addressSpace;
-        GuestMemory.t_base = addressSpace == null ? null : addressSpace.Base;
+        ThreadSpaces.Set(addressSpace == null ? null : addressSpace.Base);
     }
 
     /// <summary>

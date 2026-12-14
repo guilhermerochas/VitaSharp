@@ -204,7 +204,7 @@ public static unsafe class Jit
                 Name = $"JIT worker {i}",
                 Priority = WorkerPriority
             };
-            t.Start();
+            Util.HostThreads.StartProcessWide(t);
         }
     }
 

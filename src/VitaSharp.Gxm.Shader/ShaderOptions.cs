@@ -47,15 +47,23 @@ public static class ShaderOptions
     [ThreadStatic]
     private static ulong s_read;
 
+    /// <summary>Translations recording now, on any thread: with none, a read (every draw asks for the uniform layout) has
+    /// nobody to tell and costs no thread-static lookup. A thread sees its own recording in it whatever the others do.</summary>
+    private static int s_recording;
+
     /// <summary>Records that the current thread's translation read the option(s) in <paramref name="mask"/>.</summary>
     internal static void NoteRead(ulong mask)
     {
-        s_read |= mask;
+        if (s_recording != 0)
+        {
+            s_read |= mask;
+        }
     }
 
     /// <summary>Starts recording the options this thread reads (a translation runs on one thread).</summary>
     internal static void BeginTracking()
     {
+        Interlocked.Increment(ref s_recording);
         s_read = 0;
     }
 
@@ -64,6 +72,7 @@ public static class ShaderOptions
     {
         ulong read = s_read;
         s_read = 0;
+        Interlocked.Decrement(ref s_recording);
         return read;
     }
 

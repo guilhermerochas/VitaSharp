@@ -575,6 +575,7 @@ public static class SessionReport
             yield return l;
         }
 
+        yield return VitaSharp.Core.Memory.ThreadSpaces.Line();
         yield return $"PERF uniforms: recycled chunks zeroed {VitaSharp.Core.Gpu.UniformArena.ClearedBytes / 1024.0 / frames:F0} KB/frame in {VitaSharp.Core.Gpu.UniformArena.ClearTicks * 1000.0 / System.Diagnostics.Stopwatch.Frequency / frames:F3} ms/frame; copied by the guest {VitaSharp.Core.Hle.Modules.Gxm.UniformBytesCopied / 1024.0 / frames:F0} KB/frame; slot tails zeroed {VitaSharp.Core.Hle.Modules.Gxm.UniformTailBytesZeroed / 1024.0 / frames:F0} KB/frame; read from a copy shared in the scene {VitaSharp.Core.Hle.Modules.Gxm.UniformBytesShared / 1024.0 / frames:F0} KB/frame; managed chunks made {VitaSharp.Core.Gpu.UniformArena.NewManagedChunks} ({VitaSharp.Core.Gpu.UniformArena.NewManagedChunkBytes / 1048576.0:F1} MB)" + (VitaSharp.Core.Hle.Modules.Gxm.UbZeroCheckDraws > 0 ? $"; check: {VitaSharp.Core.Hle.Modules.Gxm.UbZeroCheckBad} of {VitaSharp.Core.Hle.Modules.Gxm.UbZeroCheckDraws} slices with unwritten words" : "");
         if (VitaSharp.Core.Hle.Modules.Gxm.UbStatReport() is { } ubs)
         {

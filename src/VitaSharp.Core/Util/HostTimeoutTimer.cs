@@ -353,7 +353,7 @@ public static class HostTimeoutTimer
             long initial = PreciseSleep.InitialOvershootMicroseconds(OperatingSystem.IsWindows()) * Stopwatch.Frequency / 1_000_000;
             s_queue = new DeadlineQueue(new RealHost(timer), initial, SpinAllowed);
             var thread = new Thread(Run) { IsBackground = true, Name = "HLE timeouts", Priority = ThreadPriority.AboveNormal };
-            thread.Start();
+            HostThreads.StartProcessWide(thread);
             Volatile.Write(ref s_started, true);
             return true;
         }
