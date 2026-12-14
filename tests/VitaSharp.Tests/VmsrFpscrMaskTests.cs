@@ -61,7 +61,7 @@ public sealed unsafe class VmsrFpscrMaskTests
         }
     }
 
-    [Theory]
+    [UnicornTheory]
     [MemberData(nameof(Written))]
     public void VmsrThenVmrsReadsWhatTheCortexA9Reads(uint written, string what)
     {

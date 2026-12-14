@@ -12,8 +12,10 @@ namespace VitaSharp.Tests;
 /// Vulkan device. A measured draw runs the <see cref="Core.Gxm.Shader.ShaderHints.PositionRange"/> variant of its
 /// vertex shader, which folds every clip-space z, w and z/w into its slot of the frame's position range buffer; the
 /// "[clip-zw]" line names the draw with the ranges read back. In a capture the measured draws are those of vertex
-/// programs that had a fully clipped draw (VulkanRenderer.ClipStats.cs); the software device has no pipeline
-/// statistics, so the test measures every draw (<see cref="VulkanRendererOptions.ClipZwAllDraws"/>).
+/// programs that had a fully clipped draw (VulkanRenderer.ClipStats.cs). The software devices differ there: SwiftShader
+/// (Windows) has no pipeline statistics, so no draw is ever named and the tests measure every draw
+/// (<see cref="VulkanRendererOptions.ClipZwAllDraws"/>); Mesa's lavapipe (Linux CI) has them, so the draws of a vertex
+/// program are measured once a fully clipped draw of that program was counted.
 /// </summary>
 [Collection("guest")]
 public sealed class RendererClipZwTests(GuestMemoryFixture fx, ITestOutputHelper output)
@@ -25,7 +27,7 @@ public sealed class RendererClipZwTests(GuestMemoryFixture fx, ITestOutputHelper
     public void TheClipZwLineHasTheRangeOfEachMeasuredDraw()
     {
         using IDisposable driver = SoftwareVulkan.Use();
-        (string? line, long measured) = Run("clipzw-on", clipStats: true, allDraws: true);
+        (string? line, long measured, _, _) = Run("clipzw-on", clipStats: true, allDraws: true);
         output.WriteLine(line ?? "(no line)");
 
         Assert.Equal(2L, measured);
@@ -36,18 +38,41 @@ public sealed class RendererClipZwTests(GuestMemoryFixture fx, ITestOutputHelper
     }
 
     /// <summary>Without the capture's statistics nothing is measured (no variant, no line), and with them only the
-    /// draws of vertex programs that had a fully clipped draw are: none in a run where every draw is new.</summary>
+    /// draws of vertex programs that had a fully clipped draw are. Both scenes draw with the same vertex program and
+    /// each ends with sceGxmFinish, so the statistics of present #1 are read before present #2 is recorded. On a device
+    /// without pipeline statistics (SwiftShader) no draw is known to be fully clipped: nothing is measured, and the
+    /// "[clip]" line says why. On a device with them (lavapipe, the Linux CI) the draw of present #1 (z = 1.5, past the
+    /// far plane) is counted fully clipped and names the program: only its draw of present #2 (z = -0.5) is measured,
+    /// never the draw of present #1, which ran before the program was named.</summary>
     [SoftwareVulkanFact]
     public void OnlyTheCaptureMeasuresAndOnlyTheDrawsItNamed()
     {
         using IDisposable driver = SoftwareVulkan.Use();
-        (string? offLine, long offMeasured) = Run("clipzw-off", clipStats: false, allDraws: true);
+        (string? offLine, long offMeasured, _, _) = Run("clipzw-off", clipStats: false, allDraws: true);
         Assert.Null(offLine);
         Assert.Equal(0L, offMeasured);
 
-        (string? namedLine, long namedMeasured) = Run("clipzw-named", clipStats: true, allDraws: false);
-        Assert.Null(namedLine);
-        Assert.Equal(0L, namedMeasured);
+        (string? namedLine, long namedMeasured, bool statistics, string? clipLine) = Run("clipzw-named", clipStats: true, allDraws: false);
+        output.WriteLine($"pipeline statistics: {statistics}");
+        output.WriteLine(clipLine ?? "(no clip line)");
+        output.WriteLine(namedLine ?? "(no clip-zw line)");
+        if (!statistics)
+        {
+            Assert.NotNull(clipLine);
+            Assert.StartsWith("[clip] not measured: the GPU driver has no pipeline statistics queries", clipLine);
+            Assert.Null(namedLine);
+            Assert.Equal(0L, namedMeasured);
+            return;
+        }
+
+        Assert.NotNull(clipLine);
+        Assert.Matches(@"fully clipped \d+: p1#1@", clipLine);
+        Assert.Equal(1L, namedMeasured);
+        Assert.NotNull(namedLine);
+        Assert.StartsWith("[clip-zw] presents #1-#2: 1 draws measured (vertex programs with a fully clipped draw): p2#", namedLine);
+        Assert.Contains("z [-0.5,-0.5] w [1,1] z/w [-0.5,-0.5]", namedLine);
+        Assert.DoesNotContain("p1#", namedLine);
+        Assert.DoesNotContain("z [1.5,1.5]", namedLine);
     }
 
     /// <summary>The measuring run under the Khronos validation layer with synchronization validation (binding 9 in the
@@ -63,7 +88,7 @@ public sealed class RendererClipZwTests(GuestMemoryFixture fx, ITestOutputHelper
         var sink = new ValidationSink();
         ILogSink? savedSink = Log.Sink;
         Log.Sink = sink;
-        (string? line, long measured) result;
+        (string? line, long measured, bool, string?) result;
         try
         {
             result = Run("clipzw-valid", clipStats: true, allDraws: true, validation: true);
@@ -125,7 +150,9 @@ public sealed class RendererClipZwTests(GuestMemoryFixture fx, ITestOutputHelper
         }
     }
 
-    private (string? Line, long Measured) Run(string tag, bool clipStats, bool allDraws, bool validation = false)
+    /// <summary>The run's "[clip-zw]" line and measured draws, whether the device counts pipeline statistics, and its
+    /// "[clip]" line (the window flushed at the end, or the notice of a device without statistics).</summary>
+    private (string? Line, long Measured, bool Statistics, string? ClipLine) Run(string tag, bool clipStats, bool allDraws, bool validation = false)
     {
         VulkanRenderer renderer = new(new VulkanRendererOptions
         {
@@ -157,7 +184,8 @@ public sealed class RendererClipZwTests(GuestMemoryFixture fx, ITestOutputHelper
             harness.Emu.Gpu.WaitIdle();
             harness.Emu.Gpu.Backend = null;
             renderer.FlushClipZw();
-            return (renderer.LastClipZwLine, renderer.ClipZwDrawsMeasured);
+            renderer.FlushClipStats();
+            return (renderer.LastClipZwLine, renderer.ClipZwDrawsMeasured, renderer.ClipStatsSupported, renderer.LastClipLine);
         }
         finally
         {

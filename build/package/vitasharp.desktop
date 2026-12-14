@@ -2,7 +2,7 @@
 Type=Application
 Name=VitaSharp
 GenericName=PlayStation Vita Emulator
-Comment=Experimental PlayStation Vita emulator
+Comment=Experimental PlayStation Vita emulator and game launcher
 Exec=VitaSharp.Desktop %f
 Icon=vitasharp
 Terminal=false
