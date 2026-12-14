@@ -27,38 +27,36 @@ public sealed class PhoneDefaultsTests
     public void TheTranslatorKeepsRegistersAndFlagsInTheHostOnAndroid(bool android, bool expected) =>
         Assert.Equal(expected, Arm64Emitter.OnByDefault(android));
 
-    /// <summary>Who waits too long for a core gets the turn the console would give it: on Android unless the key says
-    /// otherwise, on the desktop only when asked for.</summary>
+    /// <summary>Who waits too long for a core gets the turn the console would give it only when asked for: with the other three
+    /// keys below it raised the frames per second and slowed the game itself (the match clock of FIFA 13, 14/12/2026).</summary>
     [Theory]
-    [InlineData(null, true, true)]
-    [InlineData("", true, true)]
-    [InlineData("1", true, true)]
-    [InlineData("0", true, false)]
-    [InlineData("x", true, false)]
-    [InlineData(null, false, false)]
-    [InlineData("1", false, true)]
-    public void AStarvedThreadGetsItsTurnOnAndroid(string? value, bool android, bool expected) =>
-        Assert.Equal(expected, VitaSharp.Core.Kernel.Scheduler.StarvedPickFrom(value, android));
+    [InlineData(null, false)]
+    [InlineData("", false)]
+    [InlineData("1", true)]
+    [InlineData("0", false)]
+    [InlineData("x", false)]
+    public void AStarvedThreadGetsItsTurnWhenAsked(string? value, bool expected) =>
+        Assert.Equal(expected, VitaSharp.Core.Kernel.Scheduler.StarvedPickFrom(value));
 
     [Theory]
-    [InlineData(null, "Queue")]
-    [InlineData("", "Queue")]
+    [InlineData(null, "Worker")]
+    [InlineData("", "Worker")]
     [InlineData("queue", "Queue")]
     [InlineData("1", "Thread")]
     [InlineData("0", "Worker")]
     [InlineData("x", "Worker")]
-    public void ThePresentsHaveTheirOwnQueueOnAndroid(string? value, string mode) =>
-        Assert.Equal(mode, VulkanRenderer.PresentModeFrom(value, android: true).ToString());
+    public void ThePresentsHaveTheirOwnQueueWhenAsked(string? value, string mode) =>
+        Assert.Equal(mode, VulkanRenderer.PresentModeFrom(value).ToString());
 
     [Theory]
-    [InlineData(null, true)]
-    [InlineData("", true)]
+    [InlineData(null, false)]
+    [InlineData("", false)]
     [InlineData("big", true)]
     [InlineData(" BIG ", true)]
     [InlineData("load", false)]
     [InlineData("0", false)]
     [InlineData("off", false)]
-    public void TheSceneRecorderGoesToTheFastCores(string? value, bool expected) =>
+    public void TheSceneRecorderGoesToTheFastCoresWhenAsked(string? value, bool expected) =>
         Assert.Equal(expected, ThreadPlacementPlanner.ParseGxmThread(value));
 
     /// <summary>The Android app does not run here: its source uses the rule tested above.</summary>
@@ -69,27 +67,24 @@ public sealed class PhoneDefaultsTests
         Assert.Contains("ThreadPlacementPlanner.ParseGxmThread(", source, StringComparison.Ordinal);
     }
 
-    /// <summary>The young collections at the frame boundary: 3 MB on Android, off elsewhere, the value (KB) forces them
-    /// and 0 turns them off.</summary>
+    /// <summary>The young collections at the frame boundary: off unless the value (KB) asks for them.</summary>
     [Theory]
-    [InlineData(null, true, 3072)]
-    [InlineData(null, false, 0)]
-    [InlineData("", true, 3072)]
-    [InlineData("x", true, 3072)]
-    [InlineData("0", true, 0)]
-    [InlineData("-5", true, 0)]
-    [InlineData("2048", true, 2048)]
-    [InlineData("2048", false, 2048)]
-    public void YoungCollectionsAreAtTheFrameBoundaryOnAndroid(string? value, bool android, long expectedKb) =>
-        Assert.Equal(expectedKb, GcPacer.ThresholdKb(value, android));
+    [InlineData(null, 0)]
+    [InlineData("", 0)]
+    [InlineData("x", 0)]
+    [InlineData("0", 0)]
+    [InlineData("-5", 0)]
+    [InlineData("2048", 2048)]
+    public void YoungCollectionsAreAtTheFrameBoundaryWhenAsked(string? value, long expectedKb) =>
+        Assert.Equal(expectedKb, GcPacer.ThresholdKb(value));
 
-    /// <summary>The default stays below the smallest gen0 budget of the Android build: at or above it, the thread that
+    /// <summary>The measured value stays below the smallest gen0 budget of the Android build: at or above it, the thread that
     /// allocates would cross the budget first and run the collection itself.</summary>
     [Fact]
     public void TheFrameBoundaryComesBeforeTheGen0BudgetOfTheAndroidBuild()
     {
         long budgetKb = Convert.ToInt64(PhoneProfile.Gen0Budget, 16) / 1024;
 
-        Assert.InRange(GcPacer.ThresholdKb(null, android: true), 1, budgetKb - 1);
+        Assert.InRange(GcPacer.PhoneKb, 1, budgetKb - 1);
     }
 }

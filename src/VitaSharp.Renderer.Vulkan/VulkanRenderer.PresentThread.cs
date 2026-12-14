@@ -10,7 +10,7 @@ namespace VitaSharp.Renderer.Vulkan;
 /// The queue is shared by both threads, so every vkQueueSubmit/vkQueuePresentKHR holds <see cref="_queueLock"/>; the
 /// swapchain is never used by both at once (the acquire waits for the present).
 /// <para>
-/// VITASHARP_PRESENT_THREAD=queue (the default on Android; 0 there: from the GPU worker):
+/// VITASHARP_PRESENT_THREAD=queue:
 /// the same, on a queue of its own (<see cref="VkCore.TryGetPresentQueue"/>). Android
 /// takes the image at once and then, still inside vkQueuePresentKHR, may wait until the GPU finished the image queued
 /// before it (BufferQueueProducer, "Throttling EGL Production"): two flips close together kept the GPU worker asleep
@@ -29,11 +29,10 @@ public sealed unsafe partial class VulkanRenderer
         Worker, Thread, Queue
     }
 
-    /// <summary>The mode for a value of <see cref="EnvVars.PresentThread"/>; unset: a queue of its own on Android, the
-    /// GPU worker elsewhere; anything else (0): the GPU worker.</summary>
-    internal static PresentMode PresentModeFrom(string? value, bool android = false) => value?.Trim().ToLowerInvariant() switch
+    /// <summary>The mode for a value of <see cref="EnvVars.PresentThread"/>; unset or anything
+    /// else (0): the GPU worker.</summary>
+    internal static PresentMode PresentModeFrom(string? value) => value?.Trim().ToLowerInvariant() switch
     {
-        null or "" => android ? PresentMode.Queue : PresentMode.Worker,
         "1" => PresentMode.Thread,
         "queue" => PresentMode.Queue,
         _ => PresentMode.Worker,
@@ -41,7 +40,7 @@ public sealed unsafe partial class VulkanRenderer
 
     /// <summary>The mode a renderer or a device made now gets.</summary>
     internal static PresentMode PresentModeAsked() =>
-        PresentModeFrom(Environment.GetEnvironmentVariable(EnvVars.PresentThread), OperatingSystem.IsAndroid());
+        PresentModeFrom(Environment.GetEnvironmentVariable(EnvVars.PresentThread));
 
     /// <summary>Read per renderer (not static): tests compare the modes in one process.</summary>
     private readonly PresentMode _presentMode = PresentModeAsked();

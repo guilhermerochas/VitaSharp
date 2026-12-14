@@ -193,7 +193,7 @@ public static class EnvVars
     public const string SchedPriorityTail = "VITASHARP_SCHED_PRIORITY_TAIL";
     /// <summary>=1: a thread in line for a core for 2 ms that the console would be running now (by the affinity masks)
     /// takes the core of a runner it would not, and a runner whose mask names several cores keeps its core against the
-    /// threads the console would not run in its place; =0: off. Default: on on Android, off elsewhere
+    /// threads the console would not run in its place; default off
     /// (Kernel/Scheduler.StarvedPick.cs).</summary>
     public const string SchedStarvedPick = "VITASHARP_SCHED_STARVED_PICK";
     /// <summary>=always (A/B): a call on a semaphore or event flag pays the whole scheduler class even when it neither
@@ -415,7 +415,7 @@ public static class EnvVars
     public const string MeasureResScale = "VITASHARP_MEASURE_RES_SCALE";
     /// <summary>1: vkQueuePresentKHR runs on a thread of its own, off the GPU worker (VulkanRenderer.PresentThread.cs);
     /// queue: on that thread and on a device queue of its own, so a present that blocks holds no submit; 0: from the GPU
-    /// worker. Default: queue on Android (a device with no queue to spare presents from the worker), 0 elsewhere.</summary>
+    /// worker. Default: 0. With queue, a device with no queue to spare presents from the worker.</summary>
     public const string PresentThread = "VITASHARP_PRESENT_THREAD";
 
     /// <summary>1: on a turned display (a landscape game on a portrait phone) the swapchain has the panel's orientation
@@ -667,8 +667,8 @@ public static class EnvVars
     /// <summary>Linux and Android: =0 leaves the background threads (speculative JIT precompile, spare shader workers,
     /// texture transcoders) at nice 0 instead of 5-10, to compare (Core Util/HostThreads.cs LowerCurrent).</summary>
     public const string BackgroundNice = "VITASHARP_BG_NICE";
-    /// <summary>Android: =big (the default) moves the guest thread recording the GXM scenes (the last one to call
-    /// sceGxmBeginScene) to the fast cores as soon as it changes, beyond the hot-thread slots; =load: placed by its load
+    /// <summary>Android: =big moves the guest thread recording the GXM scenes (the last one to call
+    /// sceGxmBeginScene) to the fast cores as soon as it changes, beyond the hot-thread slots; default: placed by its load
     /// (Mobile.Core Performance/ThreadPlacement.cs, Core Util/GpuSubmitterThread.cs).</summary>
     public const string AndroidGxmThread = "VITASHARP_ANDROID_GXM_THREAD";
     /// <summary>Android: =info, =debug or =all keeps forwarding info/debug lines to logcat while a game runs (by
@@ -821,7 +821,7 @@ public static class EnvVars
     /// EventListener, Native AOT only with EventSourceSupport). Default off: the listener costs allocations of the
     /// runtime's own event dispatch.</summary>
     public const string GcTrace = "VITASHARP_GC_TRACE";
-    /// <summary>=&lt;KB&gt; (below the gen0 budget; default: 3072 on Android, 0 = off elsewhere) runs the young collection on a thread of
+    /// <summary>=&lt;KB&gt; (e.g. 3072, below the gen0 budget; default: 0, off) runs the young collection on a thread of
     /// its own right after a present once that much was allocated since the last one, instead of on whichever thread
     /// crosses the budget (a nice-10 precompile thread or a guest thread on a slow core; Util/GcPacer.cs). The PERF gc
     /// window line splits these collections' pauses from the others.</summary>

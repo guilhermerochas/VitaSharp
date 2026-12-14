@@ -4,8 +4,8 @@ using System.Text;
 namespace VitaSharp.Core.Util;
 
 /// <summary>
-/// Frame-boundary young collections (<c>VITASHARP_GC_PACE=&lt;KB&gt;</c>; on Android <see cref="AndroidDefaultKb"/> by
-/// default, off elsewhere, 0 turns them off): once that much managed
+/// Frame-boundary young collections (<c>VITASHARP_GC_PACE=&lt;KB&gt;</c>; <see cref="PhoneKb"/> is the
+/// value measured on a phone; off by default): once that much managed
 /// memory was allocated since the last gen0 collection, the next present wakes a thread of its own that runs the gen0
 /// collection (<see cref="GC.Collect(int, GCCollectionMode, bool)"/>, forced, blocking) right after the frame was handed
 /// to the GPU, before the gen0 budget runs out on whatever thread allocates next.
@@ -117,21 +117,13 @@ public static class GcPacer
         EnsureThread().Set();
     }
 
-    /// <summary>The default on Android, below its gen0 budget (GCgen0size 4 MB). Measured on a phone with two fast cores
+    /// <summary>The value measured for Android, below its gen0 budget (GCgen0size 4 MB). Measured on a phone with two fast cores
     /// (up to 13/12/2026, the same title starting, same heap size): 63 ms per collection in 105 sessions without it, 26 ms
     /// in 35 with it; the longest pause of a window, median, 105 to 49 ms. Not measured with a single fast core.</summary>
-    internal const long AndroidDefaultKb = 3072;
+    internal const long PhoneKb = 3072;
 
-    /// <summary>The threshold in KB for a value of <see cref="EnvVars.GcPace"/> (null or not a number: the default).</summary>
-    internal static long ThresholdKb(string? value, bool android)
-    {
-        if (long.TryParse(value, out long kb))
-        {
-            return Math.Max(0, kb);
-        }
-
-        return android ? AndroidDefaultKb : 0;
-    }
+    /// <summary>The threshold in KB for a value of <see cref="EnvVars.GcPace"/> (null or not a number: 0, off).</summary>
+    internal static long ThresholdKb(string? value) => long.TryParse(value, out long kb) ? Math.Max(0, kb) : 0;
 
     /// <summary>What the frame-boundary collections of a window did (pure, unit-tested); empty without any.</summary>
     internal static string Detail(int collections, long promotedBytes, long longestPauseTicks, ulong cores, Func<int, long> coreMaxKhz)
@@ -206,7 +198,7 @@ public static class GcPacer
             return threshold;
         }
 
-        long kb = ThresholdKb(Environment.GetEnvironmentVariable(EnvVars.GcPace), OperatingSystem.IsAndroid());
+        long kb = ThresholdKb(Environment.GetEnvironmentVariable(EnvVars.GcPace));
         Interlocked.CompareExchange(ref s_thresholdBytes, kb * 1024, -1);
         return Interlocked.Read(ref s_thresholdBytes);
     }

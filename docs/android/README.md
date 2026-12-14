@@ -292,11 +292,11 @@ The game process places its hot threads itself (`Platforms/Android/Game/GamePerf
   boot step nice 10 (Android's `THREAD_PRIORITY_BACKGROUND`), spare shader workers, the shader prewarm and the texture
   transcoders nice 5. Under the Linux scheduler a nice-0 guest thread sharing a core with a nice-5 one gets ~75% of
   it, with a nice-10 one ~90%. `VITASHARP_BG_NICE=0` in `config/env.txt` keeps them at nice 0 (A/B).
-- **Frame-boundary young collections** (on by default on Android, `Core Util/GcPacer.cs`): a workstation collection runs
+- **Frame-boundary young collections** (off by default, `Core Util/GcPacer.cs`): a workstation collection runs
   entirely on the thread whose allocation crossed the gen0 budget, while every managed thread waits; on the phone that
   is often a nice-10 precompile thread or a guest thread on a slow core, and FIFA 13's match paused 44-55 ms per GC
   (160 ms with background shader compiles busy) against 8.8 ms when a nice-0 thread crossed it.
-  `VITASHARP_GC_PACE=<KB>` (default `3072`, below the 4-6 MB gen0 budget; `0` in `config/env.txt` turns it off) runs the gen0 collection
+  `VITASHARP_GC_PACE=<KB>` (in `config/env.txt`; `3072` is below the 4-6 MB gen0 budget) runs the gen0 collection
   on a nice-0 thread of its own, pinned to the fastest cluster (the A76s) and in the ADPF session, right after a
   present once that much was allocated since the last one (the match's young GCs on the A55s took 33 ms at the median
   for ~10 ms of work). The
@@ -385,13 +385,13 @@ The game process places its hot threads itself (`Platforms/Android/Game/GamePerf
   that are not hot (a game's job, audio and file threads) run on every core while the hot threads leave at least half a
   fast core idle (the shader workers' rule), and sends them back to the slow cores once the hot threads fill the fast
   ones. For games whose main thread waits for its job threads.
-- **Presents on a queue of their own** (on by default, `VITASHARP_PRESENT_THREAD=0` in `config/env.txt` turns it off):
+- **Presents on a queue of their own** (off by default, `VITASHARP_PRESENT_THREAD=queue` in `config/env.txt`):
   `vkQueuePresentKHR` may block until the GPU finished the image before; on a thread and a device queue of their own the
   presents hold no submit of the next frame. A device with no queue to spare presents from the GPU worker, as with `0`.
-- **The turn of a thread that waits for a core** (on by default, `VITASHARP_SCHED_STARVED_PICK=0` turns it off): a guest
+- **The turn of a thread that waits for a core** (off by default, `VITASHARP_SCHED_STARVED_PICK=1`): a guest
   thread that the Vita would be running, in line for an emulated core for 2 ms, takes the one of a thread the Vita would
   not be running (a game's file thread behind its render and job threads: voices that ran out of data).
-- **GXM scene recorder on the fast cores** (on by default, `VITASHARP_ANDROID_GXM_THREAD=load` turns it off): `=big` moves the guest
+- **GXM scene recorder on the fast cores** (off by default, `VITASHARP_ANDROID_GXM_THREAD`): `=big` moves the guest
   thread that began the last GXM scene (often a game's render job thread, not its main thread) to the fast cluster as
   soon as it changes. The previous one leaves the fast cores after 100 ms without a scene, to the cores its load gives
   it, so threads that take the scenes in turns cost no system call per scene; the log says `GXM scenes recorded on thread N: moved to ...`, and
