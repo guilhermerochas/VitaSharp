@@ -806,12 +806,46 @@ public sealed class CodePrecompiler
                     _budget.CountEmptyStep();
                 }
 
-                _work.Wait(100);
+                if (background && OnDemand)
+                {
+                    WaitForDemand();
+                }
+                else
+                {
+                    _work.Wait(100);
+                }
             }
         }
 
         Jit.StaticExits = null;
         Jit.ReuseFreedCode = false;
+    }
+
+    /// <summary>
+    /// On demand, waits for work this thread may take. The backlog it leaves to the JIT signals <see cref="_work"/> too:
+    /// those signals go first, without a step each, and the queues are looked at again after them (work is queued before
+    /// its signal, so none is missed). The time limit is only a safety net: each wait on the semaphore spins before it
+    /// sleeps, and there are two such threads per loaded module.
+    /// </summary>
+    private void WaitForDemand()
+    {
+        while (_work.Wait(0))
+        {
+        }
+
+        if (!_demand.IsEmpty || !_executed.IsEmpty)
+        {
+            return;
+        }
+
+        try
+        {
+            _work.Wait(1000, _stop.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            // Stop: the caller's loop ends
+        }
     }
 
     /// <summary>"PERF allocators" site of these threads: a workstation GC runs on the thread whose allocation triggered
