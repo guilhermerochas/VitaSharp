@@ -22,6 +22,7 @@ public static class ShaderOptions
     public const ulong SplitUniformSlots = 1ul << 8;
     public const ulong VectorLoads = 1ul << 9;
     public const ulong FaceRegister = 3ul << 10;
+    public const ulong PixelPositionRegisters = 1ul << 12;
 
     /// <summary>Every field of the option word, with its name.</summary>
     public static readonly (ulong Mask, string Name)[] All =

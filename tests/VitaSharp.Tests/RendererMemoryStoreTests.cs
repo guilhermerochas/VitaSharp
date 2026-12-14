@@ -55,7 +55,7 @@ public sealed class RendererMemoryStoreTests(GuestMemoryFixture fx)
     }
 
     /// <summary>VMOV.S32 o0 = pa0.</summary>
-    private static readonly ulong s_movPa0ToO0 = UsseEncoding.Encode(VmovPattern, ('s', 1), ('o', 2), ('h', 1), ('l', 1), ('j', 0), ('f', 2), ('u', 0));
+    internal static readonly ulong s_movPa0ToO0 = UsseEncoding.Encode(VmovPattern, ('s', 1), ('o', 2), ('h', 1), ('l', 1), ('j', 0), ('f', 2), ('u', 0));
 
     /// <summary>A fragment GXP with uniform buffer 0 (<paramref name="bufferBytes"/>, its pointer in sa0) running
     /// <paramref name="code"/>; <paramref name="nativeColour"/>: the colour is o0 as UCHAR4.</summary>

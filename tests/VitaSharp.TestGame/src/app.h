@@ -54,6 +54,8 @@ void test_graphics_depthload_run(void);
 void test_graphics_owndepth_run(void);
 /* C10 iterated colour and C10 colour-instruction operands (test_graphics_c10.c), run by test_graphics_run. */
 void test_graphics_c10_run(void);
+/* Pixel-position global registers G23/G24/G43 (test_graphics_global.c), run by test_graphics_run. */
+void test_graphics_global_run(void);
 /* Post-processing passes chained through regions of one target in one scene (test_graphics_chain.c), run by
  * test_graphics_run. */
 void test_graphics_chain_run(void);

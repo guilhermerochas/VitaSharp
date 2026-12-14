@@ -282,6 +282,8 @@ public sealed class GeneratedShader
     /// <summary>The program stores to memory through a mapped slot: its mapped-memory buffer is writable, and the
     /// renderer keeps what it wrote (vertex streams read later in the frame come from there).</summary>
     public bool WritesMemory { get; set; }
+    /// <summary>The global registers the program reads (<see cref="GlobalRegisters"/>), by number.</summary>
+    public SortedSet<int> GlobalRegistersRead { get; } = new();
     /// <summary>The <see cref="ShaderOptions"/> fields the translation read: the only process-wide options this
     /// shader's GLSL can depend on (a shader cache keys it by their values, <see cref="OptionValues"/>).</summary>
     public ulong OptionsRead { get; set; }
@@ -512,6 +514,16 @@ public static class ShaderGenerator
     /// Tearaway's paper (cull none) picks its second set of colours when it is zero: the sun's rays get the Vita's dark
     /// torn edges with 0 and a green outline with the facing. Debug: VITASHARP_G16=front-always (the
     /// facing in every draw)|zero|back. Part of the cache key of the fragment shaders that read G16.</summary>
+    /// <summary>A fragment program reads the pixel position from the global registers G23/G24/G43 (not yet: they
+    /// read 0).</summary>
+    public static bool PixelPositionRegisters
+    {
+        get => false;
+        internal set
+        {
+        }
+    }
+
     public static FaceRegisterMode FaceRegister
     {
         get
