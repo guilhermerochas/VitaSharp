@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 using VitaSharp.Core.Util;
 
 namespace VitaSharp.Core.Kernel;
@@ -56,7 +57,8 @@ public static partial class Scheduler
     /// <summary>The session report's line about waits for an emulated core.</summary>
     internal static string StarvedLine()
     {
-        return $"PERF core line: waits over 2 ms {WaitsOver2Ms}, 10 ms {WaitsOver10Ms}, 28 ms {WaitsOver28Ms}; longest of a low-priority thread {LongestLowPriorityWaitMicroseconds / 1000.0:F1} ms; cores given to starved threads {StarvedPicks} ({EnvVars.SchedStarvedPick} {OnOff(StarvedPick)})";
+        return string.Create(CultureInfo.InvariantCulture,
+            $"PERF core line: waits over 2 ms {WaitsOver2Ms}, 10 ms {WaitsOver10Ms}, 28 ms {WaitsOver28Ms}; longest of a low-priority thread {LongestLowPriorityWaitMicroseconds / 1000.0:F1} ms; cores given to starved threads {StarvedPicks} ({EnvVars.SchedStarvedPick} {OnOff(StarvedPick)})");
     }
 
     /// <summary>Counts a wait for a core that ended. The caller holds the pool's lock.</summary>
