@@ -261,11 +261,11 @@ The game process places its hot threads itself (`Platforms/Android/Game/GamePerf
     fast cores run on every core, so the scheduler may give them the fast cores' idle time), `system` (the hot threads
     are not pinned: the scheduler places them; ADPF and the helpers' placement stay), `raw` (the rule before 28/11, raw
     CPU time, to compare);
-  - **misfit rule** (A/B, `VITASHARP_ANDROID_PLACEMENT_MISFIT=1`, off by default until the phone A/B decides): a guest
+  - **misfit rule** (on by default, `VITASHARP_ANDROID_PLACEMENT_MISFIT=0` in `config/env.txt` turns it off): a guest
     thread kept on the slow cores whose CPU time there fills at least 60% of a slow core counts as busy (so with
     `system` it runs on every core), and stays busy while its work would still fill that much of a slow core; without
     it such a thread is weighed at the slow core's speed and needs ~88% of an A55 to count as busy (FIFA 13 match:
-    `main` stuck on the A55s at 65-73%, 43-46 fps). Same idea as the kernel's EAS misfit migration, which our affinity
+    `main` stuck on the A55s at 65-73%: 47 fps, but the match clock ran at 28% of the Vita's; 55% at 37 fps with the rule). Same idea as the kernel's EAS misfit migration, which our affinity
     otherwise blocks;
   - the log has `ADPF/placement: hot threads ...` at every change of the hot set and, every 30 s, `ADPF/placement
     summary` (policy, main thread changes, each busy thread's cores, fast-core load and moves); a "Gravar tudo"

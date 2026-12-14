@@ -162,7 +162,7 @@ public sealed class ThreadPlacementPlanner
     public PlacementPolicy Policy { get; }
 
     /// <summary>
-    /// The misfit rule (<c>VITASHARP_ANDROID_PLACEMENT_MISFIT=1</c>, off by default until the A/B on the phone): a guest
+    /// The misfit rule (<c>VITASHARP_ANDROID_PLACEMENT_MISFIT=0</c> turns it off): a guest
     /// thread the last plan kept off the fast cores whose CPU time there is at least <see cref="MisfitLoad"/> of a slow
     /// core counts as busy, and stays busy while its work would still fill that much of a slow core. Without it, such a
     /// thread is weighed at the slow core's speed (0.34-0.37 of a fast one), so it would need about 88% of a slow core to
@@ -205,9 +205,9 @@ public sealed class ThreadPlacementPlanner
         _ => PlacementPolicy.System,
     };
 
-    /// <summary>The misfit rule of <c>VITASHARP_ANDROID_PLACEMENT_MISFIT</c>: on for 1 (true, on, yes); anything else
-    /// (unset included) is off.</summary>
-    public static bool ParseMisfit(string? value) => value?.Trim().ToLowerInvariant() is "1" or "true" or "on" or "yes";
+    /// <summary>The misfit rule of <c>VITASHARP_ANDROID_PLACEMENT_MISFIT</c>: off for 0 (false, off, no); anything
+    /// else (unset included) is on.</summary>
+    public static bool ParseMisfit(string? value) => value?.Trim().ToLowerInvariant() is not ("0" or "false" or "off" or "no");
 
     /// <summary>Whether the thread that records the GXM scenes goes to the fast cores (<c>VITASHARP_ANDROID_GXM_THREAD</c>):
     /// on for big; anything else (unset included) leaves it where its load puts it.</summary>

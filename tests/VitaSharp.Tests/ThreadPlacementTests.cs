@@ -295,7 +295,7 @@ public sealed class ThreadPlacementTests
     [Fact]
     public void WithoutTheMisfitRuleTheThreadStaysOnTheSlowCoresAsBefore()
     {
-        // the rule is off by default (VITASHARP_ANDROID_PLACEMENT_MISFIT unset): the placement is the one before it
+        // the rule is off (VITASHARP_ANDROID_PLACEMENT_MISFIT=0): the placement is the one before it
         Assert.False(new ThreadPlacementPlanner(RedmiNote14(), policy: PlacementPolicy.System).PromoteMisfits);
         var planner = new ThreadPlacementPlanner(HelioG99(), policy: PlacementPolicy.System);
         planner.Plan(MatchThreads(0.8, 0.05, 0.6));
@@ -352,13 +352,14 @@ public sealed class ThreadPlacementTests
     }
 
     [Theory]
-    [InlineData(null, false)]
-    [InlineData("", false)]
+    [InlineData(null, true)]
+    [InlineData("", true)]
     [InlineData("0", false)]
+    [InlineData(" OFF ", false)]
+    [InlineData("no", false)]
     [InlineData("1", true)]
-    [InlineData(" on ", true)]
-    [InlineData("whatever", false)]
-    public void MisfitSwitchIsParsed(string? value, bool expected) => Assert.Equal(expected, ThreadPlacementPlanner.ParseMisfit(value));
+    [InlineData("whatever", true)]
+    public void MisfitSwitchIsOnUnlessTurnedOff(string? value, bool expected) => Assert.Equal(expected, ThreadPlacementPlanner.ParseMisfit(value));
 
     [Fact]
     public void TheCaptureReportShowsThePlacementHistory()
