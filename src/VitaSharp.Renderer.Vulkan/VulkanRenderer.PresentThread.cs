@@ -44,11 +44,13 @@ public sealed unsafe partial class VulkanRenderer
 
     internal long PresentsOnOwnQueue => _presentsOnOwnQueue;
 
+    internal long PresentsWithNoQueueToSpare => _presentsWithNoQueueToSpare;
+
     /// <summary>The queue of the present that is pending, and what its users lock.</summary>
     private Queue _pendingQueue;
     private object _pendingQueueLock = new();
     /// <summary>Presents made on a queue of their own, and the time inside vkQueuePresentKHR (PERF sync).</summary>
-    private long _presentsOnOwnQueue, _presentCalls, _presentCallTicks, _presentCallMaxTicks, _presentCallsOver2Ms;
+    private long _presentsOnOwnQueue, _presentsWithNoQueueToSpare, _presentCalls, _presentCallTicks, _presentCallMaxTicks, _presentCallsOver2Ms;
     /// <summary>Time the worker waited for a present in flight (the next acquire, a surface change).</summary>
     private long _presentDrainTicks;
 
@@ -126,7 +128,7 @@ public sealed unsafe partial class VulkanRenderer
     private string PresentCallReport()
     {
         double calls = Math.Max(1, _presentCalls);
-        return $"; vkQueuePresentKHR {Ms(_presentCallTicks) / calls:F3} ms each ({_presentCalls} calls, {_presentCallsOver2Ms} over 2 ms, max {Ms(_presentCallMaxTicks):F1}; mode {_presentMode}, {_presentsOnOwnQueue} on a queue of their own, worker waited {Ms(_presentDrainTicks) / calls:F3} ms each for one in flight)";
+        return $"; vkQueuePresentKHR {Ms(_presentCallTicks) / calls:F3} ms each ({_presentCalls} calls, {_presentCallsOver2Ms} over 2 ms, max {Ms(_presentCallMaxTicks):F1}; mode {_presentMode}, {_presentsOnOwnQueue} on a queue of their own, {_presentsWithNoQueueToSpare} from the worker with none to spare, worker waited {Ms(_presentDrainTicks) / calls:F3} ms each for one in flight)";
     }
 
     private void PresentLoop()

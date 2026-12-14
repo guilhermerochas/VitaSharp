@@ -114,6 +114,10 @@ public sealed unsafe class VkCore : IDisposable
         return HasSecondaryQueue && Volatile.Read(ref _users) == 1;
     }
 
+    /// <summary>How many queues of the renderer's family the device is made with, of the <paramref name="available"/>
+    /// ones: the renderer's, the GE's, and one for the presents only when they are made on a queue of their own.</summary>
+    internal static uint QueuesToCreate(uint available, bool presentsOnOwnQueue) => Math.Min(presentsOnOwnQueue ? 3u : 2u, available);
+
     /// <summary>Tests: the software drivers have one queue.</summary>
     internal void SetPresentQueueForTests(Queue queue) => _thirdQueue = queue;
 
@@ -619,7 +623,9 @@ public sealed unsafe class VkCore : IDisposable
         // a second queue of the family when it has one: the GE of the PSP compat core submits there, never on the
         // queue of the GXM renderer and its present thread (GeVulkanRasterizerDevice); a third one for the presents
         // (TryGetPresentQueue)
-        uint queueCount = Math.Min(3u, families[QueueFamily].QueueCount);
+        bool presentsOnOwnQueue = VulkanRenderer.PresentModeFrom(Environment.GetEnvironmentVariable(EnvVars.PresentThread)) == VulkanRenderer.PresentMode.Queue;
+        uint queueCount = QueuesToCreate(families[QueueFamily].QueueCount, presentsOnOwnQueue);
+        Log.Info($"Vulkan queues: family {QueueFamily} has {families[QueueFamily].QueueCount}, {queueCount} created");
         float* prio = stackalloc float[] { 1.0f, 1.0f, 1.0f };
         var qci = new DeviceQueueCreateInfo { SType = StructureType.DeviceQueueCreateInfo, QueueFamilyIndex = QueueFamily, QueueCount = queueCount, PQueuePriorities = prio };
 

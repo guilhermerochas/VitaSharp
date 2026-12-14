@@ -108,6 +108,7 @@ public sealed class RendererPresentQueueTests(GuestMemoryFixture fixture)
             renderer.Dispose(); // ends with no present in flight
             Assert.Equal(4, presents);
             Assert.Equal(mode == "queue", renderer.PresentsOnOwnQueue > 0);
+            Assert.Equal(0, renderer.PresentsWithNoQueueToSpare);
         }
         finally
         {
@@ -160,6 +161,7 @@ public sealed class RendererPresentQueueTests(GuestMemoryFixture fixture)
                 gpu.WaitIdle();
                 Assert.True(frames > 1);
                 Assert.Equal(spare ? frames : 0, renderer.PresentsOnOwnQueue);
+                Assert.Equal(spare ? 0 : frames, renderer.PresentsWithNoQueueToSpare);
                 Assert.InRange(Volatile.Read(ref calls), frames - 1, frames); // the last one may still be in flight
             }
         }
@@ -199,6 +201,19 @@ public sealed class RendererPresentQueueTests(GuestMemoryFixture fixture)
             core.Dispose();
         }
     }
+
+    /// <summary>The device is made with a queue for the presents only with the key: without it, the queues are the ones
+    /// it always had.</summary>
+    [Theory]
+    [InlineData(1u, false, 1u)]
+    [InlineData(1u, true, 1u)]
+    [InlineData(2u, false, 2u)]
+    [InlineData(2u, true, 2u)]
+    [InlineData(3u, false, 2u)]
+    [InlineData(16u, false, 2u)]
+    [InlineData(16u, true, 3u)]
+    public void AQueueForThePresentsIsOnlyCreatedWithTheKey(uint available, bool presentsOnOwnQueue, uint created) =>
+        Assert.Equal(created, VkCore.QueuesToCreate(available, presentsOnOwnQueue));
 
     [Theory]
     [InlineData(null, "Worker")]

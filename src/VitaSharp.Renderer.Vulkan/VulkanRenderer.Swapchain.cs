@@ -278,6 +278,11 @@ public sealed unsafe partial class VulkanRenderer
         }
         else
         {
+            if (_presentMode == PresentMode.Queue)
+            {
+                _presentsWithNoQueueToSpare++;
+            }
+
             PresentNow(_core.Queue, _queueLock, _swapchain, index, wait);
         }
     }
@@ -300,7 +305,19 @@ public sealed unsafe partial class VulkanRenderer
         {
             long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
             PresentCallForTests?.Invoke();
-            r = _core.SwapchainExt!.QueuePresent(queue, in pi);
+            if (queue.Handle == _core.Queue.Handle)
+            {
+                // the renderer's queue, whatever the caller locked: its submits hold _queueLock
+                lock (_queueLock)
+                {
+                    r = _core.SwapchainExt!.QueuePresent(queue, in pi);
+                }
+            }
+            else
+            {
+                r = _core.SwapchainExt!.QueuePresent(queue, in pi);
+            }
+
             NotePresentCall(System.Diagnostics.Stopwatch.GetTimestamp() - t0);
         }
 
