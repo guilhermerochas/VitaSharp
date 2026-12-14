@@ -523,10 +523,18 @@ public static class FirmwareInstaller
             var installed = parts.Select(p => p.Partition).Distinct().ToList();
             bool full = installed.Contains("vs0");
             var previous = FirmwareInfo.Read(fsRoot);
-            foreach (string? part in installed)
+            ForgetModules(fsRoot);
+            try
             {
-                bool merge = part == "sa0" || !full;
-                Commit(Path.Combine(staging, part), Path.Combine(fsRoot, part), merge, staging);
+                foreach (string? part in installed)
+                {
+                    bool merge = part == "sa0" || !full;
+                    Commit(Path.Combine(staging, part), Path.Combine(fsRoot, part), merge, staging);
+                }
+            }
+            finally
+            {
+                ForgetModules(fsRoot);
             }
 
             FirmwareInfo info = full
@@ -586,9 +594,17 @@ public static class FirmwareInstaller
                 }
             }
             progress?.Report(new FirmwareProgress("Instalando", 0.96));
-            foreach (string? part in parts)
+            ForgetModules(fsRoot);
+            try
             {
-                Commit(Path.Combine(staging, part), Path.Combine(fsRoot, part), merge: part == "sa0", staging);
+                foreach (string? part in parts)
+                {
+                    Commit(Path.Combine(staging, part), Path.Combine(fsRoot, part), merge: part == "sa0", staging);
+                }
+            }
+            finally
+            {
+                ForgetModules(fsRoot);
             }
 
             var info = new FirmwareInfo(FirmwareInfo.DetectVersion(fsRoot), 0, sourceName, DateTime.UtcNow, FirmwareInfo.HasSystemFonts(fsRoot), parts);
@@ -643,6 +659,15 @@ public static class FirmwareInstaller
             candidates.Add(Path.Combine(!string.IsNullOrEmpty(xdg) && Path.IsPathRooted(xdg) ? xdg : Path.Combine(home, ".local", "share"), "Vita3K", "Vita3K"));
         }
         return candidates;
+    }
+
+    /// <summary>Forgets what this process read of the modules under <paramref name="fsRoot"/>: the next game is given the
+    /// installed firmware's. Before the partitions are swapped (a check of the index still running ends first, with the
+    /// files it reads) and after it, also when the swap failed halfway (somebody may have asked meanwhile).</summary>
+    private static void ForgetModules(string fsRoot)
+    {
+        FirmwareLibraries.Forget(fsRoot);
+        FirmwareUserImage.Forget(fsRoot);
     }
 
     /// <summary>Moves a staged partition into place. Replace: the old folder (or a link standing for it) goes away

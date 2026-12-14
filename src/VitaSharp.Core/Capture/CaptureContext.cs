@@ -323,6 +323,8 @@ public static class CaptureContext
         sb.AppendLine(Host.UsbMtpHost.CaptureLine(emu.Host.UsbHost));
         // the Vita's time zone and summer time against the host's (a clock an hour off is read from here)
         sb.AppendLine(Firmware.SystemTimeZone.ClockLine(Hle.Modules.AppUtil.SystemRegistry(emu)));
+        // the firmware's modules this session knows, and whether they are the installed firmware's
+        sb.AppendLine(Firmware.FirmwareLibraries.CaptureLine(emu.Options.FsRoot));
         // the home screen's applied theme, then every installed one, official or custom (guest paths only)
         sb.AppendLine(Firmware.SystemTheme.CaptureLine(Hle.Modules.AppUtil.SystemRegistry(emu), emu.Options.FsRoot));
         foreach (string line in Firmware.SystemTheme.InstalledLines(emu.Options.FsRoot))
