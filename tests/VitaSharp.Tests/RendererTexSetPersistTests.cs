@@ -362,6 +362,10 @@ public sealed class RendererTexSetPersistTests(GuestMemoryFixture fx)
     {
         const int Textures = 12, WarmFrames = 300, Frames = 3000;
         using var screen = new Screen(fx, "texset-long", persist: true);
+        // The content cache keeps the images of contents a texture no longer shows, one record each, up to a budget of GPU
+        // memory (48 MB: ~50,000 images of this size, 150 bytes of heap per frame until then). A small budget is full before
+        // the heap is measured, so what still grows after the warm-up is a leak.
+        screen.Renderer.ContentCacheBudgetBytes = 64 << 10;
         uint[] data = new uint[Textures], textures = new uint[Textures];
         for (int i = 0; i < Textures; i++)
         {
