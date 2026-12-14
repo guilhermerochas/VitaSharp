@@ -398,6 +398,23 @@ public sealed class SessionCaptureTests : IDisposable
         Assert.DoesNotContain("save state setup", CaptureAnalyzer.Analyze(dir, quiet: true));
     }
 
+    /// <summary>The report's "Where" says which save state the session comes from (context.txt's "session from save
+    /// state:" line): the stop's, for a load during the recording, else the start's.</summary>
+    [Fact]
+    public void Analyzer_reports_the_save_state_the_session_comes_from()
+    {
+        string dir = SimpleCapture("stateorigin", 60);
+        const string None = CaptureContext.StateOriginPrefix + Core.SaveState.StateOrigin.None;
+        const string Old = CaptureContext.StateOriginPrefix + "slot 2, saved by VitaSharp 1.0.0+60d6517 on 2026-12-01 18:20 UTC; WARNING: " + Core.SaveState.StateOrigin.FourBitOrderWarning;
+        File.WriteAllText(Path.Combine(dir, "context.txt"), "[start of the recording]\nwhere: game PCSE00053 'X' in front\n" + None + "\n");
+        Assert.Contains("  " + None + "\n", CaptureAnalyzer.Analyze(dir, quiet: true).Replace("\r\n", "\n"));
+
+        File.AppendAllText(Path.Combine(dir, "context.txt"), "\n[stop of the recording]\nwhere: game PCSE00053 'X' in front\n" + Old + "\n");
+        string report = CaptureAnalyzer.Analyze(dir, quiet: true).Replace("\r\n", "\n");
+        Assert.Contains("  " + Old + "\n", report);
+        Assert.DoesNotContain(None, report);
+    }
+
     /// <summary>
     /// The report's "Where" has the last save state load's module check (context.txt's "state load modules:" line):
     /// refused with the reason, or loaded after unloading preloads the state did not have, with the state's and the

@@ -176,6 +176,13 @@ public static class CaptureContext
     /// refused or loaded, the preloads of this build the state did not have and the load unloaded, both module lists.</summary>
     public const string StateModuleCheckPrefix = "state load modules: ";
 
+    /// <summary>Prefix of the line that says which save state the session comes from (<see cref="Emulator.StateOrigin"/>).</summary>
+    public const string StateOriginPrefix = "session from save state: ";
+
+    /// <summary>The line of context.txt and info.txt that says whether the session comes from a save state: its slot,
+    /// the build and the moment that saved it, or "none".</summary>
+    public static string StateOriginLine(Emulator emu) => StateOriginPrefix + (emu.StateOrigin ?? SaveState.StateOrigin.None);
+
     /// <summary>Prefix of context.txt's save state setup line.</summary>
     public const string StateSetupPrefix = "state setup: ";
 
@@ -315,6 +322,8 @@ public static class CaptureContext
         }
         // what the capture's save states were saved with (another computer loads them: rerun, --load-state)
         sb.AppendLine(StateSetupLine(emu));
+        // which state the session's memory comes from: what is wrong only after a load is the state's, not this build's
+        sb.AppendLine(StateOriginLine(emu));
         // how the last save state load compared the state's modules with this session's (a refused state is explained
         // from the capture alone, without the log)
         if (emu.StateModuleCheck is { } stateModules)
