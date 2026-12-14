@@ -434,8 +434,7 @@ public sealed unsafe partial class VulkanRenderer
     /// <summary>Copies a scaled target into the mirror in scaled layout when it changed (see <see cref="_mirroredRtScaled"/>).</summary>
     private bool MirrorRenderTargetScaled(RenderTarget rt)
     {
-        int guestBpp = Formats.ColorBytesPerPixel(rt.ColorFormat);
-        if (rt.Format == Format.B8G8R8A8Unorm || HostBytesPerPixel(rt.Format) != guestBpp || Formats.HoldsFiveBitReordered(rt.ColorFormat, rt.Format) || rt.ImgW > rt.Stride)
+        if (!ImageHoldsGuestBytes(rt) || rt.ImgW > rt.Stride)
         {
             return false;
         }
@@ -474,7 +473,7 @@ public sealed unsafe partial class VulkanRenderer
     private Silk.NET.Vulkan.Buffer ScaledRowsOf(RenderTarget rt)
     {
         int guestBpp = Formats.ColorBytesPerPixel(rt.ColorFormat);
-        if (!ScaledRowsCopyable(rt))
+        if (!ImageHoldsGuestBytes(rt))
         {
             return default;
         }
@@ -507,11 +506,6 @@ public sealed unsafe partial class VulkanRenderer
         BufferBarrier(rt.ScaledRows, PipelineStageFlags.TransferBit, PipelineStageFlags.TransferBit, AccessFlags.TransferWriteBit, AccessFlags.TransferReadBit);
         return rt.ScaledRows;
     }
-
-    /// <summary>The target's image can be copied raw into packed scaled rows (<see cref="ScaledRowsOf"/>).</summary>
-    private static bool ScaledRowsCopyable(RenderTarget rt) =>
-        rt.Format != Format.B8G8R8A8Unorm && HostBytesPerPixel(rt.Format) == Formats.ColorBytesPerPixel(rt.ColorFormat)
-        && !Formats.HoldsFiveBitReordered(rt.ColorFormat, rt.Format);
 
     /// <summary>
     /// Above native: the <see cref="Core.Gxm.Shader.ShaderGenerator.RtReinterpretFlag"/> bits of each fragment texture
@@ -570,7 +564,7 @@ public sealed unsafe partial class VulkanRenderer
 
                 uint texRow = gxmTextureDesc.TextureType == GxmTextureDesc.TypeLinearStrided ? gxmTextureDesc.StrideBytes : Align(gxmTextureDesc.Width, 8) * texBpp;
                 ReinterpretGeo? geo = ScaledReinterpretGeometry(rt, addr, gxmTextureDesc.Width, gxmTextureDesc.Height, texRow, rtBpp, texBpp);
-                int k = geo is { Own: true } && !ScaledRowsCopyable(rt) ? 1 : geo != null ? (int)rt.Scale : 1;
+                int k = geo is { Own: true } && !ImageHoldsGuestBytes(rt) ? 1 : geo != null ? (int)rt.Scale : 1;
                 // a native target read by a native scene needs nothing
                 if (k == 1 && RtScale <= 1f)
                 {
