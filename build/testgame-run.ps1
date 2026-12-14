@@ -14,6 +14,8 @@
 #   recordings folder: results recorded on a real PS Vita (vita-*.txt, default tests/VitaSharp.TestGame/expected);
 #            build/testgame-compare.ps1 compares the run with each one, and a divergence fails the run too.
 # The input checks get every button, both sticks, both touch panels and a tilt from --input (the README's steps).
+# TESTGAME_ONLY_AREAS (environment): only these areas of the test game, e.g. "exposure" (its only_areas file).
+# TESTGAME_RES_SCALE (environment): the internal resolution of the run, e.g. 0.75 (default native).
 # Requirements: the VitaSharp.Desktop build (dotnet for a .dll) and a Vulkan device (a software one is enough:
 # Windows SwiftShader or Mesa lavapipe, Linux Mesa lavapipe, macOS MoltenVK).
 param(
@@ -26,7 +28,7 @@ param(
 )
 $ErrorActionPreference = 'Continue'
 if ($Help -or -not $Desktop) {
-    Get-Content $PSCommandPath -TotalCount 18 | ForEach-Object { $_ -replace '^# ?', '' }
+    Get-Content $PSCommandPath -TotalCount 20 | ForEach-Object { $_ -replace '^# ?', '' }
     if ($Help) { exit 0 }
     exit 2
 }
@@ -47,6 +49,10 @@ if (Test-Path $data) {
 $vstest = Join-Path $data 'fs/ux0/data/VSTEST'
 New-Item -ItemType Directory -Force $vstest | Out-Null
 New-Item -ItemType File -Force (Join-Path $vstest 'exit_after_run') | Out-Null
+if ($env:TESTGAME_ONLY_AREAS) {
+    [IO.File]::WriteAllText((Join-Path $vstest 'only_areas'), $env:TESTGAME_ONLY_AREAS)
+}
+$resScale = if ($env:TESTGAME_RES_SCALE) { $env:TESTGAME_RES_SCALE } else { '0' }
 $results = Join-Path $vstest 'results.txt'
 $log = Join-Path $Out 'testgame.log'
 $console = Join-Path $Out 'testgame.out'
@@ -54,7 +60,7 @@ $console = Join-Path $Out 'testgame.out'
 $env:DOTNET_DbgEnableMiniDump = '0'
 # the input window's steps, in presented frames after the automatic dialogs (tests/VitaSharp.TestGame/README.md)
 $inputSteps = 'cross@f60:10,circle@f75:10,square@f90:10,triangle@f105:10,up@f120:10,down@f135:10,left@f150:10,right@f165:10,ltrigger@f180:10,rtrigger@f195:10,start@f210:10,select@f225:10,lstick@f240:1:0:15,rstick@f260:0:-1:15,tap@f280:0.5:0.5:15,btap@f300:0.3:0.6:15,tilt@f320:40:20:60'
-$runArgs = @('run', $Vpk, '--reinstall', "--data=$data", '--vulkan', "--seconds=$Seconds", '--dialogs=auto', '--ime-text=VitaSharp',
+$runArgs = @('run', $Vpk, '--reinstall', "--data=$data", '--vulkan', "--seconds=$Seconds", "--res-scale=$resScale", '--dialogs=auto', '--ime-text=VitaSharp',
     "--input=$inputSteps", "--log=$log")
 $watch = [Diagnostics.Stopwatch]::StartNew()
 if ($Desktop.EndsWith('.dll')) {

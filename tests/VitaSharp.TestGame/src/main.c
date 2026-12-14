@@ -119,6 +119,11 @@ static void run_all(void)
         test_graphics_run();
         results_write_file(false);
     }
+    if (area_in_run("exposure"))
+    {
+        test_exposure_run();
+        results_write_file(false);
+    }
     if (area_in_run("files"))
     {
         test_files_run();
