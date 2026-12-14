@@ -273,6 +273,12 @@ public sealed class RendererPresentQueueTests(GuestMemoryFixture fixture)
     [InlineData("0", "Worker")]
     [InlineData("1", "Thread")]
     [InlineData("queue", "Queue")]
+    [InlineData("Queue", "Queue")]
+    [InlineData(" QUEUE ", "Queue")]
+    [InlineData("queue\r", "Queue")]
+    [InlineData(" 1 ", "Thread")]
+    [InlineData("11", "Worker")]
+    [InlineData("que ue", "Worker")]
     public void TheKeySelectsWhereThePresentsAreMade(string? value, string mode) =>
         Assert.Equal(mode, VulkanRenderer.PresentModeFrom(value).ToString());
 }

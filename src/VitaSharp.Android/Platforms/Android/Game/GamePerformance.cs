@@ -39,8 +39,10 @@ public sealed partial class GamePerformance : IDisposable
     readonly Context _context;
     readonly FrameRateEstimator _rate = new();
     readonly FrameWorkMeter _meter = new();
-    readonly Dictionary<int, ulong> _applied = new();
-    int _mainTid;
+    /// <summary>The masks the threads have (Mobile.Core Performance/RecorderPlacement.cs).</summary>
+    readonly RecorderPlacement? _placement;
+    /// <summary>The last step's samples and plan, for the log and the capture.</summary>
+    readonly object _stepLock = new();
     int _submitterMoves;
     readonly Dictionary<int, long> _lastCpu = new();
     readonly HashSet<string> _failures = new();
@@ -87,6 +89,7 @@ public sealed partial class GamePerformance : IDisposable
         PlacementPolicy policy = ThreadPlacementPlanner.ParsePolicy(System.Environment.GetEnvironmentVariable(EnvVars.AndroidPlacement));
         bool misfit = ThreadPlacementPlanner.ParseMisfit(System.Environment.GetEnvironmentVariable(EnvVars.AndroidPlacementMisfit));
         _planner = new ThreadPlacementPlanner(topology, spare, gxmBig, policy, misfit);
+        _placement = new RecorderPlacement(_planner, SetAffinity);
         if (_planner.CanPlace)
         {
             VitaSharp.Core.Capture.CaptureContext.HostCpuPlacement = PlacementLines;
@@ -169,10 +172,7 @@ public sealed partial class GamePerformance : IDisposable
                 if (cpu < 0)
                 {
                     _lastCpu.Remove(tid);
-                    lock (_applied)
-                    {
-                        _applied.Remove(tid);
-                    }
+                    _placement!.Forget(tid);
                     continue;
                 } // the thread is gone
                 NativeThread.Roles.TryGetValue(tid, out var role);
@@ -186,9 +186,8 @@ public sealed partial class GamePerformance : IDisposable
                 fastCoreLoads[s.Tid] = planner.SureDemand(s);
             }
             var plan = planner.Plan(samples, GpuSubmitterThread.Current);
-            lock (_applied)
+            lock (_stepLock)
             {
-                _mainTid = plan.MainTid;
                 _lastSamples = samples;
                 _lastPlan = plan;
                 _fastCoreLoads.Clear();
@@ -196,20 +195,8 @@ public sealed partial class GamePerformance : IDisposable
                 {
                     _fastCoreLoads[tid] = value;
                 }
-                foreach (var (tid, placement) in plan.Placements)
-                {
-                    ulong mask = planner.MaskOf(placement);
-                    if (mask == 0 || _applied.TryGetValue(tid, out ulong had) && had == mask)
-                    {
-                        continue;
-                    }
-
-                    if (SetAffinity(tid, mask))
-                    {
-                        _applied[tid] = mask;
-                    }
-                }
             }
+            _placement!.Apply(plan, Stopwatch.GetTimestamp());
             if (!plan.HotTids.SequenceEqual(_hot))
                 UpdateHotThreads(plan);
             if (!_reported && plan.MainTid != 0)
@@ -249,7 +236,7 @@ public sealed partial class GamePerformance : IDisposable
     {
         var planner = _planner!;
         var lines = new List<string>();
-        lock (_applied)
+        lock (_stepLock)
         {
             string clusters = string.Join(", ", planner.Topology.Clusters.Select(c => FormattableString.Invariant($"{c} cap {c.Capacity}")));
             lines.Add(VitaSharp.Core.Capture.CpuPlacementReport.PlanLine(clusters, planner.Policy.ToString().ToLowerInvariant() + (planner.PromoteMisfits ? " + misfit rule" : ""), planner.MainChanges));
@@ -260,7 +247,7 @@ public sealed partial class GamePerformance : IDisposable
                     continue;
                 }
 
-                string cpus = CpuTopology.Ranges(_applied.GetValueOrDefault(s.Tid, planner.MaskOf(p)));
+                string cpus = CpuTopology.Ranges(_placement!.AppliedMask(s.Tid, planner.MaskOf(p)));
                 lines.Add(VitaSharp.Core.Capture.CpuPlacementReport.ThreadLine(s.Tid, s.Name, s.Kind.ToString().ToLowerInvariant(), cpus,
                     planner.MovesOf(s.Tid), s.Tid == _lastPlan.MainTid, _fastCoreLoads.GetValueOrDefault(s.Tid)));
             }
@@ -288,7 +275,7 @@ public sealed partial class GamePerformance : IDisposable
     string PlacementSummary()
     {
         var planner = _planner!;
-        lock (_applied)
+        lock (_stepLock)
         {
             var busiest = _lastSamples.Where(s => s.Kind is ThreadKind.Guest or ThreadKind.Gpu && _lastPlan.Placements.ContainsKey(s.Tid))
                 .OrderByDescending(s => _fastCoreLoads.GetValueOrDefault(s.Tid)).Take(6)
@@ -410,29 +397,11 @@ public sealed partial class GamePerformance : IDisposable
     /// the cores of the other guest threads (unless it is the main thread). At most a few calls per frame.</summary>
     void OnGpuSubmitterChanged(int tid, int previous)
     {
-        var planner = _planner!;
-        ulong fast = planner.MaskOf(planner.GpuSubmitterPlacement(tid));
-        ulong other = planner.MaskOf(planner.SpareFastCoresForGuests ? Placement.All : Placement.NotBig);
-        lock (_applied)
+        _placement!.RecorderChanged(tid, previous, Stopwatch.GetTimestamp());
+        if (Interlocked.Exchange(ref _submitterMoves, 1) == 0)
         {
-            if (SetAffinity(tid, fast))
-            {
-                _applied[tid] = fast;
-            }
-            else
-            {
-                GpuSubmitterThread.MoveRefused();
-            }
-
-            if (previous != 0 && previous != _mainTid && SetAffinity(previous, other))
-            {
-                _applied[previous] = other;
-            }
-
-            if (_submitterMoves++ == 0)
-            {
-                LogcatSink.Notice($"GXM scenes recorded on thread {tid}: moved to {CpuTopology.Ranges(fast)} ({EnvVars.AndroidGxmThread}=big)");
-            }
+            ulong fast = _planner!.MaskOf(_planner.GpuSubmitterPlacement(tid));
+            LogcatSink.Notice($"GXM scenes recorded on thread {tid}: moved to {CpuTopology.Ranges(fast)} ({EnvVars.AndroidGxmThread}=big)");
         }
     }
 

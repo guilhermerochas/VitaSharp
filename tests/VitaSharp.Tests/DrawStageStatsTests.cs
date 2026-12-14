@@ -1,0 +1,167 @@
+using System.Diagnostics;
+using VitaSharp.Core.Gpu;
+
+namespace VitaSharp.Tests;
+
+/// <summary>"PERF draw body" (<see cref="DrawStageStats"/>). In the collection of every test that draws: the counters are
+/// the process's. No time is asserted: the ticks are the test's.</summary>
+[Collection("guest")]
+public sealed class DrawStageStatsTests : IDisposable
+{
+    private const int Calls = 0;
+    private const int Timed = 1;
+    private const int FirstStage = 2;
+    private const int Row = FirstStage + DrawStageStats.Stages;
+
+    private readonly bool _enabled = DrawStageStats.Enabled;
+
+    public DrawStageStatsTests()
+    {
+        DrawStageStats.Enabled = true;
+        DrawStageStats.Line(0); // a window of this test's own
+    }
+
+    public void Dispose()
+    {
+        DrawStageStats.Enabled = _enabled;
+        DrawStageStats.Line(0);
+    }
+
+    private static long Milliseconds(long count) => Stopwatch.Frequency / 1000 * count;
+
+    private static string Kind(string name, int perFrame, double state, double queue)
+    {
+        double total = state + queue;
+        return $"{name} {perFrame} calls/frame, {total:F2} us each = {total * perFrame / 1000:F3} ms/frame "
+            + $"(us: state {state:F2}, uniforms {0.0:F2}, command {0.0:F2}, prefetch {0.0:F2}, queue {queue:F2})";
+    }
+
+    private static void Draws(bool precomputed, int count)
+    {
+        for (int i = 0; i < count; i++)
+        {
+            DrawStageStats.Begin(precomputed);
+        }
+    }
+
+    /// <summary>Neighbour: the time of the timed calls stands for all of them, each kind with its own.</summary>
+    [Fact]
+    public void TheTimedCallsStandForAllOfTheirKind()
+    {
+        Draws(precomputed: false, 2 * DrawStageStats.Sample);
+        Draws(precomputed: true, 4 * DrawStageStats.Sample);
+        DrawStageStats.Add(false, DrawStage.State, Milliseconds(2));
+        DrawStageStats.Add(true, DrawStage.Queue, Milliseconds(8));
+
+        string line = DrawStageStats.Line(2);
+
+        Assert.Equal($"PERF draw body (game threads, last 2 frames, timed 1 in {DrawStageStats.Sample}): "
+            + $"{Kind("sceGxmDraw", DrawStageStats.Sample, 1000, 0)}; {Kind("sceGxmDrawPrecomputed", 2 * DrawStageStats.Sample, 0, 2000)}", line);
+    }
+
+    /// <summary>Neighbour: a window holds only what came after the one before, and an empty one divides by nothing.</summary>
+    [Fact]
+    public void EachLineStartsANewWindow()
+    {
+        Draws(precomputed: false, DrawStageStats.Sample);
+        DrawStageStats.Add(false, DrawStage.State, Milliseconds(1));
+        DrawStageStats.Line(10);
+
+        string empty = DrawStageStats.Line(10);
+
+        Assert.Equal($"PERF draw body (game threads, last 0 frames, timed 1 in {DrawStageStats.Sample}): "
+            + $"{Kind("sceGxmDraw", 0, 0, 0)}; {Kind("sceGxmDrawPrecomputed", 0, 0, 0)}", empty);
+        Draws(precomputed: false, DrawStageStats.Sample);
+        DrawStageStats.Add(false, DrawStage.State, Milliseconds(3));
+        Assert.Contains(Kind("sceGxmDraw", DrawStageStats.Sample, 3000, 0), DrawStageStats.Line(11));
+    }
+
+    /// <summary>Fails without the fix: calls of which none was timed (fewer than one sample) were said to cost 0.00 us.</summary>
+    [Fact]
+    public void CallsThatWereNotTimedAreNotSaidToBeFree()
+    {
+        long[] last = new long[2 * Row];
+        long[] now = new long[2 * Row];
+        now[Calls] = 5;
+
+        string line = DrawStageStats.Format(now, last, 1, enabled: true);
+
+        Assert.Contains("sceGxmDraw 5 calls/frame, none timed;", line);
+        Assert.Contains(Kind("sceGxmDrawPrecomputed", 0, 0, 0), line); // no calls: zero is the truth
+        now[Timed] = 1;
+        now[FirstStage] = Milliseconds(1);
+        Assert.Contains(Kind("sceGxmDraw", 5, 1000, 0), DrawStageStats.Format(now, last, 1, enabled: true));
+    }
+
+    /// <summary>Neighbour: one call in <see cref="DrawStageStats.Sample"/> is timed, the others add no time, and none of
+    /// them makes garbage.</summary>
+    [Fact]
+    public void AnUntimedCallAddsNoTimeAndNoCallAllocates()
+    {
+        DrawStageTimer untimed = default;
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        for (int i = 0; i < 100 * DrawStageStats.Sample; i++)
+        {
+            untimed.End(DrawStage.State);
+        }
+
+        Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
+        Assert.Contains(Kind("sceGxmDraw", 0, 0, 0), DrawStageStats.Line(1));
+
+        before = GC.GetAllocatedBytesForCurrentThread();
+        for (int i = 0; i < 100 * DrawStageStats.Sample; i++)
+        {
+            DrawStageTimer timer = DrawStageStats.Begin(precomputed: true);
+            timer.End(DrawStage.State);
+            timer.End(DrawStage.Queue);
+        }
+
+        Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
+        Assert.Contains($"sceGxmDrawPrecomputed {100 * DrawStageStats.Sample} calls/frame", DrawStageStats.Line(2));
+    }
+
+    /// <summary>Neighbour: switched off, a call is neither counted nor timed.</summary>
+    [Fact]
+    public void SwitchedOffNothingIsCounted()
+    {
+        DrawStageStats.Enabled = false;
+        Draws(precomputed: false, 10 * DrawStageStats.Sample);
+        Assert.Contains("not timed (VITASHARP_DRAW_STAGES=0)", DrawStageStats.Line(1));
+
+        DrawStageStats.Enabled = true;
+        Assert.Contains(Kind("sceGxmDraw", 0, 0, 0), DrawStageStats.Line(2));
+    }
+
+    /// <summary>Neighbour: two threads that draw by turns are one count, and the times they add at once are all there.
+    /// (The count of two that draw at the very same moment may miss calls: said in Begin, and not asserted.)</summary>
+    [Fact]
+    public void TwoThreadsShareTheWindow()
+    {
+        Draws(precomputed: false, DrawStageStats.Sample);
+        var other = new Thread(() => Draws(precomputed: false, DrawStageStats.Sample));
+        other.Start();
+        other.Join();
+
+        const int Adds = 10_000;
+        long ticks = Milliseconds(1) / 1000; // 1 us
+        using var start = new Barrier(2);
+        void AddTimes()
+        {
+            start.SignalAndWait();
+            for (int i = 0; i < Adds; i++)
+            {
+                DrawStageStats.Add(false, DrawStage.State, ticks);
+            }
+        }
+
+        var first = new Thread(AddTimes);
+        var second = new Thread(AddTimes);
+        first.Start();
+        second.Start();
+        first.Join();
+        second.Join();
+
+        double state = 2.0 * Adds * ticks * (1e6 / Stopwatch.Frequency) / 2;
+        Assert.Contains(Kind("sceGxmDraw", 2 * DrawStageStats.Sample, state, 0), DrawStageStats.Line(1));
+    }
+}

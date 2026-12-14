@@ -487,6 +487,8 @@ void test_ngs_run(void)
     check_stream(system, master, voice, "ngs_stream_refilled_core0_busy", true);
     check_splice();
 
+    test_ngs_deadline_run(system, master, voice);
+
     /* neighbour: through a mixer buss, which has one output: its routing on output 1 carries nothing */
     sceNgsPatchRemoveRouting(fromOutput0);
     NgsHandle toMixer = ngs_route(voice, 0, mixer);

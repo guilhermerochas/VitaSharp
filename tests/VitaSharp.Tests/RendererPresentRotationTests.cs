@@ -105,6 +105,45 @@ public sealed class RendererPresentRotationTests(GuestMemoryFixture fixture)
         }
     }
 
+    /// <summary>Neighbour: with VITASHARP_ANDROID_SURFACE_SIZE=game too, the picture keeps its own size and every
+    /// fragment samples exactly one texel's centre; the bars are 124 and 125 pixels and change sides with the turn.</summary>
+    [Theory]
+    [InlineData(0, 124, 0, 960, 544)]
+    [InlineData(90, 0, 124, 544, 960)]
+    [InlineData(180, 125, 0, 960, 544)]
+    [InlineData(270, 0, 125, 544, 960)]
+    public void ASurfaceOfTheGamesHeightShowsThePicturePixelByPixel(int turn, int left, int top, uint width, uint height)
+    {
+        Assert.True(VitaSharp.Core.Util.SurfaceBufferSize.TryChoose("game", 2400, 1080, out int windowWidth, out int windowHeight));
+        var rotation = (PresentRotation)turn;
+        SurfaceTransformFlagsKHR transform = turn switch
+        {
+            90 => Rotate90,
+            180 => Rotate180,
+            270 => Rotate270,
+            _ => Identity,
+        };
+        PresentOrientation orientation = PresentRotationMath.Choose(transform, All, new Extent2D((uint)windowWidth, (uint)windowHeight), windowWidth, windowHeight, prerotate: true);
+        Assert.Equal((1209u, 544u), (orientation.Window.Width, orientation.Window.Height));
+        Assert.Equal(turn is 90 or 270 ? (544u, 1209u) : (1209u, 544u), (orientation.Image.Width, orientation.Image.Height));
+        Assert.Equal(rotation, orientation.Rotation);
+
+        Rect2D picture = PresentRotationMath.Letterbox(960, 544, orientation.Window);
+        Rect2D scissor = PresentRotationMath.MapRect(picture, orientation.Window, rotation);
+        Assert.Equal((left, top, width, height), (scissor.Offset.X, scissor.Offset.Y, scissor.Extent.Width, scissor.Extent.Height));
+
+        PresentMapping mapping = PresentRotationMath.SourceMapping(picture, orientation.Window, rotation, 960, 544, 960, 544);
+        foreach ((int x, int y) in new[] { (0, 0), (959, 0), (0, 543), (959, 543), (700, 300) })
+        {
+            var pixel = new Rect2D(new Offset2D(picture.Offset.X + x, picture.Offset.Y + y), new Extent2D(1, 1));
+            Rect2D fragment = PresentRotationMath.MapRect(pixel, orientation.Window, rotation);
+            float fragmentX = fragment.Offset.X + 0.5f;
+            float fragmentY = fragment.Offset.Y + 0.5f;
+            Assert.Equal(x + 0.5f, mapping.SourceXPerX * fragmentX + mapping.SourceXPerY * fragmentY + mapping.SourceXOffset);
+            Assert.Equal(y + 0.5f, mapping.SourceYPerX * fragmentX + mapping.SourceYPerY * fragmentY + mapping.SourceYOffset);
+        }
+    }
+
     // ------------------------------------------------------------------ software Vulkan
 
     private static byte[] Picture(int width, int height, int seed)
@@ -147,6 +186,11 @@ public sealed class RendererPresentRotationTests(GuestMemoryFixture fixture)
     [InlineData(90, 40, 240, 108, true, 2)]
     [InlineData(270, 40, 240, 108, true, 2)]
     [InlineData(90, 40, 60, 108, true, 2)] // split screen: bars above and below
+    [InlineData(90, 32, 81, 32, false, 0)] // a surface of the game's height: 1:1, bars of 8 and 9 pixels
+    [InlineData(180, 32, 81, 32, false, 0)]
+    [InlineData(270, 32, 81, 32, false, 0)]
+    [InlineData(90, 32, 81, 32, true, 2)]
+    [InlineData(270, 32, 81, 32, true, 2)]
     public void TheTurnedImageIsTodaysImageTurned(int turn, uint gameHeight, uint windowWidth, uint windowHeight, bool overlays, int tolerance)
     {
         using IDisposable driver = SoftwareVulkan.Use();

@@ -63,6 +63,19 @@ public sealed class RendererPresentRotationSwapchainTests(GuestMemoryFixture fix
 
         public volatile bool Suboptimal;
 
+        /// <summary>Once it has a swapchain, the surface gives its size in the panel's orientation.</summary>
+        public bool TurnsExtent { get; set; }
+
+        /// <summary>The surface gives the size it had when the last swapchain was made, as Android's does: the window's
+        /// size is kept from the last vkQueuePresentKHR or connection (Surface.cpp, mDefaultWidth), and a new one is
+        /// known only after the next. The front end's own size is always the new one.</summary>
+        public bool KeepsExtent { get; set; }
+
+        /// <summary>The answers to the next acquires and presents, in order, before <see cref="Suboptimal"/>'s.</summary>
+        public System.Collections.Concurrent.ConcurrentQueue<Result> Answers { get; } = new();
+
+        private Extent2D _known;
+
         /// <summary>Runs once, right after the renderer was told what the surface is.</summary>
         public Action? AfterNextRead { get; set; }
 
@@ -80,6 +93,7 @@ public sealed class RendererPresentRotationSwapchainTests(GuestMemoryFixture fix
             get
             {
                 Interlocked.Increment(ref _swapchains);
+                _known = new Extent2D((uint)Width, (uint)Height);
                 return (Width, Height);
             }
         }
@@ -104,14 +118,25 @@ public sealed class RendererPresentRotationSwapchainTests(GuestMemoryFixture fix
             Interlocked.Increment(ref _reads);
             capabilities.CurrentTransform = Transform;
             capabilities.SupportedTransforms = Identity | Rotate90 | Rotate180 | Rotate270;
-            capabilities.CurrentExtent = new Extent2D((uint)Width, (uint)Height); // the window's orientation, as Android's
+            // the window's orientation, as Android's
+            Extent2D extent = KeepsExtent && _known.Width != 0 ? _known : new Extent2D((uint)Width, (uint)Height);
+            bool sideways = Transform is Rotate90 or Rotate270;
+            capabilities.CurrentExtent = TurnsExtent && sideways && Swapchains > 0 ? new Extent2D(extent.Height, extent.Width) : extent;
             Action? after = AfterNextRead;
             AfterNextRead = null;
             after?.Invoke();
             return capabilities;
         }
 
-        public Result Change(Result result) => result == Result.Success && Suboptimal ? Result.SuboptimalKhr : result;
+        public Result Change(Result result)
+        {
+            if (Answers.TryDequeue(out Result answer))
+            {
+                return answer;
+            }
+
+            return result == Result.Success && Suboptimal ? Result.SuboptimalKhr : result;
+        }
     }
 
     /// <summary>A renderer presenting the texture workload to a <see cref="PhoneSurface"/>. The driver is the test's
@@ -199,6 +224,12 @@ public sealed class RendererPresentRotationSwapchainTests(GuestMemoryFixture fix
             // the last present may still be with the present thread; the limit only ends a test that failed
             SpinWait.SpinUntil(() => Presents >= expected, TimeSpan.FromSeconds(30));
             Assert.Equal(expected, Presents);
+        }
+
+        /// <summary>An F8 capture's context.txt now.</summary>
+        public string Context()
+        {
+            return VitaSharp.Core.Capture.CaptureContext.Describe(_harness.Emu, "stop").Replace("\r\n", "\n");
         }
 
         public void Detach()
@@ -297,6 +328,143 @@ public sealed class RendererPresentRotationSwapchainTests(GuestMemoryFixture fix
         Assert.Equal(2, second.Swapchains);
         Assert.Equal(presentThread == "queue", session.Renderer.PresentsOnOwnQueue > 0);
         Assert.Equal(0, session.Renderer.PresentsWithNoQueueToSpare);
+    }
+
+    /// <summary>
+    /// Neighbour: a surface that gives its size in the panel's orientation from the first swapchain on. AOSP's does not
+    /// (the swapchain's size goes to mReqWidth, currentExtent comes from mDefaultWidth), and the specification leaves it
+    /// open: the window and the images are the same through a resize, a SUBOPTIMAL of a half turn without a resize, and an
+    /// OUT_OF_DATE from the acquire (that frame is not shown) and from the present (it was).
+    /// </summary>
+    [HeadlessTheory]
+    [InlineData(Rotate90, Rotate270)]
+    [InlineData(Rotate270, Rotate90)]
+    public void AnExtentInThePanelsOrientationIsNotTurnedTwice(SurfaceTransformFlagsKHR transform, SurfaceTransformFlagsKHR opposite)
+    {
+        using IDisposable driver = SoftwareVulkan.Use();
+        var surface = new PhoneSurface(transform) { TurnsExtent = true };
+        using var session = new Session(fixture, surface, "", prerotate: true);
+        session.Frames(4);
+        Assert.Equal(Line(960, 544, transform), session.Renderer.PresentationLine);
+
+        surface.Width = 1280;
+        surface.Height = 720;
+        session.Renderer.NotifyResized();
+        session.Frames(4);
+        Assert.Equal(Line(1280, 720, transform), session.Renderer.PresentationLine);
+        Assert.Equal(2, surface.Swapchains);
+
+        surface.Transform = opposite;
+        surface.Suboptimal = true;
+        session.Frames(5);
+        Assert.Equal(Line(1280, 720, opposite), session.Renderer.PresentationLine);
+        Assert.Equal(3, surface.Swapchains);
+
+        surface.Suboptimal = false;
+        surface.Answers.Enqueue(Result.ErrorOutOfDateKhr);
+        session.Frames(1, presented: false);
+        session.Frames(3);
+        Assert.Equal(Line(1280, 720, opposite), session.Renderer.PresentationLine);
+        Assert.Equal(4, surface.Swapchains);
+
+        surface.Answers.Enqueue(Result.Success); // the acquire
+        surface.Answers.Enqueue(Result.ErrorOutOfDateKhr); // the present
+        session.Frames(4);
+        Assert.Equal(Line(1280, 720, opposite), session.Renderer.PresentationLine);
+        Assert.Equal(5, surface.Swapchains);
+    }
+
+    /// <summary>Neighbour: the same surface without the key: images of the window's size, OUT_OF_DATE included.</summary>
+    [HeadlessTheory]
+    [InlineData(Rotate90)]
+    [InlineData(Rotate270)]
+    public void WithoutTheKeyAnExtentInThePanelsOrientationIsTheWindows(SurfaceTransformFlagsKHR transform)
+    {
+        using IDisposable driver = SoftwareVulkan.Use();
+        var surface = new PhoneSurface(transform) { TurnsExtent = true };
+        using var session = new Session(fixture, surface, "", prerotate: false);
+        session.Frames(2);
+        surface.Answers.Enqueue(Result.ErrorOutOfDateKhr);
+        session.Frames(1, presented: false);
+        session.Frames(3);
+        Assert.Equal($"960x544 images, window 960x544, preTransform {Identity}, surface {transform}: the compositor rotates", session.Renderer.PresentationLine);
+        Assert.Equal(2, surface.Swapchains);
+    }
+
+    /// <summary>
+    /// Fails without the fix: the surface's buffers were made smaller (VITASHARP_ANDROID_SURFACE_SIZE=game on a 2400x1080
+    /// view) and no frame was presented between that and the new swapchain. The surface still gave the old size, Android
+    /// answers SUBOPTIMAL to a turn only and never to a size, and the swapchain kept the old size until the next resize.
+    /// </summary>
+    [HeadlessTheory]
+    [InlineData(false, Identity)]
+    [InlineData(false, Rotate90)]
+    [InlineData(true, Rotate90)]
+    [InlineData(true, Rotate270)]
+    public void ASizeTheSurfaceDidNotKnowYetIsReadAgain(bool prerotate, SurfaceTransformFlagsKHR transform)
+    {
+        using IDisposable driver = SoftwareVulkan.Use();
+        var surface = new PhoneSurface(transform) { KeepsExtent = true, Width = 2400, Height = 1080 };
+        using var session = new Session(fixture, surface, "", prerotate);
+        session.Frames(2);
+        Assert.Contains("window 2400x1080,", session.Renderer.PresentationLine);
+
+        surface.Width = 1209;
+        surface.Height = 544;
+        session.Renderer.NotifyResized();
+        session.Frames(5);
+
+        Assert.Contains("window 1209x544,", session.Renderer.PresentationLine);
+        Assert.Contains(prerotate ? "544x1209 images," : "1209x544 images,", session.Renderer.PresentationLine);
+        Assert.Equal(3, surface.Swapchains); // the first one, the one of the old size, the right one
+    }
+
+    /// <summary>Fails without the fix: context.txt of an F8 capture had no count of the swapchains and not why the last one
+    /// was made.</summary>
+    [SoftwareVulkanHeadlessFact]
+    public void ACaptureSaysHowManySwapchainsWereMadeAndWhy()
+    {
+        using IDisposable driver = SoftwareVulkan.Use();
+        var surface = new PhoneSurface(Rotate90);
+        using var session = new Session(fixture, surface, "", prerotate: true);
+        session.Frames(3);
+        Assert.Contains("\ngpu: swapchain 1 made, the last one: the renderer's first\n", session.Context());
+
+        surface.Width = 1280;
+        surface.Height = 720;
+        session.Renderer.NotifyResized();
+        session.Frames(2);
+        Assert.Contains("\ngpu: swapchain 2 made, the last one: the window changed\n", session.Context());
+
+        surface.Transform = Rotate270;
+        surface.Suboptimal = true;
+        session.Frames(3);
+        surface.Suboptimal = false;
+        Assert.Contains("\ngpu: swapchain 3 made, the last one: SUBOPTIMAL\n", session.Context());
+
+        surface.Answers.Enqueue(Result.ErrorOutOfDateKhr);
+        session.Frames(1, presented: false);
+        session.Frames(2);
+        Assert.Contains("\ngpu: swapchain 4 made, the last one: OUT_OF_DATE\n", session.Context());
+
+        session.Detach();
+        session.Attach(new PhoneSurface(Rotate90));
+        session.Frames(2);
+        Assert.Contains("\ngpu: swapchain 5 made, the last one: a new surface\n", session.Context());
+    }
+
+    /// <summary>Fails without the fix: the PERF measure keys line had no word on who turns the picture.</summary>
+    [HeadlessTheory]
+    [InlineData(true, Rotate90, "on, 90 degrees")]
+    [InlineData(true, Rotate270, "on, 270 degrees")]
+    [InlineData(true, Identity, "off: the display is not turned")]
+    [InlineData(false, Rotate90, "off")]
+    public void TheKeysLineSaysWhatTheRendererTurns(bool prerotate, SurfaceTransformFlagsKHR transform, string state)
+    {
+        using IDisposable driver = SoftwareVulkan.Use();
+        using var session = new Session(fixture, new PhoneSurface(transform), "", prerotate);
+        session.Frames(1);
+        Assert.Contains($", {EnvVars.PresentPrerotate} {state}, {EnvVars.MeasureGeometryOnce} off, ", session.Context());
     }
 
     /// <summary>Without the key the compositor turns the picture, as before: IDENTITY, images of the window's size, and

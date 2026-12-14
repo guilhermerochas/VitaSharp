@@ -75,6 +75,9 @@ void test_input_live_screen(void);
 void test_audio_run(void);
 /* NGS routing (test_ngs.c), run by test_audio_run. */
 void test_ngs_run(void);
+/* A voice fed from a file behind three threads that take the three cores (test_ngs_deadline.c), run by test_ngs_run with
+ * its NGS system, its master buss and its voice, routed to the master. */
+void test_ngs_deadline_run(unsigned int system, unsigned int master, unsigned int voice);
 void test_video_run(void);
 void test_camera_run(void);
 void test_files_run(void);
