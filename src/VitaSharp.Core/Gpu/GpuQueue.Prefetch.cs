@@ -48,7 +48,10 @@ public sealed partial class GpuQueue
     internal static long SettledSkips => Interlocked.Read(ref s_settledSkips);
 
     /// <summary>Commands left for the worker to prefetch, in submission order (worker mode).</summary>
-    private readonly ConcurrentQueue<GpuCommand> _prefetchPending = new();
+    private readonly ConcurrentQueue<PendingPrefetch> _prefetchPending = new();
+
+    /// <summary>A command for the worker to prefetch and, of a draw, its mark (0: none).</summary>
+    private readonly record struct PendingPrefetch(GpuCommand Command, ulong Key);
 
     /// <summary>One in this many prefetches on a game thread is timed (the count is exact; the time is scaled).</summary>
     private const int GuestPrefetchSample = 8;
@@ -85,9 +88,20 @@ public sealed partial class GpuQueue
         {
             PrefetchHere(backend, cmd);
         }
-        else if (cmd is DrawCommand draw && PrefetchRequests.TryKey(draw, _prefetchSceneKey, out ulong key) && requests.FirstTime(key))
+        else if (cmd is DrawCommand draw && PrefetchRequests.TryKey(draw, _prefetchSceneKey, out ulong key))
         {
-            PrefetchHere(backend, cmd);
+            switch (requests.Ask(key))
+            {
+                case PrefetchRequests.Answer.New:
+                    PrefetchHere(backend, cmd);
+                    break;
+                case PrefetchRequests.Answer.Settled when _skipSettledPrefetches:
+                    Interlocked.Increment(ref s_settledSkips);
+                    break;
+                default:
+                    _prefetchPending.Enqueue(new PendingPrefetch(cmd, key));
+                    break;
+            }
         }
         else
         {
@@ -98,7 +112,7 @@ public sealed partial class GpuQueue
             }
 
             // before the command is queued: the worker drains this queue when it takes the command
-            _prefetchPending.Enqueue(cmd);
+            _prefetchPending.Enqueue(new PendingPrefetch(cmd, 0));
         }
 
         if (t0 != 0)
@@ -134,7 +148,8 @@ public sealed partial class GpuQueue
         lock (_backendLock)
         {
             IGpuBackend? backend = Backend;
-            while (_prefetchPending.TryDequeue(out GpuCommand? cmd))
+            PrefetchRequests requests = _prefetchRequests; // the backend's own (InstallBackend holds the lock for both)
+            while (_prefetchPending.TryDequeue(out PendingPrefetch pending))
             {
                 if (backend == null)
                 {
@@ -144,7 +159,14 @@ public sealed partial class GpuQueue
                 count++;
                 try
                 {
-                    backend.Prefetch(cmd);
+                    // nothing pending before it: this prefetch saw every module published; nothing after it: it started
+                    // nothing. Only then is there nothing left for the draw's repeats to pull forward
+                    bool idle = _skipSettledPrefetches && pending.Key != 0 && !backend.PrefetchPending;
+                    backend.Prefetch(pending.Command);
+                    if (idle && !backend.PrefetchPending)
+                    {
+                        requests.Settle(pending.Key);
+                    }
                 }
                 catch (Exception e)
                 {

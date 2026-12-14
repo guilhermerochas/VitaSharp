@@ -283,6 +283,7 @@ public sealed partial class GeometrySnapshot
         ranges.Clear();
         merged.Clear();
         long rangeStart = System.Diagnostics.Stopwatch.GetTimestamp();
+        uint indexStamp = DirtyPages.Epoch; // before an index is read (GeometrySnapshot.IndexRange.cs)
         Span<uint> attributeEnds = stackalloc uint[16];
         foreach (DrawCommand draw in draws)
         {
@@ -338,6 +339,11 @@ public sealed partial class GeometrySnapshot
             draw.Geometry = snapshot;
         }
 
+        if (CarryIndexRanges)
+        {
+            KeepIndexRanges(draws, snapshot, indexStamp);
+        }
+
         CountKick(rangeStart);
         return snapshot;
     }
@@ -384,6 +390,7 @@ public sealed partial class GeometrySnapshot
             (minIndex, maxIndex) = (low, high);
         }
 
+        draw.FoundIndexRange(minIndex, maxIndex);
         GxmVertexProgram program = draw.VertexProgram;
         attributeEnds.Clear();
         uint used = 0;
