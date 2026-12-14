@@ -131,6 +131,68 @@ public sealed class SaveStateFormatTests
         Assert.Contains("not a VitaSharp save state", e.Message);
     }
 
+    /// <summary>A state cut anywhere is refused, also where the cut leaves whole sections: the decompressor then gave the
+    /// sections it had and the end looked like the state's own, so half a state loaded (CI, Linux, 14/12/2026).</summary>
+    [Fact]
+    public void AStateCutAnywhereIsRefused()
+    {
+        var whole = new MemoryStream();
+        var random = new Random(1);
+        using (var writer = new SaveStateWriter(whole, new SaveStateHeader { TitleId = "VSTS00001" }))
+        {
+            for (int i = 0; i < 12; i++)
+            {
+                byte[] data = new byte[300];
+                if (i % 2 == 0)
+                {
+                    random.NextBytes(data);
+                }
+
+                writer.Section($"part{i}", data);
+            }
+        }
+
+        byte[] bytes = whole.ToArray();
+        Assert.Equal(12, Sections(bytes, bytes.Length));
+        int body = bytes.Length - BodyBytes(bytes);
+        var accepted = new List<string>();
+        for (int cut = body; cut < bytes.Length; cut++)
+        {
+            try
+            {
+                accepted.Add($"{cut} of {bytes.Length} bytes: {Sections(bytes, cut)} sections");
+            }
+            catch (SnapshotException)
+            {
+                // refused
+            }
+        }
+
+        Assert.Empty(accepted);
+    }
+
+    /// <summary>The sections a reader finds in the first <paramref name="length"/> bytes of a state.</summary>
+    private static int Sections(byte[] state, int length)
+    {
+        using var reader = new SaveStateReader(new MemoryStream(state, 0, length));
+        int count = 0;
+        while (reader.Next(out _, out _))
+        {
+            reader.ReadAll();
+            count++;
+        }
+
+        return count;
+    }
+
+    /// <summary>Size of the compressed sections after the header.</summary>
+    private static int BodyBytes(byte[] state)
+    {
+        var input = new MemoryStream(state);
+        SaveStateFile.ReadHeader(input);
+        return (int)(input.Length - input.Position);
+    }
+
     [Fact]
     public void TruncatedFileIsReported()
     {
