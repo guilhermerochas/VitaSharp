@@ -154,6 +154,13 @@ public sealed unsafe partial class VulkanRenderer
             _sideTex = default;
         }
 
+        foreach ((RenderPass Pass, Pipeline Pipeline) blend in _overlayPipelines.Values)
+        {
+            _vk.DestroyPipeline(_dev, blend.Pipeline, null);
+            _vk.DestroyRenderPass(_dev, blend.Pass, null);
+        }
+
+        _overlayPipelines.Clear();
         foreach ((Buffer Buffer, DeviceMemory Memory, nint Mapped, ulong Size)[]? bufs in new[] { _overlayBufs, _centerOverlayBufs, _statusOverlayBufs })
         {
             for (int i = 0; i < bufs.Length; i++)
