@@ -254,6 +254,16 @@ without translating (8.1 s of CPU in 10 s). Log: `JIT precompile: stopped, code 
 session; `PERF precompile` ends with the blocks queued, the MB and the limit, the threads asleep and the blocks left to
 the JIT. Tests: `PrecompileOwnerAndLimitTests`.
 
+**The game's block before any guess (2026-12-14).** A covered block the game runs a second time with no code
+(`CodeCache.OnCoveredDemand`, phones) goes straight to the JIT workers (`Jit.Request`), not to the background's queue:
+there it waited behind up to 1.2 million items, and at `Jit.AheadBudget` it was dropped (FIFA 13 on a phone: 180-320 ms
+of each second outside translated code in the first minute). The order of everything else is the same. With the code
+arena full, a request takes the place of guesses that never ran; the translation ahead leaves the arena's last 32 MB to
+the game (`Jit.ArenaKeptForRequests`). The code of an ended process no longer counts in `Jit.AheadBytes`
+(`BlockCache.Clear`, `ForgetAhead`). Log/F8: `PERF jit requests` (delay p50, p95 and worst from the request to the code,
+refused) and, in `PERF cycles`, `outside translated code N ms in the span (dispatch, interpreter)`. Tests:
+`PrecompileGameRequestTests`.
+
 **perf/fifajit1 (2026-12-11): covered blocks that ran before a load go to the demand too.** Only a block's first
 interpreted run sent it to the demand work (`CpuCore` `ExecCount == 1` -> `CodeCache.OnFirstRun`). After a save-state
 load that keeps the translations, the kept blocks with no code ran before the load: no first run is left, and the

@@ -383,6 +383,11 @@ public static class SessionReport
             line.Append($"; VFP short-vector mode: interpreted {d.VectorInterpBlocks / fr:F1} blocks/frame ({d.VectorInterpCycles / 1e3 / fr:F1} K cycles/frame), compiled {d.VectorCodeBlocks / fr:F1} blocks/frame ({d.VectorCodeCycles / 1e3 / fr:F1} K cycles/frame)");
         }
 
+        if (d.OutsideDispatchTicks + d.OutsideInterpretTicks > 0)
+        {
+            line.Append(System.Globalization.CultureInfo.InvariantCulture, $"; outside translated code {(d.OutsideDispatchTicks + d.OutsideInterpretTicks) * msPerTick:F0} ms in the span (dispatch {d.OutsideDispatchTicks * msPerTick:F0}, interpreter {d.OutsideInterpretTicks * msPerTick:F0}; sampled)");
+        }
+
         line.Append(InterpretedWhy(d, fr));
 
         return line.ToString();
@@ -563,6 +568,7 @@ public static class SessionReport
         }
 
         yield return VitaSharp.Core.Cpu.CodePrecompiler.BackgroundBudget.Shared.Line();
+        yield return VitaSharp.Core.Cpu.Jit.RequestsLine();
 
         foreach (string l in SteadyThreadLines(proc, frames))
         {

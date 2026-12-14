@@ -3067,6 +3067,7 @@ public sealed partial class Emulator : IDisposable
         // (EmulatorOptions.Memory), so the next system finds its user addresses free, as a rebooted Vita does
         foreach (Emulator process in Vita.Processes)
         {
+            process.Code.ForgetAhead();
             Memory.FreeOwnedBy(process.Pid);
             Memory.ReleaseSpace(process.Space);
         }

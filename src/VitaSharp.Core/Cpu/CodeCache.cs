@@ -282,7 +282,11 @@ public sealed class CodeCache
 
     /// <summary>
     /// The interpreter ran a block with no compiled code again (<see cref="BlockCache.CoveredDemandRuns"/> runs or more,
-    /// once per load): when a record covers it, it goes to the demand work as at its first run (<see cref="OnFirstRun"/>).
+    /// once per load): when a record covers it, the game is running it now, so it goes straight to the JIT workers
+    /// (<see cref="Jit.Request"/>), ahead of every guess and whatever the limit of the code translated ahead. As one more
+    /// item of the background's queue it waited behind up to 1.2 million others (FIFA 13 on a phone, first minute: no
+    /// block came out for 10 s), and at the limit it was dropped. What follows it is queued once its code runs
+    /// (<see cref="OnFirstUse"/>).
     /// The first run is not enough after a save-state load: the blocks kept by the load ran before it, and below the
     /// JIT's threshold (64 runs and 2000 instructions on ARM64) a block that runs once a frame waited ~9 s for code (FIFA
     /// 13 on a phone: 540 exits a frame to kept blocks without code, ~7 us each, minutes after the load). Dynarmic, Box64,
@@ -302,7 +306,7 @@ public sealed class CodeCache
             block.FirstRan = Jit.NextUse();
         }
 
-        HandToOneRun(block, interpreted: true);
+        Jit.Request(block);
     }
 
     /// <summary>A block's compiled code ran for the first time: its run widens its frontier around it.</summary>

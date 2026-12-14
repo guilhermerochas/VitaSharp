@@ -378,7 +378,7 @@ public sealed class CodePrecompiler
 
         /// <summary>The code translated ahead and its limit, in MB.</summary>
         private static string LimitText() => FormattableString.Invariant(
-            $"code translated ahead {Volatile.Read(ref Jit.AheadBytes) / (1024.0 * 1024):F1} of {Jit.AheadBudget / (1024.0 * 1024):F1} MB");
+            $"code translated ahead {Volatile.Read(ref Jit.AheadBytes) / (1024.0 * 1024):F1} of {Jit.AheadBudget / (1024.0 * 1024):F1} MB ({Jit.ArenaLeft() / (1024.0 * 1024):F0} MB of the code arena left)");
 
         internal void Register(CodePrecompiler run)
         {
@@ -1223,6 +1223,24 @@ public sealed class CodePrecompiler
                 Interlocked.Increment(ref guess.Run._evicted);
             }
         }
+    }
+
+    /// <summary>Gives up the weakest guesses that never ran until <paramref name="bytes"/> of code came back; false when
+    /// there was none.</summary>
+    internal static bool GiveUpGuesses(long bytes)
+    {
+        long given = 0;
+        while (given < bytes && TakeWeakestGuess(out (Block Block, CodePrecompiler Run) guess))
+        {
+            int size = guess.Block.NativeInfo?.Size ?? 0;
+            if (Jit.EvictAhead(guess.Block))
+            {
+                Interlocked.Increment(ref guess.Run._evicted);
+                given += size;
+            }
+        }
+
+        return given > 0;
     }
 
     /// <summary>Whether a block may be translated ahead now, after giving up guesses if the code is at its limit.</summary>

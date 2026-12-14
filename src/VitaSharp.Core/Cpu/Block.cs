@@ -1113,11 +1113,37 @@ public sealed unsafe class BlockCache
         {
             _blocksByPage.Clear();
         }
+
+        ForgetAheadBytes();
     }
 
-    /// <summary>The process ended: its code translated ahead no longer counts in <see cref="Jit.AheadBytes"/>.</summary>
+    /// <summary>This cache's part of <see cref="Jit.AheadBytes"/>: the code translated ahead for it and not evicted, with
+    /// the blocks the game rewrote since.</summary>
+    internal long AheadBytes;
+
+    /// <summary>The process ended: its code translated ahead no longer counts in <see cref="Jit.AheadBytes"/>, or the next
+    /// game of the same host process would start with the limit spent; what never ran goes back to the arena.</summary>
     internal void ForgetAhead()
     {
+        foreach (Block block in _blocks.Snapshot())
+        {
+            if (block.JitState == Jit.AheadPending)
+            {
+                Jit.EvictAhead(block);
+            }
+        }
+
+        ForgetAheadBytes();
+    }
+
+    private void ForgetAheadBytes()
+    {
+        long bytes = Interlocked.Exchange(ref AheadBytes, 0);
+        if (bytes != 0)
+        {
+            Interlocked.Add(ref Jit.AheadBytes, -bytes);
+            CodePrecompiler.RoomMade();
+        }
     }
 
     /// <summary>A block left the cache: native exits linked to it must go back through the dispatcher. A block

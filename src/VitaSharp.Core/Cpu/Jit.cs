@@ -129,7 +129,12 @@ public static unsafe class Jit
     /// <summary>Legacy totals (all backends).</summary>
     public static long CompiledBlocks => Chain.Sum(c => c.Stats.Blocks);
 
-    private static readonly BlockingCollection<Block> s_queue = new(new ConcurrentQueue<Block>());
+    /// <summary>The blocks the game asked for and the host time of each request (<see cref="JitRequests"/>).</summary>
+    private static readonly BlockingCollection<(Block Block, long Asked)> s_queue = new(new ConcurrentQueue<(Block Block, long Asked)>());
+
+    /// <summary>The "PERF jit requests" line.</summary>
+    internal static string RequestsLine() => JitRequests.Shared.Line(s_queue.Count);
+
     private static int s_workersStarted;
     private static int s_inFlight; // queued or compiling
 
@@ -156,7 +161,8 @@ public static unsafe class Jit
 
         Interlocked.Increment(ref s_inFlight);
         EnsureWorkers();
-        s_queue.Add(b);
+        JitRequests.Shared.Ask();
+        s_queue.Add((b, System.Diagnostics.Stopwatch.GetTimestamp()));
         return true;
     }
 
@@ -180,7 +186,7 @@ public static unsafe class Jit
             {
                 Util.NativeThread.Register("JIT worker", Util.NativeThread.Role.JitWorker);
                 Util.HostThreads.Apply(Util.HostThreads.Role.JitWorker);
-                foreach (Block b in s_queue.GetConsumingEnumerable())
+                foreach ((Block b, long asked) in s_queue.GetConsumingEnumerable())
                 {
                     try
                     {
@@ -188,6 +194,7 @@ public static unsafe class Jit
                     }
                     finally
                     {
+                        JitRequests.Shared.End(System.Diagnostics.Stopwatch.GetTimestamp() - asked, ready: b.JitState == 2);
                         Interlocked.Decrement(ref s_inFlight);
                     }
                 }
@@ -207,12 +214,38 @@ public static unsafe class Jit
     {
         try
         {
-            compile(b);
+            CompileGivingUpGuesses(b, compile);
         }
         catch (Exception e)
         {
             Util.Log.WarnOnce($"jit-compile-{e.GetType().Name}", $"[JIT] {b} not compiled, interpreted instead: {e.GetType().Name} {e.Message}");
             b.JitState = 3;
+        }
+    }
+
+    /// <summary>The code a request takes back from the guesses each time it finds the arena full.</summary>
+    private const int GivenUpPerRequest = 64 << 10;
+
+    /// <summary>Compiles a block the game asked for; with the arena full, guesses that never ran give up their code and
+    /// the block goes there. It ends: each new try needs a guess that was given up.</summary>
+    private static void CompileGivingUpGuesses(Block b, Action<Block> compile)
+    {
+        while (true)
+        {
+            try
+            {
+                compile(b);
+                return;
+            }
+            catch (OutOfMemoryException)
+            {
+                if (!CodePrecompiler.GiveUpGuesses(GivenUpPerRequest))
+                {
+                    throw;
+                }
+
+                ReuseFreedCode = true; // on this thread from now on: the end of the arena was reached
+            }
         }
     }
 
@@ -262,10 +295,24 @@ public static unsafe class Jit
     internal const long ArenaKeptForRequests = 32L << 20;
 
     /// <summary>Whether the ahead-of-time translation may place code with <paramref name="arenaLeft"/> bytes of the arena left.</summary>
-    internal static bool LeavesRoomForRequests(long arenaLeft) => true;
+    internal static bool LeavesRoomForRequests(long arenaLeft) => arenaLeft > ArenaKeptForRequests;
 
-    /// <summary>Whether ahead-of-time translation may still use the native code arena (<see cref="AheadBudget"/>).</summary>
-    public static bool ArenaHasRoomForAhead() => Volatile.Read(ref AheadBytes) < AheadBudget;
+    /// <summary>Bytes of the code arena never used, or given back. The code of an ended game stays in the arena, though it
+    /// no longer counts in <see cref="AheadBytes"/>.</summary>
+    internal static long ArenaLeft()
+    {
+        if (!Native.NativeRuntime.IsCreated)
+        {
+            return Native.ExecutableMemory.ReserveSize;
+        }
+
+        Native.ExecutableMemory arena = Native.NativeRuntime.Instance.Code;
+        return Native.ExecutableMemory.ReserveSize - arena.Used + arena.FreeBytes;
+    }
+
+    /// <summary>Whether ahead-of-time translation may still use the native code arena (<see cref="AheadBudget"/>, and the
+    /// end of the arena kept for the game, <see cref="ArenaKeptForRequests"/>).</summary>
+    public static bool ArenaHasRoomForAhead() => Volatile.Read(ref AheadBytes) < AheadBudget && LeavesRoomForRequests(ArenaLeft());
 
     /// <summary>Whether the native backends place the code compiled on this thread in ranges freed by
     /// <see cref="EvictAhead"/> first (the precompilation's threads: an x64 placement then encodes twice).</summary>
@@ -330,7 +377,11 @@ public static unsafe class Jit
         }
 
         Interlocked.Add(ref AheadBytes, -size);
-        CodePrecompiler.RoomMade();
+        if (b.Owner is { } owner)
+        {
+            Interlocked.Add(ref owner.AheadBytes, -size);
+        }
+
         Interlocked.Increment(ref EvictedBlocks);
         Interlocked.Add(ref EvictedBytes, size);
         if (entry != 0 && size > 0)
@@ -338,6 +389,7 @@ public static unsafe class Jit
             Native.NativeRuntime.Instance.Release(entry, size);
         }
 
+        CodePrecompiler.RoomMade(); // last: the count and the arena both have the room by now
         return true;
     }
 
@@ -447,6 +499,11 @@ public static unsafe class Jit
             if (cb.Native is { } info)
             {
                 Interlocked.Add(ref AheadBytes, info.Size);
+                if (b.Owner is { } owner)
+                {
+                    Interlocked.Add(ref owner.AheadBytes, info.Size);
+                }
+
                 if (b.Speculative)
                 {
                     Interlocked.Add(ref SpeculativeBytes, info.Size);
