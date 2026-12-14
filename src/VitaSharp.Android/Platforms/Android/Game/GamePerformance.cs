@@ -402,13 +402,13 @@ public sealed partial class GamePerformance : IDisposable
     void OnGpuSubmitterChanged(int tid, int previous)
     {
         var planner = _planner!;
-        ulong big = planner.MaskOf(Placement.Big);
+        ulong fast = planner.MaskOf(planner.GpuSubmitterPlacement(tid));
         ulong other = planner.MaskOf(planner.SpareFastCoresForGuests ? Placement.All : Placement.NotBig);
         lock (_applied)
         {
-            if (SetAffinity(tid, big))
+            if (SetAffinity(tid, fast))
             {
-                _applied[tid] = big;
+                _applied[tid] = fast;
             }
 
             if (previous != 0 && previous != _mainTid && SetAffinity(previous, other))
@@ -418,7 +418,7 @@ public sealed partial class GamePerformance : IDisposable
 
             if (_submitterMoves++ == 0)
             {
-                LogcatSink.Notice($"GXM scenes recorded on thread {tid}: moved to {CpuTopology.Ranges(big)} ({EnvVars.AndroidGxmThread}=big)");
+                LogcatSink.Notice($"GXM scenes recorded on thread {tid}: moved to {CpuTopology.Ranges(fast)} ({EnvVars.AndroidGxmThread}=big)");
             }
         }
     }

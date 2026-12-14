@@ -27,6 +27,8 @@ public enum Placement
     NotBig,
     /// <summary>Every core.</summary>
     All,
+    /// <summary>The fastest cluster and the second fastest one.</summary>
+    BigAndMid,
 }
 
 /// <summary>How the planner places the hot threads (<c>VITASHARP_ANDROID_PLACEMENT</c>, A/B).</summary>
@@ -208,8 +210,21 @@ public sealed class ThreadPlacementPlanner
         Placement.Mid => _topology.Mid?.Mask ?? _topology.NotBigMask,
         Placement.NotBig => _topology.NotBigMask,
         Placement.All => _topology.AllMask,
+        Placement.BigAndMid => (_topology.Big?.Mask ?? 0) | (_topology.Mid?.Mask ?? 0),
         _ => 0,
     };
+
+    /// <summary>Where the guest thread that records the GXM scenes runs with <see cref="GpuSubmitterOnFastCores"/>: the
+    /// fast cores; with a single one, which the main thread and the GC pacer have, the next cores too.</summary>
+    public Placement GpuSubmitterPlacement(int tid)
+    {
+        if (tid == _main || _topology.Big is not { Cpus.Length: 1 })
+        {
+            return Placement.Big;
+        }
+
+        return _topology.Mid != null ? Placement.BigAndMid : Placement.All;
+    }
 
     /// <summary>The speed of a cluster relative to the fastest (1.0): its <c>cpu_capacity</c>, or its maximum frequency
     /// when the capacities are unknown.</summary>
@@ -304,7 +319,7 @@ public sealed class ThreadPlacementPlanner
         {
             // the recorder may be the busiest guest thread itself (FIFA 13's RenderThread)
             hot.Add(_main);
-            placements[_main] = GpuSubmitterOnFastCores && _main == gpuSubmitterTid ? Placement.Big : hotPlacement;
+            placements[_main] = GpuSubmitterOnFastCores && _main == gpuSubmitterTid ? GpuSubmitterPlacement(_main) : hotPlacement;
         }
         ThreadSample gpu = threads.FirstOrDefault(t => t.Kind == ThreadKind.Gpu);
         if (gpu.Tid != 0)
@@ -328,7 +343,7 @@ public sealed class ThreadPlacementPlanner
                 // under every policy: with PlacementPolicy.System (the phone's default) the hot placement is every core,
                 // which undid the move to the fast cores at the next step, so the switch had no effect
                 hot.Add(g.Tid);
-                placements[g.Tid] = Placement.Big;
+                placements[g.Tid] = GpuSubmitterPlacement(g.Tid);
             }
             else if (busy && hot.Count < slots)
             {
