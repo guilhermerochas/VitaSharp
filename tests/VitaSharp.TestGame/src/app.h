@@ -60,6 +60,8 @@ void test_graphics_chain_run(void);
 /* Scenes held behind the display whose static vertex buffer is reused and rewritten between and after their kicks
  * (test_graphics_held.c), run by test_graphics_run. */
 void test_graphics_held_run(void);
+/* Scenes recorded by three threads on three cores in turns (test_graphics_threads.c), run by test_graphics_run. */
+void test_graphics_threads_run(void);
 /* The per-draw binding setters (streams, uniform buffers, textures) between draws and their refused calls
  * (test_graphics_bindings.c), run by test_graphics_run. */
 void test_graphics_bindings_run(void);

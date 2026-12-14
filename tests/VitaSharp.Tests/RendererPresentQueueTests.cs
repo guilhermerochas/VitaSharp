@@ -174,6 +174,58 @@ public sealed class RendererPresentQueueTests(GuestMemoryFixture fixture)
         }
     }
 
+    [SoftwareVulkanHeadlessFact]
+    public void TheKeysLineSaysThePresentsHaveAQueueOfTheirOwn() => KeysLine("queue", spare: true, "queue (a queue of its own)");
+
+    /// <summary>"queue" asked on a device with no queue to spare: the line says what the presents really use.</summary>
+    [SoftwareVulkanHeadlessFact]
+    public void TheKeysLineSaysThereIsNoQueueToSpare() => KeysLine("queue", spare: false, "worker (no queue to spare)");
+
+    [SoftwareVulkanHeadlessFact]
+    public void TheKeysLineSaysThePresentThreadSharesTheRenderersQueue() => KeysLine("1", spare: true, "thread (the renderer's queue)");
+
+    [SoftwareVulkanHeadlessFact]
+    public void TheKeysLineSaysTheWorkerPresentsWithoutTheKey() => KeysLine(null, spare: true, "worker,");
+
+    /// <summary>The F8 capture's context.txt after a few presents, and the present thread's name among the host threads
+    /// (PERF clusters and the PERF thread lines) for as long as that thread lives.</summary>
+    private void KeysLine(string? mode, bool spare, string path)
+    {
+        using IDisposable driver = SoftwareVulkan.Use();
+        using var harness = new HleHarness(fixture, "vkpresentkeys");
+        var options = new VulkanRendererOptions { Surface = new HeadlessSurface(), VSync = false };
+        GpuQueue gpu = harness.Emu.Gpu;
+        try
+        {
+            var workload = new RendererTextureTests.Workload(harness, multisample: 0);
+            VulkanRenderer renderer = Create(mode, options);
+            VkCore core = renderer.CoreForTests;
+            core.SetPresentQueueForTests(spare ? core.Queue : default);
+            if (!spare)
+            {
+                core.SecondaryQueue = default;
+            }
+
+            gpu.Backend = renderer;
+            // each acquire waits for the present before it: after two frames the present thread has run
+            Assert.True(workload.Run(64) > 1);
+            gpu.WaitIdle();
+
+            Assert.Contains($"{EnvVars.PresentThread} {path}", VitaSharp.Core.Capture.CaptureContext.Describe(harness.Emu, "stop"));
+            bool onItsThread = mode == "1" || (mode == "queue" && spare);
+            Assert.Equal(onItsThread, NativeThread.Names.Values.Contains("VitaSharp present"));
+        }
+        finally
+        {
+            gpu.WaitIdle();
+            gpu.Backend?.Dispose();
+            gpu.Backend = null;
+            options.ReleaseKeptDevice();
+        }
+
+        Assert.DoesNotContain("VitaSharp present", NativeThread.Names.Values);
+    }
+
     /// <summary>The second queue belongs to the PSP compat core's GE once that shares the device; the third one never
     /// does.</summary>
     [SoftwareVulkanFact]
