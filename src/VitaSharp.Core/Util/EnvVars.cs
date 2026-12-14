@@ -430,6 +430,9 @@ public static class EnvVars
     /// <summary>1: texture descriptor sets are kept across submits and frames in a pool of their own; a draw binds one again
     /// when its units still resolve to the views it was written with (VulkanRenderer.TexSetPersist.cs). Wins over TexSetReuse.</summary>
     public const string TexSetPersist = "VITASHARP_TEXSET_PERSIST";
+    /// <summary>1 (measurement, wrong picture): vertex and index ranges are uploaded once and never again
+    /// (VulkanRenderer.MeasureGeometry.cs).</summary>
+    public const string MeasureGeometryOnce = "VITASHARP_MEASURE_GEOMETRY_ONCE";
     /// <summary>1: vkQueuePresentKHR runs on a thread of its own, off the GPU worker (VulkanRenderer.PresentThread.cs);
     /// queue: on that thread and on a device queue of its own, so a present that blocks holds no submit. Default off.</summary>
     public const string PresentThread = "VITASHARP_PRESENT_THREAD";
