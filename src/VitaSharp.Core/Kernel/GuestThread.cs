@@ -3,6 +3,7 @@ using System.Runtime.InteropServices;
 using VitaSharp.Core.Cpu;
 using VitaSharp.Core.Hle;
 using VitaSharp.Core.Memory;
+using VitaSharp.Core.SaveState;
 using VitaSharp.Core.Util;
 
 namespace VitaSharp.Core.Kernel;
@@ -89,6 +90,13 @@ public sealed unsafe partial class GuestThread : KernelObject, IDisposable, Cpu.
     /// <summary>A freed emulated core was handed to this thread while it waited in line (see <see cref="Scheduler"/>):
     /// it is the thread's own, and the thread takes it when the host runs it.</summary>
     public bool CoreGranted;
+
+    /// <summary>When the thread got in line for a core (Stopwatch timestamp; 0: not in line), and whether it got the one
+    /// it holds as a starved thread (Scheduler.StarvedPick.cs).</summary>
+    [SnapshotMissing(0L)] // states of builds before 13/12/2026: not starved
+    public long InLineSince;
+    [SnapshotMissing(false)]
+    public bool StarvedTurn;
 
     /// <summary>The longest wait for an emulated core so far: host microseconds, and who held the cores when it ended
     /// (names, uids, priorities); shown in the thread description of the F8 report.</summary>

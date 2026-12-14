@@ -43,7 +43,7 @@ namespace VitaSharp.Core.Kernel;
 /// core waits for that core even with another core free, and preempts only a runner inside its mask.
 /// <see cref="EnvVars.SchedAffinity"/>=0 ignores the masks (A/B).
 /// </summary>
-public static class Scheduler
+public static partial class Scheduler
 {
     /// <summary>Cores available to the application (the Vita reserves the 4th for the system). 0 = unlimited.</summary>
     public static int Cores = 3;
@@ -124,12 +124,13 @@ public static class Scheduler
     /// </summary>
     internal static int AllowedCores(int affinity, int cores)
     {
-        int all = (int)((1L << cores) - 1);
-        if (!CoreAffinity)
-        {
-            return all;
-        }
+        return CoreAffinity ? MaskCores(affinity, cores) : (int)((1L << cores) - 1);
+    }
 
+    /// <summary><see cref="AllowedCores"/> with the masks always honoured (what the console would allow).</summary>
+    private static int MaskCores(int affinity, int cores)
+    {
+        int all = (int)((1L << cores) - 1);
         int mask = (((affinity >> 16) & 0xF) | (affinity & 0xF)) & all;
         return mask == 0 ? all : mask;
     }
@@ -227,6 +228,7 @@ public static class Scheduler
                 if (waitStarted == 0)
                 {
                     waitStarted = System.Diagnostics.Stopwatch.GetTimestamp();
+                    t.InLineSince = waitStarted;
                     t.CoreHandedAt = 0;
                     t.WorkMark.InCoreLine = true; // every core it may run on taken: it would wait on the console too
                     AcquireBlocked++;
@@ -285,7 +287,14 @@ public static class Scheduler
 
             int best = -1;
             int bestCores = 0;
-            for (int i = 0; i < pool.Waiting.Count; i++)
+            if (StarvedRuleApplies(pool, cores))
+            {
+                ConsoleOwners(pool, cores, out best);
+                bestCores = free;
+            }
+
+            bool starved = best >= 0;
+            for (int i = 0; !starved && i < pool.Waiting.Count; i++)
             {
                 GuestThread waiter = pool.Waiting[i];
                 if (best >= 0 && waiter.Priority >= pool.Waiting[best].Priority)
@@ -314,6 +323,13 @@ public static class Scheduler
             pool.Running++;
             pool.Holders.Add(next);
             next.CoreGranted = true;
+            next.InLineSince = 0;
+            next.StarvedTurn = starved;
+            if (starved)
+            {
+                StarvedPicks++;
+            }
+
             next.CoreHandedAt = System.Diagnostics.Stopwatch.GetTimestamp();
             next.WorkMark.Granted();
             if (next != self && next.CoreWake.CurrentCount == 0)
@@ -334,6 +350,7 @@ public static class Scheduler
         }
 
         t.CoreIndex = -1;
+        t.StarvedTurn = false;
         pool.Running--;
         pool.Holders.Remove(t);
         t.HasCore = false;
@@ -462,6 +479,26 @@ public static class Scheduler
         Span<bool> placed = count <= 256 ? stackalloc bool[256] : new bool[count];
         placed[..count].Clear();
         int preempted = 0;
+        if (StarvedRuleApplies(pool, cores))
+        {
+            int console = ConsoleOwners(pool, cores, out int starved);
+            for (int core = 0; core < cores; core++)
+            {
+                if (((console >> core) & 1) != 0 && pool.Owners[core]!.StarvedTurn)
+                {
+                    runningPriority[core] = int.MinValue; // the console runs it too: nobody in line takes this core
+                }
+            }
+
+            int victim = starved >= 0 ? CoreForStarved(pool, cores, console) : -1;
+            if (victim >= 0)
+            {
+                placed[starved] = true;
+                runningPriority[victim] = int.MinValue;
+                preempted |= 1 << victim;
+            }
+        }
+
         for (int round = 0; round < count; round++)
         {
             int best = -1;
@@ -471,6 +508,11 @@ public static class Scheduler
                 {
                     best = i;
                 }
+            }
+
+            if (best < 0)
+            {
+                break; // the starved thread was the only one left
             }
 
             placed[best] = true;
@@ -666,6 +708,7 @@ public static class Scheduler
         t.CoreWaitTicks += ticks;
         t.CoreWaitCount++;
         long microseconds = ticks * 1_000_000 / System.Diagnostics.Stopwatch.Frequency;
+        CountLongWait(t, microseconds);
         if (microseconds < LongCoreWaitMicroseconds || microseconds <= t.LongestCoreWaitMicroseconds)
         {
             return;
@@ -740,6 +783,7 @@ public static class Scheduler
                 Array.Clear(pool.Owners);
                 foreach (GuestThread holder in pool.Holders)
                 {
+                    holder.StarvedTurn = false;
                     holder.CoreGranted = false;
                     holder.CoreIndex = -1;
                 }
