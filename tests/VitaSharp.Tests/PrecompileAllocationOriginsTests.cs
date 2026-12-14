@@ -109,7 +109,8 @@ public sealed unsafe class PrecompileAllocationOriginsTests(GuestMemoryFixture f
     /// ranges the block keeps and one decode of a successor translated before it (its liveness is computed once).</summary>
     public const int MaxBytesPerArm64Compile = 280;
 
-    [Fact]
+    /// <summary>The compiled code goes into the process's code arena: skipped where the host cannot have one.</summary>
+    [ExecutableMemoryFact]
     public void TheArm64BackendAllocatesLittlePerCompile()
     {
         uint code = WriteChain();

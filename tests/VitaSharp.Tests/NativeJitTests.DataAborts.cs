@@ -284,9 +284,9 @@ public sealed unsafe partial class NativeJitTests
     /// The host fault handler lives in the code arena for the whole process: a test whose arena scope gives its code back
     /// must not give back the handler too, when it is the first one to arm data aborts. The next test's blocks would
     /// overwrite it and the next fault run them as the handler (the test host died of a SIGSEGV on Linux ARM64 in the
-    /// second such test of a process). Run alone, this test is the first.
+    /// second such test of a process). Run alone, this test is the first. Skipped where the host cannot have a code arena.
     /// </summary>
-    [Fact]
+    [ExecutableMemoryFact]
     public void AnArenaScopeDoesNotGiveBackTheHostFaultHandler()
     {
         EnsureGuestPages();
