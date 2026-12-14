@@ -114,6 +114,9 @@ public sealed class CallbackCommand : GpuCommand
     public required Action Action;
     /// <summary>Guest memory range the action writes (backends must invalidate cached copies of it).</summary>
     public uint WriteAddress, WriteSize;
+    /// <summary>The bytes of that range a linear transfer really writes: the range starts at the destination surface, not
+    /// at the transfer's rectangle. Default: unknown, the whole range.</summary>
+    public TransferRows WriteRows;
     /// <summary>Guest memory range the action reads (backends write rendered surfaces in it back first).</summary>
     public uint ReadAddress, ReadSize;
     /// <summary>Set by the backend when it runs the action later itself (<see cref="IGpuBackend.DeferCallback"/>).</summary>
@@ -132,6 +135,11 @@ public sealed class CallbackCommand : GpuCommand
     /// recorded before the action ran read the right data.</summary>
     public GpuTransfer? Transfer;
 }
+
+/// <summary>The destination rectangle of a transfer into linear memory: <see cref="Rows"/> rows of
+/// <see cref="RowBytes"/> bytes, <see cref="Stride"/> bytes apart, the first <see cref="Offset"/> bytes past
+/// <see cref="CallbackCommand.WriteAddress"/>.</summary>
+public readonly record struct TransferRows(uint Offset, uint RowBytes, uint Stride, uint Rows);
 
 /// <summary>A sceGxmTransferCopy (no colour key) or sceGxmTransferDownscale: <see cref="Width"/> x <see cref="Height"/>
 /// source pixels at (<see cref="SrcX"/>, <see cref="SrcY"/>) into the destination at (<see cref="DstX"/>,

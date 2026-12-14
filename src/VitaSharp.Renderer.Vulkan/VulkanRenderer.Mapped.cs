@@ -532,12 +532,21 @@ public sealed unsafe partial class VulkanRenderer
     {
         if (addr is >= GuestMemory.CdramStart and < GuestMemory.CdramEnd)
         {
-            if (RenderTargetContaining(addr) is { } rt && MirrorRenderTarget(rt))
+            RenderTarget? colour = RenderTargetContaining(addr);
+            // a stencil plane used after the colour surface was: its memory is the plane's now
+            bool planeFirst = _stencilPlanes.Count > 0 && (colour == null || StencilPlaneUsedAfter(addr, colour.LastScene));
+            bool planeMapped = planeFirst && MapStencilPlane(addr, declaredBytes, writes);
+            if (!planeMapped && colour is { } rt && MirrorRenderTarget(rt))
             {
                 Log.DebugOnce($"mapped-{addr:X8}", $"[gpu] mapped 0x{addr:X8}: render target 0x{rt.Address:X8} {rt.Width}x{rt.Height} {rt.Format}");
                 return addr - GuestMemory.CdramStart;
             }
-            if (DepthTargetContaining(addr, out bool stencil) is { Scale: 1f } dt && MirrorDepthTarget(dt, stencil))
+            if (planeMapped || (!planeFirst && _stencilPlanes.Count > 0 && MapStencilPlane(addr, declaredBytes, writes)))
+            {
+                Log.DebugOnce($"mapped-{addr:X8}", $"[gpu] mapped 0x{addr:X8}: stencil plane with a program's stores");
+                return addr - GuestMemory.CdramStart;
+            }
+            if (DepthTargetContaining(addr, out bool stencil) is { Scale: 1f } dt && !(writes && stencil && InAgedStencilPlane(addr)) && MirrorDepthTarget(dt, stencil))
             {
                 Log.DebugOnce($"mapped-{addr:X8}", $"[gpu] mapped 0x{addr:X8}: {(stencil ? "stencil" : "depth")} surface of {dt.Width}x{dt.Height}");
                 return addr - GuestMemory.CdramStart;
@@ -551,6 +560,11 @@ public sealed unsafe partial class VulkanRenderer
             }
 
             return addr - GuestMemory.CdramStart;
+        }
+
+        if (writes && _stencilPlanes.Count > 0)
+        {
+            NoteStencilStoreOutsideCdram(addr);
         }
 
         uint size = (uint)Math.Min(Math.Min(declaredBytes, MappedWindowBytes), uint.MaxValue - addr);
@@ -906,6 +920,11 @@ public sealed unsafe partial class VulkanRenderer
             return false;
         }
         dt.LastTouchedFrame = FrameCount;
+        if (stencil && _stencilPlanesNewer > 0 && KeepStencilStores(dt))
+        {
+            return true;
+        }
+
         if (_mirroredDepth.TryGetValue((dt, stencil), out long v) && v == dt.Version)
         {
             return true;
@@ -924,8 +943,9 @@ public sealed unsafe partial class VulkanRenderer
         Barrier(dt.Image, ImageLayout.DepthStencilAttachmentOptimal, ImageLayout.TransferSrcOptimal, DepthStencilAspect,
             PipelineStageFlags.EarlyFragmentTestsBit | PipelineStageFlags.LateFragmentTestsBit, PipelineStageFlags.TransferBit,
             AccessFlags.DepthStencilAttachmentWriteBit, AccessFlags.TransferReadBit);
-        BufferBarrier(_mirror, PipelineStageFlags.VertexShaderBit | PipelineStageFlags.FragmentShaderBit, PipelineStageFlags.TransferBit,
-            AccessFlags.ShaderReadBit, AccessFlags.TransferWriteBit);
+        // programs also store into the plane's bytes (VulkanRenderer.StencilMemory.cs), before and after this copy
+        BufferBarrier(_mirror, PipelineStageFlags.VertexShaderBit | PipelineStageFlags.FragmentShaderBit | PipelineStageFlags.TransferBit, PipelineStageFlags.TransferBit,
+            AccessFlags.ShaderReadBit | AccessFlags.ShaderWriteBit | AccessFlags.TransferWriteBit, AccessFlags.TransferWriteBit);
         var region = new BufferImageCopy
         {
             BufferOffset = (stencil ? dt.StencilAddress : dt.Address) - GuestMemory.CdramStart,
@@ -940,8 +960,8 @@ public sealed unsafe partial class VulkanRenderer
         Barrier(dt.Image, ImageLayout.TransferSrcOptimal, ImageLayout.DepthStencilAttachmentOptimal, DepthStencilAspect,
             PipelineStageFlags.TransferBit, PipelineStageFlags.EarlyFragmentTestsBit | PipelineStageFlags.LateFragmentTestsBit,
             AccessFlags.TransferReadBit, AccessFlags.DepthStencilAttachmentReadBit | AccessFlags.DepthStencilAttachmentWriteBit);
-        BufferBarrier(_mirror, PipelineStageFlags.TransferBit, PipelineStageFlags.VertexShaderBit | PipelineStageFlags.FragmentShaderBit,
-            AccessFlags.TransferWriteBit, AccessFlags.ShaderReadBit);
+        BufferBarrier(_mirror, PipelineStageFlags.TransferBit, PipelineStageFlags.VertexShaderBit | PipelineStageFlags.FragmentShaderBit | PipelineStageFlags.TransferBit,
+            AccessFlags.TransferWriteBit, AccessFlags.ShaderReadBit | AccessFlags.ShaderWriteBit | AccessFlags.TransferReadBit | AccessFlags.TransferWriteBit);
         return true;
     }
 

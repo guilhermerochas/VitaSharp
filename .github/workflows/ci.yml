@@ -252,6 +252,21 @@ jobs:
         if: runner.os != 'Windows'
         shell: bash
         run: build/testgame-run.sh desktop-out/VitaSharp.Desktop.dll testgame-vpk/VitaSharpTest.vpk testgame-results 1200
+      # the light loop again below native scale (a phone's setting): a game that measures its picture must not go dark
+      - name: Run the test game's exposure area at 0.75x (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          TESTGAME_ONLY_AREAS: exposure
+          TESTGAME_RES_SCALE: '0.75'
+        run: ./build/testgame-run.ps1 desktop-out/VitaSharp.Desktop.dll testgame-vpk/VitaSharpTest.vpk testgame-results-075 300
+      - name: Run the test game's exposure area at 0.75x
+        if: runner.os != 'Windows'
+        shell: bash
+        env:
+          TESTGAME_ONLY_AREAS: exposure
+          TESTGAME_RES_SCALE: '0.75'
+        run: build/testgame-run.sh desktop-out/VitaSharp.Desktop.dll testgame-vpk/VitaSharpTest.vpk testgame-results-075 300
       - name: Upload the test game results
         if: always()
         uses: actions/upload-artifact@v4
@@ -263,6 +278,8 @@ jobs:
             testgame-results/testgame.out
             testgame-results/results-voice.txt
             testgame-results/testgame-voice.log
+            testgame-results-075/results.txt
+            testgame-results-075/testgame.log
 
   # Line coverage of the Category!=Slow suite (build/coverage.ps1), reported only: no minimum fails the job (the
   # minimums in build/coverage-gate.txt are for a local run with --gate). Windows, where the measured values come from:

@@ -3696,6 +3696,19 @@ public sealed partial class Gxm : HleModule
         _ => y * strideBytes + x * (uint)bpp,
     };
 
+    /// <summary>The rectangle a transfer writes in linear memory; a tiled or swizzled destination has no rows (default:
+    /// the whole range counts as written).</summary>
+    static TransferRows LinearRows(uint type, uint x, uint y, uint width, uint height, int stride, int bpp)
+    {
+        if (type is 0x00400000 or 0x00800000)
+        {
+            return default;
+        }
+
+        uint strideBytes = (uint)Math.Abs(stride);
+        return new TransferRows(y * strideBytes + x * (uint)bpp, width * (uint)bpp, strideBytes, height);
+    }
+
     [Hle]
     int sceGxmTransferCopy(uint width, uint height, uint keyValue, uint keyMask, uint keyMode, uint srcFormat, uint srcType, uint srcAddr,
         uint srcX, uint srcY, int srcStride, uint dstFormat, uint dstType, uint dstAddr, uint dstX, uint dstY, int dstStride,
@@ -3710,6 +3723,7 @@ public sealed partial class Gxm : HleModule
         Gpu.Submit(new CallbackCommand
         {
             WriteAddress = dstAddr, WriteSize = (uint)Math.Abs(dstStride) * (dstY + height),
+            WriteRows = LinearRows(dstType, dstX, dstY, width, height, dstStride, bpp),
             ReadAddress = srcAddr, ReadSize = (uint)Math.Abs(srcStride) * (srcY + height),
             Transfer = keyMode == 0 && srcFormat == dstFormat && srcStride > 0 && dstStride > 0
                 ? new GpuTransfer(false, srcFormat, (uint)bpp, width, height, srcAddr, srcType, srcX, srcY, (uint)srcStride, dstAddr, dstType, dstX, dstY, (uint)dstStride)
@@ -3749,6 +3763,7 @@ public sealed partial class Gxm : HleModule
         Gpu.Submit(new CallbackCommand
         {
             WriteAddress = dstAddr, WriteSize = (uint)Math.Abs(dstStride) * (dstY + height),
+            WriteRows = LinearRows(0, dstX, dstY, width, height, dstStride, bpp),
             Action = () =>
             {
                 for (uint y = 0; y < height; y++)
@@ -3787,6 +3802,7 @@ public sealed partial class Gxm : HleModule
         Gpu.Submit(new CallbackCommand
         {
             WriteAddress = dstAddr, WriteSize = (uint)Math.Abs(dstStride) * (dstY + srcHeight / 2),
+            WriteRows = LinearRows(0, dstX, dstY, srcWidth / 2, srcHeight / 2, dstStride, bpp),
             ReadAddress = srcAddr, ReadSize = (uint)Math.Abs(srcStride) * (srcY + srcHeight),
             Transfer = srcFormat == dstFormat && srcStride > 0 && dstStride > 0
                 ? new GpuTransfer(true, srcFormat, (uint)bpp, srcWidth, srcHeight, srcAddr, 0, srcX, srcY, (uint)srcStride, dstAddr, 0, dstX, dstY, (uint)dstStride)

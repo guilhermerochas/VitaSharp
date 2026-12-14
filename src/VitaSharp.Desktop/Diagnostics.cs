@@ -278,7 +278,7 @@ public sealed class Diagnostics
         sb.AppendLine("  drawring/           debug mode: frame_<present>.txt draw list of every replay/ frame (same format as draws.txt), index.txt, diff.txt (vs previous frame)");
         sb.AppendLine("  draws.txt           every scene and draw of the traced frame (programs, targets, textures, MSAA, state)");
         sb.AppendLine("  shaders/            GLSL of every program drawn (<gxp hash>_<hint key>.vert/.frag)");
-        sb.AppendLine("  targets/            every render target as PNG + targets.txt (per-channel min/max/mean, NaN/Inf, guest copy)");
+        sb.AppendLine("  targets/            every render target and program-stored stencil plane as PNG + targets.txt (per-channel min/max/mean, NaN/Inf, guest copy)");
         sb.AppendLine("  textures/           every texture sampled in the frame as PNG + textures.txt (noise/seam checks, mips)");
         sb.AppendLine("  frames.txt          the last 120 frames: draws, scenes, new shaders/pipelines/targets, biggest hitch cause");
         sb.AppendLine("  nan.txt             debug mode: NaN/Inf history of every float render target (and, with VITASHARP_DEBUG_NAN=draws, the programs that produced it)");

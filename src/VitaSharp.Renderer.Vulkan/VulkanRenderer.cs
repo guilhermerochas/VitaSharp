@@ -900,6 +900,11 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
             case CallbackCommand cb:
                 if (cb.WriteSize > 0 && !cb.Deferred)
                 {
+                    if (_stencilPlanes.Count > 0)
+                    {
+                        NoteStencilTransfer(cb.WriteAddress, cb.WriteSize, cb.WriteRows); // VulkanRenderer.StencilMemory.cs
+                    }
+
                     InvalidateTextures(cb.WriteAddress, cb.WriteSize);
                 }
 
@@ -1200,12 +1205,13 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
     private RenderTarget GetRenderTarget(ColorSurfaceInfo colorSurfaceInfo)
     {
         (uint Data, uint Width, uint Height, uint ColorFormat) key = (colorSurfaceInfo.Data, colorSurfaceInfo.Width, colorSurfaceInfo.Height, colorSurfaceInfo.ColorFormat);
-        if (_renderTargets.TryGetValue(key, out RenderTarget? rt))
+        bool keptNative = KeptNative(colorSurfaceInfo.Data, colorSurfaceInfo.Width, colorSurfaceInfo.Height, colorSurfaceInfo.ColorFormat);
+        if (_renderTargets.TryGetValue(key, out RenderTarget? rt) && (!keptNative || rt.Scale >= 1f || InSuspendedScene(rt)))
         {
             rt.LastTouchedFrame = FrameCount;
             return rt;
         }
-        // a different surface at the same address replaces the old one
+        // a different surface at the same address replaces the old one (or the same one, now kept at native size)
         // (no lambda over c: its closure was allocated on every call, including cache hits)
         var replaced = new List<KeyValuePair<(uint, uint, uint, uint), RenderTarget>>();
         foreach (KeyValuePair<(uint, uint, uint, uint), RenderTarget> kv in _renderTargets)
@@ -1230,7 +1236,7 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
         }
         Format format = SurfaceFormat(colorSurfaceInfo.ColorFormat);
         format = RenderableFormat(format);
-        float scale = TargetScale(colorSurfaceInfo.Width, colorSurfaceInfo.Height, format); // internal resolution (VulkanRenderer.ResScale.cs)
+        float scale = keptNative ? 1f : TargetScale(colorSurfaceInfo.Width, colorSurfaceInfo.Height, format); // internal resolution (VulkanRenderer.ResScale.cs)
         // input attachment: programmable-blending draws of one-sample scenes read it in a render pass (VulkanRenderer.SingleFetch.cs)
         Format[]? views = RenderTargetViewFormats(format);
         // storage: programmable-blending draws read and write it in a pixel-interlock critical section (VulkanRenderer.Interlock.cs)
@@ -1344,7 +1350,9 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
     /// </summary>
     private void SeedFromReplaced(RenderTarget rt, RenderTarget old)
     {
-        if (!SeedsFromReplaced(rt.Stride, rt.ColorFormat, rt.Scale, old.Stride, old.ColorFormat, old.Scale, old.LastScene != 0) || rt.Format != old.Format)
+        // the same surface, from now on at native size (KeepTargetNative): its pixels come from the native copy
+        bool fromNativeCopy = old.Scale != 1f && rt.Scale == 1f && KeptNative(rt.Address, rt.Width, rt.Height, rt.ColorFormat);
+        if (!SeedsFromReplaced(rt.Stride, rt.ColorFormat, rt.Scale, old.Stride, old.ColorFormat, fromNativeCopy ? rt.Scale : old.Scale, old.LastScene != 0) || rt.Format != old.Format)
         {
             return;
         }
@@ -1367,17 +1375,20 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
         EndRendering();
         old.Dirty = true; // its colour writes must be visible to the copy
         SyncRenderTargetForRead(old);
+        Image source = fromNativeCopy ? NativeImageOf(old) : old.Image;
+        uint sourceWidth = fromNativeCopy ? old.Width : old.ImgW;
+        uint sourceHeight = fromNativeCopy ? old.Height : old.ImgH;
         Barrier(rt.Image, ImageLayout.General, ImageLayout.General, ImageAspectFlags.ColorBit,
             PipelineStageFlags.TransferBit, PipelineStageFlags.TransferBit, AccessFlags.TransferWriteBit, AccessFlags.TransferWriteBit);
         ImageCopy copy = new()
         {
             SrcSubresource = new ImageSubresourceLayers(ImageAspectFlags.ColorBit, 0, 0, 1),
             DstSubresource = new ImageSubresourceLayers(ImageAspectFlags.ColorBit, 0, 0, 1),
-            Extent = new Extent3D(Math.Min(rt.ImgW, old.ImgW), Math.Min(rt.ImgH, old.ImgH), 1),
+            Extent = new Extent3D(Math.Min(rt.ImgW, sourceWidth), Math.Min(rt.ImgH, sourceHeight), 1),
         };
         DevStampOp();
         CostCopy(copy.Extent, rt.Format);
-        _vk.CmdCopyImage(Cmd, old.Image, ImageLayout.General, rt.Image, ImageLayout.General, 1, in copy);
+        _vk.CmdCopyImage(Cmd, source, ImageLayout.General, rt.Image, ImageLayout.General, 1, in copy);
         Barrier(rt.Image, ImageLayout.General, ImageLayout.General, ImageAspectFlags.ColorBit,
             PipelineStageFlags.TransferBit, PipelineStageFlags.ColorAttachmentOutputBit | PipelineStageFlags.FragmentShaderBit | PipelineStageFlags.TransferBit,
             AccessFlags.TransferWriteBit, AccessFlags.ColorAttachmentReadBit | AccessFlags.ColorAttachmentWriteBit | AccessFlags.ShaderReadBit | AccessFlags.TransferReadBit);
@@ -1646,6 +1657,11 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
         }
         _sceneW = Math.Min(beginSceneCommand.Width, surfW);
         _sceneH = Math.Min(beginSceneCommand.Height, surfH);
+        if (_resScale < 1f && _renderTarget != null)
+        {
+            CountNativeScene(_renderTarget); // VulkanRenderer.ResScale.cs
+        }
+
         // a scaled colour target has a depth image of the same scale (VulkanRenderer.ResScale.cs)
         float rs = RtScale;
         _depth = _msaaNoDownscale
@@ -1655,6 +1671,7 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
         ProfMark(ProfPhase.BsDepth);
         _sceneSerial = ++_sceneSerialNext;
         _sceneRegions.Clear();
+        _sceneFloatCells.Clear();
         if (_renderTarget != null)
         {
             _renderTarget.LastScene = _sceneSerial;
@@ -1677,6 +1694,11 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
         if (sceneDepth != null)
         {
             NoteDepthSurface(sceneDepth, rowsInSamples);
+            if (sceneDepth.StencilData != 0)
+            {
+                NoteStencilPlane(sceneDepth, rowsInSamples);
+            }
+
             // the F8 log's depth/stencil surface kinds (one line each): whether a scene starts from the background or
             // from memory is what a lost-stencil or lost-depth report turns on
             Log.InfoOnce($"scenedepth{sceneDepth.Format:X}-{sceneDepth.ForceLoad}-{sceneDepth.ForceStore}", $"[gpu] depth/stencil surface format 0x{sceneDepth.Format:X8} (depth 0x{sceneDepth.DepthData:X8}, stencil 0x{sceneDepth.StencilData:X8}): force load {sceneDepth.ForceLoad} (off: each scene starts from background depth {sceneDepth.BackgroundDepth} and stencil {sceneDepth.BackgroundStencil}), force store {sceneDepth.ForceStore}");
@@ -1695,6 +1717,31 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
             seedClearedInPass = SeedLoadedDepth(_depth, loaded.LoadDepthData, loaded.LoadStencilData, texelsPerSampleX, texelsPerSampleY);
         }
 
+        StencilSource stencilSource = StencilSource.Image;
+        if (sceneDepth == null)
+        {
+            stencilSource = StencilSource.None;
+        }
+        else if (!sceneDepth.ForceLoad)
+        {
+            stencilSource = StencilSource.Background;
+        }
+        else if (loadedFromMemory)
+        {
+            stencilSource = StencilSource.Transfer;
+        }
+        else if (seedClearedInPass)
+        {
+            stencilSource = StencilSource.Zero;
+        }
+
+        // stencil a program stored into the surface's memory is what the load reads (VulkanRenderer.StencilMemory.cs)
+        if (_stencilPlanesNewer > 0 && sceneDepth != null)
+        {
+            stencilSource = TakeStencilStores(beginSceneCommand, sceneDepth, _depth, texelsPerSampleX, texelsPerSampleY, ref seedClearedInPass, stencilSource);
+        }
+
+        NoteStencilSource(sceneDepth, stencilSource);
         _depth.TexelsPerSampleX = texelsPerSampleX;
         _depth.TexelsPerSampleY = texelsPerSampleY;
         _depth.LastScene = _sceneSerial;
@@ -1784,7 +1831,7 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
 
     /// <summary>"depth seeds: ..." for the PERF gpu line.</summary>
     private string DepthSeedReport() =>
-        $"depth seeds {_statSeedInPass} cleared in the pass, {_statSeedTransferClears} cleared by a transfer, {_statSeedCopied} copied, {_statSeedPacked} packed, {_statSeedResampled} resampled; {DepthMemoryReport()}";
+        $"depth seeds {_statSeedInPass} cleared in the pass, {_statSeedTransferClears} cleared by a transfer, {_statSeedCopied} copied, {_statSeedPacked} packed, {_statSeedResampled} resampled; {DepthMemoryReport()}; {StencilStoreReport()}";
 
     /// <summary>
     /// Image texels per sample of the guest's depth surface for a one-sample depth image of a scene. The depth surface
@@ -1944,6 +1991,11 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
 
     private void EndScene(EndSceneCommand endSceneCommand)
     {
+        if (_stencilPlaneToStamp != null)
+        {
+            StampStencilPlane(); // a scene without draws: the next scene's first draw must not stamp its plane
+        }
+
         if (_depthSeedPending && _depthNeedsClear && _depth != null)
         {
             // a seeded scene without renderings: its image still has to read as zeroed memory
@@ -2889,6 +2941,7 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
             Png.Write(Path.Combine(dir, replaced.Contains(rt) ? $"rt_{rt.Address:X8}_{rt.Width}x{rt.Height}_{rt.ColorFormat:X8}.png" : $"rt_{rt.Address:X8}_{rt.Width}x{rt.Height}.png"), opaque, (int)rt.ImgW, (int)rt.ImgH);
             _core.DestroyBuffer(buf, mem);
         }
+        DumpStencilPlanes(dir, pool, stats);
         File.WriteAllText(Path.Combine(dir, "targets.txt"), stats.ToString());
         foreach (RenderTarget? old in replaced)
         {
@@ -3205,6 +3258,7 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
         DestroyReplay();
         DestroyPictureOutput();
         DestroyNan();
+        DestroyStencilMemory();
         DestroyClipZwShaders();
         foreach (Frame f in _frames)
         {

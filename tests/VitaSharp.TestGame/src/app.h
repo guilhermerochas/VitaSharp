@@ -54,6 +54,10 @@ void test_graphics_depthload_run(void);
 void test_graphics_owndepth_run(void);
 /* C10 iterated colour and C10 colour-instruction operands (test_graphics_c10.c), run by test_graphics_run. */
 void test_graphics_c10_run(void);
+/* Pixel-position global registers G23/G24/G43 (test_graphics_global.c), run by test_graphics_run. */
+void test_graphics_global_run(void);
+/* A stencil plane a fragment program stores to (test_graphics_stencilmem.c), run by test_graphics_run. */
+void test_graphics_stencilmem_run(void);
 /* Post-processing passes chained through regions of one target in one scene (test_graphics_chain.c), run by
  * test_graphics_run. */
 void test_graphics_chain_run(void);
@@ -65,6 +69,8 @@ void test_graphics_threads_run(void);
 /* The per-draw binding setters (streams, uniform buffers, textures) between draws and their refused calls
  * (test_graphics_bindings.c), run by test_graphics_run. */
 void test_graphics_bindings_run(void);
+/* A picture measured by the CPU, frame by frame (test_exposure.c): the area "exposure" of the automatic run. */
+void test_exposure_run(void);
 void test_input_run(int timeoutSeconds);
 /* As test_input_run, but the window also lasts until minFrames frames were presented (an automatic run feeds its steps by
  * frame number, so a busy host must get the frames, not lose them to the clock). */

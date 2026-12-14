@@ -784,6 +784,13 @@ void main() {
         }
 
         stencilTex.Version = dt.Version;
+        // stores of a program in the plane are newer than the image (VulkanRenderer.StencilMemory.cs); at native scale
+        // the copy below takes them from the mirror
+        if (dt.Scale != 1f && _stencilPlanesNewer > 0 && CopyStencilStores(dt, stencilTex, w, h))
+        {
+            return (stencilTex.View, ImageLayout.ShaderReadOnlyOptimal);
+        }
+
         // above native the scaled plane is larger than the guest's stencil surface: it goes through a buffer of its own
         if (dt.Scale > 1f)
         {

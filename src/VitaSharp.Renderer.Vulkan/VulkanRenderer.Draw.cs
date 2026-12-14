@@ -295,6 +295,10 @@ public sealed unsafe partial class VulkanRenderer
         return f;
     }
 
+    /// <summary>The hints of a draw, computed only when asked (a separate method: a lambda in <see cref="GetModule"/>
+    /// would allocate its captured state on every call).</summary>
+    private static Func<ShaderHints> HintsOf(Func<DrawCommand, uint, ShaderHints> hints, DrawCommand d, uint colorFormat) => () => hints(d, colorFormat);
+
     /// <summary>
     /// Module for a program + hints: from memory (possibly loaded by the prewarm thread), from the per-title shader
     /// pack (no translation, no compilation) or translated and compiled now (and then stored in the pack).
@@ -345,7 +349,7 @@ public sealed unsafe partial class VulkanRenderer
             return loaded;
         }
 
-        if (LoadPackedShader(program.Hash, hintKey, program.IsVertex) is { } packed)
+        if (LoadPackedShader(program.Hash, hintKey, program.IsVertex, program, HintsOf(hints, d, colorFormat)) is { } packed)
         {
             Interlocked.Increment(ref _statShaderPackHits);
             NoteShaderTime(System.Diagnostics.Stopwatch.GetTimestamp() - t0);
@@ -386,6 +390,12 @@ public sealed unsafe partial class VulkanRenderer
             if (gen.Warnings.Count > 0)
             {
                 Log.WarnOnce($"shwarn{program.Hash:X16}", $"[gpu] shader {program.Hash:X16} ({(program.IsVertex ? "vertex" : "fragment")}): {string.Join("; ", gen.Warnings.Distinct())}");
+            }
+
+            if (gen.GlobalRegistersRead.Count > 0)
+            {
+                // F8/log: which global registers the shader reads and what it gets for each (GlobalRegisters)
+                Log.InfoOnce($"shglobal{program.Hash:X16}", $"[gpu] shader {program.Hash:X16} ({(program.IsVertex ? "vertex" : "fragment")}) global registers: {GlobalRegisters.Describe(gen)}");
             }
         }
         catch (Exception e)
@@ -1452,6 +1462,16 @@ public sealed unsafe partial class VulkanRenderer
         // raw register bits go through an integer view of the surface (exact bits; integer attachments do not blend)
         Format attachFormat = _rtAttachFormat;
         bool raw = hasColor && fs.Gen!.RawColorBits != 0;
+        if (_stencilPlaneToStamp != null)
+        {
+            StampStencilPlane(); // VulkanRenderer.StencilMemory.cs
+        }
+
+        if (_resScale < 1f && _renderTarget != null && fs.Gen is { WritesMemory: true } storing)
+        {
+            KeepTargetNative(_renderTarget, storing); // VulkanRenderer.ResScale.cs
+        }
+
         if (raw)
         {
             attachFormat = RawAttachmentFormat(_renderTarget!.Format, fs.Gen!.RawColorBits);
@@ -1891,6 +1911,15 @@ public sealed unsafe partial class VulkanRenderer
             _renderTarget.Draws++;
             _renderTarget.LastFragmentProgram = d.FragmentProgram.Info.Program.Hash;
             NoteWritebackRegion(in drawState);
+            if (_resScale < 1f)
+            {
+                KeepBlockTargetNative(in drawState); // VulkanRenderer.ResScale.cs
+                if (DebugMode.Enabled)
+                {
+                    NoteFloatCell(in drawState); // VulkanRenderer.FloatBlocks.cs
+                }
+            }
+
             NoteDrawn();
             LogDraw(_renderTarget);
         }
@@ -2427,6 +2456,12 @@ public sealed unsafe partial class VulkanRenderer
             // programs that store to memory (VLDST): the mapped slots they may write (VulkanRenderer.Mapped.cs)
             sb.Append(vs.Gen?.WritesMemory == true ? " vsStore" : " fsStore");
             uint[] addrs = vs.Gen?.WritesMemory == true ? d.VertexUniformAddrs : d.FragmentUniformAddrs;
+            if (fs.Gen?.WritesMemory == true)
+            {
+                sb.Append(fs.Gen.TestsEarly ? " tests=early" : " tests=late");
+            }
+
+            sb.Append(System.Globalization.CultureInfo.InvariantCulture, $" stencilPlane=0x{StoredStencilPlane(addrs):X8} scale={RtScale:0.##}");
             for (int i = 0; i < addrs.Length; i++)
             {
                 if (addrs[i] != 0)

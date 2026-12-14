@@ -152,6 +152,15 @@ public static class EnvVars
     /// <summary>=0: a scene that force-loads a depth/stencil surface a GPU transfer wrote keeps the surface's depth
     /// image instead of loading the guest memory the transfer wrote (A/B of VulkanRenderer.LoadDepthFromGuestMemory).</summary>
     public const string DepthMemoryLoad = "VITASHARP_DEPTH_MEMORY_LOAD";
+    /// <summary>=0: a scene that force-loads a separate stencil plane a program stored to keeps the surface's stencil
+    /// image instead of loading the stores (A/B of VulkanRenderer.StencilMemory.cs).</summary>
+    public const string StencilMemoryLoad = "VITASHARP_STENCIL_MEMORY_LOAD";
+    /// <summary>=0: below native scale, a target the CPU reads back is scaled even when a draw was limited to a small
+    /// block of it (A/B of VulkanRenderer.ResScale.cs, KeepBlockTargetNative).</summary>
+    public const string BlockNative = "VITASHARP_BLOCK_NATIVE";
+    /// <summary>=0: fragment programs that store to memory run before the depth and stencil tests, as before (A/B of
+    /// Gxm.Shader ShaderGenerator.EarlyTestsWithStores).</summary>
+    public const string StoreEarlyTests = Gxm.Shader.ShaderEnvVars.StoreEarlyTests;
     /// <summary>=1: FFmpeg video decoders hand pictures out as soon as decoded (decode order with B-frames) instead of in
     /// display order (A/B).</summary>
     public const string VideoLowDelay = "VITASHARP_VIDEO_LOW_DELAY";
@@ -258,6 +267,9 @@ public static class EnvVars
     public const string Ffmpeg = "VITASHARP_FFMPEG";
     public const string FuzzIter = "VITASHARP_FUZZ_ITER";
     public const string G16 = Gxm.Shader.ShaderEnvVars.G16;
+    /// <summary>0 (A/B): fragment programs read the pixel-position global registers G23/G24/G43 as 0, as before
+    /// (Gxm.Shader GlobalRegisters).</summary>
+    public const string GlobalPixel = Gxm.Shader.ShaderEnvVars.GlobalPixel;
     public const string GeneratorVersionSalt = Gxm.Shader.ShaderEnvVars.GeneratorVersionSalt;
     public const string GlfwPlatform = "VITASHARP_GLFW_PLATFORM";
     public const string GpuDumpAt = "VITASHARP_GPU_DUMP_AT";

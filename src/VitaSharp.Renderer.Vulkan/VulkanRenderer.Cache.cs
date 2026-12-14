@@ -379,8 +379,10 @@ public sealed unsafe partial class VulkanRenderer
         return read;
     }
 
-    /// <summary>Key of a shader's record under the current options, or null when it was never stored.</summary>
-    private ulong? CurrentShaderKey(BlobPack pack, ulong programHash, ulong hintKey, out ShaderPackOptions options)
+    /// <summary>Key of a shader's record under the current options, or null when it was never stored. A fragment
+    /// record that predates the pixel-position bit gets it when the program reads those registers
+    /// (<see cref="ShaderPackPixelRegisters"/>; <paramref name="pixelRegisterCheck"/> null: not checked now).</summary>
+    private ulong? CurrentShaderKey(BlobPack pack, ulong programHash, ulong hintKey, bool vertex, out ShaderPackOptions options, Func<bool?>? pixelRegisterCheck)
     {
         options = default;
         if (PackOptions(pack, programHash, hintKey) is not { } found)
@@ -389,8 +391,40 @@ public sealed unsafe partial class VulkanRenderer
         }
 
         options = found;
-        return ShaderPackKey(programHash, hintKey, found.Mask, ShaderGenerator.OptionWord(_generatorOptions), CompilerLevel);
+        ulong mask = _packPixelRegisters.Mask(pack, programHash, vertex, found.Mask, OptionRecordKeyBit, pixelRegisterCheck);
+        return ShaderPackKey(programHash, hintKey, mask, ShaderGenerator.OptionWord(_generatorOptions), CompilerLevel);
     }
+
+    /// <summary>Whether a fragment program reads the pixel-position global registers: one translation without
+    /// compilation, under this renderer's options (<see cref="ShaderPackPixelRegisters"/>). The program comes from the
+    /// caller or from programs.pack; null when neither has it or the translation fails (then it is rebuilt once).</summary>
+    private Func<bool?> PixelRegisterCheck(ulong programHash, GxpProgram? program, Func<ShaderHints>? hints) => () =>
+    {
+        try
+        {
+            GxpProgram? source = program;
+            if (source == null && _recipes?.ProgramBytes(programHash) is { } bytes)
+            {
+                source = new GxpProgram(bytes, 0);
+            }
+
+            if (source == null)
+            {
+                return null;
+            }
+
+            ShaderHints shaderHints = hints?.Invoke() ?? new ShaderHints([], [], 0x00000000, false, 0);
+            GeneratedShader gen = ShaderGenerator.Generate(source, shaderHints, _generatorOptions);
+            return (gen.OptionsRead & ShaderOptions.PixelPositionRegisters) != 0;
+        }
+        catch (Exception e)
+        {
+            Log.WarnOnce($"pixreg{programHash:X16}", $"[shadercache] shader {programHash:X16}: pixel-register check failed ({e.Message}), rebuilt once");
+            return null;
+        }
+    };
+
+    private readonly ShaderPackPixelRegisters _packPixelRegisters = new();
 
     /// <summary>Boot check of the recorded shaders against the pack: the number to rebuild, and why (how many were never
     /// stored, and which option changes made the others stale).</summary>
@@ -403,7 +437,7 @@ public sealed unsafe partial class VulkanRenderer
         int notStored = 0, stale = 0;
         foreach (ShaderRecipe recipe in recipes)
         {
-            ulong? key = CurrentShaderKey(pack, recipe.ProgramHash, recipe.HintKey, out ShaderPackOptions options);
+            ulong? key = CurrentShaderKey(pack, recipe.ProgramHash, recipe.HintKey, recipe.Vertex, out ShaderPackOptions options, pixelRegisterCheck: null);
             if (key == null)
             {
                 notStored++;
@@ -467,6 +501,7 @@ public sealed unsafe partial class VulkanRenderer
             }
         }
 
+        _packPixelRegisters.Stored(pack, programHash, gen.IsVertex, gen.OptionsRead, OptionRecordKeyBit);
         int n = gen.VertexInputs.Count;
         byte[] buf = new byte[ShaderRecordOptionsSize + 3 + n * InputRecordSize + spv.Length];
         BinaryPrimitives.WriteUInt64LittleEndian(buf, gen.OptionsRead);
@@ -503,10 +538,11 @@ public sealed unsafe partial class VulkanRenderer
     /// <paramref name="toHintKey"/> as well (same SPIR-V and option record): a draw served the module of hints that
     /// translate to the same shader (<see cref="TryProgramLoadModule"/>). Nothing when the source is not stored under the
     /// current options or the target already is.</summary>
-    private void CopyPackedShader(ulong programHash, ulong fromHintKey, ulong toHintKey)
+    private void CopyPackedShader(ulong programHash, ulong fromHintKey, ulong toHintKey, bool vertex)
     {
         BlobPack? pack = _shaderPack;
-        if (pack == null || pack.IsReadOnly || CurrentShaderKey(pack, programHash, fromHintKey, out ShaderPackOptions options) is not { } fromKey)
+        if (pack == null || pack.IsReadOnly
+            || CurrentShaderKey(pack, programHash, fromHintKey, vertex, out ShaderPackOptions options, vertex ? null : PixelRegisterCheck(programHash, null, null)) is not { } fromKey)
         {
             return;
         }
@@ -528,15 +564,52 @@ public sealed unsafe partial class VulkanRenderer
             options.Write(optionRecord);
             pack.Replace(ShaderOptionRecordKey(programHash, toHintKey), optionRecord);
             _packOptions[(programHash, toHintKey)] = options;
-            pack.Add(ShaderPackKey(programHash, toHintKey, options.Mask, ShaderGenerator.OptionWord(_generatorOptions), CompilerLevel), record);
+            ulong mask = _packPixelRegisters.Mask(pack, programHash, vertex, options.Mask, OptionRecordKeyBit, null);
+            pack.Add(ShaderPackKey(programHash, toHintKey, mask, ShaderGenerator.OptionWord(_generatorOptions), CompilerLevel), record);
         }
     }
 
-    /// <summary>Module + metadata from the shader pack, or null (not stored, corrupted, or no pack).</summary>
-    private ModuleEntry? LoadPackedShader(ulong programHash, ulong hintKey, bool vertex)
+    /// <summary>A packed fragment shader that stores to memory, translated before the option existed
+    /// (<see cref="ShaderOptions.EarlyTestsWithStores"/>): its tests run after its stores, so it is translated again.
+    /// Every other record stays valid.</summary>
+    internal static bool PredatesTestsBeforeStores(bool vertex, bool writesMemory, ulong optionsRead) =>
+        !vertex && writesMemory && (optionsRead & ShaderOptions.EarlyTestsWithStores) == 0;
+
+    /// <summary>Whether a SPIR-V module declares the EarlyFragmentTests execution mode.</summary>
+    internal static bool SpirvTestsEarly(ReadOnlySpan<byte> spirv)
+    {
+        const uint OpExecutionMode = 16;
+        const uint OpFunction = 54;
+        const uint EarlyFragmentTests = 9;
+        int offset = 20; // past the header
+        while (offset + 4 <= spirv.Length)
+        {
+            uint word = BinaryPrimitives.ReadUInt32LittleEndian(spirv[offset..]);
+            uint opcode = word & 0xFFFF;
+            int bytes = (int)(word >> 16) * 4;
+            if (bytes == 0 || opcode == OpFunction)
+            {
+                return false;
+            }
+
+            if (opcode == OpExecutionMode && offset + 12 <= spirv.Length && BinaryPrimitives.ReadUInt32LittleEndian(spirv[(offset + 8)..]) == EarlyFragmentTests)
+            {
+                return true;
+            }
+
+            offset += bytes;
+        }
+
+        return false;
+    }
+
+    /// <summary>Module + metadata from the shader pack, or null (not stored, corrupted, or no pack).
+    /// <paramref name="program"/>/<paramref name="hints"/>: for the pixel-register check of a record that predates it
+    /// (else the program comes from programs.pack, with default hints).</summary>
+    private ModuleEntry? LoadPackedShader(ulong programHash, ulong hintKey, bool vertex, GxpProgram? program = null, Func<ShaderHints>? hints = null)
     {
         BlobPack? pack = _shaderPack;
-        if (pack == null || CurrentShaderKey(pack, programHash, hintKey, out _) is not { } key)
+        if (pack == null || CurrentShaderKey(pack, programHash, hintKey, vertex, out _, vertex ? null : PixelRegisterCheck(programHash, program, hints)) is not { } key)
         {
             return null;
         }
@@ -564,6 +637,11 @@ public sealed unsafe partial class VulkanRenderer
 
         int n = BinaryPrimitives.ReadUInt16LittleEndian(data[1..]);
         bool writesMemory = (n & 0x8000) != 0;
+        if (PredatesTestsBeforeStores(vertex, writesMemory, read))
+        {
+            return null;
+        }
+
         bool fetchesRawWords = (n & 0x4000) != 0;
         bool interlockColor = (n & 0x2000) != 0;
         bool interlockEarlyTests = (n & 0x1000) != 0;
@@ -588,6 +666,10 @@ public sealed unsafe partial class VulkanRenderer
             FetchesRawWords = fetchesRawWords,
             InterlockColor = interlockColor,
             InterlockEarlyTests = interlockEarlyTests,
+            // what the renderer asks of a shader after its translation (KeepTargetNative, the F8 draw lines)
+            OptionsRead = read,
+            OptionValues = BinaryPrimitives.ReadUInt64LittleEndian(record.AsSpan(8)) & read,
+            TestsEarly = !vertex && writesMemory && SpirvTestsEarly(data.Slice(spvOffset, spvLength)),
         };
         for (int i = 0; i < n; i++)
         {
@@ -1330,7 +1412,7 @@ public sealed unsafe partial class VulkanRenderer
         _recipes?.Dispose();
         if (_titleId != null)
         {
-            Log.Info($"[shadercache] session {_titleId}: shaders {_statShaderPackHits} from cache, {_statShaderMisses} translated+compiled, {_statShaderMemHits} prewarmed/shared"
+            Log.Info($"[shadercache] session {_titleId}: shaders {_statShaderPackHits} from cache, {_statShaderMisses} translated+compiled, {_statShaderMemHits} prewarmed/shared, rebuilt for a Global register: {_packPixelRegisters.Refreshed}"
                 + $" ({Ms(_statShaderTicks):F0} ms on the GPU thread); pipelines {_statPrewarmed} prewarmed ({_statPrewarmUsed} used),"
                 + $" {_statGpuPipelines} compiled on the GPU thread ({Ms(_statGpuPipelineTicks):F0} ms, worst {Ms(_statGpuPipelineMaxTicks):F1} ms;"
                 + $" built or linked there: tile-word {_statGpuPipelineKinds[0]}, fetch pass {_statGpuPipelineKinds[1]}, integer view {_statGpuPipelineKinds[2]}, MSAA {_statGpuPipelineKinds[3]}, other {_statGpuPipelineKinds[4]});"

@@ -101,6 +101,76 @@ public sealed unsafe partial class VulkanRenderer
         return ok ? _resScale : 1f;
     }
 
+    /// <summary>Targets kept at guest size below native scale (<see cref="KeepTargetNative"/>), by the key of
+    /// _renderTargets.</summary>
+    private readonly HashSet<(uint Address, uint Width, uint Height, uint ColorFormat)> _nativeTargets = new();
+
+    /// <summary>Targets kept native at most (a game has one or two).</summary>
+    private const int MaxNativeTargets = 256;
+
+    /// <summary>
+    /// A fragment program that stores to memory and reads its own pixel position (global registers: the pixel, the
+    /// tile) writes one place per guest pixel. Below native scale the target has fewer pixels than the surface, so some
+    /// places would never be written, whatever the registers say: such a target is made at guest size from its next
+    /// scene on, with the pixels it has. Targets no such program draws into keep the internal resolution. A scene that
+    /// loads or stores its depth shares that surface with scaled scenes: its target stays scaled.
+    /// </summary>
+    private void KeepTargetNative(RenderTarget target, Core.Gxm.Shader.GeneratedShader shader)
+    {
+        if (target.Scale >= 1f || (shader.OptionsRead & shader.OptionValues & Core.Gxm.Shader.ShaderOptions.PixelPositionRegisters) == 0)
+        {
+            return;
+        }
+
+        if (_scene?.Depth is { } depth && (depth.ForceLoad || depth.ForceStore))
+        {
+            Log.WarnOnce($"native-target-depth-{target.Address:X8}", $"[gpu] resolution scale: a program that stores by pixel position draws into 0x{target.Address:X8} {target.Width}x{target.Height} with a loaded or stored depth surface: the target stays at scale {target.Scale:0.##} and some stores are missing");
+            return;
+        }
+
+        AddNativeTarget(target, "a program that stores by pixel position draws into it");
+    }
+
+    private void AddNativeTarget(RenderTarget target, string reason)
+    {
+        if (_nativeTargets.Count < MaxNativeTargets && _nativeTargets.Add((target.Address, target.Width, target.Height, target.ColorFormat)))
+        {
+            Log.Info($"[gpu] resolution scale: render target 0x{target.Address:X8} {target.Width}x{target.Height} fmt 0x{target.ColorFormat:X8} is kept at native size from its next scene on: {reason}");
+        }
+    }
+
+    /// <summary>VITASHARP_BLOCK_NATIVE=0 (A/B): <see cref="KeepBlockTargetNative"/> off.</summary>
+    internal static bool KeepBlockTargets { get; set; } = Environment.GetEnvironmentVariable(EnvVars.BlockNative) != "0";
+
+    /// <summary>
+    /// A draw limited to a small rectangle (<see cref="s_writebackRegionMaxPixels"/>) of a target whose pixels go back
+    /// to guest memory after every scene: the last step of a reduction, a block of values the CPU reads (exposure,
+    /// picking). Below native scale the block's last column or row may fall between pixel centres and is then never
+    /// drawn; the CPU reads the clear colour there, and Killzone Mercenary's floats became -1.7e38 (exposure_* in the
+    /// test game). The target is made at guest size from its next scene on, like one that programs store by position
+    /// into (<see cref="KeepTargetNative"/>). Such targets have at most <see cref="s_writebackMaxPixels"/> pixels.
+    /// </summary>
+    private void KeepBlockTargetNative(in DrawState drawState)
+    {
+        RenderTarget target = _renderTarget!;
+        if (!KeepBlockTargets || target.Scale >= 1f || target.Address == 0 || _msaaNoDownscale || target.Width * target.Height > s_writebackMaxPixels
+            || _scene?.Depth is { ForceLoad: true } or { ForceStore: true })
+        {
+            return;
+        }
+
+        (int x0, int y0, int x1, int y1) = DrawnRectangle(in drawState, target);
+        uint pixels = (uint)(x1 - x0) * (uint)(y1 - y0);
+        if (pixels != 0 && pixels <= s_writebackRegionMaxPixels && pixels != _sceneW * _sceneH) // (not a small target drawn whole)
+        {
+            AddNativeTarget(target, "a draw was limited to a small block of it, which the CPU may read");
+        }
+    }
+
+    /// <summary>Whether the target of this key is kept at guest size (<see cref="KeepTargetNative"/>).</summary>
+    private bool KeptNative(uint address, uint width, uint height, uint colorFormat) =>
+        _resScale < 1f && _nativeTargets.Count > 0 && _nativeTargets.Contains((address, width, height, colorFormat));
+
     /// <summary>Scale of the current scene's attachments: the colour target's, or <see cref="_colorlessSceneScale"/> in a
     /// scene without a colour surface.</summary>
     private float RtScale => _renderTarget?.Scale ?? _colorlessSceneScale;
@@ -539,5 +609,31 @@ public sealed unsafe partial class VulkanRenderer
         }, now);
     }
 
-    private string ResScaleReport() => _resScale == 1f ? "" : $"; resolution scale {_resScale:0.##}";
+    private long _statNativeScenes, _statNativeExtraPixels;
+
+    /// <summary>A scene on a target kept at guest size: what it renders more than at the internal resolution, at most
+    /// (its whole surface), for the report.</summary>
+    private void CountNativeScene(RenderTarget target)
+    {
+        if (target.Scale != 1f || !KeptNative(target.Address, target.Width, target.Height, target.ColorFormat))
+        {
+            return;
+        }
+
+        _statNativeScenes++;
+        _statNativeExtraPixels += (long)target.Width * target.Height - (long)ScaleDim(target.Width, _resScale) * ScaleDim(target.Height, _resScale);
+    }
+
+    private string ResScaleReport()
+    {
+        if (_resScale == 1f)
+        {
+            return "";
+        }
+
+        string scale = $"; resolution scale {_resScale:0.##}";
+        return (_nativeTargets.Count == 0
+            ? scale
+            : $"{scale} ({_nativeTargets.Count} targets kept native), {_statNativeScenes} scenes on them with {_statNativeExtraPixels / 1000} k pixels more than scaled in {_presentCount} frames") + FloatBlockReport();
+    }
 }

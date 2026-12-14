@@ -262,5 +262,7 @@ public sealed unsafe partial class VulkanRenderer
                 rt.WritebackEpoch = version;
             }
         }
+
+        NoteStencilWriteback(start, end, version);
     }
 }

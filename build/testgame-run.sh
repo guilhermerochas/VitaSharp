@@ -16,6 +16,8 @@
 #   recordings folder: results recorded on a real PS Vita (vita-*.txt, default tests/VitaSharp.TestGame/expected);
 #            build/testgame-compare.sh compares the run with each one, and a divergence fails the run too.
 # The input checks get every button, both sticks, both touch panels and a tilt from --input (the README's steps).
+# TESTGAME_ONLY_AREAS (environment): only these areas of the test game, e.g. "exposure" (its only_areas file).
+# TESTGAME_RES_SCALE (environment): the internal resolution of the run, e.g. 0.75 (default native).
 # Requirements: the VitaSharp.Desktop build (dotnet for a .dll) and a Vulkan device (a software one is enough:
 # Windows SwiftShader or Mesa lavapipe, Linux Mesa lavapipe, macOS MoltenVK).
 
@@ -32,7 +34,7 @@ readonly INPUT_STEPS='cross@f60:10,circle@f75:10,square@f90:10,triangle@f105:10,
 # Prints the usage (the header above).
 #######################################
 usage() {
-  sed -n '3,20p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+  sed -n '3,22p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
 }
 
 #######################################
@@ -143,9 +145,12 @@ run_testgame() {
   rm -rf "${data:?}"
   mkdir -p "${data}/fs/ux0/data/VSTEST"
   : >"${data}/fs/ux0/data/VSTEST/exit_after_run"
+  if [[ -n "${TESTGAME_ONLY_AREAS:-}" ]]; then
+    printf '%s' "${TESTGAME_ONLY_AREAS}" >"${data}/fs/ux0/data/VSTEST/only_areas"
+  fi
   local start code
   start="$(date +%s)"
-  DOTNET_DbgEnableMiniDump=0 "${launcher[@]}" run "${vpk}" --reinstall --data="${data}" --vulkan --seconds="${seconds}" \
+  DOTNET_DbgEnableMiniDump=0 "${launcher[@]}" run "${vpk}" --reinstall --data="${data}" --vulkan --seconds="${seconds}" --res-scale="${TESTGAME_RES_SCALE:-0}" \
     --dialogs=auto --ime-text=VitaSharp --input="${input}" --log="${out}/testgame.log" >"${out}/testgame.out" 2>&1
   code=$?
   echo "testgame-run: VitaSharp exit ${code} after $(($(date +%s) - start)) s (log ${out}/testgame.log)"

@@ -100,6 +100,7 @@ public sealed unsafe partial class VulkanRenderer
         _depth = null;
         _supersampled = _ssUnresolved = _multisampled = _msUnresolved = _msaaNoDownscale = _msRtss = false;
         _sceneRegions.Clear();
+        _sceneFloatCells.Clear();
         EndTileWord1();
         if ((++_statSceneSwitches & (_statSceneSwitches - 1)) == 0)
         {
@@ -122,6 +123,7 @@ public sealed unsafe partial class VulkanRenderer
         _depthSeedPending = suspendedScene.DepthSeedPending;
         _depthClearValue = suspendedScene.DepthClearValue;
         _sceneRegions.Clear();
+        _sceneFloatCells.Clear();
         _sceneRegions.AddRange(suspendedScene.Regions);
         _renderTarget?.LastTouchedFrame = FrameCount;
         _depth?.LastUsedFrame = _depth.LastTouchedFrame = FrameCount;

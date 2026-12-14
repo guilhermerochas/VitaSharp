@@ -106,6 +106,8 @@ public sealed unsafe partial class VulkanRenderer
             targets++;
         }
 
+        ForgetStencilPlanes(); // the next scene of a process that still runs registers its planes again
+        _nativeTargets.Clear(); // and its storing draws their targets
         foreach (KeyValuePair<(uint, uint, uint, SampleCountFlags), DepthTarget> kv in _depthTargets.ToList())
         {
             DepthTarget depthTarget = kv.Value;
