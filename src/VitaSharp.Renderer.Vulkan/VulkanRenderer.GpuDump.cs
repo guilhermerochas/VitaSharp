@@ -224,6 +224,14 @@ public sealed unsafe partial class VulkanRenderer
             RenderTarget rt = GetRenderTarget(new ColorSurfaceInfo(addr, w, h, stride, colorFormat, 0, false, 0));
             rt.LastScene = _sceneSerial = ++_sceneSerialNext; // the recorded order: the newest target wins where targets overlap
             rt.LastUsedFrame = FrameCount;
+            // a dump from before U5U6U5 and U1U5U5U5 targets kept the order of their format: the same colours, reordered
+            if (rt.Format != format && rt.Format == SurfaceFormat(colorFormat) && bpp == 2 && Formats.HoldsFiveBitReordered(colorFormat, format))
+            {
+                Span<ushort> recorded = System.Runtime.InteropServices.MemoryMarshal.Cast<byte, ushort>(buffer.AsSpan(offset, length));
+                ReorderFiveBit(recorded, recorded, Formats.HostFiveBitFields(colorFormat), Formats.FiveBitFieldsOf(colorFormat));
+                format = rt.Format;
+            }
+
             if (rt.Format != format || (uint)HostBytesPerPixel(rt.Format) != bpp)
             {
                 Log.Warn($"[replay] render target 0x{addr:X8} {w}x{h} was {format} when recorded, {rt.Format} here: left as in guest memory");
