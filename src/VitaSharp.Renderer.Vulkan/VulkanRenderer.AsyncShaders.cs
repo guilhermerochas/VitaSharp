@@ -583,7 +583,14 @@ public sealed unsafe partial class VulkanRenderer
         // a programmable-blending program of a one-sample scene draws small pieces in a fetch pass (VulkanRenderer.SingleFetch.cs)
         if (fsM.Gen.UsesFragColor && fsM.Gen.RawColorBits == 0 && !ms && predictedScene.HasColor && j.FetchHints != null)
         {
-            BuildFetchPassPipeline(j, vs, topology, mask, attach);
+            BuildFetchPassPipeline(j, vs, topology, mask, attach, j.FetchKey, j.FetchHints);
+            if (HalfTilePredicted(j, fsM.Gen, mask, attach))
+            {
+                // its draws render into the half-float image of a run; the surface's own pipeline stays for the scenes
+                // a prediction cannot tell apart (MSAA emulated with one sample: VulkanRenderer.HalfTile.cs)
+                ShaderHints halfHints = HalfTileFetchHints(j.FetchHints, mask);
+                BuildFetchPassPipeline(j, vs, topology, mask, HalfTileFormat, halfHints.Key(), halfHints);
+            }
         }
 
         var key = new PipelineKey(vs.Module.Handle, fs.Module.Handle, vs.LayoutHash, attach, predictedScene.HasColor,

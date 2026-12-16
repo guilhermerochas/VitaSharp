@@ -449,21 +449,22 @@ public sealed unsafe partial class VulkanRenderer
     /// <summary>Worker (program load and draw prefetch): the fetch-pass pipeline of a programmable-blending program in a
     /// one-sample scene (the draw's key with <see cref="PipelineKey.InputPass"/>, the single-sample input attachment
     /// variant of its shader, no blend).</summary>
-    private void BuildFetchPassPipeline(PipelineJob j, VsEntry vs, PrimitiveTopology topology, byte mask, Format attach)
+    /// <param name="fetchHints">the variant of the fragment program the draw takes, <paramref name="fetchKey"/> its key</param>
+    private void BuildFetchPassPipeline(PipelineJob j, VsEntry vs, PrimitiveTopology topology, byte mask, Format attach, ulong fetchKey, ShaderHints fetchHints)
     {
-        ModuleEntry? fetch = ModuleFor(j.Fs, j.FetchKey, j.FetchHints);
+        ModuleEntry? fetch = ModuleFor(j.Fs, fetchKey, fetchHints);
         if (fetch?.Gen == null || fetch.Module.Handle == 0)
         {
             return;
         }
 
         // the interlock variant (VulkanRenderer.Interlock.cs) has no colour attachment and its own depth-only pass
-        bool interlock = j.FetchHints!.FetchInterlock;
+        bool interlock = fetchHints.FetchInterlock;
         var key = new PipelineKey(vs.Module.Handle, fetch.Module.Handle, vs.LayoutHash, attach, !interlock,
             false, j.Blend?.ColorFunc ?? 0, j.Blend?.AlphaFunc ?? 0, j.Blend?.ColorSrc ?? 1, j.Blend?.ColorDst ?? 0, j.Blend?.AlphaSrc ?? 1, j.Blend?.AlphaDst ?? 0,
             mask, TopologyClass(topology), Formats.Polygon(j.PolygonMode), SampleCountFlags.Count1Bit, j.Static, 0, InputPass: !interlock, Interlock: interlock,
             DepthClamp: FragmentDepthClamp(fetch.Gen));
-        DbgPredictedPipeline(j.Fs.Hash, j.FetchKey, key, j.ProgramLoad);
+        DbgPredictedPipeline(j.Fs.Hash, fetchKey, key, j.ProgramLoad);
 
         if (BuildSharedPipeline(key, vs, fetch.Module, topology) == SharedBuild.Built)
         {

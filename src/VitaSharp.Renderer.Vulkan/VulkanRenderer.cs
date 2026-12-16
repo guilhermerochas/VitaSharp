@@ -500,7 +500,8 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
             EndSingleFetchPass();
         }
 
-        EndRendering();
+        // (a run of half-float draws goes on in the next submit: when the GPU gets the work changes no pixel)
+        EndRendering(resolve: !HalfTileOpen);
         FlushChain(false);
         if (f.Nan is { Used: true })
         {
@@ -1644,6 +1645,7 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
         EndRendering();
         EndTileWord1();
         SeparateSceneStamps(); // VulkanRenderer.SceneBreaks.cs
+        _halfTileStores = 0;
         ProfMark(ProfPhase.BsEnd);
 #if VITASHARP_DEVELOPER
         DevSceneBegin(beginSceneCommand);
@@ -2075,6 +2077,7 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
 
         _depthSeedPending = false;
         EndRendering(final: true);
+        EndHalfTile();
         FlushChain(true); // renderings ended earlier and waiting to be merged: the scene ends with them
         EndTileWord1();
 #if VITASHARP_DEVELOPER
@@ -2222,7 +2225,7 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
         colors[0] = new RenderingAttachmentInfo
         {
             SType = StructureType.RenderingAttachmentInfo,
-            ImageView = _renderTarget == null ? default : _renderRaw ? RawAttachmentView(_renderTarget) : _supersampled ? SupersampleView(_renderTarget) : _rtGamma ? _renderTarget.SrgbView : _renderTarget.View,
+            ImageView = _renderTarget == null ? default : _renderRaw ? RawAttachmentView(_renderTarget) : _supersampled ? SupersampleView(_renderTarget) : HalfTileOpen ? _halfTileImage!.View : _rtGamma ? _renderTarget.SrgbView : _renderTarget.View,
             ImageLayout = ImageLayout.General,
             LoadOp = AttachmentLoadOp.Load,
             StoreOp = AttachmentStoreOp.Store,
@@ -2344,6 +2347,11 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
                 _ssUnresolved = true;
             }
         }
+        if (resolve && _halfTileUnstored)
+        {
+            StoreHalfTile(); // VulkanRenderer.HalfTile.cs (also when its last draws are in a fetch pass still open)
+        }
+
         if (resolve && _ssUnresolved)
         {
             _ssUnresolved = false;
@@ -2360,7 +2368,7 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
     /// scene resolves its samples only when the work reads its own surface; otherwise the resolve waits for the next
     /// rendering (texture uploads and reads of other surfaces break multisampled scenes often).
     /// </summary>
-    private void PauseRendering(RenderTarget? reads = null, [CallerMemberName] string caller = "") => EndRendering(resolve: !_multisampled || (reads != null && reads == _renderTarget), caller: caller);
+    private void PauseRendering(RenderTarget? reads = null, [CallerMemberName] string caller = "") => EndRendering(resolve: (!_multisampled && !HalfTileOpen) || (reads != null && reads == _renderTarget), caller: caller);
 
     private void SyncRenderTargetForRead(RenderTarget rt, [CallerMemberName] string caller = "")
     {
@@ -3401,6 +3409,7 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
         DestroyMsaa();
         DestroySceneStartCopies();
         DestroyTileWord1();
+        DestroyHalfTile();
         DestroyGpuTime();
 #if VITASHARP_DEVELOPER
         DevDestroy();

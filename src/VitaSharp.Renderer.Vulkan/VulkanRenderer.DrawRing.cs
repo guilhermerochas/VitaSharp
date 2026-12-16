@@ -91,6 +91,7 @@ public sealed unsafe partial class VulkanRenderer
         public float Scale;         // internal resolution scale of the scene's attachments
         public StencilSource StencilFrom; // where the scene's stencil comes from (NoteStencilSource)
         public byte Registers;          // its colour surface's output register size and dither mode (ColorSurfaceInfo.RegisterBits)
+        public int HalfTileRuns;        // runs of half-float draws begun in it (VulkanRenderer.HalfTile.cs)
     }
 
     private const byte DrScDownscale = 1, DrScLoad = 2, DrScStore = 4, DrScDepth = 8, DrScGamma = 16, DrScColor = 32;
@@ -258,6 +259,7 @@ public sealed unsafe partial class VulkanRenderer
         s.Scale = RtScale;
         s.StencilFrom = StencilSource.None;
         s.Registers = beginSceneCommand.Color?.RegisterBits ?? 0;
+        s.HalfTileRuns = 0;
         s.Flags = (byte)((beginSceneCommand.Color?.Downscale == true ? DrScDownscale : 0) | (depthSurfaceInfo?.ForceLoad == true ? DrScLoad : 0) | (depthSurfaceInfo?.ForceStore == true ? DrScStore : 0)
             | (depthSurfaceInfo != null ? DrScDepth : 0) | (beginSceneCommand.Color?.GammaMode is > 0 ? DrScGamma : 0) | (beginSceneCommand.Color != null ? DrScColor : 0));
     }
@@ -691,6 +693,11 @@ public sealed unsafe partial class VulkanRenderer
         sb.Append(invariant, $" load={(depth ? ((drScene.Flags & DrScLoad) != 0).ToString() : "")} bgDepth={(depth ? drScene.BgDepth.ToString(invariant) : "")} (next draw id={drScene.FirstDrawId})");
         sb.Append(invariant, $" fmt=0x{drScene.RtFormat:X8} rtsize={drScene.RtW}x{drScene.RtH} st=0x{drScene.St:X8} loadSt=0x{drScene.LoadSt:X8} dsfmt=0x{drScene.DsFormat:X8} store={(drScene.Flags & DrScStore) != 0} bgStencil={drScene.BgStencil} gamma={(drScene.Flags & DrScGamma) != 0} path={MsaaName(drScene.Msaa)} scale={drScene.Scale:0.##} stsrc={StencilSourceName(drScene.StencilFrom)}");
         sb.Append(RegisterBitsText(drScene.Registers));
+        if (drScene.HalfTileRuns != 0)
+        {
+            sb.Append(invariant, $" halfruns={drScene.HalfTileRuns}");
+        }
+
         sb.Append('\n');
     }
 

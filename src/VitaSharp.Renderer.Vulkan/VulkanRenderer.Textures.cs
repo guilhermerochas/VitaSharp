@@ -549,7 +549,7 @@ public sealed unsafe partial class VulkanRenderer
         // must read the sample image, not the 1x surface (reading the surface put a half-size copy of the scene into
         // the top-left quarter of every programmable-blending pass). Each sample reads its own value, as on hardware;
         // the samples are box-filtered into the surface when rendering pauses for something else.
-        EndRendering(resolve: !_supersampled);
+        EndRendering(resolve: !_supersampled && !HalfTileOpen);
         SupersampleImage? supersampleImage = _supersampled ? GetSupersampleImage(_renderTarget) : null;
         if (supersampleImage != null && _ssFetchLogged.Add(_renderTarget.Address))
         {
@@ -606,9 +606,9 @@ public sealed unsafe partial class VulkanRenderer
             }
         }
         Image src = _renderTarget.Image;
-        if (supersampleImage != null)
+        if (supersampleImage != null || HalfTileOpen)
         {
-            src = supersampleImage.Image;
+            src = SingleFetchImage(); // the samples, or the half-float image of an open run (VulkanRenderer.HalfTile.cs)
             Barrier(src, ImageLayout.General, ImageLayout.General, ImageAspectFlags.ColorBit,
                 PipelineStageFlags.ColorAttachmentOutputBit | PipelineStageFlags.TransferBit, PipelineStageFlags.TransferBit,
                 AccessFlags.ColorAttachmentWriteBit | AccessFlags.TransferWriteBit, AccessFlags.TransferReadBit);

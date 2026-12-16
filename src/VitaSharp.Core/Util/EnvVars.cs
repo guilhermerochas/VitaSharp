@@ -257,6 +257,10 @@ public static class EnvVars
     /// on GPUs with VK_EXT_fragment_shader_interlock pixel interlock and no rasterization-order access, instead of
     /// reading and writing the colour as a storage image in an interlock critical section (VulkanRenderer.Interlock.cs).</summary>
     public const string FetchInterlock = "VITASHARP_FETCH_INTERLOCK";
+    /// <summary>=0: programs created with the HALF4 output registers that read a U8U8U8U8 surface's colour back blend in
+    /// the surface's 8 bits, rounded at every draw, instead of in a half-float image stored to the surface when their run
+    /// of draws ends, as the console's tile buffer does (VulkanRenderer.HalfTile.cs; A/B).</summary>
+    public const string HalfTile = "VITASHARP_HALF_TILE";
     /// <summary>No effect any more (a warning in the log): =1 copied register-resident uniforms with a loop, as generator v19 did.</summary>
     public const string ShaderUniformLoop = "VITASHARP_SHADER_UNIFORM_LOOP";
     /// <summary>1/0: other draws of the scene keep rendering in an open fetch pass instead of ending it (default on

@@ -31,15 +31,16 @@ public sealed unsafe partial class VulkanRenderer
     /// colour image (surface or supersample image) without the tile-word attachment.</summary>
     private bool SingleFetchPossible() => _renderTarget != null && _depth != null && !_multisampled && !_tw1Active;
 
-    /// <summary>The image view the scene renders with: the supersample image or the surface (sRGB with surface gamma),
-    /// or their unsigned-integer view when <paramref name="format"/> is one (a program that reads and writes the pixel's
-    /// words unconverted: GeneratedShader.FetchesRawWords).</summary>
+    /// <summary>The image view the scene renders with: the supersample image, the half-float image of a run of half-float
+    /// draws (VulkanRenderer.HalfTile.cs) or the surface (sRGB with surface gamma), or their unsigned-integer view when
+    /// <paramref name="format"/> is one (a program that reads and writes the pixel's words unconverted:
+    /// GeneratedShader.FetchesRawWords).</summary>
     private ImageView SingleFetchView(Format format) =>
         IsRawFormatOf(_renderTarget!.Format, format) ? RawAttachmentView(_renderTarget, format)
-        : _supersampled ? SupersampleView(_renderTarget) : _rtGamma ? _renderTarget.SrgbView : _renderTarget.View;
+        : _supersampled ? SupersampleView(_renderTarget) : HalfTileOpen ? _halfTileImage!.View : _rtGamma ? _renderTarget.SrgbView : _renderTarget.View;
 
     /// <summary>The image the scene renders into (see <see cref="SingleFetchView"/>).</summary>
-    private Image SingleFetchImage() => _supersampled ? GetSupersampleImage(_renderTarget!).Image : _renderTarget!.Image;
+    private Image SingleFetchImage() => _supersampled ? GetSupersampleImage(_renderTarget!).Image : HalfTileOpen ? _halfTileImage!.Image : _renderTarget!.Image;
 
     private DescriptorSet BuildSingleInputFetchSet(Format format)
     {
@@ -80,12 +81,13 @@ public sealed unsafe partial class VulkanRenderer
     private CommandBuffer BeginSingleFetchPass(Format format, bool depthReadOnly = false)
     {
         // (a supersampled scene's samples are filtered into the surface when rendering pauses for something else)
-        EndRendering(resolve: !_supersampled);
+        // (nor is a run of half-float draws stored to the surface between its own draws)
+        EndRendering(resolve: !_supersampled && !HalfTileOpen);
         // a pending depth clear (no rendering yet in this scene) happens in an empty rendering first
         if (_depthNeedsClear)
         {
             BeginRendering();
-            EndRendering(resolve: !_supersampled);
+            EndRendering(resolve: !_supersampled && !HalfTileOpen);
         }
         // the scene-break bookkeeping (VulkanRenderer.SceneBreaks.cs) sees this pass as a rendering of its own
         _renderingSerial++;

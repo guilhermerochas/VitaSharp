@@ -50,11 +50,16 @@
 /// <param name="InterlockSamples"><see cref="FetchInterlock"/> in a multisampled scene: the storage image is the
 /// multisampled image (image2DMS), the shader runs per sample (gl_SampleID) and the critical section is per sample
 /// (sample_interlock_ordered); its own key bit</param>
+/// <param name="FetchHalfImage">with <paramref name="FetchInterlock"/>: the colour is the RGBA16F image of a run of
+/// half-float draws (VulkanRenderer.HalfTile.cs) instead of the RGBA8 surface; its own key bit</param>
 public sealed record ShaderHints(uint[] TextureFormats, (uint RegIndex, int ComponentCount, byte Format)[] Attributes, uint ColorFormat,
     bool FetchInputAttachment = false, uint OutputRegisterFormat = 0, bool TileWord1 = false, bool FetchInputSingleSample = false,
     uint VaryingMask = 0, bool ScaledPointSize = false, bool FloatBitsOutput = false, ulong TexcoordRemap = 0, bool FetchInterlock = false,
-    bool PositionRange = false, uint FragmentClip = 0, bool InterlockSrgb = false, bool InterlockSamples = false)
+    bool PositionRange = false, uint FragmentClip = 0, bool InterlockSrgb = false, bool InterlockSamples = false,
+    bool FetchHalfImage = false)
 {
+    /// <summary>Mixed into the key of <see cref="FetchHalfImage"/> variants (other keys are unchanged).</summary>
+    public const uint FetchHalfImageKey = 0x46494C48;
     /// <summary>Mixed into the key, then <see cref="FragmentClip"/>, when it is set (other keys are unchanged).</summary>
     public const uint FragmentClipKey = 0x46434C50;
     /// <summary>Mixed into the key of <see cref="InterlockSamples"/> variants (other keys are unchanged).</summary>
@@ -138,6 +143,11 @@ public sealed record ShaderHints(uint[] TextureFormats, (uint RegIndex, int Comp
             h = Fnv.Mix(h, FetchInterlockKey);
         }
 
+        if (FetchHalfImage)
+        {
+            h = Fnv.Mix(h, FetchHalfImageKey);
+        }
+
         if (PositionRange)
         {
             h = Fnv.Mix(h, PositionRangeKey);
@@ -203,7 +213,8 @@ public sealed record ShaderHints(uint[] TextureFormats, (uint RegIndex, int Comp
         h = Fnv.Mix(h, CanonicalColorFormat(ColorFormat));
         h = Fnv.Mix(h, OutputRegisterFormat);
         uint flags = (FetchInputAttachment ? 1u : 0) | (FetchInputSingleSample ? 2u : 0) | (TileWord1 ? 4u : 0) | (ScaledPointSize ? 8u : 0)
-            | (FloatBitsOutput ? 16u : 0) | (FetchInterlock ? 32u : 0) | (InterlockSrgb ? 64u : 0) | (InterlockSamples ? 128u : 0);
+            | (FloatBitsOutput ? 16u : 0) | (FetchInterlock ? 32u : 0) | (InterlockSrgb ? 64u : 0) | (InterlockSamples ? 128u : 0)
+            | (FetchHalfImage ? 256u : 0);
         h = Fnv.Mix(h, flags);
         h = Fnv.Mix(h, VaryingMask);
         return MixFragmentClip(MixTexcoordRemap(h, TexcoordRemap), FragmentClip);
@@ -292,6 +303,10 @@ public sealed class GeneratedShader
     /// <see cref="TileWord1Use"/>). In a <see cref="ShaderHints.TileWord1"/> variant, <see cref="TileWord1Use.Writes"/>
     /// also means the shader outputs the word at location 1.</summary>
     public TileWord1Use TileWord1 { get; set; }
+    /// <summary>The fragment program reads the pixel's HALF4 output registers back and leaves half floats in them
+    /// (<see cref="ShaderGenerator.MayKeepHalfColour"/>, with the type of its last write known). Null for a shader that
+    /// came from the packed shader cache, which does not keep it.</summary>
+    public bool? HalfColour { get; set; }
     /// <summary>
     /// The framebuffer fetch reads the pixel's raw words (<see cref="ShaderGenerator.NativeRawOutputWords"/>, or U32
     /// output words on a half-float surface): the single-sampled copy of the surface at set 3 binding 0 is an
@@ -374,9 +389,10 @@ public static class ShaderGenerator
         _ => PixelImageFormat.Rgba8,
     };
 
-    /// <summary>The storage image of an interlock shader.</summary>
+    /// <summary>The storage image of an interlock shader: the surface's (<see cref="InterlockImageFormat"/>), or the
+    /// RGBA16F image of a run of half-float draws (<see cref="ShaderHints.FetchHalfImage"/>).</summary>
     private static PixelImage InterlockImage(ShaderHints hints, GeneratedShader result) =>
-        PixelImage.Storage(InterlockImageFormat(hints.ColorFormat, result.FetchesRawWords), hints.InterlockSamples);
+        PixelImage.Storage(hints.FetchHalfImage ? PixelImageFormat.Rgba16Float : InterlockImageFormat(hints.ColorFormat, result.FetchesRawWords), hints.InterlockSamples);
 
     /// <summary>The sRGB decode of an <see cref="ShaderHints.InterlockSrgb"/> shader (the IEC 61966-2-1 curve the attachment
     /// applies; alpha is linear).</summary>
@@ -1463,6 +1479,7 @@ public static class ShaderGenerator
             WritesDepth = result.WritesDepth,
             RawColorBits = result.RawColorBits,
             TileWord1 = result.TileWord1,
+            HalfColour = result.HalfColour,
             FetchesRawWords = result.FetchesRawWords,
             InterlockColor = result.InterlockColor,
             InterlockEarlyTests = result.InterlockEarlyTests,
@@ -2143,6 +2160,16 @@ public static class ShaderGenerator
         return type;
     }
 
+    /// <summary>SCE_GXM_OUTPUT_REGISTER_FORMAT_HALF4.</summary>
+    private const uint OutputRegisterHalf4 = 5;
+
+    /// <summary>Whether a program may accumulate colour in half floats in the tile buffer: a native-colour fragment
+    /// program created with the HALF4 output registers (never the declared format) that reads the pixel back as halves.
+    /// What it writes is known only once it is translated: <see cref="GeneratedShader.HalfColour"/>.</summary>
+    public static bool MayKeepHalfColour(GxpProgram program, ShaderHints hints) =>
+        program.IsFragment && program.IsNativeColor && program.IsFragColorUsed && hints.OutputRegisterFormat == OutputRegisterHalf4
+        && FetchType(program, hints) == DataType.F16;
+
     /// <summary>
     /// Type the colour is read from the output registers with at the end of the program. On the hardware a scene's
     /// tile buffer keeps the raw output registers of every pixel (two 32-bit words: an F16x4 colour, or whatever a
@@ -2212,6 +2239,7 @@ public static class ShaderGenerator
             rawBits = 16;
             rawWords = halfSurfaceWords;
         }
+        result.HalfColour = rawBits == 0 && color.Type == DataType.F16 && MayKeepHalfColour(program, hints);
         // a float colour stored as its bits through the integer view of a 32-bit float surface (ShaderHints.FloatBitsOutput)
         Val stored = default; // the colour (floatBits)
         bool floatBits = rawBits == 0 && hints.FloatBitsOutput && !result.UsesFragColor && FloatBitsOutputPossible(hints.ColorFormat);

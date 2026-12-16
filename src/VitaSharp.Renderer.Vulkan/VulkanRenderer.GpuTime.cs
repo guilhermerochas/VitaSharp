@@ -99,10 +99,10 @@ public sealed unsafe partial class VulkanRenderer
     {
         if (!_timeOk || _presentCount == 0)
         {
-            return $"PERF gpu: no timestamps; {LoadStoreReport()}";
+            return $"PERF gpu: no timestamps; {LoadStoreReport()}" + HalfTileReport();
         }
 
-        return $"PERF gpu: {_gpuNs / 1e6 / _presentCount:F3} ms GPU time per presented frame ({_gpuSubmits} submits, {_gpuNs / 1e6 / Math.Max(1, _gpuSubmits):F3} ms each), MSAA {MsaaReport()}; {LoadStoreReport()}" + (_statTw1Scenes > 0 ? $"; {TileWord1Report()}" : "");
+        return $"PERF gpu: {_gpuNs / 1e6 / _presentCount:F3} ms GPU time per presented frame ({_gpuSubmits} submits, {_gpuNs / 1e6 / Math.Max(1, _gpuSubmits):F3} ms each), MSAA {MsaaReport()}; {LoadStoreReport()}" + (_statTw1Scenes > 0 ? $"; {TileWord1Report()}" : "") + HalfTileReport();
     }
 
     private void DestroyGpuTime()

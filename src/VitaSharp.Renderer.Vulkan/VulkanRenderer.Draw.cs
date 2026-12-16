@@ -175,6 +175,8 @@ public sealed unsafe partial class VulkanRenderer
 
     private sealed class FsEntry
     {
+        /// <summary>The program blends in half floats (VulkanRenderer.HalfTile.cs); null until a draw asks.</summary>
+        public bool? HalfColour;
         public ShaderModule Module;
         public GeneratedShader? Gen;
         public ShaderOrigin Origin;
@@ -217,7 +219,7 @@ public sealed unsafe partial class VulkanRenderer
 
     private static ulong HintKey(GxmTextureDesc[] tex, uint used, GxmVertexAttribute[]? attrs, GxmVertexStream[]? streams, uint colorFormat, bool fetchInput = false, uint outputFormat = 0, bool tileWord1 = false,
         bool fetchSingle = false, uint varyingMask = 0, bool scaledPointSize = false, uint[]? rtBits = null, bool floatBits = false, ulong texcoordRemap = 0,
-        bool interlock = false, uint fragmentClip = 0, bool interlockSrgb = false, bool interlockSamples = false)
+        bool interlock = false, uint fragmentClip = 0, bool interlockSrgb = false, bool interlockSamples = false, bool halfImage = false)
     {
         ulong h = ShaderHints.Fnv.Offset;
         for (int i = 0; i < 16; i++)
@@ -269,6 +271,11 @@ public sealed unsafe partial class VulkanRenderer
         if (interlock)
         {
             h = ShaderHints.Fnv.Mix(h, ShaderHints.FetchInterlockKey);
+        }
+
+        if (halfImage)
+        {
+            h = ShaderHints.Fnv.Mix(h, ShaderHints.FetchHalfImageKey);
         }
 
         if (interlockSrgb)
@@ -507,6 +514,9 @@ public sealed unsafe partial class VulkanRenderer
     private static ShaderHints FragmentHintsInterlockSrgbSamples(DrawCommand d, uint colorFormat) =>
         new(TextureFormats(d.FragmentTextures, d.FragmentProgram.Info.TexturesUsed), [], colorFormat,
             OutputRegisterFormat: NativeOutputFormat(d.FragmentProgram), FetchInterlock: true, InterlockSrgb: true, InterlockSamples: true);
+
+    // the same on the half-float image of an open run (VulkanRenderer.HalfTile.cs)
+    private static ShaderHints FragmentHintsInterlockHalf(DrawCommand d, uint colorFormat) => FragmentHintsInterlock(d, colorFormat) with { FetchHalfImage = true };
 
     // variants that keep the second output register word in the scene's tile-word attachment (VulkanRenderer.TileWord1.cs)
     private static ShaderHints FragmentHintsTileWord1(DrawCommand d, uint colorFormat) =>
@@ -760,9 +770,10 @@ public sealed unsafe partial class VulkanRenderer
     {
         // above native: textures that reinterpret a render target are sampled at the native texel mapping
         uint[]? rtBits = RtReinterpretHints(d.FragmentTextures, gxmFragmentProgram.Info.TexturesUsed);
+        bool halfImage = interlock && HalfTileOpen; // the storage image is the open run's (VulkanRenderer.HalfTile.cs)
         ulong hk = HintKey(d.FragmentTextures, gxmFragmentProgram.Info.TexturesUsed, null, null, colorFormat, fetchInput, NativeOutputFormat(gxmFragmentProgram), tileWord1, fetchSingle, rtBits: rtBits,
             floatBits: floatBits, interlock: interlock, fragmentClip: fragmentClip, interlockSrgb: interlock && _rtGamma,
-            interlockSamples: interlock && _multisampled);
+            interlockSamples: interlock && _multisampled, halfImage: halfImage);
         if (_fsCache.TryGetValue((gxmFragmentProgram, hk), out FsEntry? fsEntry))
         {
             return fsEntry;
@@ -774,6 +785,7 @@ public sealed unsafe partial class VulkanRenderer
             (true, true) => FragmentHintsInputFetchTileWord1,
             (false, true) => FragmentHintsTileWord1,
             (true, false) => FragmentHintsInputFetch,
+            _ when halfImage => FragmentHintsInterlockHalf,
             _ when interlock && _multisampled => _rtGamma ? FragmentHintsInterlockSrgbSamples : FragmentHintsInterlockSamples,
             _ when interlock && _rtGamma => FragmentHintsInterlockSrgb,
             _ when interlock => FragmentHintsInterlock,
@@ -1549,6 +1561,9 @@ public sealed unsafe partial class VulkanRenderer
         _fetchSplitSingle = false;
         _fetchSplitLarge = false;
         byte interlockMask = !drawState.Front.FragmentEnabled || d.FragmentProgram.Info.Program.IsOutputUndefined ? (byte)0 : (byte)(d.FragmentProgram.Blend?.ColorMask ?? 0xF);
+        // half-float output registers on an 8-bit surface: the draws that read them back keep them in an image of their
+        // own (VulkanRenderer.HalfTile.cs); everything below renders into it while such a run is open
+        UpdateHalfTile(d, fs, interlockMask);
         // (in a multisampled scene the draw takes sample interlock instead of the input attachment or the copy)
         bool interlock = !tw1 && fs.Gen.UsesFragColor && !_feedbackUsed && (_multisampled ? _renderTarget != null && _depth != null && !_tw1Active : SingleFetchPossible())
             && (!inputFetch || _multisampled) && InterlockDraw(interlockMask, fs.Gen);
@@ -1858,6 +1873,8 @@ public sealed unsafe partial class VulkanRenderer
                 // the same copy as the first piece's: a raw-word shader reads the integer copy
                 fbSet = BuildFramebufferFetchSet(fs.Gen!.FetchesRawWords);
             }
+
+            _halfTileUnstored |= HalfTileOpen && mask != 0;
 
             if (_rendering && (_renderRaw != raw || (raw && _rawFormat != attachFormat)))
             {

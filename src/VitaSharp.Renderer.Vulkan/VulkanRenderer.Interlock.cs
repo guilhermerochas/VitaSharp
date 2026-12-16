@@ -63,7 +63,7 @@ public sealed unsafe partial class VulkanRenderer
     /// instead (see the class summary for what is covered).</summary>
     /// <param name="mask">the draw's colour write mask (after the one-component surface remap)</param>
     /// <param name="gen">the draw's fragment shader (raw outputs: only the halves of an F16F16F16F16 surface)</param>
-    private bool InterlockDraw(byte mask, GeneratedShader gen) =>
+    private bool InterlockDraw(byte mask, GeneratedShader gen) => HalfTileOpen ? HalfTileInterlock(mask) :
         _core.PixelInterlock && _renderTarget is { } rt && !_supersampled && !_tw1Active && _depth != null
         // (raw-word programs of multisampled scenes keep the copy: their scene renders through the unsigned view, whose
         // resolve keeps the bits; the samples written through interlock are resolved as floats, NaN payloads lost)
@@ -80,8 +80,10 @@ public sealed unsafe partial class VulkanRenderer
         _core.SampleInterlock && format is Format.R8G8B8A8Unorm or Format.R16G16B16A16Sfloat && StorageFormatSupported(format)
         && (_core.ImageSampleCounts(format, MsaaImageUsage | ImageUsageFlags.StorageBit) & samples) != 0;
 
-    /// <summary>The image interlock draws read and write: the surface, or the scene's multisampled image.</summary>
-    private Image InterlockImage() => _multisampled ? GetMsaaImage(_renderTarget!, _msSamples).Image : _renderTarget!.Image;
+    /// <summary>The image interlock draws read and write: the surface, the scene's multisampled image, or the image of an
+    /// open run of half-float draws (VulkanRenderer.HalfTile.cs).</summary>
+    private Image InterlockImage() =>
+        _multisampled ? GetMsaaImage(_renderTarget!, _msSamples).Image : HalfTileOpen ? _halfTileImage!.Image : _renderTarget!.Image;
 
     /// <summary>The scene's surface and the draw's outputs are a case the interlock shaders cover: RGBA8 (with or without
     /// gamma) with a converted colour, or unswizzled F16F16F16F16 with a converted colour or its halves unconverted.</summary>
@@ -104,7 +106,7 @@ public sealed unsafe partial class VulkanRenderer
     private DescriptorSet BuildInterlockSet(GeneratedShader gen)
     {
         Format raw = Format.R16G16B16A16Uint;
-        ImageView view = _multisampled ? MsaaView(GetMsaaImage(_renderTarget!, _msSamples), gen.RawColorBits == 16 ? raw : _renderTarget!.Format)
+        ImageView view = HalfTileOpen ? _halfTileImage!.View : _multisampled ? MsaaView(GetMsaaImage(_renderTarget!, _msSamples), gen.RawColorBits == 16 ? raw : _renderTarget!.Format)
             : gen.RawColorBits == 16 ? RawAttachmentView(_renderTarget!, raw) : _renderTarget!.View;
         if (_interlockSet.Handle != 0 && _interlockSetView.Handle == view.Handle && _interlockSetFrame == _frameSerial)
         {
@@ -132,13 +134,13 @@ public sealed unsafe partial class VulkanRenderer
     private CommandBuffer BeginInterlockPass()
     {
         // (a multisampled scene keeps its samples: the rendering after the draw resolves them, EndInterlockPass)
-        EndRendering(resolve: !_multisampled);
+        EndRendering(resolve: !_multisampled && !HalfTileOpen);
         // a pending depth clear (no rendering yet in this scene), and in a multisampled scene the load of the
         // scene-start content into the samples, happen in an empty rendering first
         if (_depthNeedsClear || (_multisampled && _msNeedsLoad))
         {
             BeginRendering();
-            EndRendering(resolve: !_multisampled);
+            EndRendering(resolve: !_multisampled && !HalfTileOpen);
         }
 
         // the scene-break bookkeeping (VulkanRenderer.SceneBreaks.cs) sees this pass as a rendering of its own

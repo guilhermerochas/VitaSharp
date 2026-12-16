@@ -131,6 +131,28 @@ not overlap each other, so one copy XORs each pixel once and only an even number
 
 Not yet: other surface formats, supersampled scenes.
 
+## Half-float output registers on 8-bit surfaces (VulkanRenderer.HalfTile.cs, 14/12/2026)
+
+The Vita's tile buffer keeps each pixel's output registers until the tile is stored. A program created with the HALF4
+output register format that reads the colour back on a U8U8U8U8 surface with 64-bit output registers
+(SCE_GXM_OUTPUT_REGISTER_SIZE_64BIT: four halves do not fit in 32) therefore blends in half floats, without
+rounding or clamping between draws. The renderer keeps such a run of draws in an `R16G16B16A16_SFLOAT` image of the
+surface's size: copied from the surface before the first draw, stored to it when a draw of another kind writes colour
+and at the end of the scene. Something that reads the surface in the middle of the run finds the colour so far stored
+there, but the run goes on from its half floats: reading memory changes no register on the console. Begun again from the
+stored bytes, Killzone Mercenary's glow lost its last bits before the pass that encodes it to sRGB (red and green stains
+in the dark). Every other scene renders as before and makes no image.
+
+With pixel interlock those draws read and write the image as an `rgba16f` storage image (`ShaderHints.FetchHalfImage`),
+whole and in primitive order, as the section above describes for the surface; pipelines predicted for such programs are
+made for the image's format.
+
+Not covered: the declared output format (0), surface gamma, MSAA scenes, scenes with the second register word, and fixed
+blending of HALF4 programs that do not read the colour. `VITASHARP_HALF_TILE=0` turns it off (A/B). The PERF gpu line
+counts `half-float runs` per presented frame, and the F8 trace marks where each run begins and is stored (`[halftile]`).
+The scene lines of the F8 capture (`draws.txt`, `drawring/`) say the surface's output register size and dither mode
+(`outreg=64 dither=off`) and how many runs the scene had (`halfruns=`).
+
 ## Possible follow-ups
 
 - VK_KHR_dynamic_rendering_local_read would allow the same input-attachment fetch in 1x scenes (their copies are still

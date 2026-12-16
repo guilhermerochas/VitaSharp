@@ -66,7 +66,9 @@ public sealed unsafe partial class VulkanRenderer
     {
         // a mid-scene break: the rendering ends with its attachments stored (multisampled samples kept unresolved) and
         // the renderings waiting to be merged are begun now, before the other process's work is recorded
+        // (a run of half-float draws is stored to the surface: its image may be the other process's next)
         EndRendering(resolve: !_multisampled);
+        EndHalfTile();
         FlushChain(false);
         _suspendedScenes[pid] = new SuspendedScene
         {
