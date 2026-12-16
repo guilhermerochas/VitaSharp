@@ -200,9 +200,9 @@ public static class EnvVars
     /// changes it, as threadmgr does (default: it keeps its place in line, as before 01/12/2026;
     /// Kernel/Scheduler.cs).</summary>
     public const string SchedPriorityTail = "VITASHARP_SCHED_PRIORITY_TAIL";
-    /// <summary>=1: a thread in line for a core for 2 ms that the console would be running now (by the affinity masks)
-    /// takes the core of a runner it would not, and a runner whose mask names several cores keeps its core against the
-    /// threads the console would not run in its place; default off
+    /// <summary>=1: a thread whose mask names several cores, in line for one for 2 ms, that the console would be running
+    /// now (by the affinity masks) takes the core of a runner it would not, and a runner whose mask names several cores
+    /// keeps its core against the threads the console would not run in its place; default off
     /// (Kernel/Scheduler.StarvedPick.cs).</summary>
     public const string SchedStarvedPick = "VITASHARP_SCHED_STARVED_PICK";
     /// <summary>=always (A/B): a call on a semaphore or event flag pays the whole scheduler class even when it neither
