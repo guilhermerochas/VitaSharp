@@ -90,6 +90,7 @@ public sealed unsafe partial class VulkanRenderer
         public byte BgStencil, GxmMsaa, Msaa, Flags; // DrSc*
         public float Scale;         // internal resolution scale of the scene's attachments
         public StencilSource StencilFrom; // where the scene's stencil comes from (NoteStencilSource)
+        public byte Registers;          // its colour surface's output register size and dither mode (ColorSurfaceInfo.RegisterBits)
     }
 
     private const byte DrScDownscale = 1, DrScLoad = 2, DrScStore = 4, DrScDepth = 8, DrScGamma = 16, DrScColor = 32;
@@ -256,6 +257,7 @@ public sealed unsafe partial class VulkanRenderer
         s.Msaa = (byte)(_multisampled ? (int)_msSamples : _supersampled ? 1 : 0);
         s.Scale = RtScale;
         s.StencilFrom = StencilSource.None;
+        s.Registers = beginSceneCommand.Color?.RegisterBits ?? 0;
         s.Flags = (byte)((beginSceneCommand.Color?.Downscale == true ? DrScDownscale : 0) | (depthSurfaceInfo?.ForceLoad == true ? DrScLoad : 0) | (depthSurfaceInfo?.ForceStore == true ? DrScStore : 0)
             | (depthSurfaceInfo != null ? DrScDepth : 0) | (beginSceneCommand.Color?.GammaMode is > 0 ? DrScGamma : 0) | (beginSceneCommand.Color != null ? DrScColor : 0));
     }
@@ -687,8 +689,17 @@ public sealed unsafe partial class VulkanRenderer
         bool depth = (drScene.Flags & DrScDepth) != 0;
         sb.Append(invariant, $"[scene] begin present={present} rt=0x{drScene.RtAddr:X8} {drScene.W}x{drScene.H} msaa={drScene.GxmMsaa} downscale={((drScene.Flags & DrScColor) != 0 ? ((drScene.Flags & DrScDownscale) != 0).ToString() : "")} ds=0x{drScene.Ds:X8}");
         sb.Append(invariant, $" load={(depth ? ((drScene.Flags & DrScLoad) != 0).ToString() : "")} bgDepth={(depth ? drScene.BgDepth.ToString(invariant) : "")} (next draw id={drScene.FirstDrawId})");
-        sb.Append(invariant, $" fmt=0x{drScene.RtFormat:X8} rtsize={drScene.RtW}x{drScene.RtH} st=0x{drScene.St:X8} loadSt=0x{drScene.LoadSt:X8} dsfmt=0x{drScene.DsFormat:X8} store={(drScene.Flags & DrScStore) != 0} bgStencil={drScene.BgStencil} gamma={(drScene.Flags & DrScGamma) != 0} path={MsaaName(drScene.Msaa)} scale={drScene.Scale:0.##} stsrc={StencilSourceName(drScene.StencilFrom)}\n");
+        sb.Append(invariant, $" fmt=0x{drScene.RtFormat:X8} rtsize={drScene.RtW}x{drScene.RtH} st=0x{drScene.St:X8} loadSt=0x{drScene.LoadSt:X8} dsfmt=0x{drScene.DsFormat:X8} store={(drScene.Flags & DrScStore) != 0} bgStencil={drScene.BgStencil} gamma={(drScene.Flags & DrScGamma) != 0} path={MsaaName(drScene.Msaa)} scale={drScene.Scale:0.##} stsrc={StencilSourceName(drScene.StencilFrom)}");
+        sb.Append(RegisterBitsText(drScene.Registers));
+        sb.Append('\n');
     }
+
+    /// <summary>" outreg=64 dither=on" for the F8 scene lines (draws.txt, drawring/): the output register size and the
+    /// dither mode the game set on the scene's colour surface; "?" when not known.</summary>
+    internal static string SurfaceRegisterText(ColorSurfaceInfo? surface) => RegisterBitsText(surface?.RegisterBits ?? 0);
+
+    private static string RegisterBitsText(byte bits) =>
+        (bits & 1) == 0 ? " outreg=? dither=?" : $" outreg={((bits & 2) != 0 ? 64 : 32)} dither={((bits & 4) != 0 ? "on" : "off")}";
 
     /// <summary>F8: the gl_ClipDistance elements the draw's vertex shader writes (" cd=written/filled:size", masks in
     /// hex, bit k = element k, element 0 the far plane; filled = written 1.0 for a plane the program does not output

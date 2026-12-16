@@ -110,7 +110,7 @@ the guest submitted them), and the guest memory the backend actually read.
 - **Header:** title, build and commit, OS, CPU backend, GPU, renderer description (driver, MSAA mode, shader
   settings, cache), debug mode, command line, every `VITASHARP_*` variable, first present.
 
-## File format (`.vsgd`, version 4)
+## File format (`.vsgd`, version 5)
 
 ```
 file    = "VSGPUDMP" u32 version u32 headerBytes header chunk*
@@ -125,7 +125,8 @@ length, bytes), 2 ProgramInfo, 3 VertexProgram, 4 FragmentProgram (its last byte
 bit 0 mask update, bit 1 a texture coordinate remap of sceGxmShaderPatcherCreateFragmentProgramForGles follows as
 u32 + u8; version 1 files read the same), 5 BackendState (var length, opaque renderer blob), 0x10 BeginScene (since
 version 4 it ends with the sceGxmSetYuvProfile values of CSC0 and CSC1, u8 each; earlier files read as the
-sceGxmCreateContext defaults, BT.601 and BT.709 standard), 0x11 Draw, 0x12 EndScene, 0x13 Finish, 0x14 MidSceneFlush, 0x15 Present, 0x16 Signal,
+sceGxmCreateContext defaults, BT.601 and BT.709 standard; since version 5 its colour surface ends with a u8: bit 0 the
+output register size and the dither mode are known, bit 1 64-bit registers, bit 2 dither), 0x11 Draw, 0x12 EndScene, 0x13 Finish, 0x14 MidSceneFlush, 0x15 Present, 0x16 Signal,
 0x17 Callback, 0x20 Idle. Draw uniform blocks are stored inline, as a reference to an identical block among the last
 4096, or as a delta (changed 8-byte-word runs) against the previous block of the same program and stage.
 The bytes a program cannot read are stored as zeros (`ShaderGenerator.ReadableSlotBytes`: a program without a memory

@@ -25,8 +25,9 @@ public static class GpuDumpFormat
     /// read the same. 3: bit 1 of a scene's force-load byte says the load surface's depth and stencil addresses follow
     /// (sceGxmBeginSceneEx with another load surface); older files read the same. 4:
     /// a begin scene record ends with the two YUV profiles (u8 CSC0, u8 CSC1); earlier files read as the profiles
-    /// sceGxmCreateContext sets.</summary>
-    public const uint Version = 4;
+    /// sceGxmCreateContext sets. 5: a colour surface ends with a u8: bit 0 the output register size and the dither mode
+    /// are known, bit 1 64-bit registers, bit 2 dither; earlier files read as not known.</summary>
+    public const uint Version = 5;
     public const string Extension = ".vsgd";
 
     public const byte ChunkRecords = 1, ChunkEnd = 2;
@@ -603,6 +604,7 @@ public sealed class GpuDumpCodec
                     w.U32(c.SurfaceType);
                     w.Bool(c.Downscale);
                     w.U32(c.GammaMode);
+                    w.U8(c.RegisterBits);
                 }
                 w.Bool(b.Depth != null);
                 if (b.Depth is { } z)
@@ -954,6 +956,15 @@ public sealed class GpuDumpCodec
                 if (r.Bool())
                 {
                     b.Color = new ColorSurfaceInfo(r.U32(), r.U32(), r.U32(), r.U32(), r.U32(), r.U32(), r.Bool(), r.U32());
+                    byte registers = ReadVersion >= 5 ? r.U8() : (byte)0;
+                    if ((registers & 1) != 0)
+                    {
+                        b.Color = b.Color with
+                        {
+                            OutputRegisterSize = (registers & 2) != 0 ? 1u : 0u,
+                            Dither = (registers & 4) != 0,
+                        };
+                    }
                 }
 
                 if (r.Bool())

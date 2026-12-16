@@ -13,7 +13,19 @@ public abstract class GpuCommand
     public int Pid;
 }
 
-public sealed record ColorSurfaceInfo(uint Data, uint Width, uint Height, uint StrideInPixels, uint ColorFormat, uint SurfaceType, bool Downscale, uint GammaMode);
+public sealed record ColorSurfaceInfo(uint Data, uint Width, uint Height, uint StrideInPixels, uint ColorFormat, uint SurfaceType, bool Downscale, uint GammaMode)
+{
+    /// <summary>SceGxmOutputRegisterSize of sceGxmColorSurfaceInit: 0 = 32 bits, 1 = 64 bits per pixel in the tile buffer,
+    /// whatever the colour format. Null: not known (a GPU dump older than
+    /// version 5, a surface the host made).</summary>
+    public uint? OutputRegisterSize { get; init; }
+
+    /// <summary>sceGxmColorSurfaceSetDitherMode: the tile's store dithers (not applied; diagnostics only). Null: not known.</summary>
+    public bool? Dither { get; init; }
+
+    /// <summary>Both in a byte, for the GPU dump and the draw ring: bit 0 known, bit 1 64-bit registers, bit 2 dither.</summary>
+    public byte RegisterBits => OutputRegisterSize is { } size && Dither is { } dither ? (byte)(1 | (size != 0 ? 2 : 0) | (dither ? 4 : 0)) : (byte)0;
+}
 
 /// <summary>
 /// The scene's depth/stencil surface as the hardware gets it. <see cref="DepthData"/>/<see cref="StencilData"/> are

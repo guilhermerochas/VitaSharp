@@ -745,7 +745,7 @@ public sealed partial class Gxm : HleModule
         return 0;
     }
 
-    static readonly Dictionary<(uint, uint, uint, uint, uint, uint, bool, uint), ColorSurfaceInfo> ColorSurfaces = new();
+    static readonly Dictionary<(uint, uint, uint, uint, uint, uint, bool, uint, uint, bool), ColorSurfaceInfo> ColorSurfaces = new();
     /// <summary>A scene's depth/stencil surface as the hardware gets it: the control word, the store and load addresses,
     /// the background depth (raw bits: exact match) and the background control word.</summary>
     readonly record struct DepthSurfaceKey(uint ControlWord, uint DepthData, uint StencilData, uint LoadDepthData, uint LoadStencilData,
@@ -769,12 +769,16 @@ public sealed partial class Gxm : HleModule
         }
         // scenes reuse the same few surfaces every frame: share one (immutable) record per distinct value
         var key = (GuestMemory.R32(s + 16), width, height, GuestMemory.R32(s + 12),
-            GuestMemory.R32(s + 20), GuestMemory.R32(s + 24), (w0 & 2) != 0, (w0 >> 2) & 3);
+            GuestMemory.R32(s + 20), GuestMemory.R32(s + 24), (w0 & 2) != 0, (w0 >> 2) & 3, GuestMemory.R32(s + 28) & 1, (w0 & 0x10) != 0);
         lock (ColorSurfaces)
         {
             if (ColorSurfaces.TryGetValue(key, out var shared)) return shared;
             if (ColorSurfaces.Count >= 256) ColorSurfaces.Clear();
-            return ColorSurfaces[key] = new ColorSurfaceInfo(key.Item1, key.Item2, key.Item3, key.Item4, key.Item5, key.Item6, key.Item7, key.Item8);
+            return ColorSurfaces[key] = new ColorSurfaceInfo(key.Item1, key.Item2, key.Item3, key.Item4, key.Item5, key.Item6, key.Item7, key.Item8)
+            {
+                OutputRegisterSize = key.Item9,
+                Dither = key.Item10,
+            };
         }
     }
 
