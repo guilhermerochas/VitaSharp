@@ -17,7 +17,8 @@
 #            build/testgame-compare.sh compares the run with each one, and a divergence fails the run too.
 # The input checks get every button, both sticks, both touch panels and a tilt from --input (the README's steps).
 # TESTGAME_ONLY_AREAS (environment): only these areas of the test game, e.g. "exposure" (its only_areas file).
-# TESTGAME_RES_SCALE (environment): the internal resolution of the run, e.g. 0.75 (default native).
+# TESTGAME_RES_SCALE (environment): the internal resolution of the run, e.g. 0.75 (default native); the test game
+# reads it from its res_scale file.
 # Requirements: the VitaSharp.Desktop build (dotnet for a .dll) and a Vulkan device (a software one is enough:
 # Windows SwiftShader or Mesa lavapipe, Linux Mesa lavapipe, macOS MoltenVK).
 
@@ -34,7 +35,7 @@ readonly INPUT_STEPS='cross@f60:10,circle@f75:10,square@f90:10,triangle@f105:10,
 # Prints the usage (the header above).
 #######################################
 usage() {
-  sed -n '3,22p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+  sed -n '3,23p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
 }
 
 #######################################
@@ -147,6 +148,9 @@ run_testgame() {
   : >"${data}/fs/ux0/data/VSTEST/exit_after_run"
   if [[ -n "${TESTGAME_ONLY_AREAS:-}" ]]; then
     printf '%s' "${TESTGAME_ONLY_AREAS}" >"${data}/fs/ux0/data/VSTEST/only_areas"
+  fi
+  if [[ -n "${TESTGAME_RES_SCALE:-}" ]]; then
+    printf '%s' "${TESTGAME_RES_SCALE}" >"${data}/fs/ux0/data/VSTEST/res_scale"
   fi
   local start code
   start="$(date +%s)"

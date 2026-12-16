@@ -17,6 +17,9 @@
  *   global_tilexy_y_tile1     the same program: the pixel at (21, 8) gets 0
  *   global_none_immediate     neighbour, no global register: pa0 = pa0 * 0 + 7 gives 7 everywhere
  *
+ * Those are the console's values. Below native internal resolution (gfx_res_scale) a pixel shows the attachment pixel
+ * over it, whose program must see the guest pixel under its centre: 6 at x 5 at 0.75x (seen_pixel).
+ *
  * The programs are the precompiled vita2d color_f with its code replaced (as in test_graphics_c10.c); the instruction
  * is Killzone Mercenary's I32MAD2 with its operands moved to pa0 (destination and first source) and an immediate 0.
  */
@@ -144,6 +147,18 @@ static bool prepare_programs(void)
            g_tileYProgram.fragment != NULL;
 }
 
+/* The guest pixel (x or y) whose position the program saw for the pixel read at "position". */
+static uint32_t seen_pixel(int position)
+{
+    float scale = gfx_res_scale();
+    if (scale >= 1.0f)
+    {
+        return (uint32_t)position;
+    }
+    int attachment = (int)(((float)position + 0.5f) * scale);
+    return (uint32_t)(((float)attachment + 0.5f) / scale);
+}
+
 static void check_pixel(Offscreen *target, const char *check, int x, int y, uint32_t want)
 {
     uint32_t got = gfx_offscreen_word(target, x, y, 0) & 0xFFu;
@@ -177,15 +192,15 @@ void test_graphics_global_run(void)
         return;
     }
     draw_with(&target, g_quadrantProgram.fragment);
-    check_pixel(&target, CHECKS[0], 5, GLOBAL_HEIGHT / 2, 5);
-    check_pixel(&target, CHECKS[1], 0, GLOBAL_HEIGHT / 2, 0);
-    check_pixel(&target, CHECKS[2], 21, GLOBAL_HEIGHT / 2, 5);
+    check_pixel(&target, CHECKS[0], 5, GLOBAL_HEIGHT / 2, seen_pixel(5) & 15u);
+    check_pixel(&target, CHECKS[1], 0, GLOBAL_HEIGHT / 2, seen_pixel(0) & 15u);
+    check_pixel(&target, CHECKS[2], 21, GLOBAL_HEIGHT / 2, seen_pixel(21) & 15u);
     draw_with(&target, g_immediateProgram.fragment);
     check_pixel(&target, CHECKS[3], 13, GLOBAL_HEIGHT / 2, 7);
     draw_with(&target, g_tileXProgram.fragment);
-    check_pixel(&target, CHECKS[4], 21, 40, 1);
+    check_pixel(&target, CHECKS[4], 21, 40, seen_pixel(21) / 16u);
     draw_with(&target, g_tileYProgram.fragment);
-    check_pixel(&target, CHECKS[5], 21, 40, 2);
-    check_pixel(&target, CHECKS[6], 21, GLOBAL_HEIGHT / 2, 0);
+    check_pixel(&target, CHECKS[5], 21, 40, seen_pixel(40) / 16u);
+    check_pixel(&target, CHECKS[6], 21, GLOBAL_HEIGHT / 2, seen_pixel(GLOBAL_HEIGHT / 2) / 16u);
     gfx_offscreen_destroy(&target);
 }
