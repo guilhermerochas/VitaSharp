@@ -16,8 +16,19 @@ namespace VitaSharp.Tests;
 /// threads do at that moment.
 /// </summary>
 [Collection("guest")]
-public sealed unsafe class ThreadSpacesTests(GuestMemoryFixture fixture)
+public sealed unsafe class ThreadSpacesTests : IDisposable
 {
+    private readonly GuestMemoryFixture _fixture;
+    private readonly bool _switch = ThreadSpaces.Enabled;
+
+    public ThreadSpacesTests(GuestMemoryFixture fixture)
+    {
+        _fixture = fixture;
+        ThreadSpaces.Enabled = true;
+    }
+
+    public void Dispose() => ThreadSpaces.Enabled = _switch;
+
     private const uint RangeSize = 0x10000;
     private static readonly TimeSpan s_hang = TimeSpan.FromSeconds(30); // a bound against a hang only
 
@@ -30,7 +41,7 @@ public sealed unsafe class ThreadSpacesTests(GuestMemoryFixture fixture)
         GuestMemory.t_base = decoy;
         try
         {
-            return GuestMemory.Base == fixture.Memory.Primary.Base;
+            return GuestMemory.Base == _fixture.Memory.Primary.Base;
         }
         finally
         {
@@ -42,7 +53,7 @@ public sealed unsafe class ThreadSpacesTests(GuestMemoryFixture fixture)
     /// <summary>The same, once the threads earlier tests left behind have ended.</summary>
     private bool ComesToReadWithoutLookup() => SpinWait.SpinUntil(ReadsWithoutLookup, s_hang);
 
-    private AddressSpace? Second(string label) => fixture.Memory.SeparateSpaces ? fixture.Memory.CreateSpace(label) : null;
+    private AddressSpace? Second(string label) => _fixture.Memory.SeparateSpaces ? _fixture.Memory.CreateSpace(label) : null;
 
     /// <summary>The kernel process's case: the space exists and no thread works in it.</summary>
     [Fact]
@@ -63,11 +74,42 @@ public sealed unsafe class ThreadSpacesTests(GuestMemoryFixture fixture)
             }
 
             Assert.True(ReadsWithoutLookup(), "the lookup stayed on after the thread came back");
-            Assert.Same(fixture.Memory.Primary, AddressSpace.Current);
+            Assert.Same(_fixture.Memory.Primary, AddressSpace.Current);
         }
         finally
         {
-            fixture.Memory.ReleaseSpace(second);
+            _fixture.Memory.ReleaseSpace(second);
+        }
+    }
+
+    /// <summary>Without VITASHARP_THREAD_SPACES=1 every access looks the space up once a second one exists, also with nobody
+    /// in it, and reads the same memory.</summary>
+    [Fact]
+    public void WithTheSwitchOffTheLookupStaysFromTheSecondSpaceOn()
+    {
+        if (Second("switch off") is not { } second)
+        {
+            return;
+        }
+
+        try
+        {
+            Assert.True(ComesToReadWithoutLookup());
+            ThreadSpaces.Enabled = false;
+            Assert.False(ReadsWithoutLookup());
+            Assert.True(GuestMemory.Base == _fixture.Memory.Primary.Base);
+            using (AddressSpace.Use(second))
+            {
+                Assert.True(GuestMemory.Base == second.Base);
+            }
+
+            Assert.False(ReadsWithoutLookup());
+            Assert.True(GuestMemory.Base == _fixture.Memory.Primary.Base);
+            Assert.Same(_fixture.Memory.Primary, AddressSpace.Current);
+        }
+        finally
+        {
+            _fixture.Memory.ReleaseSpace(second);
         }
     }
 
@@ -81,7 +123,7 @@ public sealed unsafe class ThreadSpacesTests(GuestMemoryFixture fixture)
             return;
         }
 
-        uint start = fixture.FreeUserRange(RangeSize);
+        uint start = _fixture.FreeUserRange(RangeSize);
         using var away = new ManualResetEventSlim();
         using var goOn = new ManualResetEventSlim();
         uint seenAway = 0, seenAgain = 0, seenNested = 0, seenBack = 0;
@@ -93,7 +135,7 @@ public sealed unsafe class ThreadSpacesTests(GuestMemoryFixture fixture)
                 away.Set();
                 goOn.Wait(s_hang);
                 seenAgain = GuestMemory.R32(start); // the main thread went away and came back meanwhile
-                using (AddressSpace.Use(fixture.Memory.Primary))
+                using (AddressSpace.Use(_fixture.Memory.Primary))
                 {
                     seenNested = GuestMemory.R32(start);
                 }
@@ -105,11 +147,11 @@ public sealed unsafe class ThreadSpacesTests(GuestMemoryFixture fixture)
         });
         try
         {
-            Assert.Equal(start, fixture.Memory.TryAllocAt(start, RangeSize, "first"));
+            Assert.Equal(start, _fixture.Memory.TryAllocAt(start, RangeSize, "first"));
             GuestMemory.W32(start, 0xAAAA_0001);
             using (AddressSpace.Use(second))
             {
-                Assert.Equal(start, fixture.Memory.TryAllocAt(start, RangeSize, "second", exclusive: false));
+                Assert.Equal(start, _fixture.Memory.TryAllocAt(start, RangeSize, "second", exclusive: false));
                 GuestMemory.W32(start, 0xBBBB_0001);
             }
 
@@ -138,11 +180,11 @@ public sealed unsafe class ThreadSpacesTests(GuestMemoryFixture fixture)
             goOn.Set();
             using (AddressSpace.Use(second))
             {
-                fixture.Memory.Free(start);
+                _fixture.Memory.Free(start);
             }
 
-            fixture.Memory.Free(start);
-            fixture.Memory.ReleaseSpace(second);
+            _fixture.Memory.Free(start);
+            _fixture.Memory.ReleaseSpace(second);
         }
     }
 
@@ -180,7 +222,7 @@ public sealed unsafe class ThreadSpacesTests(GuestMemoryFixture fixture)
         }
         finally
         {
-            fixture.Memory.ReleaseSpace(second);
+            _fixture.Memory.ReleaseSpace(second);
         }
     }
 
@@ -191,13 +233,13 @@ public sealed unsafe class ThreadSpacesTests(GuestMemoryFixture fixture)
     {
         for (uint address = SyntheticTitle.Base; address < SyntheticTitle.Base + 0x0010_0000; address += 0x1000)
         {
-            if (fixture.Memory.FindBlock(address) is { } leftover)
+            if (_fixture.Memory.FindBlock(address) is { } leftover)
             {
-                fixture.Memory.Free(leftover.Address);
+                _fixture.Memory.Free(leftover.Address);
             }
         }
 
-        using var harness = new HleHarness(fixture, "awayend");
+        using var harness = new HleHarness(_fixture, "awayend");
         Emulator shell = harness.Emu;
         shell.LoadTitle(SyntheticTitle.Install(harness.Root, "VSTS00001"));
         Emulator app = shell.SpawnProcess(SyntheticTitle.Install(harness.Root, "VSTS00002"), "eboot.bin", []);
@@ -254,7 +296,7 @@ public sealed unsafe class ThreadSpacesTests(GuestMemoryFixture fixture)
         }
         finally
         {
-            fixture.Memory.ReleaseSpace(second);
+            _fixture.Memory.ReleaseSpace(second);
         }
     }
 
@@ -279,11 +321,11 @@ public sealed unsafe class ThreadSpacesTests(GuestMemoryFixture fixture)
             }
 
             Assert.True(thread.Join(s_hang));
-            Assert.Equal((nint)fixture.Memory.Primary.Base, seen);
+            Assert.Equal((nint)_fixture.Memory.Primary.Base, seen);
         }
         finally
         {
-            fixture.Memory.ReleaseSpace(second);
+            _fixture.Memory.ReleaseSpace(second);
         }
     }
 
@@ -311,7 +353,7 @@ public sealed unsafe class ThreadSpacesTests(GuestMemoryFixture fixture)
     [Fact]
     public void TheReportSaysWhatAnAccessCosts()
     {
-        using var harness = new HleHarness(fixture, "spaceline");
+        using var harness = new HleHarness(_fixture, "spaceline");
         string line = Assert.Single(SessionReport.PeriodicLines(harness.Emu), text => text.StartsWith("PERF address spaces: ", StringComparison.Ordinal));
         Assert.Contains("threads working in another than the first", line);
         Assert.Contains("the base of a guest access costs ", line);

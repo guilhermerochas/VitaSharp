@@ -17,11 +17,23 @@ namespace VitaSharp.Core.Memory;
 /// </summary>
 internal static unsafe class ThreadSpaces
 {
-    /// <summary>VITASHARP_THREAD_SPACES=0 (A/B): a lookup per access from the second address space on, as before.</summary>
-    private static readonly bool s_enabled = Environment.GetEnvironmentVariable(EnvVars.ThreadSpaces) != "0";
+    /// <summary>On only with <see cref="EnvVars.ThreadSpaces"/>=1: without it, a lookup per access from the second address
+    /// space on.</summary>
+    private static bool s_enabled = IdleSavings.AskedFor(Environment.GetEnvironmentVariable(EnvVars.ThreadSpaces));
 
-    /// <summary>Whether the lookup is skipped while no thread is away (the "PERF measure keys" line).</summary>
-    public static bool Enabled => s_enabled;
+    /// <summary>Whether the lookup is skipped while no thread is away (the "PERF measure keys" line; tests switch it).</summary>
+    public static bool Enabled
+    {
+        get => s_enabled;
+        set
+        {
+            lock (s_lock)
+            {
+                s_enabled = value;
+                GuestMemory.s_everyThreadsBase = value && s_away == 0 ? s_primary : null; // null is right whatever the spaces
+            }
+        }
+    }
 
     private static readonly object s_lock = new();
     private static byte* s_primary;
@@ -52,7 +64,7 @@ internal static unsafe class ThreadSpaces
         }
     }
 
-    /// <summary>A second space exists (only matters to the A/B switch).</summary>
+    /// <summary>A second space exists (only matters with the switch off).</summary>
     public static void SpaceCreated()
     {
         if (s_enabled)

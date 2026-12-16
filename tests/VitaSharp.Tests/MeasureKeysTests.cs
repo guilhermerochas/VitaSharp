@@ -27,14 +27,15 @@ public sealed class MeasureKeysTests
         Assert.Matches($", {key} (on|off|no ARM64 code)(,|$)", MeasureKeys.Line(null));
     }
 
-    /// <summary>VITASHARP_IDLE_SAVINGS and VITASHARP_JIT_GAME_FIRST are off until the phone's matches compared them.</summary>
+    /// <summary>VITASHARP_IDLE_SAVINGS, VITASHARP_JIT_GAME_FIRST and VITASHARP_THREAD_SPACES are off until the phone's
+    /// matches compared them.</summary>
     [Theory]
     [InlineData(null, false)]
     [InlineData("", false)]
     [InlineData("0", false)]
     [InlineData("1", true)]
     [InlineData(" 1 ", true)]
-    public void TheIdleSavingsAndTheGameFirstTakeAOne(string? value, bool on)
+    public void TheKeysOfTheCpuWorkTakeAOne(string? value, bool on)
     {
         Assert.Equal(on, IdleSavings.AskedFor(value));
     }

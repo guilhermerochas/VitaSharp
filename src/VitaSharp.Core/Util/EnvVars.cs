@@ -495,8 +495,8 @@ public static class EnvVars
     /// <summary>1 = every process runs in the first process's address space (the model before per-process address
     /// spaces: executables linked at addresses another process uses cannot run next to it).</summary>
     public const string SharedAddressSpace = "VITASHARP_SHARED_ADDRESS_SPACE";
-    /// <summary>0 (A/B): every guest memory access looks the thread's address space up once a second space exists; by
-    /// default only while a thread works in another space than the first (Memory.ThreadSpaces).</summary>
+    /// <summary>1 (A/B; default: off): a guest memory access looks the thread's address space up only while a thread works
+    /// in another space than the first, instead of always once a second space exists (Memory.ThreadSpaces).</summary>
     public const string ThreadSpaces = "VITASHARP_THREAD_SPACES";
     public const string ShadercOpt = "VITASHARP_SHADERC_OPT";
     /// <summary>0 (A/B): no background shaderc warm-up at renderer start (ShaderCompiler.WarmProcessInBackground).</summary>
