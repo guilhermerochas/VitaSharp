@@ -145,7 +145,7 @@ O `build.ps1` roda o `build.sh` dentro do WSL. Defina `VITASDK` para usar um Vit
   ```sh
   VitaSharp.Desktop run build/VitaSharpTest.vpk --reinstall --data=<pasta de teste> --vulkan --seconds=75 \
       --dialogs=auto --ime-text=VitaSharp --dump-frames=<pasta dos quadros> --dump-every=120 --log=<arquivo de log> \
-      --input=cross@f60:10,circle@f75:10,square@f90:10,triangle@f105:10,up@f120:10,down@f135:10,left@f150:10,right@f165:10,ltrigger@f180:10,rtrigger@f195:10,start@f210:10,select@f225:10,lstick@f240:1:0:15,rstick@f260:0:-1:15,tap@f280:0.5:0.5:15,btap@f300:0.3:0.6:15,tilt@f320:40:20:60
+      --input=cross@f120:10,circle@f135:10,square@f150:10,triangle@f165:10,up@f180:10,down@f195:10,left@f210:10,right@f225:10,ltrigger@f240:10,rtrigger@f255:10,start@f270:10,select@f285:10,lstick@f300:1:0:15,rstick@f320:0:-1:15,tap@f340:0.5:0.5:15,btap@f360:0.3:0.6:15,tilt@f380:40:20:60
   ```
 
   O `--vulkan` é necessário sem janela (sem renderizador nada é desenhado e as verificações com leitura de pixels
