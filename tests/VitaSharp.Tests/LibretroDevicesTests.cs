@@ -96,16 +96,7 @@ public sealed unsafe partial class LibretroDevicesTests : IDisposable
         }
 
         s_options.Clear();
-        try
-        {
-            Directory.Delete(_root, true);
-        }
-        catch (IOException)
-        {
-        }
-        catch (UnauthorizedAccessException)
-        {
-        }
+        TempFolder.DeleteQuietly(_root);
     }
 
     /// <summary>A service the desktop gives a game is one the core gives too, or a pending one with its reason.</summary>

@@ -29,16 +29,7 @@ public sealed class ThemeSwitchTests(Xunit.Abstractions.ITestOutputHelper output
     public void Dispose()
     {
         Environment.SetEnvironmentVariable(EnvVars.Data, _savedData);
-        try
-        {
-            Directory.Delete(_root, true);
-        }
-        catch (IOException)
-        {
-        }
-        catch (UnauthorizedAccessException)
-        {
-        }
+        TempFolder.DeleteQuietly(_root);
     }
 
     private static void Pump()

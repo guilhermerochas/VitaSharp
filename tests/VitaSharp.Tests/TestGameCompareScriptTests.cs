@@ -20,16 +20,7 @@ public abstract class TestGameCompareScriptTests : IDisposable
 
     public void Dispose()
     {
-        try
-        {
-            Directory.Delete(_root, true);
-        }
-        catch (IOException)
-        {
-        }
-        catch (UnauthorizedAccessException)
-        {
-        }
+        TempFolder.DeleteQuietly(_root);
     }
 
     public static TheoryData<string> Cases => new()

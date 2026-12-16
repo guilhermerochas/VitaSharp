@@ -43,11 +43,7 @@ public sealed class NpShellServiceTests(GuestMemoryFixture fixture) : IDisposabl
     public void Dispose()
     {
         _emu?.Dispose();
-        try
-        {
-            Directory.Delete(_root, true);
-        }
-        catch (IOException) { }
+        TempFolder.DeleteIgnoringIoErrors(_root);
     }
 
     private const int NetCtlNotInit = unchecked((int)0x80412101), NetCtlAddr = unchecked((int)0x80412107), NetCtlSize = unchecked((int)0x80412111);

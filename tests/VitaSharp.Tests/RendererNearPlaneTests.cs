@@ -171,16 +171,7 @@ public sealed class RendererNearPlaneTests(GuestMemoryFixture fx)
         }
         finally
         {
-            try
-            {
-                Directory.Delete(frames, true);
-            }
-            catch (IOException)
-            {
-            }
-            catch (UnauthorizedAccessException)
-            {
-            }
+            TempFolder.DeleteQuietly(frames);
         }
     }
 

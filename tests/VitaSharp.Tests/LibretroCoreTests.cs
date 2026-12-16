@@ -97,16 +97,7 @@ public sealed unsafe partial class LibretroCoreTests : IDisposable
         ShadercLoader.LibraryFolder = _shadercFolder;
         _noVulkan.Dispose();
         Marshal.FreeCoTaskMem(_systemDirectory);
-        try
-        {
-            Directory.Delete(_root, true);
-        }
-        catch (IOException)
-        {
-        }
-        catch (UnauthorizedAccessException)
-        {
-        }
+        TempFolder.DeleteQuietly(_root);
     }
 
     [Fact]

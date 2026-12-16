@@ -50,11 +50,7 @@ public sealed class MtpEmailPsp2CompatTests(GuestMemoryFixture fixture) : IDispo
     public void Dispose()
     {
         _emu?.Dispose();
-        try
-        {
-            Directory.Delete(_root, true);
-        }
-        catch (IOException) { }
+        TempFolder.DeleteIgnoringIoErrors(_root);
     }
 
     [Fact]

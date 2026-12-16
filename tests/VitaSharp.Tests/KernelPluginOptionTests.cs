@@ -28,16 +28,7 @@ public sealed class KernelPluginOptionTests(GuestMemoryFixture fx) : IDisposable
 
     public void Dispose()
     {
-        try
-        {
-            Directory.Delete(_root, true);
-        }
-        catch (IOException)
-        {
-        }
-        catch (UnauthorizedAccessException)
-        {
-        }
+        TempFolder.DeleteQuietly(_root);
     }
 
     private static byte[] Probe(string name) => new SceModuleBuilder(name).Start(0).Build();

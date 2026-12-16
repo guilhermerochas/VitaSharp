@@ -27,13 +27,7 @@ public sealed class FirmwareUninstallTests : IDisposable
             }
         }
 
-        try
-        {
-            Directory.Delete(_work, true);
-        }
-        catch (IOException)
-        {
-        }
+        TempFolder.DeleteIgnoringIoErrors(_work);
     }
 
     private static void Write(string root, string relative, string text = "x")

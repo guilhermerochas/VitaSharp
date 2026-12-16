@@ -29,11 +29,7 @@ public sealed class LibcStdioTests : IDisposable
     public void Dispose()
     {
         _emu.Dispose();
-        try
-        {
-            Directory.Delete(_root, true);
-        }
-        catch (IOException) { }
+        TempFolder.DeleteIgnoringIoErrors(_root);
     }
 
     private uint Stub(string name)

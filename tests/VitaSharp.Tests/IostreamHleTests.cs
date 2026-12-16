@@ -102,11 +102,7 @@ public sealed class IostreamHleTests(GuestMemoryFixture fixture)
 
         public void Dispose()
         {
-            try
-            {
-                Directory.Delete(Root, true);
-            }
-            catch (IOException) { }
+            TempFolder.DeleteIgnoringIoErrors(Root);
         }
     }
 

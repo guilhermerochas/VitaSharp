@@ -17,11 +17,7 @@ public sealed class AppMgrHleTests(GuestMemoryFixture fixture) : IDisposable
 
     public void Dispose()
     {
-        try
-        {
-            Directory.Delete(_root, true);
-        }
-        catch (IOException) { }
+        TempFolder.DeleteIgnoringIoErrors(_root);
     }
 
     private static T Call<T>(object module, string name, params object[] args) =>

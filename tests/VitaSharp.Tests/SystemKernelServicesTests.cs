@@ -42,11 +42,7 @@ public sealed class SystemKernelServicesTests(GuestMemoryFixture fixture) : IDis
     public void Dispose()
     {
         _emu?.Dispose();
-        try
-        {
-            Directory.Delete(_root, true);
-        }
-        catch (IOException) { }
+        TempFolder.DeleteIgnoringIoErrors(_root);
     }
 
     private const int NpNotInit = unchecked((int)0x80550502), NpInvalid = unchecked((int)0x80550503);

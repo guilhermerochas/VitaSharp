@@ -55,11 +55,7 @@ public sealed class SessionReportTests(GuestMemoryFixture fixture)
             emu.Dispose();
             VitaSharp.Core.Cpu.Jit.Enabled = jitEnabled;
             VitaSharp.Core.Cpu.Jit.Select(jitMode);
-            try
-            {
-                Directory.Delete(root, true);
-            }
-            catch (IOException) { }
+            TempFolder.DeleteIgnoringIoErrors(root);
         }
     }
 

@@ -20,12 +20,7 @@ public sealed unsafe class NativeCrashRecordTests : IDisposable
 
     public void Dispose()
     {
-        try
-        {
-            Directory.Delete(_root, true);
-        }
-        catch (IOException) { }
-        catch (UnauthorizedAccessException) { }
+        TempFolder.DeleteQuietly(_root);
     }
 
     private static NativeCrashRecord.CrashRecord InArena(uint state = NativeCrashRecord.StateFatal) => new(

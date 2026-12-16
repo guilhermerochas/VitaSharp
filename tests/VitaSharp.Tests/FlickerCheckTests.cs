@@ -18,13 +18,7 @@ public sealed class FlickerCheckTests : IDisposable
 
     public void Dispose()
     {
-        try
-        {
-            Directory.Delete(_dir, true);
-        }
-        catch (IOException)
-        {
-        }
+        TempFolder.DeleteIgnoringIoErrors(_dir);
     }
 
     /// <summary>A still gradient; with <paramref name="darkWall"/> the top-right quarter (a wall) is black.</summary>

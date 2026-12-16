@@ -22,12 +22,7 @@ public sealed class RunnerProcessTests : IDisposable
 
     public void Dispose()
     {
-        try
-        {
-            Directory.Delete(_root, true);
-        }
-        catch (IOException) { }
-        catch (UnauthorizedAccessException) { }
+        TempFolder.DeleteQuietly(_root);
     }
 
     private static long FramesOf(string output)

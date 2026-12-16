@@ -40,11 +40,7 @@ public sealed class SmallSystemLibrariesTests(GuestMemoryFixture fixture) : IDis
     public void Dispose()
     {
         _emu?.Dispose();
-        try
-        {
-            Directory.Delete(_root, true);
-        }
-        catch (IOException) { }
+        TempFolder.DeleteIgnoringIoErrors(_root);
     }
 
     [Fact]

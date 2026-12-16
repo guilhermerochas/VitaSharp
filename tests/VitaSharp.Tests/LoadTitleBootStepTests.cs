@@ -38,16 +38,7 @@ public sealed class LoadTitleBootStepTests : IDisposable
             emu.Dispose();
         }
 
-        try
-        {
-            Directory.Delete(_root, true);
-        }
-        catch (IOException)
-        {
-        }
-        catch (UnauthorizedAccessException)
-        {
-        }
+        TempFolder.DeleteQuietly(_root);
     }
 
     /// <summary>Only the steps of this test's thread (another test may load a title meanwhile).</summary>

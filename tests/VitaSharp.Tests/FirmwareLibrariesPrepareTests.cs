@@ -41,16 +41,7 @@ public sealed class FirmwareLibrariesPrepareTests : IDisposable
     {
         FirmwareLibraries.CheckedForTest = null;
         FirmwareLibraries.Forget(_root);
-        try
-        {
-            Directory.Delete(_root, true);
-        }
-        catch (IOException)
-        {
-        }
-        catch (UnauthorizedAccessException)
-        {
-        }
+        TempFolder.DeleteQuietly(_root);
     }
 
     private string CacheFile => Path.Combine(_root, FirmwareLibraries.CacheFileName);

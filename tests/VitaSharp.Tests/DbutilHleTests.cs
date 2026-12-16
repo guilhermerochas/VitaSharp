@@ -105,11 +105,7 @@ public sealed class DbutilHleTests(GuestMemoryFixture fixture, ITestOutputHelper
         public void Dispose()
         {
             Emu.Dispose();
-            try
-            {
-                Directory.Delete(_root, true);
-            }
-            catch (IOException) { }
+            TempFolder.DeleteIgnoringIoErrors(_root);
         }
     }
 

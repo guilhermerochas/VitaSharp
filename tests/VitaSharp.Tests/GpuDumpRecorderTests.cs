@@ -18,13 +18,7 @@ public sealed class GpuDumpRecorderTests(GuestMemoryFixture fixture) : IDisposab
 
     public void Dispose()
     {
-        try
-        {
-            Directory.Delete(_dir, true);
-        }
-        catch (IOException)
-        {
-        }
+        TempFolder.DeleteIgnoringIoErrors(_dir);
     }
 
     [Fact]

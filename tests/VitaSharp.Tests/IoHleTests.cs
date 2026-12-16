@@ -228,13 +228,7 @@ public sealed class IoHleTests(GuestMemoryFixture fixture)
         }
         finally
         {
-            try
-            {
-                Directory.Delete(root, true);
-            }
-            catch (IOException)
-            {
-            }
+            TempFolder.DeleteIgnoringIoErrors(root);
         }
     }
 
@@ -309,11 +303,7 @@ public sealed class IoHleTests(GuestMemoryFixture fixture)
         }
         finally
         {
-            try
-            {
-                Directory.Delete(root, true);
-            }
-            catch (IOException) { }
+            TempFolder.DeleteIgnoringIoErrors(root);
         }
     }
 }
