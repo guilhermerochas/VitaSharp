@@ -14,6 +14,7 @@
 
 static ResultEntry g_results[MAX_RESULTS];
 static int g_resultCount = 0;
+static bool g_quiet = false;
 
 uint64_t time_now_us(void)
 {
@@ -35,6 +36,11 @@ void results_init(void)
     g_resultCount = 0;
     sceIoMkdir("ux0:data", 0777);
     sceIoMkdir(VSTEST_DATA_DIR, 0777);
+}
+
+void results_set_quiet(bool quiet)
+{
+    g_quiet = quiet;
 }
 
 const char *result_status_name(ResultStatus status)
@@ -80,7 +86,10 @@ static void add_entry(const char *area, const char *check, ResultStatus status, 
     snprintf(entry->check, sizeof(entry->check), "%s", check);
     entry->status = status;
     vsnprintf(entry->value, sizeof(entry->value), valueFormat, args);
-    log_line("VSTEST\t%s\t%s\t%s\t%s", entry->area, entry->check, result_status_name(status), entry->value);
+    if (!g_quiet)
+    {
+        log_line("VSTEST\t%s\t%s\t%s\t%s", entry->area, entry->check, result_status_name(status), entry->value);
+    }
 }
 
 void result_add(const char *area, const char *check, ResultStatus status, const char *valueFormat, ...)
@@ -205,7 +214,10 @@ void results_write_file(bool finished)
         results_totals(NULL, &okCount, &failCount, &skipCount);
         snprintf(line, sizeof(line), "# done ok=%d fail=%d skip=%d\n", okCount, failCount, skipCount);
         write_text(file, line);
-        log_line("VSTEST done ok=%d fail=%d skip=%d", okCount, failCount, skipCount);
+        if (!g_quiet)
+        {
+            log_line("VSTEST done ok=%d fail=%d skip=%d", okCount, failCount, skipCount);
+        }
     }
     sceIoClose(file);
 }

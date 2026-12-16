@@ -273,6 +273,10 @@ int main(void)
 {
     results_init();
     log_line("VSTEST start");
+    if (area_in_run("results"))
+    {
+        test_results_table_run();
+    }
     /* GXM initialised and terminated by the case itself, before the app's own initialisation */
     if (area_in_run("display"))
     {
