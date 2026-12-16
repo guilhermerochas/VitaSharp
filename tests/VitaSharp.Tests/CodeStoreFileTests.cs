@@ -197,6 +197,31 @@ public sealed class CodeStoreFileTests : IDisposable
         Assert.Equal([true, false, false, true], paths.Select(File.Exists));
     }
 
+    /// <summary>A block translated while a save waits for the disk is in the next save, not in this one: its chunk is not
+    /// written yet, and a block the disk does not give back is not kept again in the session.</summary>
+    [Fact]
+    public void ABlockKeptDuringASnapshotIsInTheNextOne()
+    {
+        using var journal = new CodeStoreJournal(_directory, 2_000_000);
+        Assert.True(journal.Add(1, Record(1)));
+        int writes = 0;
+        journal.ChunkBeforeWrite = () =>
+        {
+            if (Interlocked.Increment(ref writes) == 1)
+            {
+                journal.Add(2, Record(2)); // on the writer's thread: enters when the snapshot waits for this chunk
+            }
+        };
+        byte[] buffer = [];
+        Dictionary<ulong, CodeStoreJournal.Entry> first = new(journal.Snapshot());
+        Assert.Equal([1UL], first.Keys);
+        Assert.True(journal.Read(first[1], ref buffer));
+        Dictionary<ulong, CodeStoreJournal.Entry> second = new(journal.Snapshot());
+        Assert.Equal([1UL, 2UL], second.Keys.Order());
+        Assert.True(journal.Read(second[2], ref buffer));
+        Assert.Equal(Record(2), buffer.AsSpan(0, second[2].Length).ToArray());
+    }
+
     /// <summary>The journal gives back the last record of each block, over several chunks, and takes no more than its limit.</summary>
     [Fact]
     public void TheJournalGivesBackTheLastRecordOfABlock()

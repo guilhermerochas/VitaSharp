@@ -34,6 +34,9 @@ internal sealed class CodeStoreJournal : IDisposable
     private int _pendingChunks;
     private bool _closed;
 
+    /// <summary>Test point: a chunk is about to go to the disk.</summary>
+    internal Action? ChunkBeforeWrite { get; set; }
+
     /// <param name="directory">Where the temporary file goes.</param>
     /// <param name="maxBytes">What the file may hold: further blocks are not kept.</param>
     public CodeStoreJournal(string directory, long maxBytes)
@@ -88,6 +91,7 @@ internal sealed class CodeStoreJournal : IDisposable
 
     private void Write(byte[] chunk, int used, long offset)
     {
+        ChunkBeforeWrite?.Invoke();
         bool failed = false;
         try
         {
