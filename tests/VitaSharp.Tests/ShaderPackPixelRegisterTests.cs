@@ -68,6 +68,31 @@ public sealed class ShaderPackPixelRegisterTests : IDisposable
         Assert.Equal(0, nextSession.Refreshed);
     }
 
+    /// <summary>A pack written while the position below native scale was the attachment's (option bit 14): the programs
+    /// that read the registers are known from its markers, so they are rebuilt without a check, and every other shader
+    /// is served as before.</summary>
+    [Fact]
+    public void ARecordWithTheUnscaledPositionIsRebuiltAlone()
+    {
+        const ulong OldBit = 1ul << 14;
+        const ulong OtherProgram = 0x1234567890ABCDEF;
+        const ulong ReaderMask = OldMask | OldBit;
+        using BlobPack pack = BlobPack.Open(Path.Combine(_dir, "shaders.pack"), 1)!;
+        ulong oldWord = OldMask | OldBit;
+        pack.Add(VulkanRenderer.ShaderPackKey(ProgramHash, HintKey, ReaderMask, oldWord, 0), [1, 2, 3]);
+        pack.Add(VulkanRenderer.ShaderPackKey(OtherProgram, HintKey, OldMask, oldWord, 0), [4, 5, 6]);
+        pack.Add(ShaderPackPixelRegisters.MarkerKey(ProgramHash, RecordBit), [1]);
+        pack.Add(ShaderPackPixelRegisters.MarkerKey(OtherProgram, RecordBit), [0]);
+
+        var check = new ShaderPackPixelRegisters();
+        Func<bool?> noCheck = () => throw new InvalidOperationException("the pack's marker already says it");
+        ulong reader = check.Mask(pack, ProgramHash, false, ReaderMask, RecordBit, noCheck);
+        ulong other = check.Mask(pack, OtherProgram, false, OldMask, RecordBit, noCheck);
+        Assert.False(pack.Contains(Key(reader)));
+        Assert.Equal(OldMask, other);
+        Assert.True(pack.Contains(VulkanRenderer.ShaderPackKey(OtherProgram, HintKey, other, Word, 0)));
+    }
+
     [Fact]
     public void AProgramThatDoesNotReadThemKeepsItsRecord()
     {
