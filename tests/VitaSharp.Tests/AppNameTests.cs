@@ -28,13 +28,7 @@ public sealed class AppNameTests : IDisposable
     public AppNameTests(GuestMemoryFixture fixture)
     {
         // the synthetic title's segment is fixed at the start of user memory: blocks other tests left there go first
-        for (uint address = SyntheticTitle.Base; address < SyntheticTitle.Base + 0x0010_0000; address += 0x1000)
-        {
-            if (fixture.Memory.FindBlock(address) is { } leftover)
-            {
-                fixture.Memory.Free(leftover.Address);
-            }
-        }
+        SyntheticTitle.FreeLeftoverBlocks(fixture.Memory);
 
         _harness = new HleHarness(fixture, "appname");
         _shell = _harness.Emu;
