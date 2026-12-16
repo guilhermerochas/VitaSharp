@@ -30,6 +30,9 @@ public sealed class FirmwareLibraries
     private readonly Dictionary<string, Module> _byLibrary = new(StringComparer.Ordinal);
     public IReadOnlyList<Module> Modules { get; }
 
+    /// <summary>When the modules began to be read.</summary>
+    private readonly DateTime _readUtc = DateTime.UtcNow;
+
     /// <summary>The index of one data folder, or the place of the one being checked.</summary>
     private sealed class Slot
     {
@@ -171,6 +174,16 @@ public sealed class FirmwareLibraries
 
     /// <summary>The module exporting <paramref name="library"/> (first one in <see cref="ModuleFiles"/> order).</summary>
     public Module? Provider(string library) => _byLibrary.GetValueOrDefault(library);
+
+    /// <summary>The F8 capture's line on the index: how many modules the session knows, and whether they were read before
+    /// the firmware that is installed now (a game then gets none of its modules, or the previous firmware's).</summary>
+    public static string CaptureLine(string fsRoot)
+    {
+        FirmwareLibraries index = For(fsRoot);
+        DateTime? installed = FirmwareInfo.Read(fsRoot)?.InstalledUtc?.ToUniversalTime();
+        string age = installed == null ? "" : index._readUtc < installed ? ", read BEFORE the installed firmware" : ", read after the firmware was installed";
+        return $"firmware modules: {index.Modules.Count} modules, {index._byLibrary.Count} libraries in the index{age}";
+    }
 
     private FirmwareLibraries(string fsRoot)
     {

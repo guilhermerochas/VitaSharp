@@ -104,9 +104,8 @@ public static class AppServices
     }
 
     /// <summary>
-    /// The shader and code caches of a data folder in shared storage move to the internal folder (DataLayout,
-    /// CacheMigration), in the background so the screens open at once, and not while a game runs (its session uses
-    /// the old folder until the move is complete).
+    /// The caches an older version left in a data folder in shared storage move to the internal folder (CacheMigration),
+    /// in the background so the screens open at once, and not while a game runs (its session writes the same caches).
     /// </summary>
     static void MoveCachesInBackground(DataLayout data)
     {
@@ -122,10 +121,11 @@ public static class AppServices
                 return;
             }
 
-            string line = CacheMigration.Describe(CacheMigration.Run(data), data);
+            string line = CacheMigration.Run(data);
+            VitaSharp.Core.Storage.DataFolder.CachesMove = line;
             if (line.Length > 0)
             {
-                Log.Info(line);
+                Log.Info("[storage] " + line);
             }
         });
     }
@@ -175,8 +175,9 @@ public static class AppServices
                     ? VitaSharp.Core.Storage.DataFolderKind.Custom
                     : VitaSharp.Core.Storage.DataFolderKind.Default,
                 StoragePlan.Warning);
-            // the F8 capture says where the caches are (the internal folder or still the data folder)
+            // the F8 capture says where the caches are and what became of the old ones
             VitaSharp.Core.Storage.DataFolder.Caches = (Data.ShaderCache, Data.CodeCache);
+            VitaSharp.Core.Storage.DataFolder.CachesMove = CacheMigration.ReadNote(Data);
             if (StoragePlan.Warning.Length > 0)
             {
                 Log.Warn("Storage: " + StoragePlan.Warning);

@@ -749,8 +749,9 @@ still answers whether a folder exists in the shared storage, but hides the files
 8-10 without the storage permission nothing of the shared storage is visible, so the dialog cannot appear there.
 
 The layout is the desktop's (`fs/ux0/app` games, `fs/ux0/user/00/savedata` saves, `fs/vs0`... firmware, `logs`,
-`shadercache`, `np`, `config/app.json`, `config/games/TITLEID.json`, `config/input.json`, `gpu_driver.json`;
-`DataLayout`). GPU driver packages (`gpu_drivers/`, `gpu_driver_files/`) and the running game's marker
+`np`, `config/app.json`, `config/games/TITLEID.json`, `config/input.json`, `gpu_driver.json`;
+`DataLayout`). The shader and code caches (`cache/shadercache`, `cache/codecache`),
+GPU driver packages (`gpu_drivers/`, `gpu_driver_files/`) and the running game's marker
 (`run/game.json`) are in the **internal** files folder (`Context.FilesDir`) instead: the linker loads no library from
 shared storage. Files still come in through SAF too: **Instalar VPK**, the firmware `.PUP` and GPU driver packages are
 picked with `ACTION_OPEN_DOCUMENT` and read in place through `ContentResolver.OpenFileDescriptor` (a provider that only
