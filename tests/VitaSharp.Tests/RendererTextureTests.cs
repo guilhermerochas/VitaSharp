@@ -34,7 +34,7 @@ public sealed class RendererTextureTests(GuestMemoryFixture fx)
         private readonly uint _patcher, _fetchId, _vertexGxp;
         private readonly uint _vertexId, _fragmentId, _attribute, _stream;
 
-        public Workload(HleHarness h, ushort multisample = 0, uint colorFormat = 0, uint scaleMode = 0)
+        public Workload(HleHarness h, ushort multisample = 0, uint colorFormat = 0, uint scaleMode = 0, uint registerSize = 0)
         {
             _h = h;
             _g = h.Module<Gxm>();
@@ -59,7 +59,7 @@ public sealed class RendererTextureTests(GuestMemoryFixture fx)
             Rt = GuestMemory.R32(o);
             Data = h.Alloc(W * H * 8); // room for 64-bit colour formats
             Color = h.Alloc(0x40);
-            Assert.Equal(0, Call(_g, "sceGxmColorSurfaceInit", Color, colorFormat, 0u, scaleMode, 0u, (uint)W, (uint)H, (uint)W, Data));
+            Assert.Equal(0, Call(_g, "sceGxmColorSurfaceInit", Color, colorFormat, 0u, scaleMode, registerSize, (uint)W, (uint)H, (uint)W, Data));
 
             uint pp = h.Alloc(0x40);
             Assert.Equal(0, Call(_g, "sceGxmShaderPatcherCreate", pp, new Ptr<uint>(o)));

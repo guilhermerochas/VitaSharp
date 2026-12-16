@@ -20,6 +20,14 @@
  *   fetch_moved_halves  translator writes this one without shaderc (VITASHARP_SHADER_SPIRV_DIRECT=1); also on F16x4
  * plus write_* checks of the writer alone, so a failing fetch is told apart from a failing write.
  *
+ * Half-float output registers on an A8B8G8R8 surface: the tile buffer keeps the HALF4 registers of every pixel for the
+ * whole scene, so programs that read the colour back accumulate in half floats and only the store rounds and clamps
+ * (Killzone Mercenary's light passes; 8 bits kept at every draw showed rings). Programs: V16NMAD adds or multiplies a
+ * constant (LIMM into pa0/pa1), then VBW ends the program. Cases:
+ *   fetch_half4_on_u8             eight draws adding 1/1024 in one scene: 2/255
+ *   fetch_half4_on_u8_above_one   one draw adding 2.0, one multiplying by 0.25: 0.5, not 0.25
+ *   fetch_half4_on_u8_scenes      neighbour: eight scenes of one draw adding 1/1024 each store 0
+ *
  * No shader compiler is available to homebrew (README, "Not covered"), so the programs are built here: the header of
  * the precompiled vita2d color_f program (one COLOR varying, no parameters) with the flags, the output type and the
  * USSE code replaced. The instruction encodings are the ones VitaSharp's decoder and Vita3K use (LIMM, VBW).
@@ -67,6 +75,7 @@ typedef struct FetchCase
 
 static FetchProgram g_writers[FETCH_CASES];
 static FetchProgram g_readers[FETCH_CASES];
+static FetchProgram g_halfPrograms[3];
 
 static uint32_t read32(const uint8_t *bytes, uint32_t offset)
 {
@@ -339,8 +348,105 @@ static void run_overlap_case(const char *check, bool gamma, int copies)
     gfx_offscreen_destroy(&target);
 }
 
+/* V16NMAD o0.xyzw = o0.xyzw (op) pa0.xyzw, halves (the instruction has no end flag). */
+#define USSE_ADD_OUTPUT_PA0 0x10A4478560041000ull
+#define USSE_MULTIPLY_OUTPUT_PA0 0x10A4478560040000ull
+#define HALF_TINY 0x1400u    /* 1/1024 */
+#define HALF_TWO 0x4000u     /* 2.0 */
+#define HALF_QUARTER 0x3400u /* 0.25 */
+
+/* A HALF4 program that reads the pixel and adds (or multiplies by) the half "value" in every component. */
+static SceGxmFragmentProgram *half_program(int index, bool multiply, uint32_t value, const char *name)
+{
+    FetchProgram *program = &g_halfPrograms[index];
+    if (program->fragment != NULL)
+    {
+        return program->fragment;
+    }
+    uint32_t pair = value | (value << 16);
+    /* LIMM to the primary attributes: the destination bank field (bits 32-33) is 2 instead of 1 (output) */
+    const uint64_t toPrimary = (1ull << 32) ^ (2ull << 32);
+    const uint64_t code[4] = {
+        usse_limm_output(0, pair, false) ^ toPrimary,
+        usse_limm_output(1, pair, false) ^ toPrimary,
+        multiply ? USSE_MULTIPLY_OUTPUT_PA0 : USSE_ADD_OUTPUT_PA0,
+        usse_xor_output(0, 0, true),
+    };
+    if (!build_program(program, GXP_FLAG_FRAG_COLOR_USED, GXP_PARAM_TYPE_F16, 4, code, 4))
+    {
+        return NULL;
+    }
+    /* (a GUID of its own: build_program only mixes the first instruction in) */
+    write32(program->bytes, 0x0C, read32(program->bytes, 0x0C) ^ ((uint32_t)(index + 1) << 24));
+    program->fragment = gfx_custom_fragment_program((const SceGxmProgram *)program->bytes, name,
+                                                    SCE_GXM_OUTPUT_REGISTER_FORMAT_HALF4);
+    return program->fragment;
+}
+
+/* An A8B8G8R8 target with 64-bit output registers, as HALF4 programs need; all zero. */
+static bool create_half_target(Offscreen *target)
+{
+    return gfx_offscreen_create_format(target, FETCH_SIZE, FETCH_SIZE, SCE_GXM_COLOR_FORMAT_A8B8G8R8, 4) &&
+           sceGxmColorSurfaceInit(&target->colorSurface, SCE_GXM_COLOR_FORMAT_A8B8G8R8, SCE_GXM_COLOR_SURFACE_LINEAR,
+                                  SCE_GXM_COLOR_SURFACE_SCALE_NONE, SCE_GXM_OUTPUT_REGISTER_SIZE_64BIT, FETCH_SIZE,
+                                  FETCH_SIZE, FETCH_SIZE, target->colorData) >= 0;
+}
+
+static void run_half_cases(void)
+{
+    SceGxmFragmentProgram *addTiny = half_program(0, false, HALF_TINY, "half_add_tiny");
+    SceGxmFragmentProgram *addTwo = half_program(1, false, HALF_TWO, "half_add_two");
+    SceGxmFragmentProgram *quarter = half_program(2, true, HALF_QUARTER, "half_quarter");
+    Offscreen sum;
+    Offscreen above;
+    Offscreen scenes;
+    bool created = create_half_target(&sum);
+    created = create_half_target(&above) && created;
+    created = create_half_target(&scenes) && created;
+    if (!created || addTiny == NULL || addTwo == NULL || quarter == NULL)
+    {
+        result_check(AREA, "fetch_half4_on_u8", false, "targets %d programs %d %d %d", created, addTiny != NULL,
+                     addTwo != NULL, quarter != NULL);
+        result_check(AREA, "fetch_half4_on_u8_above_one", false, "not run");
+        result_check(AREA, "fetch_half4_on_u8_scenes", false, "not run");
+        return;
+    }
+
+    const uint32_t twoOf255 = 0x02020202u;
+    gfx_offscreen_begin(&sum);
+    for (int draw = 0; draw < 8; draw++)
+    {
+        gfx_draw_rect_with(addTiny, 0, 0, FETCH_SIZE, FETCH_SIZE);
+    }
+    gfx_offscreen_end(&sum);
+    check_words(&sum, "fetch_half4_on_u8", 1, &twoOf255);
+
+    gfx_offscreen_begin(&above);
+    gfx_draw_rect_with(addTwo, 0, 0, FETCH_SIZE, FETCH_SIZE);
+    gfx_draw_rect_with(quarter, 0, 0, FETCH_SIZE, FETCH_SIZE);
+    gfx_offscreen_end(&above);
+    uint32_t half = gfx_offscreen_word(&above, FETCH_SIZE / 2, FETCH_SIZE / 2, 0);
+    /* 127.5: either neighbour */
+    result_check(AREA, "fetch_half4_on_u8_above_one", half == 0x7F7F7F7Fu || half == 0x80808080u,
+                 "%08X want 7F7F7F7F or 80808080", (unsigned int)half);
+
+    const uint32_t nothing = 0;
+    for (int scene = 0; scene < 8; scene++)
+    {
+        gfx_offscreen_begin(&scenes);
+        gfx_draw_rect_with(addTiny, 0, 0, FETCH_SIZE, FETCH_SIZE);
+        gfx_offscreen_end(&scenes);
+    }
+    check_words(&scenes, "fetch_half4_on_u8_scenes", 1, &nothing);
+
+    gfx_offscreen_destroy(&sum);
+    gfx_offscreen_destroy(&above);
+    gfx_offscreen_destroy(&scenes);
+}
+
 void test_graphics_fetch_run(void)
 {
+    run_half_cases();
     static const FetchCase CASES[] = {
         /* halves 7E15 (quiet NaN, low byte 15), FFA3 (alpha-like FF byte over A3: negative NaN), 7C00 (+Inf),
          * FC01 (signalling NaN); after the XOR 7E14, FFA3, 7D01 (signalling NaN), FC01 */

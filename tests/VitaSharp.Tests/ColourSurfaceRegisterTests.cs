@@ -180,4 +180,13 @@ public sealed class ColourSurfaceRegisterTests(GuestMemoryFixture fx)
         Assert.Equal(" outreg=32 dither=off", text.Invoke(null, [Surface(0, false)]));
         Assert.Equal(" outreg=? dither=?", text.Invoke(null, [Surface(null, null)]));
     }
+
+    /// <summary>The PERF gpu line counts the runs per presented frame, and says nothing for a game without any.</summary>
+    [Fact]
+    public void ThePerfLineCountsTheRunsPerFrame()
+    {
+        MethodInfo text = RendererText("FormatHalfTileRuns");
+        Assert.Equal("", text.Invoke(null, [0L, 0L, 100L, 0L]));
+        Assert.Equal("; half-float runs (HALF4 colour read back on U8 surfaces): 105, 3.00 per presented frame, 846 draws, 2 scenes in 8 bits without memory", text.Invoke(null, [105L, 846L, 35L, 2L]));
+    }
 }
