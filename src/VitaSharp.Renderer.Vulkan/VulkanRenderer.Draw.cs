@@ -212,7 +212,7 @@ public sealed unsafe partial class VulkanRenderer
 
     private static ulong HintKey(GxmTextureDesc[] tex, uint used, GxmVertexAttribute[]? attrs, GxmVertexStream[]? streams, uint colorFormat, bool fetchInput = false, uint outputFormat = 0, bool tileWord1 = false,
         bool fetchSingle = false, uint varyingMask = 0, bool scaledPointSize = false, uint[]? rtBits = null, bool floatBits = false, ulong texcoordRemap = 0,
-        bool interlock = false)
+        bool interlock = false, uint fragmentClip = 0)
     {
         ulong h = ShaderHints.Fnv.Offset;
         for (int i = 0; i < 16; i++)
@@ -266,7 +266,7 @@ public sealed unsafe partial class VulkanRenderer
             h = ShaderHints.Fnv.Mix(h, ShaderHints.FetchInterlockKey);
         }
 
-        h = ShaderHints.MixTexcoordRemap(h, texcoordRemap);
+        h = ShaderHints.MixFragmentClip(ShaderHints.MixTexcoordRemap(h, texcoordRemap), fragmentClip);
         return varyingMask != 0 ? ShaderHints.Fnv.Mix(ShaderHints.Fnv.Mix(h, ShaderHints.VaryingMaskKey), varyingMask) : h;
     }
 
@@ -283,6 +283,15 @@ public sealed unsafe partial class VulkanRenderer
 
     /// <summary>The <see cref="ShaderHints.VaryingMask"/> of the draw's vertex shader (0: all varyings).</summary>
     private static uint VertexVaryingMask(DrawCommand d) => s_varyingTrim ? ShaderGenerator.FragmentVaryingMask(d.FragmentProgram.Info.Program) : 0;
+
+    /// <summary>The <see cref="ShaderHints.FragmentClip"/> of both shaders of a draw with <paramref name="vertexProgram"/>:
+    /// its user clip planes on a device without shaderClipDistance, else 0. Only those fragment shaders discard: in any
+    /// other one a discard would turn off the early depth/stencil tests of a tile-based GPU for nothing.</summary>
+    private uint FragmentClip(GxmVertexProgram vertexProgram)
+    {
+        return _generatorOptions.FarPlane == ShaderGenerator.FarPlaneClip.ClipDistance ? 0
+            : ShaderGenerator.FragmentClipPlanes(vertexProgram.Info.Program.VertexOutputs1);
+    }
 
     private static uint[] TextureFormats(GxmTextureDesc[] tex, uint used)
     {
@@ -589,10 +598,12 @@ public sealed unsafe partial class VulkanRenderer
         GxmVertexProgram gxmVertexProgram = d.VertexProgram;
         // the cache key is computed without building the hints (thousands of draws per frame hit the cache)
         uint mask = VertexVaryingMask(d);
-        // the memo keys on the mask only: draws with a ForGles texture coordinate remap (rare) take the keyed lookup
-        if (d.FragmentProgram.TexcoordRemap != 0)
+        uint fragmentClip = FragmentClip(gxmVertexProgram);
+        // the memo keys on the mask only: draws with a ForGles texture coordinate remap or with clip distances as
+        // varyings (both rare) take the keyed lookup
+        if (d.FragmentProgram.TexcoordRemap != 0 || fragmentClip != 0)
         {
-            return GetVertexShaderKeyed(d, gxmVertexProgram, mask);
+            return GetVertexShaderKeyed(d, gxmVertexProgram, mask, fragmentClip);
         }
 
         ShaderMemo memo = MemoSlot(_vsMemo, gxmVertexProgram);
@@ -601,7 +612,7 @@ public sealed unsafe partial class VulkanRenderer
             return (VsEntry)memo.Entry!;
         }
 
-        VsEntry found = GetVertexShaderKeyed(d, gxmVertexProgram, mask);
+        VsEntry found = GetVertexShaderKeyed(d, gxmVertexProgram, mask, 0);
         if (s_shaderMemoOn)
         {
             MemoStore(memo, gxmVertexProgram, mask, d.VertexTextures, gxmVertexProgram.Info.TexturesUsed, found);
@@ -610,16 +621,17 @@ public sealed unsafe partial class VulkanRenderer
         return found;
     }
 
-    private VsEntry GetVertexShaderKeyed(DrawCommand d, GxmVertexProgram gxmVertexProgram, uint mask)
+    private VsEntry GetVertexShaderKeyed(DrawCommand d, GxmVertexProgram gxmVertexProgram, uint mask, uint fragmentClip)
     {
         ulong hk = HintKey(d.VertexTextures, gxmVertexProgram.Info.TexturesUsed, gxmVertexProgram.Attributes, gxmVertexProgram.Streams, 0, varyingMask: mask, scaledPointSize: gxmVertexProgram.Info.Program.WritesPointSize,
-            texcoordRemap: d.FragmentProgram.TexcoordRemap);
+            texcoordRemap: d.FragmentProgram.TexcoordRemap, fragmentClip: fragmentClip);
         if (_vsCache.TryGetValue((gxmVertexProgram, hk), out VsEntry? vsEntry))
         {
             return vsEntry;
         }
 
-        ModuleEntry moduleEntry = GetModule(gxmVertexProgram.Info.Program, hk, VertexHints, d, mask);
+        Func<DrawCommand, uint, ShaderHints> hints = fragmentClip != 0 ? WithFragmentClipHints(VertexHints, fragmentClip) : VertexHints;
+        ModuleEntry moduleEntry = GetModule(gxmVertexProgram.Info.Program, hk, hints, d, mask);
         vsEntry = new VsEntry { Module = moduleEntry.Module, Gen = moduleEntry.Gen, Failed = moduleEntry.Module.Handle == 0 || moduleEntry.Gen == null, ProgramHash = gxmVertexProgram.Info.Program.Hash, HintKey = hk, Vp = gxmVertexProgram };
         if (moduleEntry.Gen != null)
         {
@@ -644,11 +656,12 @@ public sealed unsafe partial class VulkanRenderer
     {
         GxmFragmentProgram gxmFragmentProgram = d.FragmentProgram;
         uint colorFormat = _renderTarget?.ColorFormat ?? 0;
-        // the plain variant only (the fetch and tile-word variants are rarer); render-target reinterpretation hints depend
+        uint fragmentClip = FragmentClip(d.VertexProgram);
+        // the plain variant only (the fetch, tile-word and clipping variants are rarer); render-target reinterpretation hints depend
         // on the textures' memory, not only their formats: no memo above native resolution
-        if (!s_shaderMemoOn || _resScale > 1f || fetchInput || tileWord1 || fetchSingle || floatBits || interlock)
+        if (!s_shaderMemoOn || _resScale > 1f || fetchInput || tileWord1 || fetchSingle || floatBits || interlock || fragmentClip != 0)
         {
-            return GetFragmentShaderKeyed(d, gxmFragmentProgram, colorFormat, fetchInput, tileWord1, fetchSingle, floatBits, interlock);
+            return GetFragmentShaderKeyed(d, gxmFragmentProgram, colorFormat, fetchInput, tileWord1, fetchSingle, floatBits, interlock, fragmentClip);
         }
 
         ShaderMemo memo = MemoSlot(_fsMemo, gxmFragmentProgram);
@@ -667,13 +680,18 @@ public sealed unsafe partial class VulkanRenderer
     private static Func<DrawCommand, uint, ShaderHints> WithRtReinterpretHints(Func<DrawCommand, uint, ShaderHints> plain, uint[] rtBits) =>
         (dd, cf) => WithRtReinterpret(plain(dd, cf), rtBits);
 
+    /// <summary>The hints of a draw whose clip distances are varyings (<see cref="FragmentClip"/>); a separate method for
+    /// the same reason.</summary>
+    private static Func<DrawCommand, uint, ShaderHints> WithFragmentClipHints(Func<DrawCommand, uint, ShaderHints> plain, uint fragmentClip) =>
+        (dd, extra) => plain(dd, extra) with { FragmentClip = fragmentClip };
+
     private FsEntry GetFragmentShaderKeyed(DrawCommand d, GxmFragmentProgram gxmFragmentProgram, uint colorFormat, bool fetchInput, bool tileWord1, bool fetchSingle,
-        bool floatBits = false, bool interlock = false)
+        bool floatBits = false, bool interlock = false, uint fragmentClip = 0)
     {
         // above native: textures that reinterpret a render target are sampled at the native texel mapping
         uint[]? rtBits = RtReinterpretHints(d.FragmentTextures, gxmFragmentProgram.Info.TexturesUsed);
         ulong hk = HintKey(d.FragmentTextures, gxmFragmentProgram.Info.TexturesUsed, null, null, colorFormat, fetchInput, NativeOutputFormat(gxmFragmentProgram), tileWord1, fetchSingle, rtBits: rtBits,
-            floatBits: floatBits, interlock: interlock);
+            floatBits: floatBits, interlock: interlock, fragmentClip: fragmentClip);
         if (_fsCache.TryGetValue((gxmFragmentProgram, hk), out FsEntry? fsEntry))
         {
             return fsEntry;
@@ -693,6 +711,12 @@ public sealed unsafe partial class VulkanRenderer
         {
             hints = WithRtReinterpretHints(hints, rtBits);
         }
+
+        if (fragmentClip != 0)
+        {
+            hints = WithFragmentClipHints(hints, fragmentClip);
+        }
+
         ModuleEntry moduleEntry = GetModule(gxmFragmentProgram.Info.Program, hk, hints, d, colorFormat);
         fsEntry = new FsEntry { Module = moduleEntry.Module, Gen = moduleEntry.Gen, Failed = moduleEntry.Module.Handle == 0 || moduleEntry.Gen == null, ProgramHash = gxmFragmentProgram.Info.Program.Hash, HintKey = hk };
         _fsCache[(gxmFragmentProgram, hk)] = fsEntry;
@@ -1457,6 +1481,11 @@ public sealed unsafe partial class VulkanRenderer
                 fs = bitsFs;
                 _statFloatBitsDraws++;
             }
+        }
+
+        if (FragmentClip(d.VertexProgram) != 0)
+        {
+            _statFragmentClipDraws++;
         }
 
         // raw register bits go through an integer view of the surface (exact bits; integer attachments do not blend)
@@ -2365,6 +2394,8 @@ public sealed unsafe partial class VulkanRenderer
             AppendClipDistances(sb, System.Globalization.CultureInfo.InvariantCulture, clipLayout.Written, clipLayout.Filled);
         }
 
+        AppendFragmentClip(sb, System.Globalization.CultureInfo.InvariantCulture, FragmentClip(d.VertexProgram));
+
         for (int i = 0; i < 16; i++)
         {
             if ((d.FragmentProgram.Info.TexturesUsed & (1u << i)) != 0)
@@ -2478,9 +2509,9 @@ public sealed unsafe partial class VulkanRenderer
             TraceLine(sb.ToString());
             string dir = Path.Combine(capture.Dir, "shaders");
             Directory.CreateDirectory(dir);
-            WriteTraceGlsl(capture, dir, d.VertexProgram.Info.Program, vs.HintKey, vs.Gen, () => VertexHints(d, VertexVaryingMask(d)));
+            WriteTraceGlsl(capture, dir, d.VertexProgram.Info.Program, vs.HintKey, vs.Gen, () => VertexHints(d, VertexVaryingMask(d)) with { FragmentClip = FragmentClip(d.VertexProgram) });
             uint colorFormat = _renderTarget?.ColorFormat ?? 0;
-            WriteTraceGlsl(capture, dir, d.FragmentProgram.Info.Program, fs.HintKey, fs.Gen, () => FragmentHints(d, colorFormat));
+            WriteTraceGlsl(capture, dir, d.FragmentProgram.Info.Program, fs.HintKey, fs.Gen, () => FragmentHints(d, colorFormat) with { FragmentClip = FragmentClip(d.VertexProgram) });
             return;
         }
         Log.Info(sb.ToString());

@@ -426,14 +426,19 @@ public sealed unsafe partial class VulkanRenderer
         uint varyingMask = s_varyingTrim ? ShaderGenerator.FragmentVaryingMask(fragmentProgram.Info.Program) : 0;
         foreach (GxmVertexProgram vp in vertexPrograms)
         {
-            ulong vertexKey = QueueProgramLoadShader(vp.Info.Program, PredictedVertexHints(vp, varyingMask, fragmentProgram.TexcoordRemap), batch);
+            uint fragmentClip = FragmentClip(vp);
+            ulong vertexKey = QueueProgramLoadShader(vp.Info.Program, PredictedVertexHints(vp, varyingMask, fragmentProgram.TexcoordRemap) with { FragmentClip = fragmentClip }, batch);
+            // a vertex program whose clip planes cut in the fragment shader pairs with its own variant of it
+            ulong pairedFragmentKey = fragmentClip == 0 ? fragmentKey
+                : QueueProgramLoadShader(fragmentProgram.Info.Program, PredictedFragmentHints(fragmentProgram, colorFormat, fetchInput: false) with { FragmentClip = fragmentClip }, batch);
+            ShaderHints pairedFetchHints = fragmentClip == 0 ? fetchHints : fetchHints with { FragmentClip = fragmentClip };
             // drivers with broken extended dynamic state bake the draw's depth/stencil state into the pipeline: not predictable
             if (StaticEds || !EnsureShaderWorkers())
             {
                 continue;
             }
 
-            var job = new PipelineJob(vp, vertexKey, fragmentProgram.Info.Program, fragmentKey, fetchHints.Key(), fetchHints, scene, fragmentProgram.Blend,
+            var job = new PipelineJob(vp, vertexKey, fragmentProgram.Info.Program, pairedFragmentKey, pairedFetchHints.Key(), pairedFetchHints, scene, fragmentProgram.Blend,
                 FragEnabled: true, PrimitiveType: 0, PolygonMode: 0, Static: 0, ProgramLoad: true);
             Interlocked.Increment(ref _statLoadPipelines);
             _speculativePipelineJobs.Enqueue(job, batch);

@@ -217,15 +217,20 @@ public sealed class RendererRasterStateTests(GuestMemoryFixture fx)
     }
 
     /// <summary>The F8 draw list (draws.txt) names the user clip planes each draw's vertex program turns on (ucp=, vo1 bits
-    /// 0-7 in hex; absent without planes), so a draw clipped wrongly can be told from the capture alone.</summary>
-    [SoftwareVulkanFact]
-    public void TheDrawTraceNamesTheUserClipPlanesOfEachDraw()
+    /// 0-7 in hex; absent without planes), so a draw clipped wrongly can be told from the capture alone; with them how
+    /// they cut: the clip distances (cd=) or, without shaderClipDistance, the distances its fragment shader discards by
+    /// (fclip=, one bit per plane). The renderer counts the latter draws (the PERF mobile line), and no other draw is one.</summary>
+    [SoftwareVulkanTheory]
+    [InlineData("-TileBased", null)]
+    [InlineData("", "mali")]
+    public void TheDrawTraceNamesTheUserClipPlanesOfEachDraw(string gpuQuirks, string? gpuProfile)
     {
         using IDisposable driver = SoftwareVulkan.Use();
         string traceDir = Path.Combine(Path.GetTempPath(), "vitasharp-rasterstate-trace-" + Guid.NewGuid().ToString("N"));
         try
         {
-            Render("rasterstatetrace", "-TileBased", out _, traceDir);
+            long discarding = -1;
+            Render("rasterstatetrace", gpuQuirks, out _, traceDir, gpuProfile, renderer => discarding = renderer.FragmentClipDraws);
             // one draw per case, numbered from 1 in case order; a draw the renderer skips (region clip all) has no line
             string[] lines = File.ReadAllLines(Path.Combine(traceDir, "draws.txt"));
             int planeDraws = 0;
@@ -239,12 +244,16 @@ public sealed class RendererRasterStateTests(GuestMemoryFixture fx)
                 }
 
                 // with the planes, the clip distances the vertex shader writes: cd=written/filled:size (element 0 the far plane)
-                string expected = s_cases[i].ClipPlanes == 0 ? "" : $" ucp={s_cases[i].ClipPlanes:X2} {s_expectedClipDistances[s_cases[i].ClipPlanes]}";
+                string expected = s_cases[i].ClipPlanes == 0 ? ""
+                    : gpuProfile == null ? $" ucp={s_cases[i].ClipPlanes:X2} {s_expectedClipDistances[s_cases[i].ClipPlanes]}"
+                    : $" ucp={s_cases[i].ClipPlanes:X2} fclip={(1 << System.Numerics.BitOperations.PopCount(s_cases[i].ClipPlanes)) - 1:X2}";
                 Assert.True(expected.Length == 0 ? !draw.Contains(" ucp=", StringComparison.Ordinal) : draw.Contains(expected, StringComparison.Ordinal), $"{s_cases[i].Name}: {draw}");
+                Assert.True((gpuProfile != null && expected.Length != 0) == draw.Contains(" fclip=", StringComparison.Ordinal), $"{s_cases[i].Name}: {draw}");
                 planeDraws += expected.Length == 0 ? 0 : 1;
             }
 
             Assert.Equal(s_cases.Count(c => c.ClipPlanes != 0), planeDraws);
+            Assert.Equal(gpuProfile == null ? 0 : planeDraws, discarding);
         }
         finally
         {
@@ -452,7 +461,8 @@ public sealed class RendererRasterStateTests(GuestMemoryFixture fx)
         return d;
     }
 
-    private List<byte[]> Render(string tag, string gpuQuirks, out byte[] empty, string? traceDir = null, string? gpuProfile = null)
+    private List<byte[]> Render(string tag, string gpuQuirks, out byte[] empty, string? traceDir = null, string? gpuProfile = null,
+        Action<VulkanRenderer>? inspect = null)
     {
         string frames = Path.Combine(Path.GetTempPath(), "vitasharp-rasterstate-" + Guid.NewGuid().ToString("N"));
         try
@@ -494,6 +504,8 @@ public sealed class RendererRasterStateTests(GuestMemoryFixture fx)
                             Assert.True(traceDone.Wait(60_000), "the draw trace did not complete");
                             Assert.Null(trace!.Error);
                         }
+
+                        inspect?.Invoke(renderer);
                     }
                     finally
                     {

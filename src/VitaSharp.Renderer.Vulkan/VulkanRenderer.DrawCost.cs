@@ -315,12 +315,12 @@ public sealed unsafe partial class VulkanRenderer
         _costVis = -1;
         if (!_costGlsl.ContainsKey((vs.ProgramHash, vs.HintKey, true)))
         {
-            _costGlsl[(vs.ProgramHash, vs.HintKey, true)] = !string.IsNullOrEmpty(vs.Gen?.Glsl) ? vs.Gen!.Glsl : TryGenerate(d.VertexProgram.Info.Program, () => VertexHints(d, VertexVaryingMask(d)));
+            _costGlsl[(vs.ProgramHash, vs.HintKey, true)] = !string.IsNullOrEmpty(vs.Gen?.Glsl) ? vs.Gen!.Glsl : TryGenerate(d.VertexProgram.Info.Program, () => VertexHints(d, VertexVaryingMask(d)) with { FragmentClip = FragmentClip(d.VertexProgram) });
         }
 
         if (!_costGlsl.ContainsKey((fs.ProgramHash, fs.HintKey, false)))
         {
-            _costGlsl[(fs.ProgramHash, fs.HintKey, false)] = !string.IsNullOrEmpty(fs.Gen?.Glsl) ? fs.Gen!.Glsl : TryGenerate(d.FragmentProgram.Info.Program, () => FragmentHints(d, _renderTarget?.ColorFormat ?? 0));
+            _costGlsl[(fs.ProgramHash, fs.HintKey, false)] = !string.IsNullOrEmpty(fs.Gen?.Glsl) ? fs.Gen!.Glsl : TryGenerate(d.FragmentProgram.Info.Program, () => FragmentHints(d, _renderTarget?.ColorFormat ?? 0) with { FragmentClip = FragmentClip(d.VertexProgram) });
         }
     }
 

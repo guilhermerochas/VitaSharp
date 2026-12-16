@@ -62,8 +62,14 @@ public sealed unsafe partial class VulkanRenderer
             return "";
         }
 
-        return $"\nPERF mobile ({gpuCapabilities.Profile.ToString().ToLowerInvariant()} profile): {MobilePathsSummary()}; {_statPipelinesStatic} static-state pipelines";
+        return $"\nPERF mobile ({gpuCapabilities.Profile.ToString().ToLowerInvariant()} profile): {MobilePathsSummary()}; {_statPipelinesStatic} static-state pipelines; {_statFragmentClipDraws} draws clipped by a fragment discard";
     }
+
+    /// <summary>Draws whose fragment shader cuts their user clip planes (<see cref="FragmentClip"/>), since the start.</summary>
+    private long _statFragmentClipDraws;
+
+    /// <summary>The same count (tests).</summary>
+    internal long FragmentClipDraws => _statFragmentClipDraws;
 
     /// <summary>The fallbacks in use (info.txt "Mobile paths" line).</summary>
     private string MobilePathsSummary()
@@ -99,6 +105,8 @@ public sealed unsafe partial class VulkanRenderer
             ShaderGenerator.FarPlaneClip.DepthDiscard => "far plane clipped by the hardware, by a fragment discard for programs that write their own depth (no shaderClipDistance)",
             _ => "far plane clip distance",
         });
+        Add(_generatorOptions.FarPlane == ShaderGenerator.FarPlaneClip.ClipDistance ? "user clip planes by clip distances"
+            : "user clip planes by a fragment discard in the programs that write them");
         Add(_core.FillModeNonSolid ? "line/point fill" : "line/point fill drawn filled");
         Add(_core.MemoryBudgetSupported ? "memory budget" : $"no memory budget (eviction at {gpuCapabilities.FallbackBudgetFraction:P0} of the device heap)");
         Add(_core.Timestamps ? "timestamps" : "no timestamps");

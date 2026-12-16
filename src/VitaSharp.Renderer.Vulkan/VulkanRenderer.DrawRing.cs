@@ -59,6 +59,7 @@ public sealed unsafe partial class VulkanRenderer
         public byte TexCount;
         public byte ClipPlanes;     // user clip planes of the vertex program (vo1 bits 0-7)
         public byte ClipWritten, ClipFilled; // gl_ClipDistance elements the vertex shader writes / fills with 1.0 (ShaderGenerator.ClipDistances)
+        public ushort FragmentClip; // clip distances the fragment shader discards by (ShaderHints.FragmentClip)
         public ulong Vs, Fs, VsHint, FsHint;
         public uint RtAddr, RtFormat, DsAddr;
         public ushort RtW, RtH, DsW, DsH;
@@ -171,6 +172,7 @@ public sealed unsafe partial class VulkanRenderer
         Core.Gxm.Shader.ShaderGenerator.ClipDistanceLayout clipLayout = Core.Gxm.Shader.ShaderGenerator.ClipDistances(e.ClipPlanes, _generatorOptions.FarPlane);
         e.ClipWritten = clipLayout.Written;
         e.ClipFilled = clipLayout.Filled;
+        e.FragmentClip = (ushort)FragmentClip(d.VertexProgram);
         e.Fs = d.FragmentProgram.Info.Program.Hash;
         e.VsHint = vs.HintKey;
         e.FsHint = fs.HintKey;
@@ -702,6 +704,17 @@ public sealed unsafe partial class VulkanRenderer
         sb.Append(invariant, $" cd={written:X2}/{filled:X2}:{size}");
     }
 
+    /// <summary>F8: the clip distances the draw's fragment shader discards by on a device without shaderClipDistance
+    /// (" fclip=", <see cref="Core.Gxm.Shader.ShaderHints.FragmentClip"/> in hex: one bit per user clip plane the
+    /// program writes, packed from bit 0); nothing for every other draw.</summary>
+    internal static void AppendFragmentClip(StringBuilder sb, CultureInfo invariant, uint fragmentClip)
+    {
+        if (fragmentClip != 0)
+        {
+            sb.Append(invariant, $" fclip={fragmentClip:X2}");
+        }
+    }
+
     private static void AppendDraw(StringBuilder sb, CultureInfo invariant, in DrDraw drDraw, DrFrameShot drFrameShot, long texBase, long present)
     {
         DrawState drawState = drDraw.State;
@@ -727,6 +740,8 @@ public sealed unsafe partial class VulkanRenderer
             sb.Append(invariant, $" ucp={drDraw.ClipPlanes:X2}");
             AppendClipDistances(sb, invariant, drDraw.ClipWritten, drDraw.ClipFilled);
         }
+
+        AppendFragmentClip(sb, invariant, drDraw.FragmentClip);
 
         if ((drDraw.Flags & DrFsStores) != 0)
         {
