@@ -974,7 +974,8 @@ public sealed unsafe partial class GuestThread : KernelObject, IDisposable, Cpu.
     /// it).</summary>
     private uint _hleSampleRandom;
 
-    private static uint s_hleSampleSeed;
+    /// <summary>The last thread's place in the sequence its first sample is drawn from; a test sets it.</summary>
+    internal static uint s_hleSampleSeed;
 
     /// <summary>Draws the new thread's first sample among its first <see cref="HleDiagnosticPeriod"/> calls, another one in
     /// each thread: a sample stands for that many calls, so a thread that only lives for a few must mostly have

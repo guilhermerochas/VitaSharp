@@ -218,6 +218,8 @@ public sealed unsafe class HleDispatchFastPathTests(GuestMemoryFixture fixture) 
         GuestThread.HleDiagnosticPeriod = GuestThread.DefaultHleDiagnosticPeriod;
         for (int i = 0; i < Threads; i++)
         {
+            // the same samples in every run: from where the tests before this one left the sequence, 1 run in 500 drew too few
+            GuestThread.s_hleSampleSeed = (uint)i;
             _harness.OnGuest(thread =>
             {
                 CpuState* s = thread.Core.State;
