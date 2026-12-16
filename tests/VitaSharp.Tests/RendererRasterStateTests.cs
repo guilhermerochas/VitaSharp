@@ -65,6 +65,9 @@ public sealed class RendererRasterStateTests(GuestMemoryFixture fx)
     /// <summary><see cref="s_triangle"/> with its last two vertices swapped: the other winding.</summary>
     private static readonly float[] s_reversed = [-1, -1, 0.5f, 1, -1, 3, 0.5f, 1, 3, -1, 0.5f, 1];
 
+    /// <summary><see cref="s_triangle"/> with its vertices multiplied by 1, 2 and 3: the same pixels, w not constant.</summary>
+    private static readonly float[] s_trianglePerspective = [-1, -1, 0.5f, 1, 6, -2, 1, 2, -3, 9, 1.5f, 3];
+
     /// <summary><see cref="s_triangle"/> where the viewport (y scale -H/2) puts it, in surface pixels, for draws with
     /// the viewport disabled: the same on-screen triangle, vertex order and winding.</summary>
     private static readonly float[] s_triangleOnScreen = [0, H, 0.5f, 1, 2 * W, H, 0.5f, 1, 0, -H, 0.5f, 1];
@@ -110,25 +113,30 @@ public sealed class RendererRasterStateTests(GuestMemoryFixture fx)
         new("user clip plane 3 alone = x", Cover.RightHalf, s_triangle, ClipPlanes: 0x08),
         new("user clip planes 1-2 = x, y", Cover.TopRight, s_triangle, ClipPlanes: 0x06),
         new("user clip planes 0 and 2 = x, y", Cover.TopRight, s_triangle, ClipPlanes: 0x05),
+        // all eight planes (planes 4-7 read registers the program leaves at 0: distance 0 keeps the pixel)
+        new("user clip planes 0-7 = x, y, z, w, 0, 0, 0, 0", Cover.TopRight, s_triangle, ClipPlanes: 0xFF),
+        // the same triangle on the screen with another w per vertex: the distance is interpolated with perspective, so
+        // the plane still cuts where x is 0
+        new("user clip plane 0 = x, w 1, 2 and 3", Cover.RightHalf, s_trianglePerspective, ClipPlanes: 0x01),
     ];
 
     /// <summary>
     /// Every case covers the pixels its rule gives. Desktop, pipelines with the extended dynamic state baked in (as on
-    /// drivers with the StaticExtendedDynamicState quirk) and the fragment-discard far plane (Mali quirk), where the
-    /// user clip planes have no clip distances: there only the side the planes keep is checked.
+    /// drivers with the StaticExtendedDynamicState quirk), the fragment-discard far plane and the Mali profile, the two
+    /// without shaderClipDistance: there the user clip planes cut in the fragment shader, to the same pixels.
     /// </summary>
     [SoftwareVulkanTheory]
-    [InlineData("-TileBased")]
-    [InlineData("+StaticExtendedDynamicState")]
-    [InlineData("+FarPlaneDiscard")]
-    public void EachCaseCoversThePixelsItsRuleGives(string gpuQuirks)
+    [InlineData("-TileBased", null)]
+    [InlineData("+StaticExtendedDynamicState", null)]
+    [InlineData("+FarPlaneDiscard", null)]
+    [InlineData("", "mali")]
+    public void EachCaseCoversThePixelsItsRuleGives(string gpuQuirks, string? gpuProfile)
     {
         using IDisposable driver = SoftwareVulkan.Use();
-        List<byte[]> images = Render("rasterstate", gpuQuirks, out byte[] empty);
+        List<byte[]> images = Render("rasterstate", gpuQuirks, out byte[] empty, gpuProfile: gpuProfile);
         byte[] reference = images[0];
         int centre = (H / 2 * W + W / 2) * 3;
         Assert.False(reference.AsSpan(centre, 3).SequenceEqual(empty.AsSpan(centre, 3)), "the reference draw left the surface empty: covered and empty pixels cannot be told apart");
-        bool planesClip = !gpuQuirks.Contains("FarPlaneDiscard", StringComparison.Ordinal);
 
         var failures = new List<string>();
         for (int i = 0; i < s_cases.Length; i++)
@@ -139,8 +147,7 @@ public sealed class RendererRasterStateTests(GuestMemoryFixture fx)
                 continue;
             }
 
-            bool onlyKeptSide = c.ClipPlanes != 0 && !planesClip;
-            string? mismatch = Compare(images[i], reference, empty, c.Cover, onlyKeptSide);
+            string? mismatch = Compare(images[i], reference, empty, c.Cover);
             if (mismatch != null)
             {
                 failures.Add($"{c.Name}: {mismatch}");
@@ -160,6 +167,7 @@ public sealed class RendererRasterStateTests(GuestMemoryFixture fx)
         [0x08] = "cd=1F/0E:5",
         [0x06] = "cd=0F/02:4",
         [0x05] = "cd=0F/04:4",
+        [0xFF] = "cd=FF/00:8",
     };
 
     /// <summary>The layout the F8 shows is the one the GLSL has: for every plane set (all 256) and far plane mode,
@@ -386,9 +394,8 @@ public sealed class RendererRasterStateTests(GuestMemoryFixture fx)
     }
 
     /// <summary>Null when every pixel of <paramref name="image"/> is the reference's (covered) or the empty
-    /// surface's (not covered) as <paramref name="cover"/> says; with <paramref name="onlyKeptSide"/> only the covered
-    /// pixels are checked.</summary>
-    private static string? Compare(byte[] image, byte[] reference, byte[] empty, Cover cover, bool onlyKeptSide)
+    /// surface's (not covered) as <paramref name="cover"/> says.</summary>
+    private static string? Compare(byte[] image, byte[] reference, byte[] empty, Cover cover)
     {
         int wrongCovered = 0, wrongEmpty = 0;
         for (int y = 0; y < H; y++)
@@ -413,7 +420,7 @@ public sealed class RendererRasterStateTests(GuestMemoryFixture fx)
                 {
                     wrongCovered++;
                 }
-                else if (!covered && !onlyKeptSide && !pixel.SequenceEqual(empty.AsSpan(index, 3)))
+                else if (!covered && !pixel.SequenceEqual(empty.AsSpan(index, 3)))
                 {
                     wrongEmpty++;
                 }
@@ -445,7 +452,7 @@ public sealed class RendererRasterStateTests(GuestMemoryFixture fx)
         return d;
     }
 
-    private List<byte[]> Render(string tag, string gpuQuirks, out byte[] empty, string? traceDir = null)
+    private List<byte[]> Render(string tag, string gpuQuirks, out byte[] empty, string? traceDir = null, string? gpuProfile = null)
     {
         string frames = Path.Combine(Path.GetTempPath(), "vitasharp-rasterstate-" + Guid.NewGuid().ToString("N"));
         try
@@ -456,6 +463,7 @@ public sealed class RendererRasterStateTests(GuestMemoryFixture fx)
                 AsyncShaders = false,
                 AsyncPipelines = false,
                 GpuQuirks = gpuQuirks,
+                GpuProfile = gpuProfile,
                 DumpFramesDir = frames,
                 DumpEvery = 1,
             });
