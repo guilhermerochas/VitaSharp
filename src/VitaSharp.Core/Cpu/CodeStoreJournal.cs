@@ -121,12 +121,14 @@ internal sealed class CodeStoreJournal : IDisposable
                 HandOver();
             }
 
+            // taken before the wait, which lets other threads add: their blocks are in a chunk that is not on the disk
+            KeyValuePair<ulong, Entry>[] entries = [.. _entries];
             while (_pendingChunks > 0)
             {
                 Monitor.Wait(_lock);
             }
 
-            return [.. _entries];
+            return entries;
         }
     }
 
