@@ -10,10 +10,16 @@
 #include <psp2/kernel/modulemgr.h>
 #include <psp2/kernel/processmgr.h>
 
-#define MAX_RESULTS 512
+/* checks of one run; one more entry is kept for the line that says the table was full */
+#define MAX_RESULTS 1024
+#define FULL_AREA "results"
+#define FULL_CHECK "table_full"
 
-static ResultEntry g_results[MAX_RESULTS];
+static ResultEntry g_results[MAX_RESULTS + 1];
 static int g_resultCount = 0;
+/* results that did not fit; the FULL_CHECK entry exists from the first one on */
+static int g_droppedCount = 0;
+static bool g_quiet = false;
 
 uint64_t time_now_us(void)
 {
@@ -33,8 +39,14 @@ void log_line(const char *format, ...)
 void results_init(void)
 {
     g_resultCount = 0;
+    g_droppedCount = 0;
     sceIoMkdir("ux0:data", 0777);
     sceIoMkdir(VSTEST_DATA_DIR, 0777);
+}
+
+void results_set_quiet(bool quiet)
+{
+    g_quiet = quiet;
 }
 
 const char *result_status_name(ResultStatus status)
@@ -50,7 +62,7 @@ const char *result_status_name(ResultStatus status)
     return "SKIP";
 }
 
-static ResultEntry *find_or_add(const char *area, const char *check)
+static ResultEntry *find_entry(const char *area, const char *check)
 {
     for (int index = 0; index < g_resultCount; index++)
     {
@@ -59,8 +71,45 @@ static ResultEntry *find_or_add(const char *area, const char *check)
             return &g_results[index];
         }
     }
-    if (g_resultCount >= MAX_RESULTS)
+    return NULL;
+}
+
+/* Counts a result that did not fit in the FULL_CHECK entry, a FAIL: a run that lost results never ends as a good one.
+ * The entry names the first one lost. */
+static void record_dropped(const char *area, const char *check)
+{
+    static char firstDropped[64];
+    g_droppedCount++;
+    ResultEntry *entry = find_entry(FULL_AREA, FULL_CHECK);
+    if (entry == NULL)
     {
+        snprintf(firstDropped, sizeof(firstDropped), "%.15s/%.47s", area, check);
+        entry = &g_results[g_resultCount];
+        g_resultCount++;
+        snprintf(entry->area, sizeof(entry->area), "%s", FULL_AREA);
+        snprintf(entry->check, sizeof(entry->check), "%s", FULL_CHECK);
+        entry->status = RESULT_FAIL;
+    }
+    snprintf(entry->value, sizeof(entry->value), "%d over %d, first %s", g_droppedCount, MAX_RESULTS,
+             firstDropped);
+    if (!g_quiet)
+    {
+        log_line("VSTEST\t%s\t%s\tFAIL\t%s", entry->area, entry->check, entry->value);
+    }
+}
+
+/* NULL when the table is full: the result is counted in the FULL_CHECK entry instead. */
+static ResultEntry *find_or_add(const char *area, const char *check)
+{
+    ResultEntry *known = find_entry(area, check);
+    if (known != NULL)
+    {
+        return known;
+    }
+    int reserved = find_entry(FULL_AREA, FULL_CHECK) != NULL ? 1 : 0;
+    if (g_resultCount - reserved >= MAX_RESULTS)
+    {
+        record_dropped(area, check);
         return NULL;
     }
     ResultEntry *entry = &g_results[g_resultCount];
@@ -73,14 +122,20 @@ static void add_entry(const char *area, const char *check, ResultStatus status, 
     ResultEntry *entry = find_or_add(area, check);
     if (entry == NULL)
     {
-        log_line("VSTEST results table full, dropping %s %s", area, check);
+        if (!g_quiet)
+        {
+            log_line("VSTEST results table full, dropping %s %s", area, check);
+        }
         return;
     }
     snprintf(entry->area, sizeof(entry->area), "%s", area);
     snprintf(entry->check, sizeof(entry->check), "%s", check);
     entry->status = status;
     vsnprintf(entry->value, sizeof(entry->value), valueFormat, args);
-    log_line("VSTEST\t%s\t%s\t%s\t%s", entry->area, entry->check, result_status_name(status), entry->value);
+    if (!g_quiet)
+    {
+        log_line("VSTEST\t%s\t%s\t%s\t%s", entry->area, entry->check, result_status_name(status), entry->value);
+    }
 }
 
 void result_add(const char *area, const char *check, ResultStatus status, const char *valueFormat, ...)
@@ -205,7 +260,10 @@ void results_write_file(bool finished)
         results_totals(NULL, &okCount, &failCount, &skipCount);
         snprintf(line, sizeof(line), "# done ok=%d fail=%d skip=%d\n", okCount, failCount, skipCount);
         write_text(file, line);
-        log_line("VSTEST done ok=%d fail=%d skip=%d", okCount, failCount, skipCount);
+        if (!g_quiet)
+        {
+            log_line("VSTEST done ok=%d fail=%d skip=%d", okCount, failCount, skipCount);
+        }
     }
     sceIoClose(file);
 }
