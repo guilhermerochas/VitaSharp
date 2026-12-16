@@ -24,8 +24,9 @@ public static class GlobalRegisters
     /// <summary>The pixel tile size of <see cref="TileXY"/> (and the range of <see cref="QuadrantX"/>/<see cref="TileY"/>).</summary>
     public const int TileSize = 16;
 
-    /// <summary>The pixel in guest (unscaled) coordinates, from the host fragment position.</summary>
-    private const string Pixel = "uvec2(gl_FragCoord.xy / max(rinfo.res_multiplier, 1.0))";
+    /// <summary>The pixel in guest (unscaled) coordinates, from the host fragment position: above native scale several
+    /// fragments have the same one, below it (0.75x) some guest pixels have no fragment.</summary>
+    private const string Pixel = "uvec2(gl_FragCoord.xy / rinfo.res_multiplier)";
 
     private static readonly string[] s_names =
     [

@@ -115,13 +115,8 @@ public sealed unsafe partial class VulkanRenderer
     /// scene on, with the pixels it has. Targets no such program draws into keep the internal resolution. A scene that
     /// loads or stores its depth shares that surface with scaled scenes: its target stays scaled.
     /// </summary>
-    private void KeepTargetNative(RenderTarget target, Core.Gxm.Shader.GeneratedShader shader)
+    private void KeepTargetNative(RenderTarget target)
     {
-        if (target.Scale >= 1f || (shader.OptionsRead & shader.OptionValues & Core.Gxm.Shader.ShaderOptions.PixelPositionRegisters) == 0)
-        {
-            return;
-        }
-
         if (_scene?.Depth is { } depth && (depth.ForceLoad || depth.ForceStore))
         {
             Log.WarnOnce($"native-target-depth-{target.Address:X8}", $"[gpu] resolution scale: a program that stores by pixel position draws into 0x{target.Address:X8} {target.Width}x{target.Height} with a loaded or stored depth surface: the target stays at scale {target.Scale:0.##} and some stores are missing");
@@ -129,6 +124,24 @@ public sealed unsafe partial class VulkanRenderer
         }
 
         AddNativeTarget(target, "a program that stores by pixel position draws into it");
+    }
+
+    /// <summary>The program reads its pixel's position from the global registers (Core.Gxm.Shader.GlobalRegisters).</summary>
+    private static bool ReadsPixelPosition(Core.Gxm.Shader.GeneratedShader shader) =>
+        (shader.OptionsRead & shader.OptionValues & Core.Gxm.Shader.ShaderOptions.PixelPositionRegisters) != 0;
+
+    private readonly HashSet<ulong> _scaledPositionPrograms = new();
+    private long _statScaledPositionDraws;
+
+    /// <summary>For the log and the F8 report: below native scale a program that reads its pixel's position gets the
+    /// guest's, but it does not run for every guest pixel.</summary>
+    private void CountScaledPositionDraw(RenderTarget target, FsEntry fs)
+    {
+        _statScaledPositionDraws++;
+        if (_scaledPositionPrograms.Add(fs.ProgramHash))
+        {
+            Log.Warn($"[gpu] resolution scale: fragment program {fs.ProgramHash:X16} reads the pixel position on 0x{target.Address:X8} {target.Width}x{target.Height} at scale {target.Scale:0.##}: not every guest pixel is drawn");
+        }
     }
 
     private void AddNativeTarget(RenderTarget target, string reason)
@@ -635,6 +648,8 @@ public sealed unsafe partial class VulkanRenderer
         string scale = $"; resolution scale {_resScale:0.##}";
         return (_nativeTargets.Count == 0
             ? scale
-            : $"{scale} ({_nativeTargets.Count} targets kept native), {_statNativeScenes} scenes on them with {_statNativeExtraPixels / 1000} k pixels more than scaled in {_presentCount} frames") + FloatBlockReport();
+            : $"{scale} ({_nativeTargets.Count} targets kept native), {_statNativeScenes} scenes on them with {_statNativeExtraPixels / 1000} k pixels more than scaled in {_presentCount} frames")
+            + (_statScaledPositionDraws == 0 ? "" : $"; {_statScaledPositionDraws} draws of {_scaledPositionPrograms.Count} programs read the pixel position on a scaled target")
+            + FloatBlockReport();
     }
 }

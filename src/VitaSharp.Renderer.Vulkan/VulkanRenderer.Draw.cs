@@ -1467,9 +1467,13 @@ public sealed unsafe partial class VulkanRenderer
             StampStencilPlane(); // VulkanRenderer.StencilMemory.cs
         }
 
-        if (_resScale < 1f && _renderTarget != null && fs.Gen is { WritesMemory: true } storing)
+        if (_renderTarget is { Scale: < 1f } scaled && ReadsPixelPosition(fs.Gen!)) // VulkanRenderer.ResScale.cs
         {
-            KeepTargetNative(_renderTarget, storing); // VulkanRenderer.ResScale.cs
+            CountScaledPositionDraw(scaled, fs);
+            if (fs.Gen!.WritesMemory)
+            {
+                KeepTargetNative(scaled);
+            }
         }
 
         if (raw)
