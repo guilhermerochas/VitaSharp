@@ -69,8 +69,13 @@ public sealed partial class GeometrySnapshot
             (uint lowest, uint highest) = ReadIndexRange(draw);
             entry = new Entry
             {
-                Address = address, Count = draw.IndexCount, Space = space, Index32 = draw.Index32,
-                Stamp = stamp, Lowest = lowest, Highest = highest,
+                Address = address,
+                Count = draw.IndexCount,
+                Space = space,
+                Index32 = draw.Index32,
+                Stamp = stamp,
+                Lowest = lowest,
+                Highest = highest,
             };
             return (lowest, highest);
         }
