@@ -236,8 +236,9 @@ public sealed class InputLatencyTests : IDisposable
     [InlineData(null, false, false, false)]
     [InlineData("", false, false, false)]
     [InlineData("0", false, false, false)]
-    [InlineData("1", true, true, true)]
-    [InlineData(" 1\r", true, true, true)]
+    [InlineData("1", true, true, false)] // the faster display only by name: it uses more battery
+    [InlineData("input,images,display", true, true, true)]
+    [InlineData(" 1\r", true, true, false)]
     [InlineData("input", true, false, false)]
     [InlineData("images", false, true, false)]
     [InlineData("display", false, false, true)]

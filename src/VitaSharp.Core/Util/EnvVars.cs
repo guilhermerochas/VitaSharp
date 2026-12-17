@@ -451,9 +451,9 @@ public static class EnvVars
     /// worker. Default: queue on the phone (PhoneDefaults), 0 elsewhere. With queue, a device with no queue to spare presents from the worker.</summary>
     public const string PresentThread = "VITASHARP_PRESENT_THREAD";
 
-    /// <summary>Android, a shorter time from the finger or button to the picture (Util/LowLatency.cs): 1, or a list of
+    /// <summary>Android, a shorter time from the finger or button to the picture (Util/LowLatency.cs): 1 (input and images), or a list of
     /// "input" (movements delivered as they happen, not once per refresh), "images" (the window shows the newest image,
-    /// MAILBOX, where the surface offers it) and "display" (the fastest refresh rate the game's rate divides). Default
+    /// MAILBOX, where the surface offers it) and "display" (the fastest refresh rate the game's rate divides; more battery, so not in 1). Default
     /// off. The "input latency" line of the log and the F8 capture measures both sides.</summary>
     public const string LowLatency = "VITASHARP_LOW_LATENCY";
 

@@ -12,13 +12,14 @@ public readonly record struct LowLatency(bool Input, bool Images, bool Display)
     /// <summary>The parts the environment asks for now.</summary>
     public static LowLatency Asked => Parse(Environment.GetEnvironmentVariable(EnvVars.LowLatency));
 
-    /// <summary>"1": every part; a list of "input", "images" and "display": those; anything else: none.</summary>
+    /// <summary>"1": input and images; a list of "input", "images" and "display": those; anything else: none. The faster
+    /// display is never part of "1": it uses more battery, so it is asked for by name.</summary>
     public static LowLatency Parse(string? value)
     {
         string text = value?.Trim().ToLowerInvariant() ?? "";
         if (text == "1")
         {
-            return new LowLatency(true, true, true);
+            return new LowLatency(Input: true, Images: true, Display: false);
         }
 
         string[] parts = text.Split(',', StringSplitOptions.TrimEntries);

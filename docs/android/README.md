@@ -388,11 +388,11 @@ The game process places its hot threads itself (`Platforms/Android/Game/GamePerf
 - **Presents on a queue of their own** (on by default, `VITASHARP_PRESENT_THREAD=0` in `config/env.txt` turns it off):
   `vkQueuePresentKHR` may block until the GPU finished the image before; on a thread and a device queue of their own the
   presents hold no submit of the next frame. A device with no queue to spare presents from the GPU worker, as with `0`.
-- **A shorter time from the finger to the picture** (off by default, `VITASHARP_LOW_LATENCY`): `=1`, or a list of
+- **A shorter time from the finger to the picture** (off by default, `VITASHARP_LOW_LATENCY`): `=1` (`input,images`), or a list of
   `input` (movements of a finger or stick delivered as they happen instead of once per refresh; before Android 11 only
   touch; presses are never held), `images` (the window shows the newest image, `MAILBOX`, where the surface offers it,
   so a finished one never waits behind another) and `display` (asks for the fastest refresh rate the game's rate
-  divides: 120 Hz for a 60 fps game; uses more battery). Every 30 s the log, and the F8 capture's `session.txt`, has
+  divides: 120 Hz for a 60 fps game; uses more battery, so `1` leaves it out). Every 30 s the log, and the F8 capture's `session.txt`, has
   an `input latency` line (median/p95 in ms): event to the app, age of the newest event when the game reads it, read to
   present, present to the screen, and how much later than possible an image was shown (it waited behind another). The
   last three need `VK_GOOGLE_display_timing`. With `images` an image can be replaced before it is shown: count the frames
