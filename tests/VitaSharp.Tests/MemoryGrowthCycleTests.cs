@@ -132,6 +132,43 @@ public sealed class MemoryGrowthCycleTests(GuestMemoryFixture fixture, ITestOutp
         scene.Workload.Terminate();
     }
 
+    /// <summary>A draw submitted before its program's release runs after the sweep and makes its entry again: the next
+    /// sweep drops it, although no program was released in between.</summary>
+    [SoftwareVulkanFact]
+    public void AnEntryMadeAgainAfterTheSweepGoesAtTheNextOne()
+    {
+        using IDisposable driver = SoftwareVulkan.Use();
+        using var harness = new HleHarness(fixture, "growth-pending");
+        var renderer = new VulkanRenderer(new VulkanRendererOptions { VSync = false, AsyncShaders = false, AsyncPipelines = false, CompileOnProgramLoad = true });
+        try
+        {
+            harness.Emu.Gpu.Backend = renderer;
+            var scene = new FlashScene(harness);
+            uint result = harness.Alloc(8);
+            scene.Frame();
+            (_, GxmFragmentProgram? fragment) = harness.Module<Gxm>().ProgramsForTest(scene.Workload.Vp, scene.Workload.Fp);
+            scene.Workload.RecreatePrograms(result);
+            scene.Frame();
+            harness.Emu.Gpu.WaitIdle();
+            Assert.True(fragment!.Released);
+            renderer.DropReleasedProgramsForTests(); // the sweep after the release
+            int kept = renderer.ProgramEntriesForTests.LoadedFragmentPrograms;
+            renderer.KeepFragmentProgramForTests(fragment); // the draw submitted before the release runs now
+            Assert.Equal(kept + 1, renderer.ProgramEntriesForTests.LoadedFragmentPrograms);
+
+            renderer.DropReleasedProgramsForTests(); // the next sweep, nothing released since
+
+            Assert.Equal(kept, renderer.ProgramEntriesForTests.LoadedFragmentPrograms);
+            scene.Workload.Terminate();
+        }
+        finally
+        {
+            harness.Emu.Gpu.WaitIdle();
+            harness.Emu.Gpu.Backend = null;
+            renderer.Dispose();
+        }
+    }
+
     /// <summary>The draw signatures hold no program object, but one per program object and state: past the limit the set
     /// starts again at the sweep, also in a game that never releases a program.</summary>
     [SoftwareVulkanFact]

@@ -16,10 +16,14 @@ public sealed unsafe partial class VulkanRenderer
 
     private long _releasedProgramsSeen;
     private long _releasedEntriesDropped;
+    /// <summary>A sweep after a new release: the next sweep runs once more even with no new release, for the entries a draw
+    /// submitted before the release made again after the first one.</summary>
+    private bool _releasedSweepPending;
+
     /// <summary>GPU thread, every 256 presents. The draw-signature set restarts past its limit whether or not a program
     /// was released (a game that never releases one still meets new signatures). The rest is one read unless the guest
-    /// released a program since the last sweep. A draw submitted before the release makes its entry again when it runs,
-    /// and the next sweep after a release drops it.</summary>
+    /// released a program since the last sweep, or the sweep before was the first after a release: a draw submitted before
+    /// the release makes its entry again when it runs, and that second sweep drops it.</summary>
     private void DropReleasedPrograms()
     {
         if (_seenDrawSignatures.Count > MaxSeenDrawSignatures)
@@ -28,11 +32,12 @@ public sealed unsafe partial class VulkanRenderer
         }
 
         long released = GxmPatchedProgram.ReleasedCount;
-        if (released == _releasedProgramsSeen)
+        if (released == _releasedProgramsSeen && !_releasedSweepPending)
         {
             return;
         }
 
+        _releasedSweepPending = released != _releasedProgramsSeen;
         _releasedProgramsSeen = released;
         int before = HeldProgramEntries;
         foreach ((GxmVertexProgram Program, ulong Hints) key in _vsCache.Keys)
@@ -86,6 +91,9 @@ public sealed unsafe partial class VulkanRenderer
 
     /// <summary>Tests: runs the sweep of every 256 presents now (GPU thread idle).</summary>
     internal void DropReleasedProgramsForTests() => DropReleasedPrograms();
+
+    /// <summary>Tests: what a draw submitted before its program's release leaves when it runs after the sweep.</summary>
+    internal void KeepFragmentProgramForTests(GxmFragmentProgram fragmentProgram) => _loadedFragmentPrograms.TryAdd(fragmentProgram, null);
 
     /// <summary>Tests: adds draw signatures as many draws of different state would.</summary>
     internal void AddDrawSignaturesForTests(int count)
