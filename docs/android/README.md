@@ -401,7 +401,7 @@ The game process places its hot threads itself (`Platforms/Android/Game/GamePerf
 - **The turn of a thread that waits for a core** (off by default, `VITASHARP_SCHED_STARVED_PICK=1`): a guest
   thread of several cores that the Vita would be running, in line for one for 2 ms, takes the one of a thread the Vita would
   not be running (a game's file thread behind its render and job threads: voices that ran out of data).
-- **The least turn of a low-priority thread** (off by default, `VITASHARP_SCHED_MIN_HOLD=1`): a guest thread of
+- **The least turn of a low-priority thread** (on by default, `VITASHARP_SCHED_MIN_HOLD=0` turns it off): a guest thread of
   priority 0x80 or lower that may run on several cores keeps the core it got for 0.5 ms of guest time, 2 ms of real time
   at most. The Vita takes the core at once; this makes up for an emulated processor slower than it. The log's `PERF core
   line` counts the switches put off and the cores lost with less than that run.

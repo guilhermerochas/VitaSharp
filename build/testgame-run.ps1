@@ -106,7 +106,7 @@ if ((Test-Path $log) -and (Select-String -Path $log -SimpleMatch -Quiet 'FFmpeg 
 # the checks that need a scheduler rule that is off by default: the audio area again with it on
 $voiceRules = @(
     @{ Key = 'VITASHARP_SCHED_STARVED_PICK'; Name = 'voice'; Checks = 'ngs_stream_refilled_core0_busy|ngs_stream_splice_header_then_block' },
-    @{ Key = 'VITASHARP_SCHED_MIN_HOLD'; Name = 'hold'; Checks = 'ngs_stream_splice_nobody_woken' }
+    @{ Key = 'VITASHARP_SCHED_MIN_HOLD'; Name = 'hold'; Checks = 'ngs_stream_splice_nobody_woken|ngs_stream_splice_two_loaders' }
 )
 foreach ($rule in $voiceRules) {
     $voiceChecks = '^audio\t(' + $rule.Checks + ')\t'
