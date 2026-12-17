@@ -15,6 +15,10 @@ public static partial class Scheduler
     private const int LowPriority = 0x80;
     private const int CoreLossMicroseconds = 1000;
 
+    /// <summary>What <see cref="CoreLossesAround"/> covers, in seconds: a voice plays what its ring still holds (up to a
+    /// few seconds) before it reaches the bytes that were not refilled.</summary>
+    private const int CoreLossSecondsBefore = 4, CoreLossSecondsAfter = 1;
+
     private struct CoreLoss
     {
         public DateTime At;
@@ -58,9 +62,21 @@ public static partial class Scheduler
         s_coreLossCount++;
     }
 
-    /// <summary>The report's line: how many such waits there were and the last <paramref name="shown"/> of them, only
-    /// those of the last <paramref name="seconds"/> when it is given.</summary>
-    internal static string CoreLossLine(int shown = CoreLossesShown, int seconds = 0)
+    /// <summary>The report's line: how many such waits there were and the last <paramref name="shown"/> of them.</summary>
+    internal static string CoreLossLine(int shown = CoreLossesShown)
+    {
+        return CoreLossText(shown, DateTime.MinValue, DateTime.MaxValue);
+    }
+
+    /// <summary>The same line with every wait still kept that ended from <see cref="CoreLossSecondsBefore"/> s before
+    /// <paramref name="moment"/> to <see cref="CoreLossSecondsAfter"/> s after it: the ones that can be behind a stream
+    /// that went wrong then, however many came later.</summary>
+    internal static string CoreLossesAround(DateTime moment)
+    {
+        return CoreLossText(CoreLossesKept, moment.AddSeconds(-CoreLossSecondsBefore), moment.AddSeconds(CoreLossSecondsAfter));
+    }
+
+    private static string CoreLossText(int shown, DateTime from, DateTime to)
     {
         var losses = new CoreLoss[CoreLossesKept];
         long count;
@@ -73,11 +89,10 @@ public static partial class Scheduler
         var text = new StringBuilder();
         text.Append(CultureInfo.InvariantCulture, $"PERF core losses: {count} waits over {CoreLossMicroseconds / 1000} ms after a low-priority thread lost its core");
         long kept = Math.Min(Math.Min(count, CoreLossesKept), shown);
-        DateTime from = seconds > 0 ? DateTime.Now.AddSeconds(-seconds) : DateTime.MinValue;
         for (long i = count - kept; i < count; i++)
         {
             ref CoreLoss loss = ref losses[i % CoreLossesKept];
-            if (loss.At < from)
+            if (loss.At < from || loss.At > to)
             {
                 continue;
             }

@@ -28,6 +28,24 @@ public sealed class NgsRingLapsTests
         Assert.True(Lap(laps, 4, 200, 360)); // stuck again: said again
     }
 
+    /// <summary>The time said is that of the first invalid superframe of the bytes that then stayed: not of a lap
+    /// refilled since, nor of the laps that repeated them.</summary>
+    [Fact]
+    public void TheFirstInvalidSuperframeOfTheStuckBytesHasItsTime()
+    {
+        var start = new DateTime(2026, 1, 1, 12, 0, 0);
+        var laps = new NgsRingLaps();
+        for (int lap = 0; lap < 4; lap++)
+        {
+            laps.Good = 3;
+            laps.NoteBad(start.AddSeconds(10 * lap));
+            laps.NoteBad(start.AddSeconds((10 * lap) + 1));
+            Assert.Equal(2, laps.Bad);
+            Assert.Equal(lap == 2, laps.Lap(lap == 0 ? 1u : 2u));
+            Assert.Equal(start.AddSeconds(lap == 0 ? 0 : 10), laps.FirstBad);
+        }
+    }
+
     /// <summary>A sound looped on purpose repeats its bytes, and all of them decode.</summary>
     [Fact]
     public void ALoopedSoundIsNotStuck()

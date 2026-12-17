@@ -166,6 +166,7 @@ public sealed class NgsRingLaps
 {
     private uint _hash;
     private int _laps;
+    private DateTime _lapFirstBad;
 
     /// <summary>Superframes of this lap that decoded, and that did not.</summary>
     public int Good, Bad;
@@ -176,6 +177,21 @@ public sealed class NgsRingLaps
     /// <summary>The lap so far has superframes that decoded and ones that did not: only then can the voice be stuck (a ring
     /// of zeros decodes nowhere), and only then is its hash worth taking.</summary>
     public bool MayBeStuck => Good > 0 && Bad > 0;
+
+    /// <summary>When the ring's present bytes first gave a superframe that does not decode (host time): what stopped
+    /// the game's refills happened shortly before. Only of use while <see cref="Stuck"/> is not 0.</summary>
+    public DateTime FirstBad { get; private set; }
+
+    /// <summary>A superframe that did not decode.</summary>
+    public void NoteBad(DateTime at)
+    {
+        if (Bad == 0)
+        {
+            _lapFirstBad = at;
+        }
+
+        Bad++;
+    }
 
     /// <summary>A lap that cannot be a stuck voice's ended.</summary>
     public void SkipLap()
@@ -188,6 +204,11 @@ public sealed class NgsRingLaps
     public bool Lap(uint hash)
     {
         bool same = _laps > 0 && hash == _hash && MayBeStuck;
+        if (!same)
+        {
+            FirstBad = _lapFirstBad;
+        }
+
         _hash = hash;
         _laps++;
         LastGood = Good;

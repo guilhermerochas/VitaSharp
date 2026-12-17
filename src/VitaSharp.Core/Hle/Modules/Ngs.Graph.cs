@@ -97,7 +97,7 @@ public sealed partial class Ngs
             // a voice the game ended keeps its last counts until it plays again
             if (voice.State is NgsVoiceState.Active or NgsVoiceState.Finalizing && source.Source is { RingLaps.Stuck: > 0 } stuck)
             {
-                sb.Append(CultureInfo.InvariantCulture, $", maybe STUCK on its ring for {stuck.RingLaps.Stuck} laps ({stuck.RingLaps.LastBad} invalid superframes in the last)");
+                sb.Append(CultureInfo.InvariantCulture, $", maybe STUCK on its ring for {stuck.RingLaps.Stuck} laps ({stuck.RingLaps.LastBad} invalid superframes in the last), the first invalid at {stuck.RingLaps.FirstBad:HH:mm:ss.fff}");
             }
         }
 
