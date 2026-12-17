@@ -56,6 +56,7 @@ public sealed class RemovedKeysTests
     [InlineData("PRESENT_THREAD")]
     [InlineData("ANDROID_GXM_THREAD")]
     [InlineData("SCHED_STARVED_PICK")]
+    [InlineData("SCHED_MIN_HOLD")]
     [InlineData("GC_PACE")]
     [InlineData("GC_TRACE")]
     [InlineData("DRAW_STAGES")]
