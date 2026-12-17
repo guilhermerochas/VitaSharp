@@ -111,7 +111,7 @@ public sealed unsafe partial class VulkanRenderer
         public uint Slot, W, H; public float Huge;
     }
 
-    private const string NanScanGlsl = """
+    internal const string NanScanGlsl = """
 #version 450
 layout(local_size_x = 16, local_size_y = 16) in;
 layout(set = 0, binding = 0) uniform sampler2D img;
@@ -188,7 +188,7 @@ void main() {
             var pcr = new PushConstantRange(ShaderStageFlags.ComputeBit, 0, (uint)sizeof(NanPush));
             var pli = new PipelineLayoutCreateInfo { SType = StructureType.PipelineLayoutCreateInfo, SetLayoutCount = 1, PSetLayouts = &layout, PushConstantRangeCount = 1, PPushConstantRanges = &pcr };
             _vk.CreatePipelineLayout(_dev, in pli, null, out _nanPipelineLayout).Ok("nan pipeline layout");
-            byte[] spv = _compiler.Compile(NanScanGlsl, ShaderKind.ComputeShader, out string? err) ?? throw new InvalidOperationException($"NaN scan shader: {err}");
+            byte[] spv = _compiler.CompileBuiltin(NanScanGlsl, ShaderKind.ComputeShader, out string? err) ?? throw new InvalidOperationException($"NaN scan shader: {err}");
             _nanModule = CreateShaderModule(spv);
             byte* entry = stackalloc byte[5] { (byte)'m', (byte)'a', (byte)'i', (byte)'n', 0 };
             var cpi = new ComputePipelineCreateInfo

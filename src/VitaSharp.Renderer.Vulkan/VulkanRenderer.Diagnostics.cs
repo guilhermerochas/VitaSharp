@@ -282,7 +282,7 @@ public sealed unsafe partial class VulkanRenderer
     private struct FrameSummary
     {
         public long Present, GuestFrame;
-        public int Draws, Scenes, NewShaders, NewPipelines, NewTargets, NewTextures;
+        public int Draws, Scenes, NewShaders, NewPipelines, NewTargets, NewTextures, VisTests, VisVisible;
         public float IntervalMs, TopCauseMs;
         public int TopCause;
         public uint Address, Width, Height;
@@ -292,6 +292,8 @@ public sealed unsafe partial class VulkanRenderer
     private readonly FrameSummary[] _frameRing = new FrameSummary[FrameRingSize];
     private int _frameRingCount;
     private int _fScenes, _fNewShaders, _fNewPipelines, _fNewTargets, _fNewTextures;
+    /// <summary>Visibility answers written to guest memory since the last present, and those that said visible.</summary>
+    private int _fVisTests, _fVisVisible;
     private long _lastPresentTicks;
     private readonly long[] _ledgerPrev = new long[(int)FrameLedger.Cat.Count];
     private uint _lastFrameW, _lastFrameH;
@@ -331,6 +333,8 @@ public sealed unsafe partial class VulkanRenderer
             NewPipelines = _fNewPipelines,
             NewTargets = _fNewTargets,
             NewTextures = _fNewTextures,
+            VisTests = _fVisTests,
+            VisVisible = _fVisVisible,
             IntervalMs = _lastPresentTicks == 0 ? 0 : (float)((now - _lastPresentTicks) * 1000.0 / Stopwatch.Frequency),
             TopCause = top,
             TopCauseMs = (float)(topTicks * 1000.0 / Stopwatch.Frequency),
@@ -341,7 +345,7 @@ public sealed unsafe partial class VulkanRenderer
         _lastPresentTicks = now;
         _lastFrameW = frame.Width;
         _lastFrameH = frame.Height;
-        _fScenes = _fNewShaders = _fNewPipelines = _fNewTargets = _fNewTextures = 0;
+        _fScenes = _fNewShaders = _fNewPipelines = _fNewTargets = _fNewTextures = _fVisTests = _fVisVisible = 0;
     }
 
     /// <summary>The last <paramref name="count"/> frames, oldest first (GPU thread, or any thread for a hang report:
@@ -377,7 +381,7 @@ public sealed unsafe partial class VulkanRenderer
         sb.AppendLine($"Shader cache: {_options.ShaderCacheDir ?? "(none)"}, title {_titleId ?? "-"}, pack {(_shaderPack != null ? "in use" : "not used")}"
             + $", missing at boot: {_packCheckSummary ?? "none"}");
         sb.AppendLine($"Pipelines so far: {_statGpuPipelines} compiled on the GPU thread, worst {Ms(_statGpuPipelineMaxTicks):F1} ms, frames stalled by shader/pipeline work >= {HitchMs} ms {_statHitchFrames}, >= {LongHitchMs} ms {_statLongHitchFrames}, >= {SevereHitchMs} ms {_statSevereHitchFrames} (worst {Ms(_statWorstFrameStallTicks):F1} ms), {_statPipelineWaits} waited for; shaders {_statShaderPackHits} from cache, {_statShaderMisses} translated+compiled, rebuilt for a Global register: {_packPixelRegisters.Refreshed}, {Volatile.Read(ref _statPromotedJobs)} queued shaders moved ahead by a draw; {_workerPipelineTimes.Describe()}{GpuThreadPredictionReport()}");
-        sb.AppendLine($"Shader times: {_shaderPath.Describe()}");
+        sb.AppendLine($"Shader times: {_shaderPath.Describe()}; {BuiltinShaders.Describe()}");
         sb.AppendLine($"Graphics pipeline library: {_pipelineLibraryState}");
         sb.AppendLine($"Shader options: {ShaderOptions.DescribeWord(ShaderGenerator.OptionWord(_generatorOptions))} (each shader is cached by the ones its translation read)");
         sb.AppendLine($"VSync {_options.VSync}, validation {_options.Validation}, presented frame {_lastFrameW}x{_lastFrameH}, swapchain {(_swapchain.Handle != 0 ? "yes" : "no (headless)")}");

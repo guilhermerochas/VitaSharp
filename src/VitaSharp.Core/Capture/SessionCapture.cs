@@ -1811,11 +1811,11 @@ public sealed class SessionCapture : IPresentTap, IRandomHook, IDisposable
         }
 
         using var w = new StreamWriter(Path.Combine(r.Dir, "timeline.tsv"));
-        w.WriteLine("# present\tflip\tvblank\tguestUs\tflipMs\tpresentMs\tintervalMs\tgpuMs\tdraws\tscenes\tnewShaders\tnewPipelines\thitch\thitchMs\tfb\tsize\tpreroll\tpictureBytes");
+        w.WriteLine("# present\tflip\tvblank\tguestUs\tflipMs\tpresentMs\tintervalMs\tgpuMs\tdraws\tscenes\tnewShaders\tnewPipelines\thitch\thitchMs\tfb\tsize\tpreroll\tpictureBytes\tvisTests\tvisVisible");
         foreach ((PresentInfo presentInfo, byte flags, int bytes) in frames)
         {
             w.WriteLine(string.Create(CultureInfo.InvariantCulture,
-                $"{presentInfo.Present}\t{presentInfo.Flip}\t{presentInfo.VBlank}\t{presentInfo.GuestUs}\t{(presentInfo.FlipNs - r.StartNs) / 1e6:F3}\t{(presentInfo.PresentNs - r.StartNs) / 1e6:F3}\t{presentInfo.IntervalMs:F2}\t{presentInfo.GpuMs:F2}\t{presentInfo.Draws}\t{presentInfo.Scenes}\t{presentInfo.NewShaders}\t{presentInfo.NewPipelines}\t{(string.IsNullOrEmpty(presentInfo.Hitch) ? "-" : presentInfo.Hitch)}\t{presentInfo.HitchMs:F2}\t0x{presentInfo.Address:X8}\t{presentInfo.SrcW}x{presentInfo.SrcH}\t{((flags & FramesFile.FlagPreRoll) != 0 ? 1 : 0)}\t{bytes}"));
+                $"{presentInfo.Present}\t{presentInfo.Flip}\t{presentInfo.VBlank}\t{presentInfo.GuestUs}\t{(presentInfo.FlipNs - r.StartNs) / 1e6:F3}\t{(presentInfo.PresentNs - r.StartNs) / 1e6:F3}\t{presentInfo.IntervalMs:F2}\t{presentInfo.GpuMs:F2}\t{presentInfo.Draws}\t{presentInfo.Scenes}\t{presentInfo.NewShaders}\t{presentInfo.NewPipelines}\t{(string.IsNullOrEmpty(presentInfo.Hitch) ? "-" : presentInfo.Hitch)}\t{presentInfo.HitchMs:F2}\t0x{presentInfo.Address:X8}\t{presentInfo.SrcW}x{presentInfo.SrcH}\t{((flags & FramesFile.FlagPreRoll) != 0 ? 1 : 0)}\t{bytes}\t{presentInfo.VisTests}\t{presentInfo.VisVisible}"));
         }
     }
 

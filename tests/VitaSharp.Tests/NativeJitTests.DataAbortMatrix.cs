@@ -228,13 +228,20 @@ public sealed unsafe partial class NativeJitTests
             return; // the sandbox needs a host that arms guest windows for host faults; a device runs the real handler
         }
 
+        using var sandbox = new Arm64Sandbox();
+        sandbox.ProtectGuestPage(AbortTestAddress);
+        sandbox.ProtectGuestPage(DataBase + DataSize);
+        CheckHostFaultAborts(sandbox, thumb, words, r0, r0Offset, sp, spOffset, abortAt);
+    }
+
+    /// <summary>One case of <see cref="NativeArm64HostFaultDataAbortsMatchTheInterpreter"/> in a sandbox whose unmapped test
+    /// pages are protected (making a sandbox takes far longer than a case).</summary>
+    private void CheckHostFaultAborts(Arm64Sandbox sandbox, bool thumb, string words, AbortBase r0, int r0Offset, AbortBase sp, int spOffset, int abortAt)
+    {
         bool was = HostFaultAborts.Arm64FaultExits;
         HostFaultAborts.Arm64FaultExits = true;
         try
         {
-            using var sandbox = new Arm64Sandbox();
-            sandbox.ProtectGuestPage(AbortTestAddress);
-            sandbox.ProtectGuestPage(DataBase + DataSize);
             EnsureGuestPages();
             Block probe = AbortMatrixBlock(thumb, words);
             IrBlock faultIr = WithFaultExits(NativeArm64Compiler.NewFrontend()).Translate(probe);

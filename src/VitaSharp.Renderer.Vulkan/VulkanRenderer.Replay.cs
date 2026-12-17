@@ -61,6 +61,8 @@ public sealed unsafe partial class VulkanRenderer
             Scenes = frameSummary.Scenes,
             NewShaders = frameSummary.NewShaders,
             NewPipelines = frameSummary.NewPipelines,
+            VisTests = frameSummary.VisTests,
+            VisVisible = frameSummary.VisVisible,
             Address = frameSummary.Address,
             SrcW = srcW,
             SrcH = srcH,

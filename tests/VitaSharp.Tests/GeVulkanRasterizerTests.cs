@@ -63,6 +63,14 @@ public class GeVulkanRasterizerTests : IDisposable
         _driver?.Dispose();
     }
 
+    /// <summary>The rasterizer's shaders come from the embedded SPIR-V.</summary>
+    [SoftwareVulkanFact]
+    public void ItsShadersNeedNoShaderc()
+    {
+        Assert.NotNull(_rasterizer);
+        Assert.False(_compiler!.UsedShaderc);
+    }
+
     private GeListBuilder Setup(int pixelFormat = GePixels.Format8888, int scissorRight = 479, int scissorBottom = 271)
     {
         return new GeListBuilder(_memory, ListAddress).RamBase()

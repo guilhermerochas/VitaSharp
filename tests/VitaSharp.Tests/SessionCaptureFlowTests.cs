@@ -51,7 +51,7 @@ public sealed class SessionCaptureFlowTests(GuestMemoryFixture fixture) : IDispo
                 px[i] = (byte)(i * 7 + f * 13);
             }
 
-            var info = new PresentInfo { Present = f + 1, Flip = f, VBlank = f * 2, PresentNs = CaptureClock.NowNs, IntervalMs = 16.7f, Hitch = "" };
+            var info = new PresentInfo { Present = f + 1, Flip = f, VBlank = f * 2, PresentNs = CaptureClock.NowNs, IntervalMs = 16.7f, Hitch = "", VisTests = 70 + f, VisVisible = 12 + f };
             tap!.OnPresent(info, px, Width, Height);
         }
         cap.NoteKey("F8");
@@ -62,6 +62,11 @@ public sealed class SessionCaptureFlowTests(GuestMemoryFixture fixture) : IDispo
         Assert.NotNull(cap.Dir);
         Assert.True(File.Exists(Path.Combine(cap.Dir!, "frames.vsfr")));
         Assert.True(new FileInfo(Path.Combine(cap.Dir!, "frames.vsfr")).Length > 0);
+        // the visibility tests of each frame are the last columns of the timeline
+        string[] timeline = File.ReadAllLines(Path.Combine(cap.Dir!, "timeline.tsv"));
+        Assert.EndsWith("\tvisTests\tvisVisible", timeline[0], StringComparison.Ordinal);
+        Assert.EndsWith("\t70\t12", timeline[1], StringComparison.Ordinal);
+        Assert.Equal(timeline[0].Split('\t').Length, timeline[1].Split('\t').Length);
         // the PSP compat core's state (compat_core.txt) is in every capture, also without a PSP title running
         string compatCore = Path.Combine(cap.Dir!, VitaSharp.Core.Hle.Modules.Compat.DiagnosticsFileName);
         Assert.True(File.Exists(compatCore), "the capture has no " + VitaSharp.Core.Hle.Modules.Compat.DiagnosticsFileName);

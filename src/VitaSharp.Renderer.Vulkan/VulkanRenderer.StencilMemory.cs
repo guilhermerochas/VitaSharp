@@ -1137,7 +1137,7 @@ public sealed unsafe partial class VulkanRenderer
 
     /// <summary>Each destination sample takes the source sample under its centre (nearest); four samples per word, the
     /// bytes past the region's width keep theirs.</summary>
-    private const string StencilScaleGlsl = """
+    internal const string StencilScaleGlsl = """
 #version 450
 layout(local_size_x = 8, local_size_y = 8) in;
 layout(std430, set = 0, binding = 0) readonly buffer SourceRows { uint sourceWords[]; };
@@ -1224,7 +1224,7 @@ void main()
                 PPushConstantRanges = &pushRange,
             };
             _vk.CreatePipelineLayout(_dev, in layoutInfo, null, out _stencilScalePipelineLayout).Ok("stencil scale pipeline layout");
-            byte[] spirv = _compiler.Compile(StencilScaleGlsl, ShaderKind.ComputeShader, out string? error) ?? throw new InvalidOperationException($"stencil scale shader: {error}");
+            byte[] spirv = _compiler.CompileBuiltin(StencilScaleGlsl, ShaderKind.ComputeShader, out string? error) ?? throw new InvalidOperationException($"stencil scale shader: {error}");
             _stencilScaleModule = CreateShaderModule(spirv);
             byte* entry = stackalloc byte[5] { (byte)'m', (byte)'a', (byte)'i', (byte)'n', 0 };
             var pipelineInfo = new ComputePipelineCreateInfo

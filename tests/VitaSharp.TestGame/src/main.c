@@ -124,6 +124,11 @@ static void run_all(void)
         test_exposure_run();
         results_write_file(false);
     }
+    if (area_in_run("visibility"))
+    {
+        test_visibility_run();
+        results_write_file(false);
+    }
     if (area_in_run("files"))
     {
         test_files_run();

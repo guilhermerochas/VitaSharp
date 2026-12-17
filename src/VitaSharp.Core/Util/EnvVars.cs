@@ -158,6 +158,9 @@ public static class EnvVars
     /// <summary>=0: below native scale, a target the CPU reads back is scaled even when a draw was limited to a small
     /// block of it (A/B of VulkanRenderer.ResScale.cs, KeepBlockTargetNative).</summary>
     public const string BlockNative = "VITASHARP_BLOCK_NATIVE";
+    /// <summary>=0: below native scale, a small target with visibility tests is scaled like the others (A/B of
+    /// VulkanRenderer.ResScale.cs, KeepVisibilityTargetNative).</summary>
+    public const string VisNative = "VITASHARP_VIS_NATIVE";
     /// <summary>=0: fragment programs that store to memory run before the depth and stencil tests, as before (A/B of
     /// Gxm.Shader ShaderGenerator.EarlyTestsWithStores).</summary>
     public const string StoreEarlyTests = Gxm.Shader.ShaderEnvVars.StoreEarlyTests;
@@ -424,6 +427,10 @@ public static class EnvVars
     /// <summary>1 (default on the phone, PhoneDefaults; 0: off): ARM64 backend keeps the translated code of the blocks a session ran in the app's own
     /// folder and the next session installs it instead of translating them again (Cpu/CodeStore.cs).</summary>
     public const string JitCodeStore = "VITASHARP_JIT_CODE_STORE";
+    /// <summary>1 (A/B; default: off): ARM64 blocks of a title with a data abort handler, whose aborts come through host
+    /// faults, mark the pages of several stores through one base register once, after the last of them, and their fault
+    /// exits mark the stores made by then (Arm64Emitter.GroupFaultMarks).</summary>
+    public const string JitFaultMarks = "VITASHARP_JIT_FAULTMARKS";
     public const string NativeNoinline = "VITASHARP_NATIVE_NOINLINE";
     public const string NativeNolink = "VITASHARP_NATIVE_NOLINK";
     public const string NativeTierup = "VITASHARP_NATIVE_TIERUP";

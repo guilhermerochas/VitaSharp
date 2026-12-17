@@ -73,6 +73,8 @@ void test_graphics_threads_run(void);
 void test_graphics_bindings_run(void);
 /* A picture measured by the CPU, frame by frame (test_exposure.c): the area "exposure" of the automatic run. */
 void test_exposure_run(void);
+/* Visibility tests read by the CPU (test_visibility.c): the area "visibility" of the automatic run. */
+void test_visibility_run(void);
 void test_input_run(int timeoutSeconds);
 /* As test_input_run, but the window also lasts until minFrames frames were presented (an automatic run feeds its steps by
  * frame number, so a busy host must get the frames, not lose them to the clock). */
@@ -94,6 +96,8 @@ void test_threads_run(void);
 void test_vfp_nan_run(void);
 /* Guest registers kept across blocks, HLE calls and thread switches (test_jit_state.c), run by test_threads_run. */
 void test_jit_state_run(void);
+/* Runs of stores through one base register, before and after the program has a data abort handler (test_jit_state.c). */
+void test_jit_state_store_groups(const char *check);
 /* Code the program writes, runs and rewrites in executable memory (test_vm_code.c), run by test_threads_run. */
 void test_vm_code_run(void);
 /* Functions whose translation may come from an earlier run (test_code_store.c), run by test_threads_run. */

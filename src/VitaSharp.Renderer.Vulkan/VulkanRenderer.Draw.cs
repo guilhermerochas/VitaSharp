@@ -1996,6 +1996,7 @@ public sealed unsafe partial class VulkanRenderer
             if (_resScale < 1f)
             {
                 KeepBlockTargetNative(in drawState); // VulkanRenderer.ResScale.cs
+                KeepVisibilityTargetNative(d);
                 if (DebugMode.Enabled)
                 {
                     NoteFloatCell(in drawState); // VulkanRenderer.FloatBlocks.cs
