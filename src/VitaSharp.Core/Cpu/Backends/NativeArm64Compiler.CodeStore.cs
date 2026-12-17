@@ -55,9 +55,9 @@ public sealed unsafe partial class NativeArm64Compiler
         }
 
         var parts = new EncodedParts(stored.HotBytes, stored.InstructionBytes, stored.FaultSites, stored.PatchSites);
-        byte* code = PlaceCode(b, stored.Code, parts, slots, stubs.PatchLinks, out int size, out ushort moveRecord);
-        CompiledBlock installed = Finish(b, code, new NativeCodeInfo(size, exits, stored.UnloggedStores, Arm64: true, moveRecord), ahead);
-        CodeStore.CountInstalled(size, Stopwatch.GetTimestamp() - began);
+        byte* code = PlaceCode(b, stored.Code, parts, slots, stubs.PatchLinks, ahead, out int size, out ushort moveRecord);
+        var installed = new CompiledBlock(this, (nint)code, new NativeCodeInfo(size, exits, stored.UnloggedStores, Arm64: true, moveRecord));
+        CodeStore.CountInstalled(stored.Code.Length, Stopwatch.GetTimestamp() - began);
         return installed;
     }
 
@@ -122,13 +122,26 @@ public sealed unsafe partial class NativeArm64Compiler
 
     /// <summary>Puts a block's encoded code in the arena and says where its fault sites, patch sites and bytes are, unless
     /// that waits until the code is moved to where it runs (<paramref name="moveRecord"/> not 0,
-    /// <see cref="NativeRuntime.HotCode"/>).</summary>
-    private static byte* PlaceCode(Block b, ReadOnlySpan<byte> bytes, EncodedParts parts, nint* slots, bool patchLinks, out int size, out ushort moveRecord)
+    /// <see cref="NativeRuntime.HotCode"/>): a block translated <paramref name="ahead"/>. One that the guest waits for goes
+    /// there at once, written a single time.</summary>
+    private static byte* PlaceCode(Block b, ReadOnlySpan<byte> bytes, EncodedParts parts, nint* slots, bool patchLinks, bool ahead, out int size, out ushort moveRecord)
     {
         NativeRuntime rt = NativeRuntime.Instance;
         size = bytes.Length;
         moveRecord = 0;
-        if (NativeRuntime.HotCode && patchLinks && parts.HotBytes > 0)
+        bool hotCode = NativeRuntime.HotCode && patchLinks && parts.HotBytes > 0;
+        if (hotCode && !ahead)
+        {
+            byte* hot = rt.PlaceInHotCode(b, bytes, parts.HotBytes, parts.InstructionBytes, parts.FaultSites, parts.PatchSites, slots);
+            if (hot != null)
+            {
+                Interlocked.Add(ref NativeX64Compiler.CodeBytes, size);
+                NativeX64Compiler.CountBlock(b.InstLength);
+                size = parts.HotBytes;
+                return hot;
+            }
+        }
+        else if (hotCode)
         {
             bytes = NativeRuntime.WithMoveRecord(bytes, parts.HotBytes, parts.InstructionBytes, parts.FaultSites, slots, out moveRecord);
             size = bytes.Length;
@@ -159,17 +172,5 @@ public sealed unsafe partial class NativeArm64Compiler
         }
 
         return code;
-    }
-
-    /// <summary>The result of a compile: code the guest waits for goes to the hot code at once.</summary>
-    private CompiledBlock Finish(Block b, byte* code, NativeCodeInfo info, bool ahead)
-    {
-        nint entry = (nint)code;
-        if (info.MoveRecord != 0 && !ahead)
-        {
-            entry = NativeRuntime.Instance.MoveToHotCode(b, entry, ref info); // the guest waits for it: it runs from now on
-        }
-
-        return new CompiledBlock(this, entry, info);
     }
 }

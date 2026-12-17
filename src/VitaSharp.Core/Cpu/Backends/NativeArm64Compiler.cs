@@ -133,7 +133,7 @@ public sealed unsafe partial class NativeArm64Compiler : IBlockCompiler
         ReadOnlySpan<byte> bytes = arm64Emitter.AssembleSpan(); // the emitter's buffer: no code array per block
         long encode = Stopwatch.GetTimestamp() - t3;
         var parts = new EncodedParts(arm64Emitter.HotBytes, arm64Emitter.InstructionBytes, arm64Emitter.FaultSites, arm64Emitter.PatchSites);
-        byte* code = PlaceCode(b, bytes, parts, slots, stubs.PatchLinks, out int size, out ushort moveRecord);
+        byte* code = PlaceCode(b, bytes, parts, slots, stubs.PatchLinks, ahead, out int size, out ushort moveRecord);
         Stats.Phases!.Add(t1 - t0, t2 - t1, arm64Emitter.AllocTicks, t3 - t2 - arm64Emitter.AllocTicks, encode, Stopwatch.GetTimestamp() - t3 - encode);
         CompilePhases.Record(b);
         if (NativeX64Compiler.DumpCode)
@@ -155,7 +155,7 @@ public sealed unsafe partial class NativeArm64Compiler : IBlockCompiler
             KeepCode(store, b, ir, returnStack, arm64Emitter, bytes, unlogged, mode, codeChanges); // the emitter's bytes: not linked
         }
 
-        return Finish(b, code, new NativeCodeInfo(size, exits, unlogged, Arm64: true, moveRecord), ahead);
+        return new CompiledBlock(this, (nint)code, new NativeCodeInfo(size, exits, unlogged, Arm64: true, moveRecord));
     }
 
     /// <summary>

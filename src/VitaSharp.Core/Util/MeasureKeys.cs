@@ -76,6 +76,7 @@ public static class MeasureKeys
         $", {EnvVars.IdleSavings} {State(IdleSavings.Enabled)}"
             + $", {EnvVars.JitGameFirst} {State(Cpu.CodeCache.GameFirst)}"
             + $", {EnvVars.PrecompileListedOnly} {State(Cpu.CodePrecompiler.ListedOnly)}"
+            + $", {EnvVars.StateWarmup} {State(Cpu.StateWarmup.Enabled)}"
             + $", {EnvVars.ThreadSpaces} {State(Memory.ThreadSpaces.Enabled)}";
 
     private static string State(bool on) => on ? "on" : "off";

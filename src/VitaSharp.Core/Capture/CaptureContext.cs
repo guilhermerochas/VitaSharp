@@ -335,6 +335,11 @@ public static class CaptureContext
         sb.AppendLine(StateSetupLine(emu));
         // which state the session's memory comes from: what is wrong only after a load is the state's, not this build's
         sb.AppendLine(StateOriginLine(emu));
+        if (Cpu.StateWarmup.Line is { } stateLoad)
+        {
+            sb.AppendLine(stateLoad);
+        }
+
         // how the last save state load compared the state's modules with this session's (a refused state is explained
         // from the capture alone, without the log)
         if (emu.StateModuleCheck is { } stateModules)

@@ -79,6 +79,7 @@ public sealed class PhoneDefaultsTests
     [InlineData("Gpu/GeometrySnapshot.IndexRange.cs", "IndexRangeCarry")]
     [InlineData("Cpu/Native/NativeRuntime.HotCode.cs", "JitHotCode")]
     [InlineData("Cpu/CodeStore.cs", "JitCodeStore")]
+    [InlineData("Cpu/StateWarmup.cs", "StateWarmup")]
     [InlineData("Kernel/Scheduler.MinHold.cs", "SchedMinHold")]
     public void EverySwitchReadsThePhonesRule(string file, string key)
     {
