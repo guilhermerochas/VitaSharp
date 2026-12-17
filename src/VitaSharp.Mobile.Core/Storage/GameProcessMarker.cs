@@ -88,7 +88,7 @@ public static class GameProcessMarker
     /// still has caches to save then, and the marker only goes with the process (<see cref="Read"/>).</summary>
     public static void SessionEnded(string path, int pid)
     {
-        if (Read(path, _ => true) != null)
+        if (Read(path, _ => true) is { Leaving: false })
         {
             Clear(path, pid);
         }

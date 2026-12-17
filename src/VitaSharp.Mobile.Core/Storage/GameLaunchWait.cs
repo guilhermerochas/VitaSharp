@@ -29,7 +29,7 @@ public static class GameLaunchWait
     /// <param name="waiting">Called once when there is something to wait for (the notice on the screen).</param>
     public static async Task<GameLaunchWaited> ForLeavingGameAsync(Func<GameProcessInfo?> read, Func<long> clockMs, Func<int, Task> delay, Action waiting)
     {
-        if (read() is not { Leaving: true } previous || previous.Pid > 0)
+        if (read() is not { Leaving: true } previous)
         {
             return new GameLaunchWaited(null, 0, true);
         }

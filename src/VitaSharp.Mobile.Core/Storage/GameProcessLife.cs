@@ -16,7 +16,7 @@ public sealed class GameProcessLife
     /// <summary>A game screen was created. False: refused.</summary>
     public bool Enter(object screen)
     {
-        if (screen == null)
+        if (Leaving || (_owner != null && _owner != screen))
         {
             return false;
         }
@@ -26,7 +26,7 @@ public sealed class GameProcessLife
     }
 
     /// <summary>Whether <paramref name="screen"/> may start a session now: it owns the process and has not left.</summary>
-    public bool Runs(object screen) => _owner != null && screen != null;
+    public bool Runs(object screen) => _owner == screen && !Leaving;
 
     /// <summary>The screen leaves the game. True the first time (the marker is written then), false for a refused one.</summary>
     public bool Leave(object screen)
@@ -44,7 +44,7 @@ public sealed class GameProcessLife
     /// will create again (the process stays and takes it).</summary>
     public bool Destroyed(object screen)
     {
-        if (_owner == null)
+        if (_owner != screen)
         {
             return false;
         }

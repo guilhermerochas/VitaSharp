@@ -846,6 +846,10 @@ adb shell (Get-Content -Raw tools\dev\android-data-root.txt).Trim()             
   internal storage; the game process opens it through libadrenotools with the file-redirect, BCeNabler and turbo
   options. Each game process records the configuration it loaded (`run/game.json`); after a change the screen offers
   to restart the running game (kills the `:game` process and starts the game again).
+- **One process per game** (`Mobile.Core/Storage/GameProcessLife.cs`, `GameLaunchWait.cs`): leaving a game marks
+  `run/game.json` as leaving and ends the session at once; the process saves its caches and ends. A start made meanwhile
+  waits until that process is gone (log and F8: `waited N ms for the previous game process`); it is never killed while it
+  saves. A start that still reaches the old process creates no emulator there and is asked for again in a new one.
 
 ## Motion sensors and cameras
 
