@@ -243,6 +243,7 @@ public sealed unsafe partial class VulkanRenderer
         double wf = Math.Max(1, _workFrames); // presents of this renderer (a replay starts at the recorded present number)
         sb.Append($"; work per frame ({_workFrames} frames): {_statDraws / wf:F0} draws, {_statPipelineBinds / wf:F0} pipeline binds, {_statSetBinds / wf:F0} descriptor binds, {_statVertexBinds / wf:F0} vertex and {_statIndexBinds / wf:F0} index buffer binds, {_statPushes / wf:F0} push constants, {_statSets / wf:F0} descriptor sets, {_statDescWrites / wf:F0} descriptor writes, {_uploadBytes / wf / 1024:F0} KB uploaded ({_statOverflowBytes / wf / 1024:F0} KB/frame past the ring, {_statOverflowChunks} overflow buffers, {_statOverflowChunks / wf:F2}/frame, ring {s_ringSize >> 20} MB); held-scene geometry {_statSnapshotUploadBytes / wf / 1024:F0} KB/frame uploaded, {_statSnapshotReusedBytes / wf / 1024:F0} KB/frame bound from a range uploaded earlier in the frame (snapshot slots {(s_snapshotSlots ? "on" : "off")});one-sample fetch draws {_statSingleFetchDraws + _statFetchPassMerged} ({_statFetchPassMerged} in an open fetch pass), pixel-interlock draws {_statInterlockDraws}");
         sb.Append($"; uniform blocks {_statUniformBytes / wf / 1024:F0} KB/frame, guest memory into the CDRAM mirror {_statMirrorCopyBytes / wf / 1024:F0} KB/frame");
+        sb.Append($"; indices rewritten for a zero vertex offset in {_statIndexRewrites} draws");
         sb.Append(RangeCacheReport());
         sb.Append(TexSetReuseReport());
         sb.Append(KeptTexSetReport());
