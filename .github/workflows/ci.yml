@@ -73,12 +73,19 @@ jobs:
       - name: Every script parses and prints its usage
         run: /bin/bash build/check-scripts-help.sh   # the system bash 3.2, not a newer one on PATH
 
+  # macOS runs the suite in three parts, each on a runner of its own (VITASHARP_TEST_SHARD: the same tests, divided by
+  # class; TestShardTests checks that the parts add up to the suite). In one process everything after the renderer tests
+  # became 2 to 5 times slower once they had made a few hundred Vulkan devices, and the job passed its 60 minutes.
   build-test:
-    name: Build and test (${{ matrix.os }})
+    name: Build and test (${{ matrix.os }}${{ matrix.part && format(', part {0}', matrix.part) }})
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-latest, macos-latest]
+        os: [windows-latest, ubuntu-latest]
+        include:
+          - { os: macos-latest, part: 1, shard: 0/3 }
+          - { os: macos-latest, part: 2, shard: 1/3 }
+          - { os: macos-latest, part: 3, shard: 2/3 }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps:
@@ -150,6 +157,8 @@ jobs:
       # All of it lands in test-results, uploaded below.
       - name: Test
         shell: bash
+        env:
+          VITASHARP_TEST_SHARD: ${{ matrix.shard }}
         run: >
           dotnet test tests/VitaSharp.Tests -c Release --no-build --filter "Category!=Slow"
           --blame-crash --blame-crash-dump-type mini --blame-hang --blame-hang-timeout 20m --blame-hang-dump-type none
@@ -172,7 +181,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v6
         with:
-          name: test-results-${{ matrix.os }}
+          name: test-results-${{ matrix.os }}${{ matrix.part && format('-{0}', matrix.part) }}
           path: test-results
 
   # The test game (tests/VitaSharp.TestGame, a VitaSDK homebrew) run headless in VitaSharp on every platform: one
