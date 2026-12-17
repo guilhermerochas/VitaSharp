@@ -1603,7 +1603,9 @@ public sealed unsafe partial class VulkanRenderer
         // pieces out of one big vertex buffer uploaded it whole for every piece: F1 2011's races copied tens of MB per
         // frame); not when the program reads the vertex index itself (gl_VertexIndex includes the offset)
         uint firstVertex = minIndex > 0 && (d.VertexProgram.Info.Program.Flags & Core.Gxm.Shader.GxpProgram.FlagIndexUsed) == 0 ? minIndex : 0;
-        int vertexOffset = -(int)firstVertex;
+        // (a device that loses draws with a negative offset gets the indices rewritten instead: GpuQuirk.AvoidNegativeVertexOffset)
+        bool rewriteIndices = firstVertex != 0 && _core.Caps.Has(GpuQuirk.AvoidNegativeVertexOffset);
+        int vertexOffset = rewriteIndices ? 0 : -(int)firstVertex;
         // a fan on a device that draws fans as lists: its indices rewritten into the upload ring (TriangleFanIndices)
         bool fanAsList = _core.TriangleFansAsLists && Formats.Topology(d.PrimitiveType) == PrimitiveTopology.TriangleFan;
         uint drawIndexCount = fanAsList ? TriangleFanIndices.ListIndexCount(d.IndexCount) : d.IndexCount;
@@ -1616,12 +1618,21 @@ public sealed unsafe partial class VulkanRenderer
         ulong ibOff;
         if (fanAsList)
         {
-            (ib, ibOff) = UploadFanAsList(d.IndexAddress, d.IndexCount, d.Index32, drawIndexCount);
+            (ib, ibOff) = UploadFanAsList(d.IndexAddress, d.IndexCount, d.Index32, drawIndexCount, rewriteIndices ? firstVertex : 0);
+        }
+        else if (rewriteIndices)
+        {
+            (ib, ibOff) = UploadIndicesFrom(d.IndexAddress, d.IndexCount, d.Index32, firstVertex);
         }
         else
         {
             (ib, ibOff) = UploadRange(d.IndexAddress, d.IndexCount * (uint)indexSize);
         }
+        if (rewriteIndices)
+        {
+            _statIndexRewrites++;
+        }
+
         ProfMark(ProfPhase.GeoIndex);
         Buffer* vbufs = stackalloc Buffer[17];
         ulong* voffs = stackalloc ulong[17];
@@ -2016,14 +2027,53 @@ public sealed unsafe partial class VulkanRenderer
         return Core.Gpu.FetchSplit.Pieces(raw, d.Index32, topology == PrimitiveTopology.TriangleStrip, _fetchPieces, FetchSplitMax);
     }
 
-    /// <summary>A fan's guest indices as a triangle list in the upload ring (<see cref="TriangleFanIndices.ToList"/>).</summary>
-    private (Buffer Buffer, ulong Offset) UploadFanAsList(uint indexAddress, uint fanIndexCount, bool index32, uint listIndexCount)
+    /// <summary>Draws whose indices were rewritten (<see cref="GpuQuirk.AvoidNegativeVertexOffset"/>; PERF sync line).</summary>
+    private long _statIndexRewrites;
+
+    /// <summary>A draw's guest indices in the upload ring, each less <paramref name="firstVertex"/> (the lowest of them).</summary>
+    private (Buffer Buffer, ulong Offset) UploadIndicesFrom(uint indexAddress, uint indexCount, bool index32, uint firstVertex)
+    {
+        int byteCount = (int)indexCount * (index32 ? 4 : 2);
+        (Buffer buffer, ulong offset, nint pointer) = Upload((ulong)byteCount, 4);
+        Span<byte> indices = new((void*)pointer, byteCount);
+        GuestMemory.ReadSpan(indexAddress, byteCount).CopyTo(indices);
+        SubtractFromIndices(indices, index32, firstVertex);
+        return (buffer, offset);
+    }
+
+    private static void SubtractFromIndices(Span<byte> indices, bool index32, uint firstVertex)
+    {
+        if (index32)
+        {
+            foreach (ref uint index in System.Runtime.InteropServices.MemoryMarshal.Cast<byte, uint>(indices))
+            {
+                index -= firstVertex;
+            }
+
+            return;
+        }
+
+        foreach (ref ushort index in System.Runtime.InteropServices.MemoryMarshal.Cast<byte, ushort>(indices))
+        {
+            index = (ushort)(index - firstVertex);
+        }
+    }
+
+    /// <summary>A fan's guest indices as a triangle list in the upload ring (<see cref="TriangleFanIndices.ToList"/>), each
+    /// less <paramref name="firstVertex"/>.</summary>
+    private (Buffer Buffer, ulong Offset) UploadFanAsList(uint indexAddress, uint fanIndexCount, bool index32, uint listIndexCount, uint firstVertex)
     {
         int indexSize = index32 ? 4 : 2;
         int listBytes = (int)listIndexCount * indexSize;
         (Buffer buffer, ulong offset, nint pointer) = Upload((ulong)listBytes, 4);
         ReadOnlySpan<byte> fan = GuestMemory.ReadSpan(indexAddress, (int)fanIndexCount * indexSize);
-        TriangleFanIndices.ToList(fan, index32, new Span<byte>((void*)pointer, listBytes));
+        Span<byte> list = new((void*)pointer, listBytes);
+        TriangleFanIndices.ToList(fan, index32, list);
+        if (firstVertex != 0)
+        {
+            SubtractFromIndices(list, index32, firstVertex);
+        }
+
         return (buffer, offset);
     }
 

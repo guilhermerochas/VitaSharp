@@ -84,6 +84,7 @@ version (without driver properties: vendor plus Vita3K's rule, a Qualcomm major 
 | `CustomDriverCapable` | Qualcomm | the Android UI may offer custom drivers | Vita3K `support_custom_drivers()` |
 | `Msaa2xAs4x` | any device with 4 but not 2 framebuffer samples | 2X scenes render with 4 samples | capability |
 | `ConservativeMemoryBudget` | tile-based or unified-memory device without `VK_EXT_memory_budget` | eviction at 50% of the heap | capability |
+| `AvoidNegativeVertexOffset` | "Apple Paravirtual device" (MoltenVK in a macOS virtual machine, as the CI runner) | a draw whose lowest index is not 0 is drawn with rewritten indices and `vertexOffset` 0 instead of a negative one | measured on the CI runner: draws lost when their vertices lie further into the upload ring |
 | `FarPlaneDiscard` | only forced on (`+FarPlaneDiscard`, testing); until 09/11/2026 the default without `shaderClipDistance` (Mali) | far plane as a fragment `discard` (`ShaderGenerator.FarPlane`, part of the shader pack key). It repeated the hardware's far clip (depth clamp has been off since GXM's near plane is clipped) and, in every fragment shader, cost the early depth/stencil tests and forward pixel kill on Mali; the default now turns depth clamp off and lets the hardware clip both planes | measured on Mali-G57 |
 
 Measured on real devices (the startup log's `Vulkan 1.x features missing`, `Vulkan limits`, `Vulkan formats` and

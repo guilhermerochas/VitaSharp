@@ -138,6 +138,11 @@ public enum GpuQuirk : long
     /// driver) a vertex shader reading its bone palette from such a binding lost the device (FIFA 13 match start,
     /// reproduced with one draw replayed on the phone; VITASHARP_UB_SHARE=0 runs the same frame).</summary>
     AvoidSplitUniformSlots = 1L << 15,
+    /// <summary>Draws never use a negative vertexOffset: a draw whose lowest index is not 0 gets its indices rewritten to
+    /// start at 0 (the vertices are uploaded from that index on). The virtual machine GPU of the macOS CI runner ("Apple
+    /// Paravirtual device") loses draws with a negative Metal baseVertex when the vertex buffer is bound further into
+    /// the upload ring. Not seen on another GPU; VITASHARP_GPU_QUIRKS=+AvoidNegativeVertexOffset tries it on one.</summary>
+    AvoidNegativeVertexOffset = 1L << 16,
 }
 
 /// <summary>Driver limits the renderer checks (a subset of VkPhysicalDeviceLimits).</summary>
@@ -572,6 +577,11 @@ public static class GpuQuirkTable
         {
             quirks |= GpuQuirk.TileBased;
             reasons.Add($"{GpuQuirk.TileBased}: {GpuCapabilities.VendorName(vendor)} renders in tiles");
+        }
+        if (DriverOf(dev.VendorId, dev.DriverId, dev.DriverVersion) == GpuDriver.MoltenVk && dev.DeviceName.Contains("Paravirtual", StringComparison.OrdinalIgnoreCase))
+        {
+            quirks |= GpuQuirk.AvoidNegativeVertexOffset;
+            reasons.Add($"{GpuQuirk.AvoidNegativeVertexOffset}: the {dev.DeviceName} of a macOS virtual machine loses draws with a negative vertex offset, their indices are rewritten");
         }
         if ((limits.FramebufferSampleCounts & 2) == 0 && (limits.FramebufferSampleCounts & 4) != 0)
         {

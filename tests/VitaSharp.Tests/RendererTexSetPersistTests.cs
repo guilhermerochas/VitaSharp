@@ -339,10 +339,12 @@ public sealed class RendererTexSetPersistTests(GuestMemoryFixture fx)
     /// <see cref="ThousandsOfFramesOfChangingTexturesDoNotGrowTheManagedHeap"/>.</summary>
     private const string HeapGrowthVariable = "VitaSharpTests_TexSetHeapGrowth";
 
-    /// <summary>The managed heap with nothing left to finalize: objects waiting for their finalizer keep what they point at
-    /// for one more collection, and <see cref="GC.GetTotalMemory"/> alone stops at the first collection that changes the
-    /// heap by less than 5%.</summary>
-    private static long SettledHeap()
+    /// <summary>The bytes of the objects the managed heap holds with nothing left to finalize: objects waiting for their
+    /// finalizer keep what they point at for one more collection. The free space between the objects is left out: a
+    /// collection that sweeps without compacting leaves the frames' dead objects as holes in generation 2, and
+    /// <see cref="GC.GetTotalMemory"/> counted them on the macOS runner (12 KB per frame, until a collection compacted the
+    /// heap) while the objects stayed the same to within 20 KB over 8,700 frames.</summary>
+    private static long LiveHeapBytes()
     {
         for (int i = 0; i < 3; i++)
         {
@@ -350,7 +352,9 @@ public sealed class RendererTexSetPersistTests(GuestMemoryFixture fx)
             GC.WaitForPendingFinalizers();
         }
 
-        return GC.GetTotalMemory(forceFullCollection: true);
+        GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: true, compacting: true);
+        GCMemoryInfo collection = GC.GetGCMemoryInfo(GCKind.FullBlocking);
+        return collection.HeapSizeBytes - collection.FragmentedBytes;
     }
 
     /// <summary>Thousands of frames whose textures keep changing: the sets that exist stop growing after the first frames, and
@@ -382,7 +386,7 @@ public sealed class RendererTexSetPersistTests(GuestMemoryFixture fx)
             if (frame == WarmFrames)
             {
                 setsAfterWarmUp = screen.Renderer.KeptTexSetCount;
-                heapAfterWarmUp = heapGrowthFile != null ? SettledHeap() : 0;
+                heapAfterWarmUp = heapGrowthFile != null ? LiveHeapBytes() : 0;
             }
 
             // a texture changes in two frames of three (each change replaces a view: every kept set is written again)
@@ -396,7 +400,7 @@ public sealed class RendererTexSetPersistTests(GuestMemoryFixture fx)
 
         if (heapGrowthFile != null)
         {
-            File.WriteAllText(heapGrowthFile, (SettledHeap() - heapAfterWarmUp).ToString(CultureInfo.InvariantCulture));
+            File.WriteAllText(heapGrowthFile, (LiveHeapBytes() - heapAfterWarmUp).ToString(CultureInfo.InvariantCulture));
         }
 
         int sets = screen.Renderer.KeptTexSetCount;
