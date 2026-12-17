@@ -121,6 +121,7 @@ public sealed class NativeGameState
         if (_power != null && OperatingSystem.IsAndroidVersionAtLeast(30))
         {
             _headroom = _power.GetThermalHeadroom(0);
+            HostClusters.SetThermalHeadroom(_headroom);
         }
     }
 

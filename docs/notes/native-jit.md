@@ -211,6 +211,8 @@ After a load FIFA 13 on a phone asked the JIT workers for ~70 thousand blocks in
   core translates, for 800 ms at most; the rest goes on in the background, behind the game's requests.
 - **Placement** (`Block.FromState`): in the hot code at once, outside `Jit.AheadBudget`. The last 32 MB of the arena stay for
   the game's requests. The first run only publishes the block.
+- **A load refused, or undone after a failure**: the translation ends before the game from before is put back, and nothing is
+  recorded for that state.
 - **No list, a damaged one, another build or another version of the game**: the load is as before. States that a front-end
   keeps in memory (rewinding) neither read nor write lists.
 - **Log and F8**: "PERF load state": blocks in the list, translated before and after the game stopped and in how long, and

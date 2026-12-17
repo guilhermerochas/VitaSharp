@@ -439,10 +439,10 @@ public static partial class Scheduler
     /// waiting for its core (threadmgr preempts only for a strictly higher priority, see the class summary).</summary>
     public static bool ShouldYield(GuestThread t)
     {
-        return ShouldYield(t, EqualPrioritySlicing);
+        return ShouldYield(t, EqualPrioritySlicing, endsHold: false);
     }
 
-    private static bool ShouldYield(GuestThread t, bool toEquals)
+    private static bool ShouldYield(GuestThread t, bool toEquals, bool endsHold)
     {
         Pool pool = PoolOf(t);
         int cores = CoresOf(pool);
@@ -465,7 +465,8 @@ public static partial class Scheduler
                 return true;
             }
 
-            return toEquals && pool.Running >= cores && SamePriorityWaiting(pool, t.Priority, t.CoreIndex, cores) && AnEqualTakesTheTurn(pool, cores, t.CoreIndex);
+            return toEquals && pool.Running >= cores && (endsHold || !IsHeld(pool, t, cores)) && SamePriorityWaiting(pool, t.Priority, t.CoreIndex, cores)
+                && AnEqualTakesTheTurn(pool, cores, t.CoreIndex);
         }
     }
 
@@ -713,7 +714,7 @@ public static partial class Scheduler
     /// </summary>
     public static void Yield(GuestThread t)
     {
-        Yield(t, EqualPrioritySlicing);
+        Yield(t, EqualPrioritySlicing, endsHold: false);
     }
 
     /// <summary>
@@ -723,12 +724,12 @@ public static partial class Scheduler
     /// </summary>
     public static void YieldToEquals(GuestThread t)
     {
-        Yield(t, true);
+        Yield(t, true, endsHold: true);
     }
 
-    private static void Yield(GuestThread t, bool toEquals)
+    private static void Yield(GuestThread t, bool toEquals, bool endsHold)
     {
-        if (!t.HasCore || !ShouldYield(t, toEquals))
+        if (!t.HasCore || !ShouldYield(t, toEquals, endsHold))
         {
             return;
         }
