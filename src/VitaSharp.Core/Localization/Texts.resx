@@ -3564,6 +3564,12 @@
   <data name="MStorageMoveWaitsGame" xml:space="preserve">
     <value>The data move waits until the game is closed</value>
   </data>
+  <data name="MGameWaitsPrevious" xml:space="preserve">
+    <value>Closing the previous game. This one opens right after</value>
+  </data>
+  <data name="MGamePreviousStuck" xml:space="preserve">
+    <value>The previous game has not finished closing. Try again in a moment</value>
+  </data>
   <data name="MStorageMoveNoSpace" xml:space="preserve">
     <value>Not enough free space to move the data ({0}). Nothing was lost: what was not moved is still in Android/data.</value>
   </data>

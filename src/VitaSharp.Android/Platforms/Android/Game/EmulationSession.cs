@@ -710,7 +710,7 @@ public sealed partial class EmulationSession : IDisposable
         RecordStatistics();
         try
         {
-            GameProcessMarker.Clear(AppServices.Data.GameProcessFile, global::Android.OS.Process.MyPid());
+            GameProcessMarker.SessionEnded(AppServices.Data.GameProcessFile, global::Android.OS.Process.MyPid());
         }
         catch (IOException) { }
         Log.Info($"Session of {_game.TitleId} ends after {_played.Elapsed:hh\\:mm\\:ss}, {Frames} frames");

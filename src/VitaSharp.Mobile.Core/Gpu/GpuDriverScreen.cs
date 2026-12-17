@@ -172,7 +172,7 @@ public sealed class GpuDriverScreen
 
     /// <summary>True when <paramref name="running"/> loaded a configuration other than the current one: the change only
     /// takes effect when that game restarts.</summary>
-    public bool RestartNeeded(GameProcessInfo? running) => running != null && running.GpuConfig != Config;
+    public bool RestartNeeded(GameProcessInfo? running) => running is { Leaving: false } && running.GpuConfig != Config;
 }
 
 /// <summary>A labelled value, feature or quirk line of the "Informacoes da GPU" view.</summary>

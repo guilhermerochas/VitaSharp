@@ -29,7 +29,8 @@ namespace VitaSharp.Android.Game;
 /// than a MAUI page: it owns the SurfaceHolder callbacks, the key/motion events of physical controllers and the
 /// lifecycle the emulation follows. It runs in its own process (":game"): every game starts in a fresh process, like the
 /// desktop launcher's "run", so no emulator state carries over between games and a GPU driver change applies on the
-/// next start. Leaving the game ends the process.
+/// next start. Leaving the game ends the process: the session ends at once, not when Android destroys the screen, and
+/// the next start waits until the process is gone (<see cref="GameLaunchWait"/>, <see cref="GameProcessLife"/>).
 /// </summary>
 [Activity(Label = "VitaSharp", Process = ":game", Theme = "@style/VitaSharp.GameTheme",
     ScreenOrientation = ScreenOrientation.SensorLandscape, LaunchMode = LaunchMode.SingleTask, Exported = false,
@@ -46,7 +47,14 @@ public sealed partial class GameActivity : Activity, ISurfaceHolderCallback, Inp
     public static GameEntry SystemShell() =>
         new(SystemTitleId, Loc.Get("MVitaSystem"), "", "sys", System.IO.Path.Combine(AppServices.Data.Fs, "vs0", "vsh", "shell"), null, 0);
 
+    /// <summary>Which game screen this process belongs to, and whether it is ending.</summary>
+    static readonly GameProcessLife s_life = new();
+
+    /// <summary>The newest start asked for in this process: it replaces one that still waits.</summary>
+    static int s_launch;
+
     EmulationSession? _session;
+    System.Threading.Thread? _sessionEnd;
     GameDisplayTuning? _displayTuning;
     AndroidVulkanSurface? _surface;
     SurfaceView? _view;
@@ -79,9 +87,37 @@ public sealed partial class GameActivity : Activity, ISurfaceHolderCallback, Inp
     /// <summary>What the screens told the player before this start, for the log and the F8 capture.</summary>
     public const string ExtraTold = "told";
 
-    /// <summary>Starts a game from the UI process; <paramref name="loadSlot"/> 1-6 opens it already in that save state.</summary>
-    public static void Launch(Context context, string titleId, bool wakeScreen = false, int loadSlot = 0, string told = "")
+    /// <summary>The start was already asked for again once (<see cref="ReopenInNewProcess"/>).</summary>
+    public const string ExtraReopened = "reopened";
+
+    /// <summary>Starts a game from the UI process; <paramref name="loadSlot"/> 1-6 opens it already in that save state.
+    /// The process of a game that was just left ends first (it is still saving).</summary>
+    public static async void Launch(Context context, string titleId, bool wakeScreen = false, int loadSlot = 0, string told = "", bool reopened = false)
     {
+        int launch = ++s_launch;
+        GameLaunchWaited waited = await GameLaunchWait.ForLeavingGameAsync(
+            () => GameProcessMarker.Read(AppServices.Data.GameProcessFile, GameProcessMarker.IsGameProcess),
+            () => System.Environment.TickCount64,
+            Task.Delay,
+            () => Toast.MakeText(context, Loc.Get("MGameWaitsPrevious"), ToastLength.Long)?.Show());
+        if (waited.Line.Length > 0)
+        {
+            Log.Info($"Start of {titleId}: {waited.Line}");
+            told = told.Length > 0 ? told + ", " + waited.Line : waited.Line;
+        }
+
+        if (launch != s_launch)
+        {
+            Log.Info($"Start of {titleId}: another start was asked for meanwhile");
+            return;
+        }
+
+        if (!waited.Ended)
+        {
+            Toast.MakeText(context, Loc.Get("MGamePreviousStuck"), ToastLength.Long)?.Show();
+            return;
+        }
+
         var intent = new Intent(context, typeof(GameActivity));
         intent.PutExtra(ExtraTitleId, titleId);
         if (wakeScreen)
@@ -99,6 +135,12 @@ public sealed partial class GameActivity : Activity, ISurfaceHolderCallback, Inp
         {
             intent.PutExtra(ExtraTold, told);
         }
+
+        if (reopened)
+        {
+            intent.PutExtra(ExtraReopened, true);
+        }
+
         if (context is not Activity)
             intent.AddFlags(ActivityFlags.NewTask);
         context.StartActivity(intent);
@@ -110,6 +152,13 @@ public sealed partial class GameActivity : Activity, ISurfaceHolderCallback, Inp
     /// </summary>
     public static async Task RestartAsync(Context context, GameProcessInfo running)
     {
+        if (GameProcessMarker.Read(AppServices.Data.GameProcessFile, GameProcessMarker.IsGameProcess) is { Leaving: true })
+        {
+            // the player left it meanwhile: it saves and ends by itself
+            Launch(context, running.TitleId);
+            return;
+        }
+
         Log.Info($"Restarting {running.TitleId} (pid {running.Pid}) for a new GPU driver configuration");
         Process.KillProcess(running.Pid);
         for (int i = 0; i < 60 && GameProcessMarker.IsGameProcess(running.Pid); i++)
@@ -149,6 +198,13 @@ public sealed partial class GameActivity : Activity, ISurfaceHolderCallback, Inp
     {
         base.OnCreate(savedInstanceState);
         AppServices.Initialize(this, gameProcess: true);
+        if (!s_life.Enter(this))
+        {
+            ReopenInNewProcess(Intent);
+            Finish();
+            return;
+        }
+
         Window?.AddFlags(WindowManagerFlags.KeepScreenOn);
         if (Intent?.GetBooleanExtra(ExtraWakeScreen, false) == true)
             WakeScreen();
@@ -245,6 +301,12 @@ public sealed partial class GameActivity : Activity, ISurfaceHolderCallback, Inp
     protected override void OnNewIntent(Intent? intent)
     {
         base.OnNewIntent(intent);
+        if (!s_life.Runs(this))
+        {
+            ReopenInNewProcess(intent);
+            return;
+        }
+
         int slot = GameStates.LaunchSlot(intent?.GetIntExtra(ExtraLoadSlot, 0) ?? 0);
         if (slot > 0 && _session is { } session && intent?.GetStringExtra(ExtraTitleId) == session.Game.TitleId)
         {
@@ -252,9 +314,35 @@ public sealed partial class GameActivity : Activity, ISurfaceHolderCallback, Inp
         }
     }
 
+    /// <summary>A start that reached this process while its game is ending: the screens' process asks for the game again,
+    /// which waits for this process to end. Once: a start refused twice tells the player instead of going round.</summary>
+    void ReopenInNewProcess(Intent? start)
+    {
+        string titleId = start?.GetStringExtra(ExtraTitleId) ?? "";
+        if (start?.GetBooleanExtra(ExtraReopened, false) == true)
+        {
+            Log.Error($"Start of {titleId} reached the process of a game that is ending (pid {Process.MyPid()}) twice: given up");
+            Toast.MakeText(this, Loc.Get("MGamePreviousStuck"), ToastLength.Long)?.Show();
+            return;
+        }
+
+        Log.Warn($"Start of {titleId} reached the process of a game that is ending (pid {Process.MyPid()}): asked for again in a new process");
+        var intent = new Intent(this, typeof(MainActivity));
+        intent.AddFlags(ActivityFlags.ClearTop | ActivityFlags.SingleTop);
+        intent.PutExtra(ExtraTitleId, titleId);
+        intent.PutExtra(ExtraReopened, true);
+        intent.PutExtra(ExtraLoadSlot, GameStates.LaunchSlot(start?.GetIntExtra(ExtraLoadSlot, 0) ?? 0));
+        StartActivity(intent);
+    }
+
     async Task StartSessionAsync(GameEntry game, int loadSlot)
     {
         string password = await AppServices.RpcnPasswordAsync();
+        if (!s_life.Runs(this))
+        {
+            return; // left meanwhile
+        }
+
         try
         {
             string told = Intent?.GetStringExtra(ExtraTold) is { Length: > 0 } before ? ", " + before : "";
@@ -440,15 +528,78 @@ public sealed partial class GameActivity : Activity, ISurfaceHolderCallback, Inp
         RemoveLoadingScreen();
         AppServices.Gamepads.DevicesChanged -= OnGamepadsChanged;
         _inputManager?.UnregisterInputDeviceListener(this);
-        _session?.Dispose();
-        _session = null;
-        _sensors?.Dispose();
-        _surface?.Dispose();
-        base.OnDestroy();
-        // the game process exists for one game: end it so the next game starts clean
         if (IsFinishing)
-            Process.KillProcess(Process.MyPid());
+        {
+            MarkLeaving(); // removed from the recent apps: Android finishes the screen itself
+        }
+
+        // Android may stop a process without screens at any time: this one keeps the process until the session is saved
+        EndSession();
+        _sessionEnd?.Join();
+        _surface?.Dispose();
+        _sensors?.Dispose();
+        bool endsProcess = s_life.Destroyed(this);
+        base.OnDestroy();
+        if (endsProcess)
+        {
+            EndProcess();
+        }
     }
+
+    public override void Finish()
+    {
+        MarkLeaving();
+        base.Finish();
+        EndSession();
+    }
+
+    /// <summary>From here on the next start waits for this process to end. Written before Android shows the screens
+    /// again, so no start can miss it.</summary>
+    void MarkLeaving()
+    {
+        if (!s_life.Leave(this))
+        {
+            return;
+        }
+
+        try
+        {
+            GameProcessMarker.MarkLeaving(AppServices.Data.GameProcessFile, Process.MyPid(), Intent?.GetStringExtra(ExtraTitleId) ?? "");
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            Log.Warn($"Game process marker: {e.Message}");
+        }
+    }
+
+    /// <summary>Ends the session on a thread of its own, so the main thread still answers a start that reaches this
+    /// process; the process ends after it when the game was left. Android destroys the screen seconds later.</summary>
+    void EndSession()
+    {
+        if (_session is not { } session)
+        {
+            return;
+        }
+
+        _session = null;
+        session.SurfaceDestroyed(); // the window goes on its own from here
+        _sessionEnd = new System.Threading.Thread(() =>
+        {
+            session.Dispose();
+            if (s_life.Leaving)
+            {
+                RunOnUiThread(EndProcess);
+            }
+        })
+        {
+            IsBackground = true,
+            Name = "session end"
+        };
+        _sessionEnd.Start();
+    }
+
+    /// <summary>The game process exists for one game: it ends so the next game starts clean.</summary>
+    static void EndProcess() => Process.KillProcess(Process.MyPid());
 
     public override void OnBackPressed() => OpenMenu();
 
@@ -816,6 +967,7 @@ public sealed partial class GameActivity : Activity, ISurfaceHolderCallback, Inp
     /// activity finishes (before its onDestroy).</summary>
     void Leave()
     {
+        MarkLeaving();
         _session?.RecordStatistics();
         // a "Gravar tudo" recording running or being saved is completed first, with a notice on screen
         if (_session?.Capture is { } c && (c.IsRecording || !c.Idle.IsSet))
@@ -841,6 +993,11 @@ public sealed partial class GameActivity : Activity, ISurfaceHolderCallback, Inp
     /// <summary>A reboot of the emulated system: the session ends and a new one boots the same title (no save state).</summary>
     void Reboot(GameEntry game)
     {
+        if (!s_life.Runs(this))
+        {
+            return; // the player left meanwhile
+        }
+
         _fpsTimer?.Dispose();
         _fpsTimer = null;
         _session?.Dispose();

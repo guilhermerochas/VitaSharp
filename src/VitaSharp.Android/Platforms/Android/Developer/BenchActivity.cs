@@ -233,9 +233,9 @@ public sealed class BenchActivity : Activity
     /// <summary>Ends the running game process (same app: this process may kill it) and waits until it is gone.</summary>
     static void EndGame()
     {
-        if (GameProcessMarker.Read(AppServices.Data.GameProcessFile, GameProcessMarker.IsGameProcess) is not { } running)
+        if (GameProcessMarker.Read(AppServices.Data.GameProcessFile, GameProcessMarker.IsGameProcess) is not { Leaving: false } running)
         {
-            return;
+            return; // none, or one that ends by itself: the next start waits for it
         }
 
         global::Android.OS.Process.KillProcess(running.Pid);
