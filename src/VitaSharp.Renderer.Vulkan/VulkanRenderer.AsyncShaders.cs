@@ -317,11 +317,12 @@ public sealed unsafe partial class VulkanRenderer
 
                     GxmVertexProgram gxmVertexProgram = d.VertexProgram;
                     uint vmask = VertexVaryingMask(d);
+                    uint fragmentClip = FragmentClip(d);
                     ulong vk = HintKey(d.VertexTextures, gxmVertexProgram.Info.TexturesUsed, gxmVertexProgram.Attributes, gxmVertexProgram.Streams, 0, varyingMask: vmask, scaledPointSize: gxmVertexProgram.Info.Program.WritesPointSize,
-                        texcoordRemap: d.FragmentProgram.TexcoordRemap);
+                        texcoordRemap: d.FragmentProgram.TexcoordRemap, fragmentClip: fragmentClip);
                     if (NeedsJob(gxmVertexProgram.Info.Program, vk))
                     {
-                        Queue(gxmVertexProgram.Info.Program, vk, VertexHints(d, vmask));
+                        Queue(gxmVertexProgram.Info.Program, vk, VertexHints(d, vmask) with { FragmentClip = fragmentClip });
                     }
                     else
                     {
@@ -330,10 +331,11 @@ public sealed unsafe partial class VulkanRenderer
 
                     GxmFragmentProgram gxmFragmentProgram = d.FragmentProgram;
                     uint cf = onWorker ? _workerPrefetchColorFormat : _prefetchColorFormat;
-                    ulong fk = HintKey(d.FragmentTextures, gxmFragmentProgram.Info.TexturesUsed, null, null, cf, outputFormat: NativeOutputFormat(gxmFragmentProgram));
+                    ulong fk = HintKey(d.FragmentTextures, gxmFragmentProgram.Info.TexturesUsed, null, null, cf, outputFormat: NativeOutputFormat(gxmFragmentProgram),
+                        fragmentClip: fragmentClip);
                     if (NeedsJob(gxmFragmentProgram.Info.Program, fk))
                     {
-                        Queue(gxmFragmentProgram.Info.Program, fk, FragmentHints(d, cf));
+                        Queue(gxmFragmentProgram.Info.Program, fk, FragmentHints(d, cf) with { FragmentClip = fragmentClip });
                     }
                     else
                     {
@@ -434,13 +436,20 @@ public sealed unsafe partial class VulkanRenderer
         // (or, with pixel interlock, the interlock variant: VulkanRenderer.Interlock.cs)
         byte drawMask = !drawState.Front.FragmentEnabled || d.FragmentProgram.Info.Program.IsOutputUndefined ? (byte)0 : (byte)(blend?.ColorMask ?? 0xF);
         bool interlockPass = fetchPass && InterlockPredicted(scene.Attach, drawMask);
+        uint fragmentClip = FragmentClip(d);
         ulong fetchKey = interlockPass
-            ? HintKey(d.FragmentTextures, d.FragmentProgram.Info.TexturesUsed, null, null, colorFormat, false, NativeOutputFormat(d.FragmentProgram), interlock: true)
+            ? HintKey(d.FragmentTextures, d.FragmentProgram.Info.TexturesUsed, null, null, colorFormat, false, NativeOutputFormat(d.FragmentProgram), interlock: true, fragmentClip: fragmentClip)
             : ms || fetchPass
-            ? HintKey(d.FragmentTextures, d.FragmentProgram.Info.TexturesUsed, null, null, colorFormat, true, NativeOutputFormat(d.FragmentProgram), fetchSingle: fetchPass)
+            ? HintKey(d.FragmentTextures, d.FragmentProgram.Info.TexturesUsed, null, null, colorFormat, true, NativeOutputFormat(d.FragmentProgram), fetchSingle: fetchPass,
+                fragmentClip: fragmentClip)
             : 0;
         ShaderHints? fetchHints = ms ? FragmentHintsInputFetch(d, colorFormat) : interlockPass ? FragmentHintsInterlock(d, colorFormat)
             : fetchPass ? FragmentHintsInputFetchSingle(d, colorFormat) : null;
+        if (fragmentClip != 0 && fetchHints != null)
+        {
+            fetchHints = fetchHints with { FragmentClip = fragmentClip };
+        }
+
         var job = new PipelineJob(gxmVertexProgram, vk, d.FragmentProgram.Info.Program, fk, fetchKey, fetchHints,
             scene, blend, drawState.Front.FragmentEnabled, d.PrimitiveType, drawState.Front.PolygonMode, staticKey);
         if (!EnsureShaderWorkers())

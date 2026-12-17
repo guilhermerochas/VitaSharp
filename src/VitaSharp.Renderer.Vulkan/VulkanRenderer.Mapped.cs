@@ -864,11 +864,16 @@ public sealed unsafe partial class VulkanRenderer
         _ => 4,
     };
 
+    /// <summary>Whether the pixels of the target's image, copied as they are, are the bytes the surface has in guest
+    /// memory (and so can go into the mirror or be read as another format).</summary>
+    private static bool ImageHoldsGuestBytes(RenderTarget rt) =>
+        rt.Format != Format.B8G8R8A8Unorm && HostBytesPerPixel(rt.Format) == Formats.ColorBytesPerPixel(rt.ColorFormat)
+        && !Formats.HoldsFiveBitReordered(rt.ColorFormat, rt.Format);
+
     /// <summary>Copies a render target into the mirror (guest layout) when it changed. False when the layouts differ.</summary>
     private bool MirrorRenderTarget(RenderTarget rt)
     {
-        int guestBpp = Formats.ColorBytesPerPixel(rt.ColorFormat);
-        if (rt.Format == Format.B8G8R8A8Unorm || HostBytesPerPixel(rt.Format) != guestBpp || Formats.HoldsFiveBitReordered(rt.ColorFormat, rt.Format))
+        if (!ImageHoldsGuestBytes(rt))
         {
             Log.WarnOnce($"mirror-fmt-{rt.ColorFormat:X8}", $"[gpu] render target 0x{rt.Address:X8} ({rt.Format}) cannot be read as memory: its layout differs from guest format 0x{rt.ColorFormat:X8}");
             return false;

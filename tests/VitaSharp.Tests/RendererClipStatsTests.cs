@@ -77,6 +77,39 @@ public sealed class RendererClipStatsTests(GuestMemoryFixture fx, ITestOutputHel
             + "0x81000000 256x256 1 scenes 1 draws: in 100, clipping 100 -> 90, fragments 0, 0-fragment draws 1 (fully clipped 0)", line);
     }
 
+    /// <summary>The draws whose fragment program writes its own depth (DEPTHF) and how many of them clamp depth instead
+    /// of clipping at the near plane, in total and per scene target (Zero Time Dilemma on Mali: its DEPTHF rooms were
+    /// drawn unclamped and clipped away); a window without such draws keeps the line as it was.</summary>
+    [Fact]
+    public void TheClipLineCountsTheDepthWritingDrawsAndTheClampedOnes()
+    {
+        var total = new VulkanRenderer.ClipCounts { Scenes = 2 };
+        var room = new VulkanRenderer.ClipCounts { Scenes = 1 };
+        var menu = new VulkanRenderer.ClipCounts { Scenes = 1 };
+        room.Add(2, 2, 2, 4000);
+        room.AddDepthDraw(clamped: true);
+        room.Add(2, 2, 0, 0);
+        room.AddDepthDraw(clamped: false);
+        menu.Add(2, 2, 2, 100);
+        total.Add(2, 2, 2, 4000);
+        total.AddDepthDraw(clamped: true);
+        total.Add(2, 2, 0, 0);
+        total.AddDepthDraw(clamped: false);
+        total.Add(2, 2, 2, 100);
+        var scenes = new List<(uint, uint, uint, VulkanRenderer.ClipCounts)>
+        {
+            (0x81000000, 960, 544, room),
+            (0x82000000, 960, 544, menu),
+        };
+
+        string line = VulkanRenderer.FormatClipLine(1, 60, total, scenes, [(3, 2, 0x81000000)], unmeasured: 0);
+
+        Assert.Equal("[clip] presents #1-#60: 3 draws in 2 scenes measured; primitives in 6, into clipping 6, out of clipping 4, fragments 4100; "
+            + "draws with 0 fragments 1 (fully clipped 1: p3#2@0x81000000; 0 rasterized with no fragment); depthf draws 2 (clamped 1); by scene target: "
+            + "0x81000000 960x544 1 scenes 2 draws: in 4, clipping 4 -> 2, fragments 4000, 0-fragment draws 1 (fully clipped 1), depthf draws 2 (clamped 1), "
+            + "0x82000000 960x544 1 scenes 1 draws: in 2, clipping 2 -> 2, fragments 100, 0-fragment draws 0 (fully clipped 0)", line);
+    }
+
     [Fact]
     public void TheStatisticsRunWhileTheDetailedLogIsOnUnlessTheOptionSaysOtherwise()
     {

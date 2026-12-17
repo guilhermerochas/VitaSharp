@@ -25,7 +25,8 @@ public static class ShaderOptions
     // bit 12 is retired: it meant the pixel-position registers read with byte 0 for every component (Killzone's light
     // classes in the wrong tiles); a pack record with it predates the bit below and only those shaders are rebuilt
     public const ulong EarlyTestsWithStores = 1ul << 13;
-    public const ulong PixelPositionRegisters = 1ul << 14;
+    // bit 14 is retired the same way: below native scale the registers held the attachment's pixel, not the guest's
+    public const ulong PixelPositionRegisters = 1ul << 15;
 
     /// <summary>Every field of the option word, with its name.</summary>
     public static readonly (ulong Mask, string Name)[] All =

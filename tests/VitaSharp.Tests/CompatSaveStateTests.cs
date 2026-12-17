@@ -49,13 +49,7 @@ public sealed class CompatSaveStateTests
     /// of the shared memory left there go first.</summary>
     private static void FreeTitleRange(GuestMemoryFixture fixture)
     {
-        for (uint address = SyntheticTitle.Base; address < SyntheticTitle.Base + 0x0010_0000; address += 0x1000)
-        {
-            if (fixture.Memory.FindBlock(address) is { } leftover)
-            {
-                fixture.Memory.Free(leftover.Address);
-            }
-        }
+        SyntheticTitle.FreeLeftoverBlocks(fixture.Memory);
     }
 
     /// <summary>A running synthetic title whose process may use SceCompat (a system program, as the PSP emulator).</summary>

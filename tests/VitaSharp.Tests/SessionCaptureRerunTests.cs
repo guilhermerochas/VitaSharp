@@ -32,12 +32,7 @@ public sealed class SessionCaptureRerunTests : IDisposable
 
         foreach (string dir in new[] { _recorded, _analyst })
         {
-            try
-            {
-                Directory.Delete(dir, true);
-            }
-            catch (IOException) { }
-            catch (UnauthorizedAccessException) { }
+            TempFolder.DeleteQuietly(dir);
         }
     }
 

@@ -38,6 +38,8 @@ public sealed class SchedulerSessionTests : IDisposable
         Scheduler.WaitsOver10Ms = 20;
         Scheduler.WaitsOver28Ms = 10;
         Scheduler.LongestLowPriorityWaitMicroseconds = 134_000;
+        Scheduler.LowPriorityWaitsOver10Ms = 5;
+        Scheduler.LowPriorityWaitsOver28Ms = 4;
     }
 
     [Fact]
@@ -50,6 +52,7 @@ public sealed class SchedulerSessionTests : IDisposable
 
         using var second = new HleHarness(_fixture, "session-second");
         Assert.Contains(": waits over 2 ms 0, 10 ms 0, 28 ms 0; longest of a low-priority thread 0.0 ms; cores given to starved threads 0 ", Scheduler.StarvedLine());
+        Assert.EndsWith("; low-priority waits over 10 ms 0, 28 ms 0", Scheduler.StarvedLine());
         Assert.True(Scheduler.StarvedPick); // the key is the process's, not the session's
     }
 

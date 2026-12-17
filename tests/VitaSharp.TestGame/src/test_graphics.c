@@ -1324,7 +1324,11 @@ static void check_samplers(Offscreen *target)
     gfx_offscreen_end(target);
     uint32_t level0 = gfx_offscreen_pixel(target, 8, 8);
     uint32_t level1 = gfx_offscreen_pixel(target, 36, 4);
-    result_check(AREA, "mipmap_levels", color_near(level0, 255, 0, 0, 255, 2) && color_near(level1, 0, 255, 0, 255, 2),
+    /* the internal resolution moves both: level 1 from 2^0.5 texels per attachment pixel on */
+    int green0 = 1.0f / gfx_res_scale() > 1.4142f ? 255 : 0;
+    int green1 = 2.0f / gfx_res_scale() > 1.4142f ? 255 : 0;
+    result_check(AREA, "mipmap_levels",
+                 color_near(level0, 255 - green0, green0, 0, 255, 2) && color_near(level1, 255 - green1, green1, 0, 255, 2),
                  "1:1 %08X 1:2 %08X", (unsigned int)level0, (unsigned int)level1);
 }
 

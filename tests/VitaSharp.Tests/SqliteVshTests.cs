@@ -69,11 +69,7 @@ public sealed class SqliteVshTests(GuestMemoryFixture fixture) : IDisposable
     public void Dispose()
     {
         _emu?.Dispose();
-        try
-        {
-            Directory.Delete(_root, true);
-        }
-        catch (IOException) { }
+        TempFolder.DeleteIgnoringIoErrors(_root);
     }
 
     [Fact]

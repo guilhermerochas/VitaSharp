@@ -24,16 +24,7 @@ public sealed class SdlGamepadsSharingTests : IDisposable
     public void Dispose()
     {
         Environment.SetEnvironmentVariable(EnvVars.Data, _savedData);
-        try
-        {
-            Directory.Delete(_root, true);
-        }
-        catch (IOException)
-        {
-        }
-        catch (UnauthorizedAccessException)
-        {
-        }
+        TempFolder.DeleteQuietly(_root);
     }
 
     private string PrepareData()

@@ -23,13 +23,7 @@ public sealed class PsmLicenseCaptureLineTests : IDisposable
 
     public void Dispose()
     {
-        try
-        {
-            Directory.Delete(_root, true);
-        }
-        catch (IOException)
-        {
-        }
+        TempFolder.DeleteIgnoringIoErrors(_root);
     }
 
     private static string NameFor(ulong account) => SystemServicesVsh.RifFileName(s_key, 0, account)!;

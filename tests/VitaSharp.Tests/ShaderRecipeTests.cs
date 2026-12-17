@@ -40,7 +40,8 @@ public class ShaderRecipeTests : IDisposable
                      FragmentHints(fetch: true) with { FetchInputSingleSample = true }, VertexHints() with { VaryingMask = 0x31 },
                      VertexHints() with { ScaledPointSize = true }, VertexHints() with { VaryingMask = 0x31, ScaledPointSize = true },
                      FragmentHints() with { FloatBitsOutput = true }, VertexHints() with { TexcoordRemap = 0x0F00000003 },
-                     VertexHints() with { TexcoordRemap = 0x31, VaryingMask = 0x31 } })
+                     VertexHints() with { TexcoordRemap = 0x31, VaryingMask = 0x31 }, VertexHints() with { FragmentClip = 0x03 },
+                     VertexHints() with { FragmentClip = 0xFF, TexcoordRemap = 0x31, VaryingMask = 0x31 }, FragmentHints(fetch: true) with { FragmentClip = 0x01, OutputRegisterFormat = 1 } })
         {
             var r = new ShaderRecipe(0x1122334455667788, h.Key(), h.Attributes.Length > 0, h);
             var back = ShaderRecipe.Decode(r.Encode());
@@ -59,6 +60,7 @@ public class ShaderRecipeTests : IDisposable
             Assert.Equal(h.ScaledPointSize, back.Hints.ScaledPointSize);
             Assert.Equal(h.FloatBitsOutput, back.Hints.FloatBitsOutput);
             Assert.Equal(h.TexcoordRemap, back.Hints.TexcoordRemap);
+            Assert.Equal(h.FragmentClip, back.Hints.FragmentClip);
             Assert.Equal(h.Key(), back.Hints.Key());
         }
     }
@@ -153,6 +155,22 @@ public class ShaderRecipeTests : IDisposable
         Assert.Equal(4, withMask[0]);
         Assert.Equal(plain.Length + 8, withMask.Length);
         Assert.Null(ShaderRecipe.Decode(withMask.AsSpan(0, withMask.Length - 1)));
+    }
+
+    [Fact]
+    public void FragmentClipVariantsHaveTheirOwnRecordAndLeaveOthersUnchanged()
+    {
+        ShaderHints h = VertexHints();
+        ShaderHints clipping = h with { FragmentClip = 0x03 };
+        byte[] plain = new ShaderRecipe(1, h.Key(), true, h).Encode();
+        Assert.Equal(2, plain[0]);
+        byte[] withClip = new ShaderRecipe(1, clipping.Key(), true, clipping).Encode();
+        Assert.Equal(6, withClip[0]);
+        Assert.Equal(plain.Length + 20, withClip.Length);
+        Assert.Null(ShaderRecipe.Decode(withClip.AsSpan(0, withClip.Length - 1)));
+        // a tag 6 record must carry clip distances
+        withClip.AsSpan(withClip.Length - 4).Clear();
+        Assert.Null(ShaderRecipe.Decode(withClip));
     }
 
     [Fact]

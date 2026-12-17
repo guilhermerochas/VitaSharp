@@ -816,6 +816,13 @@ public sealed unsafe class VkCore : IDisposable
             exts.Add(KhrSwapchain.ExtensionName);
         }
 
+        // when the frames reached the screen (VulkanRenderer.PresentTiming.cs); Android only: nothing changes elsewhere
+        DisplayTiming = present && OperatingSystem.IsAndroid() && devExts.Contains(DisplayTimingExtension);
+        if (DisplayTiming)
+        {
+            exts.Add(DisplayTimingExtension);
+        }
+
         if (portability)
         {
             exts.Add(PortabilitySubset);
@@ -912,6 +919,14 @@ public sealed unsafe class VkCore : IDisposable
             Vk.TryGetDeviceExtension(Instance, Device, out KhrSwapchain khrSwapchain);
             SwapchainExt = khrSwapchain;
         }
+
+        if (DisplayTiming)
+        {
+            _getPastPresentationTiming = (delegate* unmanaged<Device, SwapchainKHR, uint*, PastPresentationTimingGOOGLE*, Result>)(nint)Vk.GetDeviceProcAddr(Device, "vkGetPastPresentationTimingGOOGLE");
+            _getRefreshCycleDuration = (delegate* unmanaged<Device, SwapchainKHR, RefreshCycleDurationGOOGLE*, Result>)(nint)Vk.GetDeviceProcAddr(Device, "vkGetRefreshCycleDurationGOOGLE");
+            DisplayTiming = _getPastPresentationTiming != null && _getRefreshCycleDuration != null;
+        }
+
         // capabilities and active quirks, once at startup (also in the F10 capture's info.txt)
         foreach (string line in Caps.Describe().Split('\n'))
         {
@@ -920,6 +935,26 @@ public sealed unsafe class VkCore : IDisposable
     }
 
     public bool TextureCompressionBC, FillModeNonSolid, WideLines, OcclusionQueryPrecise, SamplerMirrorClampToEdge;
+
+    private const string DisplayTimingExtension = "VK_GOOGLE_display_timing";
+    private delegate* unmanaged<Device, SwapchainKHR, uint*, PastPresentationTimingGOOGLE*, Result> _getPastPresentationTiming;
+    private delegate* unmanaged<Device, SwapchainKHR, RefreshCycleDurationGOOGLE*, Result> _getRefreshCycleDuration;
+
+    /// <summary>VK_GOOGLE_display_timing is enabled: the presents can be followed to the screen.</summary>
+    public bool DisplayTiming { get; private set; }
+
+    /// <summary>vkGetPastPresentationTimingGOOGLE (<see cref="DisplayTiming"/> only).</summary>
+    internal Result GetPastPresentationTiming(Device device, SwapchainKHR swapchain, uint* count, PastPresentationTimingGOOGLE* timings) =>
+        _getPastPresentationTiming(device, swapchain, count, timings);
+
+    /// <summary>vkGetRefreshCycleDurationGOOGLE, nanoseconds (<see cref="DisplayTiming"/> only).</summary>
+    internal Result GetRefreshCycleDuration(Device device, SwapchainKHR swapchain, out ulong nanoseconds)
+    {
+        RefreshCycleDurationGOOGLE duration;
+        Result result = _getRefreshCycleDuration(device, swapchain, &duration);
+        nanoseconds = duration.RefreshDuration;
+        return result;
+    }
 
     /// <summary>The logicOp feature is enabled (the PSP GE's logic ops).</summary>
     public bool LogicOp;
@@ -957,8 +992,8 @@ public sealed unsafe class VkCore : IDisposable
     /// fragment program writes the real depth ld with DEPTHF. Clipped at z &lt; 0 (DepthClamp off) the whole room
     /// disappeared and only the subtitles were left. Only those pipelines change: every other program keeps the near
     /// clip of The Amazing Spider-Man fix. The far plane stays clipped by the vertex shader's clip distance (or the
-    /// GpuQuirk.FarPlaneDiscard discard); without either (Mali without the quirk) GpuQuirkTable masks the depthClamp
-    /// feature and this stays off. Vita3K clamps z instead of clipping it for every program (spirv_recompiler.cpp,
+    /// GpuQuirk.FarPlaneDiscard discard); without either (Mali) those fragment programs discard beyond it
+    /// (ShaderGenerator.FragmentClipFar). Vita3K clamps z instead of clipping it for every program (spirv_recompiler.cpp,
     /// make_vert_finalize_function: max(z, 0) per vertex).</summary>
     public bool FragmentDepthClamp;
 

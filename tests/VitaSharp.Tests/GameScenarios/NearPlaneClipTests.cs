@@ -170,16 +170,7 @@ public sealed class NearPlaneClipTests(GuestMemoryFixture fixture)
         }
         finally
         {
-            try
-            {
-                Directory.Delete(frames, true);
-            }
-            catch (IOException)
-            {
-            }
-            catch (UnauthorizedAccessException)
-            {
-            }
+            TempFolder.DeleteQuietly(frames);
         }
     }
 

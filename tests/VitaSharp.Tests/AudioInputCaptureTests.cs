@@ -28,13 +28,7 @@ public sealed class AudioInputCaptureTests(GuestMemoryFixture fixture) : IDispos
     {
         CaptureHooks.AudioInputs = null;
         _harness.Dispose();
-        try
-        {
-            Directory.Delete(_capture, true);
-        }
-        catch (IOException)
-        {
-        }
+        TempFolder.DeleteIgnoringIoErrors(_capture);
     }
 
     /// <summary>A CELP decoder (its control block) reading from <paramref name="stream"/>.</summary>

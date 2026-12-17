@@ -20,8 +20,8 @@ public sealed class GlobalRegisterPixelTests
     /// <summary>VPCK.U8 sa0.y byte 0 = byte 1 of G43 (secondary instruction 0).</summary>
     private const ulong PackTileXY = 0x40C3000660203581;
     private const string PackPattern = "01000pppsnuydercaaaaffftttmmmmbbkkllgggggggoohiijjqqqqqqvwwwwwwx";
-    private const string TileXY = "((uvec2(gl_FragCoord.xy / max(rinfo.res_multiplier, 1.0)).x / 16u) & 0xFFu | "
-        + "((uvec2(gl_FragCoord.xy / max(rinfo.res_multiplier, 1.0)).y / 16u) & 0xFFu) << 8)";
+    private const string TileXY = "((uvec2(gl_FragCoord.xy / rinfo.res_multiplier).x / 16u) & 0xFFu | "
+        + "((uvec2(gl_FragCoord.xy / rinfo.res_multiplier).y / 16u) & 0xFFu) << 8)";
 
     /// <summary>The same I32MAD2 with its third source register field (q) set to the special register
     /// <paramref name="special"/> (0x40 | global register number).</summary>
@@ -85,8 +85,8 @@ public sealed class GlobalRegisterPixelTests
         GeneratedShader shader = ShaderGenerator.Generate(Program([MadPlusQuadrantX, MadPlusTileY], []), s_hints);
         string main = MainOf(shader);
         Assert.DoesNotContain(shader.Warnings, w => w.Contains("Global register 23") || w.Contains("Global register 24"));
-        Assert.Contains("(uvec2(gl_FragCoord.xy / max(rinfo.res_multiplier, 1.0)).x & 15u)", main);
-        Assert.Contains("(uvec2(gl_FragCoord.xy / max(rinfo.res_multiplier, 1.0)).y & 15u)", main);
+        Assert.Contains("(uvec2(gl_FragCoord.xy / rinfo.res_multiplier).x & 15u)", main);
+        Assert.Contains("(uvec2(gl_FragCoord.xy / rinfo.res_multiplier).y & 15u)", main);
     }
 
     /// <summary>A signed integer instruction (I32MAD2 with its signed bit, pattern field 'i' = bit 41) reads the same
@@ -95,7 +95,7 @@ public sealed class GlobalRegisterPixelTests
     public void ASignedInstructionReadsThePixelOffsetAsAnInt()
     {
         GeneratedShader shader = ShaderGenerator.Generate(Program([MadPlusQuadrantX | 1ul << 41], []), s_hints);
-        Assert.Contains("int((uvec2(gl_FragCoord.xy / max(rinfo.res_multiplier, 1.0)).x & 15u))", MainOf(shader));
+        Assert.Contains("int((uvec2(gl_FragCoord.xy / rinfo.res_multiplier).x & 15u))", MainOf(shader));
     }
 
     /// <summary>The tile (G43) read by the secondary program is the tile of the pixel, not a secondary attribute
@@ -106,7 +106,7 @@ public sealed class GlobalRegisterPixelTests
         GeneratedShader shader = ShaderGenerator.Generate(Program([MadPlusQuadrantX], [PackTileXY]), s_hints);
         string main = MainOf(shader);
         Assert.DoesNotContain("sa[10].w", main);
-        Assert.Contains("(uvec2(gl_FragCoord.xy / max(rinfo.res_multiplier, 1.0)).y / 16u) & 0xFFu) << 8", main);
+        Assert.Contains("(uvec2(gl_FragCoord.xy / rinfo.res_multiplier).y / 16u) & 0xFFu) << 8", main);
     }
 
     /// <summary>The encoder above writes the game's instruction (but for its destination, sa1).</summary>
@@ -168,12 +168,13 @@ public sealed class GlobalRegisterPixelTests
 
     /// <summary>A shader pack written while every pack read byte 0 (option bit 12) does not keep serving those shaders:
     /// the option has another bit, so only the programs that read these registers are translated again
-    /// (ShaderPackPixelRegisterTests).</summary>
+    /// (ShaderPackPixelRegisterTests). The same for bit 14: there the position was the attachment's below native
+    /// scale.</summary>
     [Fact]
     public void TheOptionHasANewBitSinceTheByteIsSelected()
     {
-        Assert.Equal(1ul << 14, ShaderOptions.PixelPositionRegisters);
-        Assert.DoesNotContain(ShaderOptions.All, o => (o.Mask & 1ul << 12) != 0);
+        Assert.Equal(1ul << 15, ShaderOptions.PixelPositionRegisters);
+        Assert.DoesNotContain(ShaderOptions.All, o => (o.Mask & (1ul << 12 | 1ul << 14)) != 0);
     }
 
     /// <summary>F8/log: the shader line says which global registers the shader reads and where each value comes from.</summary>

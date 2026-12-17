@@ -48,13 +48,7 @@ public sealed class AppUtilDrmTests(GuestMemoryFixture fixture) : IDisposable
     public void Dispose()
     {
         _emulator?.Dispose();
-        try
-        {
-            Directory.Delete(_root, true);
-        }
-        catch (IOException)
-        {
-        }
+        TempFolder.DeleteIgnoringIoErrors(_root);
     }
 
     /// <summary>An AppUtil with the installed content <see cref="ContentName"/> under addcont0:, the name and two mount

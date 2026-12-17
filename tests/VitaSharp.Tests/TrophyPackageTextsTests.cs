@@ -20,12 +20,7 @@ public sealed class TrophyPackageTextsTests : IDisposable
 
     public void Dispose()
     {
-        try
-        {
-            Directory.Delete(_dir, true);
-        }
-        catch (IOException) { }
-        catch (UnauthorizedAccessException) { }
+        TempFolder.DeleteQuietly(_dir);
     }
 
     private static readonly byte[] s_icon = [0x89, (byte)'P', (byte)'N', (byte)'G', 1, 2, 3];

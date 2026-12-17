@@ -454,7 +454,7 @@ public sealed unsafe partial class NativeRuntime
 
     /// <summary>Blocks whose guest code was rewritten while another thread made their native code reachable (log and F8
     /// report): without the block's lock in <see cref="Publish"/> and <see cref="Unlink"/>, the old code stayed reachable.</summary>
-    internal static long RewrittenWhilePublished;
+    internal static long s_rewrittenWhilePublished;
 
     /// <summary>Makes a native block reachable from indirect exits. Under the block's lock, as <see cref="Link"/>: an
     /// invalidation (<see cref="Unlink"/>) or a tier-up (<see cref="Retire(Block)"/>) comes whole before, and nothing is
@@ -474,7 +474,7 @@ public sealed unsafe partial class NativeRuntime
             nint entry = b.NativeEntry;
             if (b.Invalidated || entry == 0)
             {
-                Interlocked.Increment(ref RewrittenWhilePublished);
+                Interlocked.Increment(ref s_rewrittenWhilePublished);
                 return;
             }
 

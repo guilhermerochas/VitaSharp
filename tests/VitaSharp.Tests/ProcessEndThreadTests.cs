@@ -25,13 +25,7 @@ public sealed class ProcessEndThreadTests : IDisposable
 
     public ProcessEndThreadTests(GuestMemoryFixture fixture)
     {
-        for (uint address = SyntheticTitle.Base; address < SyntheticTitle.Base + 0x0010_0000; address += 0x1000)
-        {
-            if (fixture.Memory.FindBlock(address) is { } leftover)
-            {
-                fixture.Memory.Free(leftover.Address);
-            }
-        }
+        SyntheticTitle.FreeLeftoverBlocks(fixture.Memory);
 
         _harness = new HleHarness(fixture, "procend");
         _shell = _harness.Emu;

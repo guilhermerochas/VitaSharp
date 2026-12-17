@@ -24,13 +24,7 @@ public sealed class HleSmallLibraries3Tests(GuestMemoryFixture fixture) : IDispo
     {
         PsnAccount.Current = _savedAccount;
         _harness.Dispose();
-        try
-        {
-            Directory.Delete(_exportRoot, true);
-        }
-        catch (IOException)
-        {
-        }
+        TempFolder.DeleteIgnoringIoErrors(_exportRoot);
     }
 
     [Theory]

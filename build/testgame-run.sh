@@ -17,7 +17,8 @@
 #            build/testgame-compare.sh compares the run with each one, and a divergence fails the run too.
 # The input checks get every button, both sticks, both touch panels and a tilt from --input (the README's steps).
 # TESTGAME_ONLY_AREAS (environment): only these areas of the test game, e.g. "exposure" (its only_areas file).
-# TESTGAME_RES_SCALE (environment): the internal resolution of the run, e.g. 0.75 (default native).
+# TESTGAME_RES_SCALE (environment): the internal resolution of the run, e.g. 0.75 (default native); the test game
+# reads it from its res_scale file.
 # Requirements: the VitaSharp.Desktop build (dotnet for a .dll) and a Vulkan device (a software one is enough:
 # Windows SwiftShader or Mesa lavapipe, Linux Mesa lavapipe, macOS MoltenVK).
 
@@ -28,13 +29,13 @@ readonly NO_FFMPEG_LINE='FFmpeg libraries not found'
 readonly VOICE_RULE_CHECKS='ngs_stream_refilled_core0_busy|ngs_stream_splice_header_then_block'
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 readonly SCRIPT_DIR
-readonly INPUT_STEPS='cross@f60:10,circle@f75:10,square@f90:10,triangle@f105:10,up@f120:10,down@f135:10,left@f150:10,right@f165:10,ltrigger@f180:10,rtrigger@f195:10,start@f210:10,select@f225:10,lstick@f240:1:0:15,rstick@f260:0:-1:15,tap@f280:0.5:0.5:15,btap@f300:0.3:0.6:15,tilt@f320:40:20:60'
+readonly INPUT_STEPS='cross@f120:10,circle@f135:10,square@f150:10,triangle@f165:10,up@f180:10,down@f195:10,left@f210:10,right@f225:10,ltrigger@f240:10,rtrigger@f255:10,start@f270:10,select@f285:10,lstick@f300:1:0:15,rstick@f320:0:-1:15,tap@f340:0.5:0.5:15,btap@f360:0.3:0.6:15,tilt@f380:40:20:60'
 
 #######################################
 # Prints the usage (the header above).
 #######################################
 usage() {
-  sed -n '3,22p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+  sed -n '3,23p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
 }
 
 #######################################
@@ -147,6 +148,9 @@ run_testgame() {
   : >"${data}/fs/ux0/data/VSTEST/exit_after_run"
   if [[ -n "${TESTGAME_ONLY_AREAS:-}" ]]; then
     printf '%s' "${TESTGAME_ONLY_AREAS}" >"${data}/fs/ux0/data/VSTEST/only_areas"
+  fi
+  if [[ -n "${TESTGAME_RES_SCALE:-}" ]]; then
+    printf '%s' "${TESTGAME_RES_SCALE}" >"${data}/fs/ux0/data/VSTEST/res_scale"
   fi
   local start code
   start="$(date +%s)"

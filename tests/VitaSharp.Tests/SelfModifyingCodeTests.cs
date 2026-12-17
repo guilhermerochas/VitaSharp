@@ -19,13 +19,7 @@ public sealed class SelfModifyingCodeTests(GuestMemoryFixture fixture) : IDispos
     public void Dispose()
     {
         _emu?.Dispose();
-        try
-        {
-            Directory.Delete(_root, true);
-        }
-        catch (IOException)
-        {
-        }
+        TempFolder.DeleteIgnoringIoErrors(_root);
     }
 
     /// <summary>

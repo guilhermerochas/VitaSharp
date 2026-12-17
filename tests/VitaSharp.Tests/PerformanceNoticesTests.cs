@@ -279,14 +279,6 @@ public sealed class PerformanceNoticesTests
     }
 
     [Fact]
-    public void TheMakersModeIsNotMentionedUntilMeasured()
-    {
-        Assert.False(PowerSavingNotice.MakerModeHelps);
-        Assert.Null(PowerSavingNotice.MakerModeHint(PowerSavingNotice.MakerModeHelps));
-        Assert.Equal(Loc.Get("MMakerModeHint"), PowerSavingNotice.MakerModeHint(true));
-    }
-
-    [Fact]
     public void TheLineNamesEverySignalAndWhatWasShown()
     {
         CultureInfo before = CultureInfo.CurrentCulture;

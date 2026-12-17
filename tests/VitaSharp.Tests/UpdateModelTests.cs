@@ -24,13 +24,7 @@ public sealed class UpdateModelTests : IDisposable
 
     public void Dispose()
     {
-        try
-        {
-            Directory.Delete(_root, true);
-        }
-        catch (IOException)
-        {
-        }
+        TempFolder.DeleteIgnoringIoErrors(_root);
     }
 
     /// <summary>An application folder (eboot.bin, its param.sfo and icon) of <paramref name="folder"/>.</summary>

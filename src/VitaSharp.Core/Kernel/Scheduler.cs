@@ -338,7 +338,7 @@ public static partial class Scheduler
             pool.Holders.Add(next);
             next.CoreGranted = true;
             long now = System.Diagnostics.Stopwatch.GetTimestamp();
-            bool starved = byRule && IsStarved(next, now);
+            bool starved = byRule && IsStarved(next, now, cores);
             if (starved)
             {
                 StarvedPicks++;

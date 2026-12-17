@@ -60,7 +60,7 @@ public sealed unsafe partial class NativeArm64Compiler : IBlockCompiler
     {
         bool ahead = Jit.CompilingAhead;
         Jit.CompilingAhead = false; // another compile on this thread says it again
-        CodeStore? store = CodeStore.For(b);
+        var store = CodeStore.For(b);
         byte mode = 0;
         long codeChanges = 0;
         if (store != null)

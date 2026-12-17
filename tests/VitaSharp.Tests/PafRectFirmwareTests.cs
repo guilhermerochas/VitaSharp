@@ -164,11 +164,7 @@ public sealed unsafe class PafRectFirmwareTests(GuestMemoryFixture fx)
         }
         finally
         {
-            try
-            {
-                Directory.Delete(root, true);
-            }
-            catch (IOException) { }
+            TempFolder.DeleteIgnoringIoErrors(root);
         }
         return log;
     }

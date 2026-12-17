@@ -7,6 +7,7 @@
 
 #include <psp2/common_dialog.h>
 #include <psp2/display.h>
+#include <psp2/io/fcntl.h>
 #include <psp2/kernel/sysmem.h>
 
 #include "../third_party/font8x8/font8x8_basic.h"
@@ -845,6 +846,27 @@ uint32_t gfx_offscreen_word(const Offscreen *target, int x, int y, int word)
     return words[(y * target->width + x) * wordsPerPixel + word];
 }
 
+float gfx_res_scale(void)
+{
+    static float scale = 0.0f;
+    if (scale == 0.0f)
+    {
+        char text[16] = "";
+        SceUID file = sceIoOpen(VSTEST_RES_SCALE_PATH, SCE_O_RDONLY, 0);
+        if (file >= 0)
+        {
+            sceIoRead(file, text, sizeof(text) - 1);
+            sceIoClose(file);
+        }
+        scale = strtof(text, NULL);
+        if (scale <= 0.0f)
+        {
+            scale = 1.0f;
+        }
+    }
+    return scale;
+}
+
 void gfx_set_blend(BlendMode mode)
 {
     g_blend = mode;
@@ -1559,4 +1581,57 @@ bool gfx_precomputed_set_all_uniform_buffers(int results[3])
 
     gfx_free_gpu(extraUid, extra);
     return made;
+}
+
+bool gfx_precomputed_quad_create(PrecomputedQuad *quad)
+{
+    memset(quad, 0, sizeof(*quad));
+    quad->extraUid = -1;
+    SceGxmFragmentProgram *fragment = fragment_program(FRAGMENT_TEXTURE, g_blend, g_target.msaa);
+    if (fragment == NULL)
+    {
+        return false;
+    }
+    size_t drawSize = ALIGN_UP(sceGxmGetPrecomputedDrawSize(g_textureVertexProgram) + 16, 16);
+    size_t stateSize = ALIGN_UP(sceGxmGetPrecomputedFragmentStateSize(fragment) + 16, 16);
+    uint8_t *extra = (uint8_t *)gfx_alloc_gpu(drawSize + stateSize, false, &quad->extraUid);
+    quad->extra = extra;
+    return extra != NULL && sceGxmPrecomputedFragmentStateInit(&quad->state, fragment, extra + drawSize) == 0 &&
+           sceGxmPrecomputedDrawInit(&quad->draw, g_textureVertexProgram, extra) == 0;
+}
+
+bool gfx_precomputed_quad_draw(PrecomputedQuad *quad, const TextureVertex *vertices, const SceGxmTexture *texture)
+{
+    SceGxmFragmentProgram *fragment = fragment_program(FRAGMENT_TEXTURE, g_blend, g_target.msaa);
+    TextureVertex *gpuVertices = (TextureVertex *)gfx_frame_alloc(6 * sizeof(TextureVertex), 16);
+    if (fragment == NULL || gpuVertices == NULL)
+    {
+        return false;
+    }
+    for (int index = 0; index < 6; index++)
+    {
+        gpuVertices[index] = vertices[index];
+        gpuVertices[index].x = to_ndc_x(vertices[index].x);
+        gpuVertices[index].y = to_ndc_y(vertices[index].y);
+    }
+    const void *streams[1] = {gpuVertices};
+    bool ok = sceGxmPrecomputedFragmentStateSetTexture(&quad->state, 0, texture) == 0;
+    ok = sceGxmPrecomputedDrawSetAllVertexStreams(&quad->draw, streams) == 0 && ok;
+    sceGxmPrecomputedDrawSetParams(&quad->draw, SCE_GXM_PRIMITIVE_TRIANGLES, SCE_GXM_INDEX_FORMAT_U16, g_indices, 6);
+    sceGxmSetVertexProgram(g_context, g_textureVertexProgram);
+    sceGxmSetFragmentProgram(g_context, fragment);
+    set_identity_wvp(g_textureWvpParam);
+    sceGxmSetPrecomputedFragmentState(g_context, &quad->state);
+    ok = sceGxmDrawPrecomputed(g_context, &quad->draw) == 0 && ok;
+    sceGxmSetPrecomputedFragmentState(g_context, NULL);
+    return ok;
+}
+
+void gfx_precomputed_quad_free(PrecomputedQuad *quad)
+{
+    if (quad->extra != NULL)
+    {
+        gfx_free_gpu(quad->extraUid, quad->extra);
+        quad->extra = NULL;
+    }
 }

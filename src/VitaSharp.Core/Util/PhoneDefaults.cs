@@ -1,0 +1,17 @@
+namespace VitaSharp.Core.Util;
+
+/// <summary>
+/// The gains that were measured together in a match on the phone (16/12/2026) and are on by default on Android only:
+/// <see cref="EnvVars.IdleSavings"/>, <see cref="EnvVars.JitGameFirst"/>, <see cref="EnvVars.ThreadSpaces"/>,
+/// <see cref="EnvVars.PrefetchSettled"/>, <see cref="EnvVars.IndexRangeCarry"/>, <see cref="EnvVars.JitHotCode"/>,
+/// <see cref="EnvVars.JitCodeStore"/>, <see cref="EnvVars.GcPace"/> and <see cref="EnvVars.PresentThread"/>.
+/// A variable that is set wins, so either side can still be compared in one build.
+/// </summary>
+public static class PhoneDefaults
+{
+    /// <summary>The state of the switch <paramref name="variable"/> in this process.</summary>
+    public static bool On(string variable) => On(Environment.GetEnvironmentVariable(variable), OperatingSystem.IsAndroid());
+
+    /// <summary>1 is on, any other value is off, and unset (or empty) is on where <paramref name="phone"/>.</summary>
+    internal static bool On(string? value, bool phone) => string.IsNullOrWhiteSpace(value) ? phone : IdleSavings.AskedFor(value);
+}

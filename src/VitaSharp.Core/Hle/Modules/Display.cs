@@ -163,6 +163,10 @@ public sealed partial class Display : HleModule
     internal static bool OnDisplayQueue { get => t_onDisplayQueue; set => t_onDisplayQueue = value; }
     [System.Diagnostics.CodeAnalysis.SuppressMessage("Style", "IDE1006", Justification = "[ThreadStatic]: t_camelCase; .editorconfig cannot select the attribute")]
     [ThreadStatic] static bool t_onDisplayQueue;
+    /// <summary>The display queue thread: the game's last input read before it queued the frame being flipped.</summary>
+    internal static long QueuedInputReadUs { set => t_queuedInputReadUs = value; }
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Style", "IDE1006", Justification = "[ThreadStatic]: t_camelCase; .editorconfig cannot select the attribute")]
+    [ThreadStatic] static long t_queuedInputReadUs;
 
     [Hle("_sceDisplaySetFrameBuf")] // syscall: (pParam, sync, opt {pParam->size})
     [Hle("sceDisplaySetFrameBuf")]
@@ -276,6 +280,7 @@ public sealed partial class Display : HleModule
             VBlank = _lastSetVcount,
             GuestUs = GuestClock.Microseconds,
             HostTicks = now,
+            InputReadUs = t_onDisplayQueue ? t_queuedInputReadUs : Input.InputLatency.LastReadUs,
         };
         // the GXM display queue's callback flips a frame whose rendering is done: the flip is not ordered behind the
         // work the game queued since (a later scene into this very buffer, waiting for this flip: GpuQueue.SubmitFlip)
@@ -798,7 +803,7 @@ public sealed partial class Ctrl : HleModule
         }
     }
 
-    int Peek(int port, uint data, uint count, bool negative, Api api)
+    int Peek(int port, uint data, uint count, bool negative, Api api, [System.Runtime.CompilerServices.CallerMemberName] string function = "")
     {
         if (data == 0) return unchecked((int)0x80340001); // SCE_CTRL_ERROR_INVALID_ARG
         if (count == 0) return 0;
@@ -807,19 +812,26 @@ public sealed partial class Ctrl : HleModule
             Input.InputWaitMonitor.CtrlRead();
         }
 
+        Input.InputLatency.ControllerRead(Emu.Pid, Emu.TitleId, function, count);
+
         // every requested sample, all with the current state, and the count as the result (Vita3K's ctrl_get): Need for
         // Speed Most Wanted peeks 2 samples into a 2-entry buffer, whose second entry was left as the game had it
         count = Math.Min(count, MaxSamples);
+        if (Emu.IsForeground)
+        {
+            Input.InputLatency.GuestRead(Input.InputLatency.NowUs);
+        }
+
         WriteData(data, count, negative, port, api);
         return (int)count;
     }
 
-    int Read(int port, uint data, uint count, bool negative, Api api)
+    int Read(int port, uint data, uint count, bool negative, Api api, [System.Runtime.CompilerServices.CallerMemberName] string function = "")
     {
         // reads block until the next sample (one per vblank)
         long target = Math.Max(_lastRead + 1, VBlank.Count);
         _lastRead = VBlank.WaitFor(target);
-        return Peek(port, data, count, negative, api);
+        return Peek(port, data, count, negative, api, function);
     }
 
     /// <summary>The host port a guest port reads: on a handheld ports 0 and 1 are the built-in pad and n the host's n-1;
@@ -1425,8 +1437,18 @@ public sealed partial class Touch : HleModule
             _rings[port].Accounting.PeekAsked = count;
             _rings[port].Accounting.PeekReturned = buffers;
             TouchDiagnostics.Peeked(port, buffers);
+            NoteReadLatency();
             LogDelivered(port, "peek", count, buffers);
             return buffers;
+        }
+    }
+
+    /// <summary>The process in front read a panel (<see cref="InputLatency"/>).</summary>
+    void NoteReadLatency()
+    {
+        if (Emu.IsForeground)
+        {
+            InputLatency.GuestRead(InputLatency.NowUs);
         }
     }
 
@@ -1620,6 +1642,7 @@ public sealed partial class Touch : HleModule
             WriteSamples(port, data, buffers);
             ring.ReadUpTo = ring.Written;
             TouchDiagnostics.Peeked(port, buffers);
+            NoteReadLatency();
             LogDelivered(port, "read", count, buffers);
             return buffers;
         }

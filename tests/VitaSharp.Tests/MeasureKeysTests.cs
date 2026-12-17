@@ -28,8 +28,7 @@ public sealed class MeasureKeysTests
         Assert.Matches($", {key} (on|off|no ARM64 code)(,|$)", MeasureKeys.Line(null));
     }
 
-    /// <summary>VITASHARP_IDLE_SAVINGS, VITASHARP_JIT_GAME_FIRST and VITASHARP_THREAD_SPACES are off until the phone's
-    /// matches compared them.</summary>
+    /// <summary>A switch that is set is on only with a 1; what unset means is in PhoneDefaultsTests.</summary>
     [Theory]
     [InlineData(null, false)]
     [InlineData("", false)]

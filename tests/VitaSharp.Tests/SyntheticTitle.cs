@@ -1,6 +1,7 @@
 using System.Buffers.Binary;
 using System.IO.Compression;
 using System.Text;
+using VitaSharp.Core.Memory;
 
 namespace VitaSharp.Tests;
 
@@ -23,6 +24,19 @@ public static partial class SyntheticTitle
     private static uint Abgr((byte R, byte G, byte B) c) => 0xFF000000u | (uint)c.B << 16 | (uint)c.G << 8 | c.R;
 
     public const string Title = "Synthetic Test";
+
+    /// <summary>The title's segment is fixed at the start of user memory: frees the blocks other tests of the shared
+    /// <paramref name="memory"/> left in the first <paramref name="size"/> bytes from <see cref="Base"/>.</summary>
+    public static void FreeLeftoverBlocks(GuestMemory memory, uint size = 0x0010_0000)
+    {
+        for (uint address = Base; address < Base + size; address += 0x1000)
+        {
+            if (memory.FindBlock(address) is { } leftover)
+            {
+                memory.Free(leftover.Address);
+            }
+        }
+    }
 
     /// <summary>Writes <c>&lt;fsRoot&gt;/ux0/app/&lt;titleId&gt;/eboot.bin</c> (and its param.sfo) and returns the app folder.</summary>
     public static string Install(string fsRoot, string titleId = "VSTS00001")

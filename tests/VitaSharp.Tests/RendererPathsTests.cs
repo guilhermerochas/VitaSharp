@@ -119,12 +119,7 @@ public sealed class RendererPathsTests(GuestMemoryFixture fx)
         }
         finally
         {
-            try
-            {
-                Directory.Delete(frames, true);
-            }
-            catch (IOException) { }
-            catch (UnauthorizedAccessException) { }
+            TempFolder.DeleteQuietly(frames);
         }
     }
 
@@ -293,12 +288,7 @@ public sealed class RendererPathsTests(GuestMemoryFixture fx)
         }
         finally
         {
-            try
-            {
-                Directory.Delete(cache, true);
-            }
-            catch (IOException) { }
-            catch (UnauthorizedAccessException) { }
+            TempFolder.DeleteQuietly(cache);
         }
     }
 
@@ -379,12 +369,7 @@ public sealed class RendererPathsTests(GuestMemoryFixture fx)
         }
         finally
         {
-            try
-            {
-                Directory.Delete(cache, true);
-            }
-            catch (IOException) { }
-            catch (UnauthorizedAccessException) { }
+            TempFolder.DeleteQuietly(cache);
         }
     }
 
@@ -466,12 +451,7 @@ public sealed class RendererPathsTests(GuestMemoryFixture fx)
         }
         finally
         {
-            try
-            {
-                Directory.Delete(cache, true);
-            }
-            catch (IOException) { }
-            catch (UnauthorizedAccessException) { }
+            TempFolder.DeleteQuietly(cache);
         }
     }
 
@@ -515,12 +495,7 @@ public sealed class RendererPathsTests(GuestMemoryFixture fx)
         }
         finally
         {
-            try
-            {
-                Directory.Delete(cache, true);
-            }
-            catch (IOException) { }
-            catch (UnauthorizedAccessException) { }
+            TempFolder.DeleteQuietly(cache);
         }
     }
 
@@ -580,12 +555,7 @@ public sealed class RendererPathsTests(GuestMemoryFixture fx)
             }
             finally
             {
-                try
-                {
-                    Directory.Delete(cache, true);
-                }
-                catch (IOException) { }
-                catch (UnauthorizedAccessException) { }
+                TempFolder.DeleteQuietly(cache);
             }
 
             return stats;
@@ -659,12 +629,7 @@ public sealed class RendererPathsTests(GuestMemoryFixture fx)
         }
         finally
         {
-            try
-            {
-                Directory.Delete(cache, true);
-            }
-            catch (IOException) { }
-            catch (UnauthorizedAccessException) { }
+            TempFolder.DeleteQuietly(cache);
         }
     }
 
@@ -729,12 +694,7 @@ public sealed class RendererPathsTests(GuestMemoryFixture fx)
         }
         finally
         {
-            try
-            {
-                Directory.Delete(cache, true);
-            }
-            catch (IOException) { }
-            catch (UnauthorizedAccessException) { }
+            TempFolder.DeleteQuietly(cache);
         }
     }
 
@@ -848,12 +808,7 @@ public sealed class RendererPathsTests(GuestMemoryFixture fx)
         }
         finally
         {
-            try
-            {
-                Directory.Delete(cache, true);
-            }
-            catch (IOException) { }
-            catch (UnauthorizedAccessException) { }
+            TempFolder.DeleteQuietly(cache);
         }
     }
 
@@ -924,12 +879,7 @@ public sealed class RendererPathsTests(GuestMemoryFixture fx)
         }
         finally
         {
-            try
-            {
-                Directory.Delete(cache, true);
-            }
-            catch (IOException) { }
-            catch (UnauthorizedAccessException) { }
+            TempFolder.DeleteQuietly(cache);
         }
     }
 
@@ -1045,12 +995,7 @@ public sealed class RendererPathsTests(GuestMemoryFixture fx)
         }
         finally
         {
-            try
-            {
-                Directory.Delete(cache, true);
-            }
-            catch (IOException) { }
-            catch (UnauthorizedAccessException) { }
+            TempFolder.DeleteQuietly(cache);
         }
     }
 
@@ -1150,12 +1095,7 @@ public sealed class RendererPathsTests(GuestMemoryFixture fx)
         }
         finally
         {
-            try
-            {
-                Directory.Delete(cache, true);
-            }
-            catch (IOException) { }
-            catch (UnauthorizedAccessException) { }
+            TempFolder.DeleteQuietly(cache);
         }
     }
 
@@ -1225,12 +1165,7 @@ public sealed class RendererPathsTests(GuestMemoryFixture fx)
         }
         finally
         {
-            try
-            {
-                Directory.Delete(cache, true);
-            }
-            catch (IOException) { }
-            catch (UnauthorizedAccessException) { }
+            TempFolder.DeleteQuietly(cache);
         }
     }
 
@@ -1286,12 +1221,7 @@ public sealed class RendererPathsTests(GuestMemoryFixture fx)
         }
         finally
         {
-            try
-            {
-                Directory.Delete(cache, true);
-            }
-            catch (IOException) { }
-            catch (UnauthorizedAccessException) { }
+            TempFolder.DeleteQuietly(cache);
         }
     }
 
@@ -1331,12 +1261,7 @@ public sealed class RendererPathsTests(GuestMemoryFixture fx)
         }
         finally
         {
-            try
-            {
-                Directory.Delete(cache, true);
-            }
-            catch (IOException) { }
-            catch (UnauthorizedAccessException) { }
+            TempFolder.DeleteQuietly(cache);
         }
     }
 
@@ -1400,12 +1325,7 @@ public sealed class RendererPathsTests(GuestMemoryFixture fx)
                 DebugMode.Disable();
             }
 
-            try
-            {
-                Directory.Delete(dir, true);
-            }
-            catch (IOException) { }
-            catch (UnauthorizedAccessException) { }
+            TempFolder.DeleteQuietly(dir);
         }
     }
 

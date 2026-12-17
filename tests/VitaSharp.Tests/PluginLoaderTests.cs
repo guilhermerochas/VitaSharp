@@ -16,16 +16,7 @@ public sealed class PluginLoaderTests(GuestMemoryFixture fx, Xunit.Abstractions.
 
     public void Dispose()
     {
-        try
-        {
-            Directory.Delete(_root, true);
-        }
-        catch (IOException)
-        {
-        }
-        catch (UnauthorizedAccessException)
-        {
-        }
+        TempFolder.DeleteQuietly(_root);
     }
 
     private Emulator NewEmulator(string config)

@@ -9,6 +9,7 @@ using Android.Views;
 using Android.Widget;
 using VitaSharp.Android.Services;
 using VitaSharp.Core.Hle.Np;
+using VitaSharp.Core.Input;
 using VitaSharp.Core.Util;
 using VitaSharp.Mobile.Core.Input;
 using VitaSharp.Mobile.Core.Library;
@@ -194,6 +195,8 @@ public sealed partial class GameActivity : Activity, ISurfaceHolderCallback, Inp
         _view.Holder?.AddCallback(this);
         root.AddView(_view, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.MatchParent));
         _controls = new OnScreenControlsView(this, _pad) { ControlsOpacity = prefs.OnScreenOpacity, Haptics = prefs.Haptics, HapticStrength = prefs.HapticStrength };
+        _controls.Delivery = InputDeliveryChoice.For(LowLatency.Asked.Input, (int)Build.VERSION.SdkInt);
+        InputLatency.InputInEffect = InputDeliveryChoice.Describe(_controls.Delivery);
         root.AddView(_controls, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.MatchParent));
         _controls.FingerDown += OnFingerDown;
         _controls.TouchpadEvent = OnCapturedTouchpad;
@@ -399,6 +402,18 @@ public sealed partial class GameActivity : Activity, ISurfaceHolderCallback, Inp
             base.OnRequestPermissionsResult(requestCode, permissions, grantResults);
     }
 
+    /// <summary>The window is ready: touch, controller sticks and controller touch pads are delivered as they happen
+    /// (<see cref="EnvVars.LowLatency"/>). Asked of the window's root view: for a controller Android only looks at the
+    /// focused view below it, and here there may be none.</summary>
+    public override void OnAttachedToWindow()
+    {
+        base.OnAttachedToWindow();
+        if (OperatingSystem.IsAndroidVersionAtLeast(30) && _controls?.Delivery == InputDelivery.PerSource)
+        {
+            Window?.DecorView.RequestUnbufferedDispatch((int)(InputSourceType.ClassPointer | InputSourceType.ClassJoystick | InputSourceType.ClassPosition));
+        }
+    }
+
     public override void OnWindowFocusChanged(bool hasFocus)
     {
         base.OnWindowFocusChanged(hasFocus);
@@ -490,6 +505,8 @@ public sealed partial class GameActivity : Activity, ISurfaceHolderCallback, Inp
     /// controls and saves the choice (<see cref="OnScreenVisibility"/>).</summary>
     void SetControlsShown(bool shown)
     {
+        // the screens are another process: what the player changed there while the game was open stays
+        AppServices.ReloadPrefs();
         OnScreenVisibility.Set(_pad, AppServices.Prefs, shown);
         AppServices.SavePrefs();
         OnControlsVisibilityChanged();
@@ -513,6 +530,7 @@ public sealed partial class GameActivity : Activity, ISurfaceHolderCallback, Inp
         if (e != null && !MenuVisible && e.Action is KeyEventActions.Down or KeyEventActions.Up && e.RepeatCount == 0
             && AppServices.Gamepads.OnKey(e.DeviceId, (int)e.KeyCode, e.Action == KeyEventActions.Down))
         {
+            InputLatency.HostEvent(InputLatency.Source.Controller, e.EventTime * 1000, InputLatency.NowUs);
             // the PS/Home button of a controller in a game without the shell: the pause menu, like the on-screen PS
             if (e.KeyCode == Keycode.ButtonMode && e.Action == KeyEventActions.Down && !_isSystem)
                 OnPsPressed();
@@ -624,6 +642,7 @@ public sealed partial class GameActivity : Activity, ISurfaceHolderCallback, Inp
         if (e != null && !MenuVisible && (e.Source & InputSourceType.Joystick) == InputSourceType.Joystick && e.Action == MotionEventActions.Move
             && AppServices.Gamepads.OnMotion(e.DeviceId, axis => e.GetAxisValue((Axis)axis)))
         {
+            InputLatency.HostEvent(InputLatency.Source.Controller, e.EventTime * 1000, InputLatency.NowUs);
             if (AppServices.Gamepads.PauseHotkeyPressed())
             {
                 OpenMenu(); // a hotkey with a trigger in it
@@ -772,6 +791,7 @@ public sealed partial class GameActivity : Activity, ISurfaceHolderCallback, Inp
             Log.Info($"[perf] audio: {_session.AudioSummary}");
             // the touch path (raw MotionEvents, the driver's samples and reads, a hash of the reports): counts only
             Log.Info($"[perf] {Core.Input.TouchDiagnostics.Describe()}");
+            Log.Info($"[perf] {InputLatency.Line(closeWindow: true)}");
             _framesAtLog = frames;
         }
         _fps.Visibility = _session.Settings.ShowFps || _session.Paused ? ViewStates.Visible : ViewStates.Invisible;

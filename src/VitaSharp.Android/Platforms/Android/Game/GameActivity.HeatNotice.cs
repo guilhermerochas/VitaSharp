@@ -28,6 +28,13 @@ public sealed partial class GameActivity
             return;
         }
 
+        // the screens are another process: the player may have changed the settings there while the game was open
+        AppServices.ReloadPrefs();
+        if (!AppServices.Prefs.HeatNotice)
+        {
+            return;
+        }
+
         TextView message = Chip(Loc.Get("MHeatMessage") + "\n" + Loc.Get("MHeatMessageOff"), 14);
         message.Gravity = GravityFlags.Center;
         _heatView = message;

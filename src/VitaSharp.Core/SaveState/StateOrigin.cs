@@ -29,6 +29,19 @@ public static class StateOrigin
     /// </summary>
     public static bool MayHoldOldFourBitOrder(SaveStateHeader header) => header.CreatedUtc < FourBitOrderFixedUtc;
 
+    /// <summary>When the renderer began to store the U5U6U5 and U1U5U5U5 surfaces in the order of their format (commit
+    /// 59d658b57): before it every GPU stored them as RGB and ARGB. The date is the release's, whose last version
+    /// before still saved the old order.</summary>
+    public static readonly DateTime FiveBitOrderFixedUtc = new(2026, 12, 15, 0, 0, 0, DateTimeKind.Utc);
+
+    /// <summary>The warning of a state for which <see cref="MayHoldOldFiveBitOrder"/> is true.</summary>
+    public static string FiveBitOrderWarning { get; } = string.Create(CultureInfo.InvariantCulture,
+        $"saved before {FiveBitOrderFixedUtc:yyyy-MM-dd HH:mm} UTC: its U5U6U5 and U1U5U5U5 surfaces other than RGB and ARGB may be in the old component order, ")
+        + "so pictures the game drew once may have red and blue swapped until it draws them again";
+
+    /// <summary>The same as <see cref="MayHoldOldFourBitOrder"/> for <see cref="FiveBitOrderFixedUtc"/>.</summary>
+    public static bool MayHoldOldFiveBitOrder(SaveStateHeader header) => header.CreatedUtc < FiveBitOrderFixedUtc;
+
     /// <summary>"slot 2, saved by VitaSharp 1.0.0+60d6517 on 2026-12-01 18:20 UTC", and the warning when it applies.
     /// Never the path: a file that is no slot is "a file outside the slots".</summary>
     /// <param name="path">the state's file; null when it came from memory (a front-end's own states)</param>
@@ -36,7 +49,17 @@ public static class StateOrigin
     {
         string text = string.Create(CultureInfo.InvariantCulture,
             $"{SlotName(path)}, saved by VitaSharp {SaveStateFile.ShortVersion(header.EmulatorVersion)} on {header.CreatedUtc:yyyy-MM-dd HH:mm} UTC");
-        return MayHoldOldFourBitOrder(header) ? $"{text}; WARNING: {FourBitOrderWarning}" : text;
+        if (MayHoldOldFourBitOrder(header))
+        {
+            text += $"; WARNING: {FourBitOrderWarning}";
+        }
+
+        if (MayHoldOldFiveBitOrder(header))
+        {
+            text += $"; WARNING: {FiveBitOrderWarning}";
+        }
+
+        return text;
     }
 
     private static string SlotName(string? path)

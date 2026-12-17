@@ -33,13 +33,7 @@ public sealed class PerGameSystemLanguageTests(GuestMemoryFixture fixture) : IDi
 
     public void Dispose()
     {
-        try
-        {
-            Directory.Delete(_root, true);
-        }
-        catch (IOException)
-        {
-        }
+        TempFolder.DeleteIgnoringIoErrors(_root);
     }
 
     private static int Call(object module, string name, params object[] args) =>

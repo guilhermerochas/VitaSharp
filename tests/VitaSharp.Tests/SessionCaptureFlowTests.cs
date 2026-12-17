@@ -123,6 +123,7 @@ public sealed class SessionCaptureFlowTests(GuestMemoryFixture fixture) : IDispo
             Assert.True(cap.Stop("test end"));
             Assert.True(cap.Idle.Wait(120_000), "the recording was not saved");
             string session = File.ReadAllText(Path.Combine(cap.Dir!, "session.txt"));
+            Assert.Contains("input latency, median/p95: ", session, StringComparison.Ordinal);
             if (failures == int.MaxValue)
             {
                 Assert.Contains("start-state: none", session);

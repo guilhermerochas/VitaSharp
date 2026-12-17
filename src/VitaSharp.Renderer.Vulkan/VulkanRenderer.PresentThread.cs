@@ -40,7 +40,11 @@ public sealed unsafe partial class VulkanRenderer
 
     /// <summary>The mode a renderer or a device made now gets.</summary>
     internal static PresentMode PresentModeAsked() =>
-        PresentModeFrom(Environment.GetEnvironmentVariable(EnvVars.PresentThread));
+        PresentModeFrom(Environment.GetEnvironmentVariable(EnvVars.PresentThread), OperatingSystem.IsAndroid());
+
+    /// <summary>Unset is <see cref="PresentMode.Queue"/> on the phone (PhoneDefaults) and the GPU worker elsewhere.</summary>
+    internal static PresentMode PresentModeFrom(string? value, bool phone) =>
+        phone && string.IsNullOrWhiteSpace(value) ? PresentMode.Queue : PresentModeFrom(value);
 
     /// <summary>Read per renderer (not static): tests compare the modes in one process.</summary>
     private readonly PresentMode _presentMode = PresentModeAsked();
@@ -75,9 +79,10 @@ public sealed unsafe partial class VulkanRenderer
     private SwapchainKHR _pendingSwapchain;
     private uint _pendingIndex;
     private Silk.NET.Vulkan.Semaphore _pendingWait;
+    private long _pendingInputReadUs;
 
     /// <summary>Hands the present to the present thread (starting it the first time); the caller holds _presentLock.</summary>
-    private void QueuePresentAsync(Queue queue, object queueLock, uint index, Silk.NET.Vulkan.Semaphore wait)
+    private void QueuePresentAsync(Queue queue, object queueLock, uint index, Silk.NET.Vulkan.Semaphore wait, long inputReadUs)
     {
         if (_presentThread == null)
         {
@@ -97,6 +102,7 @@ public sealed unsafe partial class VulkanRenderer
             _pendingSwapchain = _swapchain;
             _pendingIndex = index;
             _pendingWait = wait;
+            _pendingInputReadUs = inputReadUs;
             _presentPending = true;
             Monitor.PulseAll(_presentSlot);
         }
@@ -169,6 +175,7 @@ public sealed unsafe partial class VulkanRenderer
             SwapchainKHR swapchainKHR;
             uint index;
             Silk.NET.Vulkan.Semaphore wait;
+            long inputReadUs;
             lock (_presentSlot)
             {
                 while (!_presentPending && !_presentQuit)
@@ -186,10 +193,11 @@ public sealed unsafe partial class VulkanRenderer
                 swapchainKHR = _pendingSwapchain;
                 index = _pendingIndex;
                 wait = _pendingWait;
+                inputReadUs = _pendingInputReadUs;
             }
             try
             {
-                PresentNow(queue, queueLock, swapchainKHR, index, wait);
+                PresentNow(queue, queueLock, swapchainKHR, index, wait, inputReadUs);
             }
             catch (Exception e)
             {

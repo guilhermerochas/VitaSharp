@@ -379,7 +379,7 @@ public static unsafe class Jit
         Interlocked.Add(ref AheadBytes, -size);
         if (b.Owner is { } owner)
         {
-            Interlocked.Add(ref owner.AheadBytes, -size);
+            Interlocked.Add(ref owner._aheadBytes, -size);
         }
 
         Interlocked.Increment(ref EvictedBlocks);
@@ -515,7 +515,7 @@ public static unsafe class Jit
                 Interlocked.Add(ref AheadBytes, info.Size);
                 if (b.Owner is { } owner)
                 {
-                    Interlocked.Add(ref owner.AheadBytes, info.Size);
+                    Interlocked.Add(ref owner._aheadBytes, info.Size);
                 }
 
                 if (b.Speculative)

@@ -420,6 +420,106 @@ static void check_splice(void)
                  g_spliceFirstMissing, g_spliceSeen);
 }
 
+/*
+ * The draw thread's share: the sound and draw threads are pinned to core 0, one more thread to each of cores 1 and 2,
+ * and all but the sound thread, which works half the time, always have work. On the Vita the draw thread is off its core
+ * only while the sound works, whatever the other two do. An emulator that runs the pinned threads on any core can keep
+ * it running meanwhile, but not give it less. A busy machine stops threads too, so more than that is a SKIP.
+ */
+#define DRAW_TOTAL_US 600000
+#define DRAW_SOUND_BUSY_US 5000
+#define DRAW_SOUND_PERIOD_US 10000
+#define DRAW_GAP_US 300 /* a longer step of the clock: the thread was off its core */
+#define DRAW_MARGIN_US (DRAW_TOTAL_US / 4)
+
+static SceUInt64 g_drawStart;
+static volatile int g_drawOffUs;
+static volatile int g_drawLongestUs;
+static volatile int g_drawStops;
+static volatile int g_drawSoundUs;
+
+static int draw_sound_thread(SceSize argumentSize, void *argument)
+{
+    SceUInt64 end = g_drawStart + DRAW_TOTAL_US;
+    for (SceUInt64 begin = g_drawStart; begin < end; begin += DRAW_SOUND_PERIOD_US)
+    {
+        SceUInt64 now = sceKernelGetProcessTimeWide();
+        if (now < begin)
+        {
+            sceKernelDelayThread((SceUInt)(begin - now));
+        }
+        SceUInt64 from = sceKernelGetProcessTimeWide();
+        while (sceKernelGetProcessTimeWide() < from + DRAW_SOUND_BUSY_US)
+        {
+        }
+        g_drawSoundUs += (int)(sceKernelGetProcessTimeWide() - from);
+    }
+    return 0;
+}
+
+static int draw_render_thread(SceSize argumentSize, void *argument)
+{
+    SceUInt64 last = sceKernelGetProcessTimeWide();
+    while (last < g_drawStart + DRAW_TOTAL_US)
+    {
+        SceUInt64 now = sceKernelGetProcessTimeWide();
+        int step = (int)(now - last);
+        if (step > DRAW_GAP_US)
+        {
+            g_drawOffUs += step;
+            g_drawStops++;
+            if (step > g_drawLongestUs)
+            {
+                g_drawLongestUs = step;
+            }
+        }
+        last = now;
+    }
+    return 0;
+}
+
+static int draw_load_thread(SceSize argumentSize, void *argument)
+{
+    while (sceKernelGetProcessTimeWide() < g_drawStart + DRAW_TOTAL_US)
+    {
+    }
+    return 0;
+}
+
+static void check_draw_share(void)
+{
+    g_drawOffUs = 0;
+    g_drawLongestUs = 0;
+    g_drawStops = 0;
+    g_drawSoundUs = 0;
+    SceUID threads[4];
+    threads[0] = sceKernelCreateThread("vstest_draw_sound", draw_sound_thread, STREAM_VOICE_PRIORITY, 16 * 1024, 0,
+                                       SCE_KERNEL_CPU_MASK_USER_0, NULL);
+    threads[1] = sceKernelCreateThread("vstest_draw_render", draw_render_thread, 94, 16 * 1024, 0,
+                                       SCE_KERNEL_CPU_MASK_USER_0, NULL);
+    threads[2] = sceKernelCreateThread("vstest_draw_main", draw_load_thread, 96, 16 * 1024, 0,
+                                       SCE_KERNEL_CPU_MASK_USER_1, NULL);
+    threads[3] = sceKernelCreateThread("vstest_draw_job", draw_load_thread, 98, 16 * 1024, 0,
+                                       SCE_KERNEL_CPU_MASK_USER_2, NULL);
+    int started = 0;
+    int ended = 0;
+    g_drawStart = sceKernelGetProcessTimeWide();
+    for (int index = 0; index < 4; index++)
+    {
+        started += threads[index] >= 0 && sceKernelStartThread(threads[index], 0, NULL) >= 0;
+    }
+    for (int index = 0; index < 4; index++)
+    {
+        SceUInt timeout = 20000000;
+        ended += sceKernelWaitThreadEnd(threads[index], NULL, &timeout) >= 0;
+        sceKernelDeleteThread(threads[index]);
+    }
+    result_timing(AREA, "draw_share_beside_sound", started == 4 && ended == 4,
+                  g_drawOffUs <= g_drawSoundUs + DRAW_MARGIN_US,
+                  "off its core %d of %d us, %d stops (longest %d), sound %d us", g_drawOffUs, DRAW_TOTAL_US, g_drawStops,
+                  g_drawLongestUs, g_drawSoundUs); /* a value holds 95 characters */
+}
+
 void test_ngs_run(void)
 {
     NgsSystemInitParams params;
@@ -486,6 +586,7 @@ void test_ngs_run(void)
     check_stream(system, master, voice, "ngs_stream_refilled", false);
     check_stream(system, master, voice, "ngs_stream_refilled_core0_busy", true);
     check_splice();
+    check_draw_share();
 
     test_ngs_deadline_run(system, master, voice);
 

@@ -118,6 +118,9 @@ public sealed class OnScreenControlsView : View
         return VibrationEffect.CreateOneShot(Math.Max(1, pulse.Milliseconds), pulse.Amplitude);
     }
 
+    /// <summary>How the movements come (GameActivity asks for <see cref="InputDelivery.PerSource"/> itself).</summary>
+    public InputDelivery Delivery { get; set; }
+
     /// <summary>A finger went down (view coordinates): the game screen shows its auto-hidden chrome again.</summary>
     public event Action<float, float>? FingerDown;
 
@@ -141,6 +144,11 @@ public sealed class OnScreenControlsView : View
         if (e == null || Width == 0 || Height == 0)
         {
             return false;
+        }
+
+        if (e.ActionMasked == MotionEventActions.Down && Delivery == InputDelivery.PerGesture)
+        {
+            RequestUnbufferedDispatch(e); // until the last finger lifts
         }
 
         if (e.ActionMasked is MotionEventActions.Down or MotionEventActions.PointerDown)
@@ -169,6 +177,7 @@ public sealed class OnScreenControlsView : View
                 }
 
                 _pad.Update(fingers[..count], e.GetHistoricalEventTime(h) * 1000 + offsetUs);
+                InputLatency.HostEvent(InputLatency.Source.Touch, e.GetHistoricalEventTime(h) * 1000, InputLatency.NowUs);
             }
         }
 
@@ -184,6 +193,7 @@ public sealed class OnScreenControlsView : View
         }
 
         _pad.Update(fingers[..current], e.EventTime * 1000 + offsetUs); // newly pressed controls vibrate through OnScreenHaptics
+        InputLatency.HostEvent(InputLatency.Source.Touch, e.EventTime * 1000, InputLatency.NowUs);
         Invalidate();
         return true;
     }

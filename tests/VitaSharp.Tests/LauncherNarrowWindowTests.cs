@@ -31,16 +31,7 @@ public sealed class LauncherNarrowWindowTests : IDisposable
         Environment.SetEnvironmentVariable(EnvVars.Data, _savedData);
         _language.Dispose();
         FirmwarePanel.FindVita3K = _savedFindVita3K;
-        try
-        {
-            Directory.Delete(_root, true);
-        }
-        catch (IOException)
-        {
-        }
-        catch (UnauthorizedAccessException)
-        {
-        }
+        TempFolder.DeleteQuietly(_root);
     }
 
     private static void Pump()

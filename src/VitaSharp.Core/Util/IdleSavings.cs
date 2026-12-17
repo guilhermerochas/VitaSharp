@@ -7,9 +7,9 @@ namespace VitaSharp.Core.Util;
 /// </summary>
 public static class IdleSavings
 {
-    /// <summary>On only with the variable at 1 (tests switch it).</summary>
-    public static bool Enabled { get; set; } = AskedFor(Environment.GetEnvironmentVariable(EnvVars.IdleSavings));
+    /// <summary>On by default on the phone only (tests switch it).</summary>
+    public static bool Enabled { get; set; } = PhoneDefaults.On(EnvVars.IdleSavings);
 
-    /// <summary>Whether a key that is off by default is turned on by <paramref name="value"/>.</summary>
+    /// <summary>Whether a switch is turned on by <paramref name="value"/>.</summary>
     internal static bool AskedFor(string? value) => value?.Trim() == "1";
 }

@@ -15,6 +15,8 @@
 #define VSTEST_EXIT_TRIGGER_PATH "ux0:data/VSTEST/exit_after_run"
 /* When this file exists the automatic run runs only the areas it names (e.g. "kplugin files"). */
 #define VSTEST_ONLY_AREAS_PATH "ux0:data/VSTEST/only_areas"
+/* The emulator's internal resolution, e.g. "0.75" (build/testgame-run writes it). Without the file: native. */
+#define VSTEST_RES_SCALE_PATH "ux0:data/VSTEST/res_scale"
 
 #define ALIGN_UP(value, alignment) (((value) + ((alignment) - 1)) & ~((alignment) - 1))
 #define ARRAY_COUNT(array) (sizeof(array) / sizeof((array)[0]))

@@ -32,15 +32,15 @@ public sealed partial class Gxm : HleModule
     readonly ConcurrentDictionary<uint, GxmContext> _contexts = new();
     readonly ConcurrentDictionary<uint, GxmRenderTarget> _renderTargets = new();
     readonly ConcurrentDictionary<uint, GxmShaderPatcher> _patchers = new();
-    readonly ConcurrentDictionary<uint, GxmVertexProgram> _vertexPrograms = new();
-    readonly ConcurrentDictionary<uint, GxmFragmentProgram> _fragmentPrograms = new();
+    readonly GxmProgramTable<GxmVertexProgram> _vertexPrograms = new();
+    readonly GxmProgramTable<GxmFragmentProgram> _fragmentPrograms = new();
     readonly ConcurrentDictionary<uint, GxmSyncObject> _syncObjects = new();
     readonly ConcurrentDictionary<uint, (uint Base, uint Size)> _mapped = new();
 
     bool _initialized;
     uint _notificationRegion, _parameterBufferSize;
     uint _displayCallback, _displayDataSize;
-    BoundedQueue<(uint Data, GpuQueue.Fence Done, GxmSyncObject? Old, long OldDisplays)>? _displayQueue;
+    BoundedQueue<(uint Data, GpuQueue.Fence Done, GxmSyncObject? Old, long OldDisplays, long InputReadUs)>? _displayQueue;
     int _displayPending;
     /// <summary>displayQueueMaxPendingCount (capped at 3): entries queued or flipping at once.</summary>
     int _displayMaxInFlight = 2;
@@ -109,7 +109,7 @@ public sealed partial class Gxm : HleModule
     void CreateDisplayQueue()
     {
         int capacity = Math.Max(_displayMaxInFlight - 1, 1);
-        _displayQueue = new BoundedQueue<(uint, GpuQueue.Fence, GxmSyncObject?, long)>(capacity);
+        _displayQueue = new BoundedQueue<(uint, GpuQueue.Fence, GxmSyncObject?, long, long)>(capacity);
         FrameRate.EarlyHold = 0; // a new display queue: no early hold measured yet
         if (UbLate)
         {
@@ -121,7 +121,7 @@ public sealed partial class Gxm : HleModule
     {
         while (true)
         {
-            (uint data, GpuQueue.Fence done, GxmSyncObject? old, long oldDisplays) entry;
+            (uint data, GpuQueue.Fence done, GxmSyncObject? old, long oldDisplays, long inputReadUs) entry;
             // a thread a state load let go, or a queue a state load dropped (the state had none): no more entries
             if (_displayQueue is not { } queue || self.Core.StopRequested)
             {
@@ -135,7 +135,7 @@ public sealed partial class Gxm : HleModule
                 try { if (!queue.TryTake(out entry, () => !self.Core.StopRequested)) break; }
                 catch (InvalidOperationException) { break; } // queue completed
             }
-            var (data, done, oldSync, oldDisplays) = entry;
+            var (data, done, oldSync, oldDisplays, inputReadUs) = entry;
             // the hardware calls back once the frame's rendering completed and its results are in memory
             long rendering = System.Diagnostics.Stopwatch.GetTimestamp();
             using (Scheduler.Block())
@@ -151,6 +151,7 @@ public sealed partial class Gxm : HleModule
                 {
                     // the callback's sceDisplaySetFrameBuf flips this finished frame (Display.OnDisplayQueue)
                     Display.OnDisplayQueue = true;
+                    Display.QueuedInputReadUs = inputReadUs;
                     self.CallGuest(_displayCallback, data);
                 }
             }
@@ -1466,6 +1467,7 @@ public sealed partial class Gxm : HleModule
     {
         if (oldBuffer == 0 || newBuffer == 0) return ERR_INVALID_POINTER;
         if (_displayQueue == null) return ERR_UNINITIALIZED;
+        long inputReadUs = Input.InputLatency.LastReadUs; // before any wait here
         EndFrameGates();
         if (UbAudit) AuditFrameEnd();
         long tq = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -1514,7 +1516,7 @@ public sealed partial class Gxm : HleModule
         }
         // a full queue waits for the display thread; when the process is being stopped (a LoadExec the host started, the
         // shell ending it) that thread has already ended and nobody takes the entry: the wait ends with the thread's stop
-        var item = (copy, rendered ?? Gpu.SubmitFence(early), oldSync, oldDisplays);
+        var item = (copy, rendered ?? Gpu.SubmitFence(early), oldSync, oldDisplays, inputReadUs);
         using (Scheduler.Block()) using (FrameLedger.Time(FrameLedger.Cat.GuestGpuWait))
             _displayQueue.TryAdd(item, () => GuestThread.Current?.Core.StopRequested != true);
         GpuQueue.CountGuestWait(GpuQueue.GuestWait.DisplayQueue, t0);
@@ -2797,14 +2799,12 @@ public sealed partial class Gxm : HleModule
         if (vertexState != 0)
         {
             vUbs = c.PreVertexUbs; vTex = c.PreVertexTextures;
-            c.VertexUniformBuffers.CopyTo(vUbs, 0); c.VertexTextures.CopyTo(vTex, 0);
-            ReadStateArrays(memory, vertexState, vUbs, vTex);
+            ReadStateArrays(memory, vertexState, c.VertexUniformBuffers, c.VertexTextures, vUbs, vTex);
         }
         if (fragmentState != 0)
         {
             fUbs = c.PreFragmentUbs; fTex = c.PreFragmentTextures;
-            c.FragmentUniformBuffers.CopyTo(fUbs, 0); c.FragmentTextures.CopyTo(fTex, 0);
-            ReadStateArrays(memory, fragmentState, fUbs, fTex);
+            ReadStateArrays(memory, fragmentState, c.FragmentUniformBuffers, c.FragmentTextures, fUbs, fTex);
         }
     }
 
@@ -2982,20 +2982,17 @@ public sealed partial class Gxm : HleModule
     [Hle(Cost = HleCost.UserCall)] void sceGxmSetPrecomputedVertexState(uint ctx, uint state) { if (Ctx(ctx) is { } c) c.PrecomputedVertexState = state; }
     [Hle(Cost = HleCost.UserCall)] void sceGxmSetPrecomputedFragmentState(uint ctx, uint state) { if (Ctx(ctx) is { } c) c.PrecomputedFragmentState = state; }
 
+    /// <summary>One stage's bindings under a precomputed state, read from guest memory at every draw (the game rewrites them):
+    /// the state's entries, and the context's for the ones the state does not have. Each is written once.</summary>
     /// <param name="memory">The thread's <see cref="GuestMemory.Base"/>, looked up once per draw.</param>
-    static unsafe void ReadStateArrays(byte* memory, uint state, uint[] ubs, GxmTextureDesc[] tex)
+    static unsafe void ReadStateArrays(byte* memory, uint state, uint[] contextBuffers, GxmTextureDesc[] contextTextures, uint[] buffers, GxmTextureDesc[] textures)
     {
-        uint textures = GuestMemory.ReadAt<uint>(memory, state + 4), textureCount = GuestMemory.ReadAt<ushort>(memory, state + 8);
-        uint buffers = GuestMemory.ReadAt<uint>(memory, state + 12), bufferCount = GuestMemory.ReadAt<ushort>(memory, state + 10);
-        for (uint i = 0; i < Math.Min(textureCount, 16u); i++)
-        {
-            tex[i] = GuestMemory.ReadAt<GxmTextureDesc>(memory, textures + i * 16);
-        }
-
-        for (uint i = 0; i < Math.Min(bufferCount, 15u); i++)
-        {
-            ubs[i] = GuestMemory.ReadAt<uint>(memory, buffers + i * 4);
-        }
+        int textureCount = Math.Min((int)GuestMemory.ReadAt<ushort>(memory, state + 8), textures.Length);
+        int bufferCount = Math.Min((int)GuestMemory.ReadAt<ushort>(memory, state + 10), buffers.Length);
+        new ReadOnlySpan<GxmTextureDesc>(memory + GuestMemory.ReadAt<uint>(memory, state + 4), textureCount).CopyTo(textures);
+        new ReadOnlySpan<uint>(memory + GuestMemory.ReadAt<uint>(memory, state + 12), bufferCount).CopyTo(buffers);
+        contextTextures.AsSpan(textureCount).CopyTo(textures.AsSpan(textureCount));
+        contextBuffers.AsSpan(bufferCount).CopyTo(buffers.AsSpan(bufferCount));
     }
 
     [Hle]
@@ -3010,28 +3007,43 @@ public sealed partial class Gxm : HleModule
         byte* memory = GuestMemory.Base; // looked up once: a draw reads ~20 words of guest memory here
         uint vertexState = GuestMemory.ReadAt<uint>(memory, c.Handle + GxmContext.PrecomputedVertexStateOffset);
         uint fragmentState = GuestMemory.ReadAt<uint>(memory, c.Handle + GxmContext.PrecomputedFragmentStateOffset);
-        var vp = c.VertexProgram; var fp = c.FragmentProgram;
-        // per-context scratch copies (Draw copies them into the pooled command): no arrays cloned per draw
-        var vUbs = c.PreVertexUbs; var fUbs = c.PreFragmentUbs;
-        c.VertexUniformBuffers.CopyTo(vUbs, 0); c.FragmentUniformBuffers.CopyTo(fUbs, 0);
-        var vTex = c.PreVertexTextures; var fTex = c.PreFragmentTextures;
-        c.VertexTextures.CopyTo(vTex, 0); c.FragmentTextures.CopyTo(fTex, 0);
+        timer.EndPart(DrawStatePart.Context);
+        GxmVertexProgram? vp = c.VertexProgram;
+        GxmFragmentProgram? fp = c.FragmentProgram;
         if (vertexState != 0)
         {
             vp = _vertexPrograms.GetValueOrDefault(GuestMemory.ReadAt<uint>(memory, vertexState)) ?? vp;
-            ReadStateArrays(memory, vertexState, vUbs, vTex);
         }
+
         if (fragmentState != 0)
         {
             fp = _fragmentPrograms.GetValueOrDefault(GuestMemory.ReadAt<uint>(memory, fragmentState)) ?? fp;
-            ReadStateArrays(memory, fragmentState, fUbs, fTex);
         }
-        var dvp = _vertexPrograms.GetValueOrDefault(GuestMemory.ReadAt<uint>(memory, draw));
-        if (dvp != null) vp = dvp;
+
+        vp = _vertexPrograms.GetValueOrDefault(GuestMemory.ReadAt<uint>(memory, draw)) ?? vp;
+        timer.EndPart(DrawStatePart.Programs);
+        // Draw copies the bindings into the pooled command: no arrays cloned per draw
+        uint[] vUbs = c.VertexUniformBuffers, fUbs = c.FragmentUniformBuffers;
+        GxmTextureDesc[] vTex = c.VertexTextures, fTex = c.FragmentTextures;
+        if (vertexState != 0)
+        {
+            ReadStateArrays(memory, vertexState, vUbs, vTex, c.PreVertexUbs, c.PreVertexTextures);
+            vUbs = c.PreVertexUbs;
+            vTex = c.PreVertexTextures;
+        }
+
+        if (fragmentState != 0)
+        {
+            ReadStateArrays(memory, fragmentState, fUbs, fTex, c.PreFragmentUbs, c.PreFragmentTextures);
+            fUbs = c.PreFragmentUbs;
+            fTex = c.PreFragmentTextures;
+        }
+
         var streams = c.StreamScratch; // per context, copied into the pooled draw command
-        Array.Clear(streams);
-        uint sp = GuestMemory.ReadAt<uint>(memory, draw + 8), sc = Math.Min(GuestMemory.ReadAt<ushort>(memory, draw + 12), (ushort)16);
-        for (uint i = 0; i < sc; i++) streams[i] = GuestMemory.ReadAt<uint>(memory, sp + i * 4);
+        int streamCount = Math.Min((int)GuestMemory.ReadAt<ushort>(memory, draw + 12), streams.Length);
+        new ReadOnlySpan<uint>(memory + GuestMemory.ReadAt<uint>(memory, draw + 8), streamCount).CopyTo(streams);
+        streams.AsSpan(streamCount).Clear();
+        timer.EndPart(DrawStatePart.Tables);
         return Draw(c, vp, fp, vUbs, fUbs, vTex, fTex, streams, GuestMemory.ReadAt<uint>(memory, draw + 4), GuestMemory.ReadAt<uint>(memory, draw + 16),
             GuestMemory.ReadAt<uint>(memory, draw + 20), GuestMemory.ReadAt<uint>(memory, draw + 24), GuestMemory.ReadAt<uint>(memory, draw + 28), ref timer);
     }

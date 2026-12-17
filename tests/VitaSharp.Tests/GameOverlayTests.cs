@@ -37,12 +37,7 @@ public sealed class GameOverlayTests : IDisposable
     {
         _window.Dispose();
         Environment.SetEnvironmentVariable(EnvVars.Data, _savedData);
-        try
-        {
-            Directory.Delete(_root, true);
-        }
-        catch (IOException) { }
-        catch (UnauthorizedAccessException) { }
+        TempFolder.DeleteQuietly(_root);
     }
 
     private void Show(byte[]? bgra, int w, int h)

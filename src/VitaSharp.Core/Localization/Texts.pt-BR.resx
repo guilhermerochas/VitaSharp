@@ -4162,7 +4162,4 @@ Copiar: a pasta antiga fica como está. Mover: cada arquivo sai da pasta antiga 
   <data name="MHeatNoticeDetail" xml:space="preserve">
     <value>No máximo uma vez por dia, quando o calor deixa um jogo lento</value>
   </data>
-  <data name="MMakerModeHint" xml:space="preserve">
-    <value>Alguns celulares têm um modo desempenho ou acelerador de jogos próprio. Ele pode deixar os jogos mais rápidos.</value>
-  </data>
 </root>

@@ -42,11 +42,18 @@ namespace VitaSharp.Core.Gxm.Shader;
 /// <see cref="ShaderGenerator.PositionRangeBinding"/> (<see cref="PositionRangeBuffer"/> decodes them). Only on a device
 /// with vertex stores (<see cref="ShaderGenerator.VertexStores"/>); its own key bit, so every other shader (and its
 /// GLSL) is unchanged</param>
+/// <param name="FragmentClip">both shaders of a draw whose vertex program writes user clip planes, on a device without
+/// shaderClipDistance: the planes as varyings (<see cref="ShaderGenerator.FragmentClipPlanes"/>), and the far plane
+/// (<see cref="ShaderGenerator.FragmentClipFar"/>) where the pipeline clamps depth. The vertex shader passes each
+/// distance, the fragment shader discards where one is negative (Mesa's nir_lower_clip does the same). 0 =
+/// none: the key and the GLSL of every other shader are unchanged</param>
 public sealed record ShaderHints(uint[] TextureFormats, (uint RegIndex, int ComponentCount, byte Format)[] Attributes, uint ColorFormat,
     bool FetchInputAttachment = false, uint OutputRegisterFormat = 0, bool TileWord1 = false, bool FetchInputSingleSample = false,
     uint VaryingMask = 0, bool ScaledPointSize = false, bool FloatBitsOutput = false, ulong TexcoordRemap = 0, bool FetchInterlock = false,
-    bool PositionRange = false)
+    bool PositionRange = false, uint FragmentClip = 0)
 {
+    /// <summary>Mixed into the key, then <see cref="FragmentClip"/>, when it is set (other keys are unchanged).</summary>
+    public const uint FragmentClipKey = 0x46434C50;
     /// <summary>Mixed into the key of <see cref="FetchInterlock"/> variants (other keys are unchanged).</summary>
     public const uint FetchInterlockKey = 0x46494C4B;
     /// <summary>Mixed into the key of <see cref="PositionRange"/> variants (other keys are unchanged).</summary>
@@ -129,7 +136,7 @@ public sealed record ShaderHints(uint[] TextureFormats, (uint RegIndex, int Comp
             h = Fnv.Mix(h, PositionRangeKey);
         }
 
-        h = MixTexcoordRemap(h, TexcoordRemap);
+        h = MixFragmentClip(MixTexcoordRemap(h, TexcoordRemap), FragmentClip);
         return VaryingMask != 0 ? Fnv.Mix(Fnv.Mix(h, VaryingMaskKey), VaryingMask) : h;
     }
 
@@ -182,7 +189,13 @@ public sealed record ShaderHints(uint[] TextureFormats, (uint RegIndex, int Comp
             | (FloatBitsOutput ? 16u : 0) | (FetchInterlock ? 32u : 0);
         h = Fnv.Mix(h, flags);
         h = Fnv.Mix(h, VaryingMask);
-        return MixTexcoordRemap(h, TexcoordRemap);
+        return MixFragmentClip(MixTexcoordRemap(h, TexcoordRemap), FragmentClip);
+    }
+
+    /// <summary>Mixes <paramref name="fragmentClip"/> into a key the way <see cref="Key"/> does (nothing for 0).</summary>
+    public static ulong MixFragmentClip(ulong h, uint fragmentClip)
+    {
+        return fragmentClip == 0 ? h : Fnv.Mix(Fnv.Mix(h, FragmentClipKey), fragmentClip);
     }
 
     /// <summary>Mixes <paramref name="texcoordRemap"/> into a key the way <see cref="Key"/> does (nothing for the identity).</summary>
@@ -367,6 +380,42 @@ public static class ShaderGenerator
         uint belowHighest = highestPlane < 0 ? 0u : (1u << (highestPlane + 1)) - 1;
         uint filled = belowHighest & ~planes;
         return new ClipDistanceLayout((byte)(1u | (belowHighest << 1)), (byte)(filled << 1), highestPlane + 2);
+    }
+
+    /// <summary>Varying locations of the clip distances of <see cref="ShaderHints.FragmentClip"/> shaders, four to a
+    /// location: the two the program varyings (1-13) and the far plane (14) leave free below 16, the number of vec4
+    /// every device has (maxVertexOutputComponents and maxFragmentInputComponents are at least 64).</summary>
+    private static readonly int[] s_clipVaryingLocations = [15, 0];
+
+    /// <summary>
+    /// The <see cref="ShaderHints.FragmentClip"/> of a vertex program's user clip planes (vo1 bits 0-7): one bit per
+    /// plane, packed from bit 0. A gap needs no varying: the planes the program does not output clip nothing, so planes
+    /// 0 and 2 and planes 1 and 2 share the fragment shader that tests two distances.
+    /// </summary>
+    public static uint FragmentClipPlanes(uint userClipPlanes)
+    {
+        return (1u << System.Numerics.BitOperations.PopCount(userClipPlanes & 0xFF)) - 1;
+    }
+
+    /// <summary>Bit of <see cref="ShaderHints.FragmentClip"/>: the far plane too (w - z at location 14). For the fragment
+    /// programs that write their own depth (<see cref="GxpProgram.WritesFragmentDepth"/>): their pipeline clamps depth,
+    /// so the hardware no longer clips it.</summary>
+    public const uint FragmentClipFar = 0x100;
+
+    private static int ClipPlaneCount(uint fragmentClip) => System.Numerics.BitOperations.PopCount(fragmentClip & 0xFF);
+
+    /// <summary>The varying component that carries clip distance <paramref name="index"/> of a
+    /// <see cref="ShaderHints.FragmentClip"/> shader.</summary>
+    private static string ClipVarying(int index) => $"v_ClipPlanes{index / 4}.{"xyzw"[index % 4]}";
+
+    /// <summary>Declares the clip distance varyings (whole vec4: both stages declare the same).</summary>
+    private static void DeclareClipVaryings(StringBuilder decl, uint fragmentClip, bool vertex)
+    {
+        int count = ClipPlaneCount(fragmentClip);
+        for (int i = 0; i * 4 < count; i++)
+        {
+            decl.AppendLine($"layout(location = {s_clipVaryingLocations[i]}) {(vertex ? "out" : "in")} vec4 v_ClipPlanes{i};");
+        }
     }
 
     /// <summary>
@@ -580,7 +629,9 @@ public static class ShaderGenerator
         /// <summary>No shaderClipDistance (Mali), depth clamp on: w - z is passed as a varying (location 14) and the
         /// fragment shader discards where it is negative (GpuQuirk.FarPlaneDiscard).</summary>
         Discard,
-        /// <summary>No shaderClipDistance, no depth clamp: the hardware clips the far plane (and the near plane) itself.</summary>
+        /// <summary>No shaderClipDistance: the hardware clips the far plane (and the near plane) itself. The draws whose
+        /// pipeline clamps depth (programs that write their own depth) carry <see cref="FragmentClipFar"/> in their
+        /// <see cref="ShaderHints.FragmentClip"/>.</summary>
         Hardware,
     }
 
@@ -1355,11 +1406,16 @@ float packC10(vec3 c) {
         if (vertex)
         {
             result.MeasuresPositionRange = EmitVertexFinalize(program, t, decl, hints.VaryingMask, hints.ScaledPointSize, hints.TexcoordRemap,
-                hints.PositionRange);
+                hints.PositionRange, hints.FragmentClip);
             result.PositionSources = t.PositionSources;
         }
         else
         {
+            if (hints.FragmentClip != 0)
+            {
+                EmitFragmentClip(hints.FragmentClip, t, decl);
+            }
+
             EmitFragmentFinalize(program, hints, t, decl, result);
         }
 
@@ -1372,7 +1428,9 @@ float packC10(vec3 c) {
         }
 
         result.WritesDepth = t.UsesFragDepth;
-        result.InterlockEarlyTests = result.InterlockColor && !t.UsesFragDepth && !t.UsesDiscard && FarPlane != FarPlaneClip.Discard;
+        // a clipped fragment must not have written its depth: the tests stay after the shader, as with the program's own discard
+        bool clipsFragments = !vertex && hints.FragmentClip != 0;
+        result.InterlockEarlyTests = result.InterlockColor && !t.UsesFragDepth && !t.UsesDiscard && !clipsFragments && FarPlane != FarPlaneClip.Discard;
         if (t.WritesMemory)
         {
             // stores land in the mapped-memory buffer only (the uniform data is a per-draw copy); without a mapped slot
@@ -1382,14 +1440,16 @@ float packC10(vec3 c) {
             if (hasMapped && text.Contains(mapped))
             {
                 decl.Clear().Append(text.Replace(mapped, $"layout(std430, set = 0, binding = {(vertex ? 2 : 3)}) restrict buffer MappedData"));
-                decl.AppendLine($"void storeMemory(int addr, float v) {{ if ((addr & 0x{MappedFlag:X}) != 0) {{ uint j = uint(addr & 0x{MappedFlag - 1:X}) >> 2; " +
+                // the program runs for the fragments the user clip planes cut, until the discard: they store nothing
+                string inside = clipsFragments ? "if (clippedFragment()) return; " : "";
+                decl.AppendLine($"void storeMemory(int addr, float v) {{ {inside}if ((addr & 0x{MappedFlag:X}) != 0) {{ uint j = uint(addr & 0x{MappedFlag - 1:X}) >> 2; " +
                                 "if (j < uint(mem.length())) mem[j] = floatBitsToUint(v); } }");
                 // 16- and 8-bit stores (VLDST INT16/INT8) replace their bytes of the little-endian word and keep the
                 // others, which another invocation may be storing at the same time (two atomics, no read-modify-write)
                 foreach ((int bits, string name, uint lane) in new[] { (16, "storeMemory16", 2u), (8, "storeMemory8", 3u) })
                 {
                     uint valueMask = (1u << bits) - 1;
-                    decl.AppendLine($"void {name}(int addr, int v) {{ if ((addr & 0x{MappedFlag:X}) != 0) {{ uint b = uint(addr & 0x{MappedFlag - 1:X}); uint j = b >> 2; " +
+                    decl.AppendLine($"void {name}(int addr, int v) {{ {inside}if ((addr & 0x{MappedFlag:X}) != 0) {{ uint b = uint(addr & 0x{MappedFlag - 1:X}); uint j = b >> 2; " +
                                     $"if (j < uint(mem.length())) {{ uint sh = (b & {lane}u) * 8u; atomicAnd(mem[j], ~(0x{valueMask:X}u << sh)); " +
                                     $"atomicOr(mem[j], (uint(v) & 0x{valueMask:X}u) << sh); }} }} }}");
                 }
@@ -1435,7 +1495,7 @@ float packC10(vec3 c) {
             // a fragment that fails has already stored. A program that discards or writes its depth keeps the late tests
             // (an early depth write would land for the fragments it kills).
             // The option is read for every storing program: its bit tells a cached record of this rule from an older one.
-            bool early = EarlyTestsWithStores && !result.WritesDepth && !t.UsesDiscard && FarPlane != FarPlaneClip.Discard;
+            bool early = EarlyTestsWithStores && !result.WritesDepth && !t.UsesDiscard && !clipsFragments && FarPlane != FarPlaneClip.Discard;
             result.TestsEarly = early || result.InterlockEarlyTests;
             if (early && !result.InterlockEarlyTests)
             {
@@ -2530,6 +2590,23 @@ float packC10(vec3 c) {
         usseTranslator.Close();
     }
 
+    /// <summary><see cref="ShaderHints.FragmentClip"/>: the fragment is dropped where a clip distance is negative.
+    /// After the program, so the derivatives of its texture reads stay in uniform control flow, and before
+    /// the colour leaves (an interlock shader stores it itself).</summary>
+    private static void EmitFragmentClip(uint fragmentClip, UsseTranslator usseTranslator, StringBuilder decl)
+    {
+        DeclareClipVaryings(decl, fragmentClip, vertex: false);
+        IEnumerable<string> outside = Enumerable.Range(0, ClipPlaneCount(fragmentClip)).Select(i => $"{ClipVarying(i)} < 0.0");
+        if ((fragmentClip & FragmentClipFar) != 0)
+        {
+            decl.AppendLine("layout(location = 14) in float v_FarClip;");
+            outside = outside.Prepend("v_FarClip < 0.0");
+        }
+
+        decl.AppendLine($"bool clippedFragment() {{ return {string.Join(" || ", outside)}; }}");
+        usseTranslator.Line("if (clippedFragment()) discard;");
+    }
+
     // ------------------------------------------------------------------ vertex outputs
 
     private static int CopyCount(byte info) => ((info & 1) != 0 ? 2 : 0) + ((info & 2) != 0 ? 1 : 0) + ((info & 4) != 0 ? 1 : 0);
@@ -2587,9 +2664,10 @@ float packC10(vec3 c) {
     /// <param name="texcoordRemap"><see cref="ShaderHints.TexcoordRemap"/>: with a remap, the program's TEXCOORDj goes to
     /// every location 4 + i whose entry i is j (none, one or several), instead of location 4 + j</param>
     /// <param name="positionRange"><see cref="ShaderHints.PositionRange"/></param>
+    /// <param name="fragmentClip"><see cref="ShaderHints.FragmentClip"/></param>
     /// <returns>The shader folds its positions into the position range buffer.</returns>
     private static bool EmitVertexFinalize(GxpProgram program, UsseTranslator usseTranslator, StringBuilder decl, uint varyingMask, bool scaledPointSize,
-        ulong texcoordRemap, bool positionRange)
+        ulong texcoordRemap, bool positionRange, uint fragmentClip)
     {
         // read only for the hint, so every other shader reads the same options as before (and keeps its cache key)
         bool measuresPositionRange = positionRange && VertexStores;
@@ -2627,7 +2705,8 @@ float packC10(vec3 c) {
             };
             decl.AppendLine($"layout(location = {loc}) out vec4 {name};");
         }
-        if (FarPlane == FarPlaneClip.Discard)
+        bool passesFarPlane = FarPlane == FarPlaneClip.Discard || (fragmentClip & FragmentClipFar) != 0;
+        if (passesFarPlane)
         {
             decl.AppendLine("layout(location = 14) out float v_FarClip;");
             usseTranslator.Line("v_FarClip = 0.0;");
@@ -2668,7 +2747,7 @@ float packC10(vec3 c) {
                 {
                     usseTranslator.Line("gl_ClipDistance[0] = gl_Position.w - gl_Position.z;");
                 }
-                else if (FarPlane == FarPlaneClip.Discard)
+                else if (passesFarPlane)
                 {
                     usseTranslator.Line("v_FarClip = gl_Position.w - gl_Position.z;");
                 }
@@ -2710,7 +2789,8 @@ float packC10(vec3 c) {
         // user clip planes (vo1 bits 0-7, one component each after the point size): the program writes the plane
         // distances and the GPU clips where one is negative. Ninja Gaiden Sigma 2 Plus cuts the pieces of its health
         // bar to the current life with them; unclipped, the bar's red part ran across the whole screen. They follow
-        // the far plane's clip distance (index 0) where that one is used; without shaderClipDistance they are not clipped.
+        // the far plane's clip distance (index 0) where that one is used; without shaderClipDistance they go to the draw's
+        // fragment shader as varyings, which discards where one is negative (ShaderHints.FragmentClip).
         // Vulkan clips on every element of gl_ClipDistance, whose size is the highest index written: a plane the
         // program does not output below its highest one (a gap, e.g. only plane 3) is no plane at all on the Vita,
         // so its element is written 1.0 (inside) instead of being left undefined (which clipped whole draws).
@@ -2741,6 +2821,21 @@ float packC10(vec3 c) {
                 num++;
             }
         }
+        else if (fragmentClip != 0)
+        {
+            DeclareClipVaryings(decl, fragmentClip, vertex: true);
+            int planeCount = System.Numerics.BitOperations.PopCount((uint)(outputs >> 15) & 0xFF);
+            int varyingCount = ClipPlaneCount(fragmentClip);
+            for (int i = 0; i < (varyingCount + 3) / 4 * 4; i++)
+            {
+                var o = Operand.Make(0);
+                o.Bank = Bank.Output;
+                o.Num = num + i;
+                o.Type = DataType.F32;
+                usseTranslator.Line(i < planeCount ? $"{ClipVarying(i)} = {usseTranslator.Load(o, 1).E};" : $"{ClipVarying(i)} = 0.0;");
+            }
+        }
+
         for (int loc = 1; loc <= 13; loc++)
         {
             string name = loc switch

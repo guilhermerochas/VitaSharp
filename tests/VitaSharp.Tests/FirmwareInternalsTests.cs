@@ -25,13 +25,7 @@ public sealed class FirmwareInternalsTests(GuestMemoryFixture fixture) : IDispos
 
     public void Dispose()
     {
-        try
-        {
-            Directory.Delete(_root, true);
-        }
-        catch (IOException)
-        {
-        }
+        TempFolder.DeleteIgnoringIoErrors(_root);
     }
 
     private Emulator Create()

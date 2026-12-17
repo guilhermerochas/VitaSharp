@@ -10,6 +10,11 @@
  *   gxm_bindings_stream_switched   two colour rectangles from two vertex buffers bound between the draws: both drawn
  *   gxm_bindings_errors            index 16 / 14, NULL pointer and NULL context return INVALID_VALUE / INVALID_POINTER
  *   gxm_bindings_after_errors      a textured rectangle drawn after the refused calls is drawn as before them
+ * Then sceGxmDrawPrecomputed with one precomputed fragment state and one precomputed draw, both rewritten once the GPU is
+ * done with them (a game rewrites its states before each of its precomputed draws):
+ *   gxm_bindings_precomputed_calls every call returned 0
+ *   gxm_bindings_precomputed       the first scene's rectangle shows the state's texture (red)
+ *   gxm_bindings_precomputed_set   the next scene, another texture and other vertices written into them, shows those (blue)
  */
 #include <string.h>
 
@@ -66,6 +71,31 @@ static int refused_calls(SceGxmContext *context, const SceGxmTexture *texture, c
     return wrong;
 }
 
+/* Two scenes into the target (what it shows is kept), each drawing the one precomputed quad with its own texture and place. */
+static void precomputed_rewritten(Offscreen *target, const SceGxmTexture *red, const SceGxmTexture *blue)
+{
+    PrecomputedQuad precomputed;
+    TextureVertex vertices[6];
+    const SceGxmTexture *textures[2] = {red, blue};
+    bool ok = true;
+    for (int scene = 0; scene < 2; scene++)
+    {
+        gfx_offscreen_begin(target);
+        gfx_set_blend(BLEND_NONE);
+        if (scene == 0)
+        {
+            ok = gfx_precomputed_quad_create(&precomputed);
+        }
+        quad(vertices, 16.0f * (float)scene, 48.0f);
+        ok = ok && gfx_precomputed_quad_draw(&precomputed, vertices, textures[scene]);
+        gfx_offscreen_end(target); /* sceGxmFinish: the GPU is done with the state */
+    }
+    gfx_precomputed_quad_free(&precomputed);
+    result_check(AREA, "gxm_bindings_precomputed_calls", ok, "a precomputed state or draw call failed");
+    check_pixel("gxm_bindings_precomputed", target, 8, 56, RGBA(255, 0, 0, 255));
+    check_pixel("gxm_bindings_precomputed_set", target, 24, 56, RGBA(0, 0, 255, 255));
+}
+
 void test_graphics_bindings_run(void)
 {
     Offscreen target;
@@ -111,6 +141,7 @@ void test_graphics_bindings_run(void)
         check_pixel("gxm_bindings_texture_first", &target, 8, 8, RGBA(255, 0, 0, 255));
         check_pixel("gxm_bindings_texture_switched", &target, 24, 8, RGBA(0, 0, 255, 255));
         check_pixel("gxm_bindings_after_errors", &target, 40, 8, RGBA(0, 0, 255, 255));
+        precomputed_rewritten(&target, &red, &blue);
     }
     uint32_t left = gfx_offscreen_pixel(&target, 8, 40);
     uint32_t right = gfx_offscreen_pixel(&target, 24, 40);

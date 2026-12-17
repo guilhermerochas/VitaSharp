@@ -13,12 +13,12 @@ namespace VitaSharp.Core.Gpu;
 /// asked after the copy (<see cref="DirtyPages.FindWritten"/>, which also counts the pages marked now and not swept yet,
 /// the pages handed out to the HLE and the mirrors). Everything else is left to the worker, as without the switch: draws
 /// that read guest memory (no copy), pages written in the same frame, and every draw while the record of handed-out pages
-/// is off (VITASHARP_GXM_HELD_PAGES=0).
+/// is off.
 /// </summary>
 public sealed partial class GeometrySnapshot
 {
     /// <summary><see cref="EnvVars.IndexRangeCarry"/> at start (tests switch it).</summary>
-    public static bool CarryIndexRanges { get; set; } = Environment.GetEnvironmentVariable(EnvVars.IndexRangeCarry)?.Trim() == "1";
+    public static bool CarryIndexRanges { get; set; } = PhoneDefaults.On(EnvVars.IndexRangeCarry);
 
     /// <summary>Tests: called by <see cref="Take"/> between the search for the index ranges and the copy (null otherwise).</summary>
     internal static Action? TestAfterIndexSearch { get; set; }

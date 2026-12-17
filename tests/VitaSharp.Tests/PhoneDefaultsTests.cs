@@ -38,6 +38,53 @@ public sealed class PhoneDefaultsTests
     public void AStarvedThreadGetsItsTurnWhenAsked(string? value, bool expected) =>
         Assert.Equal(expected, VitaSharp.Core.Kernel.Scheduler.StarvedPickFrom(value));
 
+    /// <summary>The gains measured together in a match (16/12/2026): on on the phone unless the variable says otherwise, and on
+    /// the desktop only when it says so.</summary>
+    [Theory]
+    [InlineData(null, true, true)]
+    [InlineData("", true, true)]
+    [InlineData("0", true, false)]
+    [InlineData("off", true, false)]
+    [InlineData("1", true, true)]
+    [InlineData(null, false, false)]
+    [InlineData("0", false, false)]
+    [InlineData("1", false, true)]
+    public void TheGainsOfTheMatchAreOnOnThePhone(string? value, bool phone, bool expected) =>
+        Assert.Equal(expected, PhoneDefaults.On(value, phone));
+
+    [Theory]
+    [InlineData(null, true, "Queue")]
+    [InlineData("0", true, "Worker")]
+    [InlineData("1", true, "Thread")]
+    [InlineData(null, false, "Worker")]
+    [InlineData("queue", false, "Queue")]
+    public void ThePresentsHaveTheirOwnQueueOnThePhone(string? value, bool phone, string mode) =>
+        Assert.Equal(mode, VulkanRenderer.PresentModeFrom(value, phone).ToString());
+
+    [Theory]
+    [InlineData(null, true, GcPacer.PhoneKb)]
+    [InlineData("0", true, 0)]
+    [InlineData("2048", true, 2048)]
+    [InlineData(null, false, 0)]
+    [InlineData("2048", false, 2048)]
+    public void YoungCollectionsAreAtTheFrameBoundaryOnThePhone(string? value, bool phone, long expectedKb) =>
+        Assert.Equal(expectedKb, GcPacer.ThresholdKb(value, phone));
+
+    /// <summary>The Android build does not run here: every switch reads the rule tested above.</summary>
+    [Theory]
+    [InlineData("Util/IdleSavings.cs", "IdleSavings")]
+    [InlineData("Cpu/CodeCache.cs", "JitGameFirst")]
+    [InlineData("Memory/ThreadSpaces.cs", "ThreadSpaces")]
+    [InlineData("Gpu/GpuQueue.Prefetch.cs", "PrefetchSettled")]
+    [InlineData("Gpu/GeometrySnapshot.IndexRange.cs", "IndexRangeCarry")]
+    [InlineData("Cpu/Native/NativeRuntime.HotCode.cs", "JitHotCode")]
+    [InlineData("Cpu/CodeStore.cs", "JitCodeStore")]
+    public void EverySwitchReadsThePhonesRule(string file, string key)
+    {
+        string source = File.ReadAllText(Path.Combine(TestRepoRoot.Get(), "src", "VitaSharp.Core", file));
+        Assert.Matches($@"PhoneDefaults\.On\((Util\.)?EnvVars\.{key}\)", source);
+    }
+
     [Theory]
     [InlineData(null, "Worker")]
     [InlineData("", "Worker")]

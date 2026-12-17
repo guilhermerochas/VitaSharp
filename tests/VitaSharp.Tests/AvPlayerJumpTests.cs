@@ -30,13 +30,7 @@ public sealed class AvPlayerJumpTests(GuestMemoryFixture fixture) : IDisposable
         MediaPlayerBase.LegacyJumps = _legacy;
         MediaPlayerBase.NewestPicturePacing = _newestPacing;
         MediaPlayers.Backend = null;
-        try
-        {
-            Directory.Delete(_root, true);
-        }
-        catch (IOException)
-        {
-        }
+        TempFolder.DeleteIgnoringIoErrors(_root);
     }
 
     /// <summary>A media player whose decoder thread is the test: it hands out the seek it got and delivers pictures.</summary>

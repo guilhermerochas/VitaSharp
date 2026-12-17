@@ -32,13 +32,7 @@ public sealed class SaveStateKernelSetupTests
     /// of the shared memory) left there go.</summary>
     private void FreeTitleSegment()
     {
-        for (uint address = SyntheticTitle.Base; address < SyntheticTitle.Base + 0x0010_0000; address += 0x1000)
-        {
-            if (_fixture.Memory.FindBlock(address) is { } leftover)
-            {
-                _fixture.Memory.Free(leftover.Address);
-            }
-        }
+        SyntheticTitle.FreeLeftoverBlocks(_fixture.Memory);
     }
 
     /// <summary>The session of the title with a synthetic kernel plugin loaded (the kernel process exists).</summary>

@@ -66,16 +66,7 @@ public sealed class LauncherLoadingWindowTests : IDisposable
 
         Environment.SetEnvironmentVariable(EnvVars.Data, _savedData);
         _language.Dispose();
-        try
-        {
-            Directory.Delete(_root, true);
-        }
-        catch (IOException)
-        {
-        }
-        catch (UnauthorizedAccessException)
-        {
-        }
+        TempFolder.DeleteQuietly(_root);
     }
 
     private static void Pump()

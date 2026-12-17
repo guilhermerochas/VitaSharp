@@ -40,6 +40,8 @@ public sealed unsafe partial class VulkanRenderer
         public uint Surface, Width, Height;
         /// <summary>The draw's vertex program (VulkanRenderer.ClipZw.cs measures its later draws when this one is fully clipped).</summary>
         public ulong Vs;
+        /// <summary>The fragment program writes its own depth (DEPTHF) / its pipeline enables depth clamp.</summary>
+        public bool WritesDepth, DepthClamped;
     }
 
     /// <summary>A frame's statistics queries and the draws they belong to.</summary>
@@ -56,7 +58,20 @@ public sealed unsafe partial class VulkanRenderer
     internal sealed class ClipCounts
     {
         public long Scenes, Draws, PrimitivesIn, ClipIn, ClipOut, Fragments, ZeroFragmentDraws, FullyClippedDraws;
+        /// <summary>Draws whose fragment program writes its own depth (DEPTHF) and, of those, the ones whose pipeline
+        /// clamps depth instead of clipping at the near plane (VkCore.FragmentDepthClamp). Zero Time Dilemma on Mali:
+        /// its DEPTHF rooms were drawn without depth clamp and clipped away, and no line said so.</summary>
+        public long DepthDraws, DepthClampedDraws;
         public long LastScene = -1;
+
+        public void AddDepthDraw(bool clamped)
+        {
+            DepthDraws++;
+            if (clamped)
+            {
+                DepthClampedDraws++;
+            }
+        }
 
         public void Add(ulong primitivesIn, ulong clipIn, ulong clipOut, ulong fragments)
         {
@@ -197,7 +212,7 @@ public sealed unsafe partial class VulkanRenderer
     }
 
     /// <summary>After the draw was recorded: which draw and scene its queries belong to.</summary>
-    private void ClipNoteDraw()
+    private void ClipNoteDraw(bool writesDepth, bool depthClamped)
     {
         ClipFrame clip = F.Clip!;
         if (_clipDrawCount > 0 && clip.DrawCount < clip.Draws.Length)
@@ -212,6 +227,8 @@ public sealed unsafe partial class VulkanRenderer
             draw.FirstQuery = _clipDrawFirst;
             draw.Queries = _clipDrawCount;
             draw.Vs = _clipDrawVs;
+            draw.WritesDepth = writesDepth;
+            draw.DepthClamped = depthClamped;
         }
 
         _clipDrawFirst = -1;
@@ -268,6 +285,12 @@ public sealed unsafe partial class VulkanRenderer
 
             scene.Add(primitivesIn, clipIn, clipOut, fragments);
             _clipTotal.Add(primitivesIn, clipIn, clipOut, fragments);
+            if (draw.WritesDepth)
+            {
+                scene.AddDepthDraw(draw.DepthClamped);
+                _clipTotal.AddDepthDraw(draw.DepthClamped);
+            }
+
             if (primitivesIn > 0 && fragments == 0 && clipOut == 0)
             {
                 ClipZwNoteFullyClipped(draw.Vs);
@@ -302,6 +325,7 @@ public sealed unsafe partial class VulkanRenderer
         _clipScenes.Clear();
         _clipTotal.Scenes = _clipTotal.Draws = _clipTotal.PrimitivesIn = _clipTotal.ClipIn = _clipTotal.ClipOut = 0;
         _clipTotal.Fragments = _clipTotal.ZeroFragmentDraws = _clipTotal.FullyClippedDraws = 0;
+        _clipTotal.DepthDraws = _clipTotal.DepthClampedDraws = 0;
         _clipTotal.LastScene = -1;
         _clipNamedCount = 0;
         _clipUnmeasured = 0;
@@ -311,8 +335,10 @@ public sealed unsafe partial class VulkanRenderer
     /// <summary>
     /// "[clip] presents #A-#B: D draws in S scenes measured; primitives in P, into clipping C, out of clipping O,
     /// fragments F; draws with 0 fragments Z (fully clipped K: p#present/id@0xSURFACE ...; R rasterized with no
-    /// fragment); by scene target: 0xSURFACE WxH: ..." (the six targets with the most fully clipped, then 0-fragment
-    /// draws). The fixed phrases are read back by the capture report (CaptureAnalyzer.ClipLines).
+    /// fragment)[; depthf draws N (clamped M)]; by scene target: 0xSURFACE WxH: ..." (the six targets with the most
+    /// fully clipped, then 0-fragment draws; "depthf draws" only when a program wrote its own depth: the draws whose
+    /// fragment program writes the depth (DEPTHF) and how many of them clamp depth instead of clipping at the near
+    /// plane). The fixed phrases are read back by the capture report (CaptureAnalyzer.ClipLines).
     /// </summary>
     internal static string FormatClipLine(long firstPresent, long lastPresent, ClipCounts total,
         List<(uint Surface, uint Width, uint Height, ClipCounts Counts)> scenes, ReadOnlySpan<(long Present, int Id, uint Surface)> named, long unmeasured)
@@ -338,6 +364,7 @@ public sealed unsafe partial class VulkanRenderer
         }
 
         sb.Append(CultureInfo.InvariantCulture, $"; {total.ZeroFragmentDraws - total.FullyClippedDraws} rasterized with no fragment)");
+        AppendDepthDraws(sb, "; ", total);
         scenes.Sort((a, b) =>
         {
             int byClipped = b.Counts.FullyClippedDraws.CompareTo(a.Counts.FullyClippedDraws);
@@ -360,6 +387,7 @@ public sealed unsafe partial class VulkanRenderer
             (uint surface, uint width, uint height, ClipCounts c) = scenes[i];
             sb.Append(i == 0 ? " " : ", ");
             sb.Append(CultureInfo.InvariantCulture, $"0x{surface:X8} {width}x{height} {c.Scenes} scenes {c.Draws} draws: in {c.PrimitivesIn}, clipping {c.ClipIn} -> {c.ClipOut}, fragments {c.Fragments}, 0-fragment draws {c.ZeroFragmentDraws} (fully clipped {c.FullyClippedDraws})");
+            AppendDepthDraws(sb, ", ", c);
         }
 
         if (scenes.Count > 6)
@@ -368,6 +396,18 @@ public sealed unsafe partial class VulkanRenderer
         }
 
         return sb.ToString();
+    }
+
+    /// <summary>"depthf draws N (clamped M)" after <paramref name="separator"/>, when a draw's program wrote its depth.</summary>
+    private static void AppendDepthDraws(StringBuilder sb, string separator, ClipCounts counts)
+    {
+        if (counts.DepthDraws == 0)
+        {
+            return;
+        }
+
+        sb.Append(separator);
+        sb.Append(CultureInfo.InvariantCulture, $"depthf draws {counts.DepthDraws} (clamped {counts.DepthClampedDraws})");
     }
 
     private void DestroyClipStats(Frame f)
