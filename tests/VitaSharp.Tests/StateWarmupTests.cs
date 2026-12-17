@@ -505,6 +505,8 @@ public sealed unsafe class StateWarmupTests(GuestMemoryFixture fixture) : IDispo
             AssertPlacedWhereTheyRun(placed, placedBefore);
             uint loaded = SaveStateBootFromStateTests.Read(emu, counter);
             HleHarness.Until(() => SaveStateBootFromStateTests.Read(emu, counter) > loaded + 3, "the counting thread to run on after the load");
+            WriteFunctions(emu, 1); // code that runs for the first time: the title may have run all of its own before
+            Assert.Equal((uint)Functions, RunFunctions(emu));
             emu.CodeCache!.RecordStateNow();
             Assert.Equal(2, Directory.GetFiles(_directory, "*.vsjs").Length); // the loaded state has its own list now
         }
