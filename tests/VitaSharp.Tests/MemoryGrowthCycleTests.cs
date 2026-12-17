@@ -109,10 +109,9 @@ public sealed class MemoryGrowthCycleTests(GuestMemoryFixture fixture, ITestOutp
 
     /// <summary>The neighbour that must not change: the address of a released program is not given to another one (a
     /// context or a precomputed state may still name it), and a released handle names no program.</summary>
-    [SoftwareVulkanFact]
+    [Fact]
     public void AReleasedHandleNeverNamesAnotherProgram()
     {
-        using IDisposable driver = SoftwareVulkan.Use();
         using var harness = new HleHarness(fixture, "growth-handles");
         var scene = new FlashScene(harness);
         Gxm gxm = harness.Module<Gxm>();
