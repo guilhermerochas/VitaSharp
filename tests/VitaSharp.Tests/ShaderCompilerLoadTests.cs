@@ -123,7 +123,7 @@ public sealed class ShaderCompilerLoadTests : IDisposable
         }
 
         var core = new VkCore(null, false, null, null);
-        using GeVulkanRasterizerDevice? rasterizer = GeVulkanRasterizerDevice.CreateOn(core, core.Queue, new object(), shared: false);
+        using var rasterizer = GeVulkanRasterizerDevice.CreateOn(core, core.Queue, new object(), shared: false);
         Assert.NotNull(rasterizer);
         Assert.Equal(0, _loads);
     }
