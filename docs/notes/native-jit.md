@@ -497,6 +497,27 @@ comparison. Tests: `CodeRevalidateTests` (unchanged blocks are the same objects 
 changed ARM and Thumb-32 code and a dependent block are dropped; a compiled x64 loop keeps its entry and runs again,
 and after a load with another loop body the new code runs, not the old translation).
 
+## Grouped page marks with data aborts through host faults (2026-12-16, `VITASHARP_JIT_FAULTMARKS=1`, off by default, ARM64 only)
+
+**Why.** Stores through one base register share one dirty-page mark (`A64Opt.GroupMarks`), except in a title that registered a
+data abort handler: a host fault can leave the block between two stores, so every store marked its own page.
+
+**The change** (`Arm64Emitter.PlanMarks`, `GroupWithFaultExits`). In those blocks a group of three stores or more marks the pages
+of its lowest and highest address after its last store: the pages the stores mark one by one, also for
+`DirtyPages.MarkedNow`, which does not count the page after a marked one. The fault exit of an instruction inside the group
+marks the stores made by then: those of the instructions before it (known at translation) and, for an STM or VSTM, its own first
+one when the fault's address is past it (they go up in memory, so the others are in that page or in the faulting one).
+
+**What stays the same.** Marks come after the data, so a sweep by another thread between a store and its mark finds the mark the
+next time. Calls, exits, barriers and exclusives still end a group: a thread leaves the code, a state is saved and rewritten
+code is announced only with every mark made. Without the key the code does not change (`Arm64DefaultCodeIsUnchanged`); the
+key is part of the kept code's key (`CodeStore.OptionsText`).
+
+Log and F8: the key is in `PERF measure keys` and in the `ARM64 code` modes; the hot block table of a capture
+(`vitasharp-perf arm64-blocks`) says whether the capture ran with host-fault aborts and has the marks and stores of each block.
+
+Tests: `NativeJitTests.Arm64FaultMarks.cs`. Not measured on a device yet.
+
 ## perf/jitvfp64 (2026-12-13): doubleword VFP accesses
 
 On on Android only (until 2026-12-14 with a key, `VITASHARP_JIT_VFP64`), ARM64 only (read in `NativeArm64Compiler.Lower`); without it the code does not change
