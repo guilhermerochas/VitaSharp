@@ -36,14 +36,17 @@ public sealed class RendererDrawAllocationTests(GuestMemoryFixture fx)
             }
 
             h.Emu.Gpu.WaitIdle();
-            long before = Interlocked.Read(ref drawSite.Value);
-            for (int i = 0; i < MeasuredFrames; i++)
+            long allocated = ThreadAllocations.OfAnotherThread(() =>
             {
-                scene.Frame();
-            }
+                long before = Interlocked.Read(ref drawSite.Value);
+                for (int i = 0; i < MeasuredFrames; i++)
+                {
+                    scene.Frame();
+                }
 
-            h.Emu.Gpu.WaitIdle();
-            long allocated = Interlocked.Read(ref drawSite.Value) - before;
+                h.Emu.Gpu.WaitIdle();
+                return Interlocked.Read(ref drawSite.Value) - before;
+            });
             Assert.True(allocated == 0, $"{MeasuredFrames} steady frames allocated {allocated} bytes executing their draws");
             scene.Workload.Terminate();
         }
@@ -390,15 +393,20 @@ public sealed class RendererDrawAllocationTests(GuestMemoryFixture fx)
             }
 
             h.Emu.Gpu.WaitIdle();
-            var before = new Counters(renderer.UniformDrawsInHeap, renderer.TexturesHashed, renderer.TexturesInspected, renderer.TexturesInspectionsDeferred);
-            long allocatedBefore = Interlocked.Read(ref drawSite.Value);
-            for (int i = 0; i < measuredFrames; i++)
+            int next = WarmFrames;
+            Counters before = default; // of the last measure: the one that counts
+            long allocated = ThreadAllocations.OfAnotherThread(() =>
             {
-                Frame(WarmFrames + i);
-            }
+                before = new Counters(renderer.UniformDrawsInHeap, renderer.TexturesHashed, renderer.TexturesInspected, renderer.TexturesInspectionsDeferred);
+                long allocatedBefore = Interlocked.Read(ref drawSite.Value);
+                for (int i = 0; i < measuredFrames; i++)
+                {
+                    Frame(next++);
+                }
 
-            h.Emu.Gpu.WaitIdle();
-            long allocated = Interlocked.Read(ref drawSite.Value) - allocatedBefore;
+                h.Emu.Gpu.WaitIdle();
+                return Interlocked.Read(ref drawSite.Value) - allocatedBefore;
+            });
             check?.Invoke(renderer, before);
             workload.Terminate();
             return allocated;

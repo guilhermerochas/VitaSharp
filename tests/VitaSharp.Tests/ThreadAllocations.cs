@@ -28,6 +28,30 @@ internal static class ThreadAllocations
     }
 
     /// <summary>
+    /// What <paramref name="measure"/> says another thread allocated, in a stretch no collection touched. A background
+    /// collection, which a test running in parallel may start, makes the unused rest of a thread's allocation context count
+    /// as allocated (see <see cref="Start"/>): a result above 0 with a collection meanwhile is measured again. Code that does
+    /// allocate reads above 0 every time.
+    /// </summary>
+    public static long OfAnotherThread(Func<long> measure)
+    {
+        const int Attempts = 20;
+        long allocated = 0;
+        for (int attempt = 0; attempt < Attempts; attempt++)
+        {
+            GC.Collect(); // waits for a background collection, whose end would count too
+            int collections = GC.CollectionCount(0);
+            allocated = measure();
+            if (allocated == 0 || GC.CollectionCount(0) == collections)
+            {
+                break;
+            }
+        }
+
+        return allocated;
+    }
+
+    /// <summary>
     /// The runtime keeps the results of type checks in one table for the process and doubles it (6192 bytes, 12336...) on
     /// the thread whose check finds it full, which may be the measured one: it checks types when it compiles a method too.
     /// More pairs than the largest table holds leave it at that size, where it replaces entries and allocates nothing.

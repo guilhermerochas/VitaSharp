@@ -287,6 +287,8 @@ jobs:
             testgame-results/testgame.out
             testgame-results/results-voice.txt
             testgame-results/testgame-voice.log
+            testgame-results/results-hold.txt
+            testgame-results/testgame-hold.log
             testgame-results-075/results.txt
             testgame-results-075/testgame.log
 
