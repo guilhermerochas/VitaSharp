@@ -31,8 +31,9 @@ namespace VitaSharp.Core.Cpu;
 /// </summary>
 public sealed class CodeStore : IDisposable
 {
-    /// <summary>The most one module's files hold: the blocks this session ran go in first.</summary>
-    public const long MaxFileBytes = 96L << 20;
+    /// <summary>The most one module's files hold: the blocks a session runs first go in first. On the phone a football
+    /// game's files had 65 MB and one session translated 119 MB more; the rest of the folder is for the other titles.</summary>
+    public const long MaxFileBytes = 192L << 20;
 
     /// <summary>The most the folder holds: the files used longest ago go first.</summary>
     public const long MaxFolderBytes = 256L << 20;
@@ -43,7 +44,7 @@ public sealed class CodeStore : IDisposable
     /// <summary>A file is added while the game runs only for this many new blocks, or a 20th of what the module has.</summary>
     private const int MinNewBlocks = 256;
 
-    /// <summary>The most one save writes for a module while the game runs; the rest waits for the next one.</summary>
+    /// <summary>The most one file written while the game runs holds; a save writes as many as it needs.</summary>
     private const long MaxRunningWriteBytes = 8L << 20;
 
     /// <summary>With this many files the end of the process joins a module's files in one.</summary>
@@ -70,6 +71,7 @@ public sealed class CodeStore : IDisposable
     private static readonly long[] s_files = new long[(int)CodeStoreFileState.Damaged + 1];
     private static long s_otherAddress, s_filesBytes;
     private static long s_installed, s_installedBytes, s_openTicks, s_readTicks, s_installTicks;
+    private static long s_aheadBytes, s_aheadTicks;
     private static long s_kept, s_keptBytes, s_changedMeanwhile, s_writtenBlocks, s_writtenBytes, s_writeTicks, s_slowestWrite, s_writes;
 
     /// <summary>One file of a module: what one save wrote.</summary>
@@ -122,6 +124,8 @@ public sealed class CodeStore : IDisposable
     private CodeStoreKey? _key;
     private CodeStoreJournal? _journal;
     private volatile bool _disposed;
+    private long _lastSave; // the number of the newest save (under the save lock)
+    private Task _readAhead = Task.CompletedTask;
 
     [SuppressMessage("Style", "IDE1006", Justification = "[ThreadStatic]: t_camelCase; .editorconfig cannot select the attribute")]
     [ThreadStatic] private static byte[]? t_record;
@@ -131,6 +135,12 @@ public sealed class CodeStore : IDisposable
 
     /// <summary>Test point: the guest code was checked and the block's code is about to be placed.</summary>
     internal Action<Block>? GuestCodeChecked { get; set; }
+
+    /// <summary>Test point: a save wrote a file and holds no lock.</summary>
+    internal Action? FileWritten { get; set; }
+
+    /// <summary><see cref="MaxFileBytes"/> (tests: less).</summary>
+    internal long MaxModuleBytes { get; set; } = MaxFileBytes;
 
     /// <param name="directory">Folder of the files, in the app's own storage.</param>
     /// <param name="code">The process's translation cache.</param>
@@ -230,9 +240,30 @@ public sealed class CodeStore : IDisposable
         lock (_lock)
         {
             Volatile.Write(ref _modules, [.. _modules, stored]);
+            if (stored.Parts is { Length: > 0 } parts)
+            {
+                _readAhead = _readAhead.ContinueWith(_ => ReadAhead(parts), CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.Default);
+            }
         }
 
         Interlocked.Add(ref s_openTicks, Stopwatch.GetTimestamp() - began);
+    }
+
+    /// <summary>
+    /// Reads a module's files from begin to end, the oldest first, in the background. The blocks are read one by one while
+    /// the game runs and wait for the storage each time; after this the system has the files in its file cache. That is
+    /// memory the system takes back when it is short of it (nothing here keeps the bytes), and each record is still
+    /// checked when it is used.
+    /// </summary>
+    private void ReadAhead(StoredPart[] parts)
+    {
+        long began = Stopwatch.GetTimestamp();
+        for (int i = parts.Length - 1; i >= 0 && !_disposed; i--)
+        {
+            Interlocked.Add(ref s_aheadBytes, parts[i].File.ReadAhead(parts[i].Path, () => _disposed));
+        }
+
+        Interlocked.Add(ref s_aheadTicks, Stopwatch.GetTimestamp() - began);
     }
 
     private CodeStoreKey Key
@@ -334,7 +365,7 @@ public sealed class CodeStore : IDisposable
 
             if (Volatile.Read(ref _journal) is { } journal)
             {
-                SaveModule(stored, journal, journal.Snapshot(), RanBlocks(), final: true, join: false);
+                SaveModule(stored, journal, journal.Snapshot(), RanBlocks(), final: true, join: false, _lastSave);
             }
 
             lock (_lock)
@@ -573,130 +604,194 @@ public sealed class CodeStore : IDisposable
 
     // ------------------------------------------------------------------ writing the files
 
-    /// <summary>The guest addresses (bit 0: Thumb) of the blocks the process ran: what a file keeps. Most of the blocks
-    /// translated ahead never run.</summary>
-    private HashSet<uint> RanBlocks()
+    /// <summary>The guest addresses (bit 0: Thumb) of the blocks the process ran, with when each first ran: what a file keeps.
+    /// Most of the blocks translated ahead never run.</summary>
+    private Dictionary<uint, long> RanBlocks()
     {
-        var ran = new HashSet<uint>();
+        var ran = new Dictionary<uint, long>();
         foreach (Block block in _code.LiveBlocks)
         {
             if (!block.Invalidated && (block.JitState == 2 || (block.FirstRan != 0 && block.JitState != 3)))
             {
-                ran.Add(block.Start | (block.Thumb ? 1u : 0u));
+                ran[block.Start | (block.Thumb ? 1u : 0u)] = CodeCache.FirstRanOrUsed(block);
             }
         }
 
         return ran;
     }
 
-    /// <summary>Writes a new file for each module with enough new blocks; with <paramref name="final"/>, with any. Only the
+    /// <summary>A record a save may write, from this session's journal or from an old file.</summary>
+    /// <param name="Key">The block.</param>
+    /// <param name="Order">When the block first ran in this session; <see cref="long.MaxValue"/>: it did not.</param>
+    /// <param name="Length">The record's length.</param>
+    /// <param name="Entry">Where the journal has it (<paramref name="File"/> null).</param>
+    /// <param name="File">The old file that has it; null: the journal.</param>
+    private readonly record struct Candidate(ulong Key, long Order, int Length, CodeStoreJournal.Entry Entry, CodeStoreFile? File);
+
+    /// <summary>The order of first use: where there is not room for all, the blocks a session needs first stay.</summary>
+    private static int ByFirstUse(Candidate left, Candidate right)
+    {
+        int order = left.Order.CompareTo(right.Order);
+        return order != 0 ? order : left.Key.CompareTo(right.Key);
+    }
+
+    /// <summary>Writes the new blocks of each module with enough of them; with <paramref name="final"/>, of any. Only the
     /// new blocks are written: the files that are there are not copied or closed, except to join many of them at the end of
-    /// the process. On the caller's thread: the code cache's timer, or the end of the process.</summary>
+    /// the process. On the caller's thread: the code cache's timer, or the end of the process. While the game runs each
+    /// module gets all its new blocks in files of <see cref="MaxRunningWriteBytes"/>, one after the other (a phone ends the
+    /// app without its end), and a guest thread that unloads a module waits for one file at most.</summary>
     public void Save(bool final)
     {
+        if (final)
+        {
+            lock (_saveLock)
+            {
+                SaveModules(final: true);
+            }
+
+            return;
+        }
+
+        SaveModules(final: false);
+    }
+
+    private void SaveModules(bool final)
+    {
+        CodeStoreJournal? journal;
+        KeyValuePair<ulong, CodeStoreJournal.Entry>[] records;
+        Dictionary<uint, long> ran;
+        long save;
         lock (_saveLock)
         {
-            if (_disposed || Volatile.Read(ref _journal) is not { } journal)
+            journal = Volatile.Read(ref _journal);
+            if (_disposed || journal == null)
             {
                 return; // nothing was translated
             }
 
-            KeyValuePair<ulong, CodeStoreJournal.Entry>[] records = journal.Snapshot(); // one copy for all the modules
+            records = journal.Snapshot(); // one copy for all the modules
             if (records.Length < (final ? 1 : MinNewBlocks))
             {
                 return;
             }
 
-            HashSet<uint> ran = RanBlocks();
-            foreach (StoredModule module in Volatile.Read(ref _modules))
-            {
-                SaveModule(module, journal, records, ran, final, join: final);
-            }
+            ran = RanBlocks();
+            save = ++_lastSave;
+        }
+
+        foreach (StoredModule module in Volatile.Read(ref _modules))
+        {
+            SaveModule(module, journal, records, ran, final, join: final, save);
         }
     }
 
     /// <param name="module">The module.</param>
     /// <param name="journal">This session's records.</param>
-    /// <param name="records">The records in it now.</param>
+    /// <param name="records">The records in it when the save began.</param>
     /// <param name="ran">The blocks that ran (<see cref="RanBlocks"/>).</param>
     /// <param name="final">Write however few there are.</param>
     /// <param name="join">The old files may be copied into the new one (no game waits for it).</param>
-    private void SaveModule(StoredModule module, CodeStoreJournal journal, KeyValuePair<ulong, CodeStoreJournal.Entry>[] records, HashSet<uint> ran, bool final,
-        bool join)
+    /// <param name="save">The save's number: it stops when another one began, whose records are newer.</param>
+    private void SaveModule(StoredModule module, CodeStoreJournal journal, KeyValuePair<ulong, CodeStoreJournal.Entry>[] records, Dictionary<uint, long> ran,
+        bool final, bool join, long save)
     {
-        var added = new List<KeyValuePair<ulong, CodeStoreJournal.Entry>>();
-        long addedBytes = 0;
+        var added = new List<Candidate>();
         foreach (KeyValuePair<ulong, CodeStoreJournal.Entry> record in records)
         {
             uint address = (uint)record.Key;
-            if (ran.Contains(address) && module.Contains(address & ~1u))
+            if (ran.TryGetValue(address, out long order) && module.Contains(address & ~1u))
             {
-                added.Add(record);
-                addedBytes += record.Value.Length;
+                added.Add(new Candidate(record.Key, order, record.Value.Length, record.Value, null));
             }
         }
 
+        added.Sort(ByFirstUse);
+        int next = 0;
+        while (next < added.Count)
+        {
+            lock (_saveLock)
+            {
+                if (_disposed || save != _lastSave || Array.IndexOf(Volatile.Read(ref _modules), module) < 0
+                    || (next == 0 && !final && !WorthAFile(module, added.Count)))
+                {
+                    return;
+                }
+
+                int written = WriteFile(module, journal, added, next, ran, final, join);
+                if (written == 0)
+                {
+                    return; // no room, or the disk failed
+                }
+
+                next += written;
+            }
+
+            FileWritten?.Invoke();
+        }
+    }
+
+    /// <summary>Whether a save while the game runs adds files to <paramref name="module"/>'s for this many new blocks.</summary>
+    private static bool WorthAFile(StoredModule module, int newBlocks)
+    {
+        StoredPart[] parts = module.Parts;
+        return parts.Length < MaxPartsWhileRunning && newBlocks >= Math.Max(MinNewBlocks, parts.Sum(static part => part.File.Count) / 20);
+    }
+
+    /// <summary>Writes one file with the new blocks from <paramref name="next"/> on, as many as fit; returns how many of them
+    /// are dealt with (0: none was written). Under the save lock.</summary>
+    private int WriteFile(StoredModule module, CodeStoreJournal journal, List<Candidate> added, int next, Dictionary<uint, long> ran, bool final, bool join)
+    {
         StoredPart[] old = module.Parts;
-        int oldBlocks = 0;
-        long oldBytes = 0;
-        foreach (StoredPart part in old)
+        long oldBytes = old.Sum(static part => part.File.Length);
+        long addedBytes = 0;
+        for (int i = next; i < added.Count; i++)
         {
-            oldBlocks += part.File.Count;
-            oldBytes += part.File.Length;
+            addedBytes += added[i].Length;
         }
 
-        if (added.Count == 0 || (!final && (old.Length >= MaxPartsWhileRunning || added.Count < Math.Max(MinNewBlocks, oldBlocks / 20))))
+        bool whole = join && old.Length > 0 && (old.Length >= MaxParts - 1 || oldBytes + addedBytes > MaxModuleBytes);
+        long room = whole ? MaxModuleBytes : Math.Min(MaxModuleBytes - oldBytes, final ? MaxModuleBytes : MaxRunningWriteBytes);
+        List<Candidate> candidates = added;
+        if (whole)
         {
-            return;
+            candidates = WithOld(added, old, ran);
+            next = 0;
         }
 
-        bool whole = join && old.Length > 0 && (old.Length >= MaxParts - 1 || oldBytes + addedBytes > MaxFileBytes);
-        long room = whole ? MaxFileBytes : Math.Min(MaxFileBytes - oldBytes, final ? MaxFileBytes : MaxRunningWriteBytes);
+        int dealtWith = 0;
         long began = Stopwatch.GetTimestamp();
         try
         {
             string path = Path.Combine(_directory, $"{PrefixOf(module)}{module.NextPart:x8}{CodeStoreFile.Extension}");
             using var writer = new CodeStoreFile.Writer(_directory, Key, module.Identity);
-            var taken = new HashSet<ulong>(added.Count);
-            var written = new List<KeyValuePair<ulong, CodeStoreJournal.Entry>>(added.Count);
+            var written = new List<KeyValuePair<ulong, CodeStoreJournal.Entry>>();
             byte[] buffer = new byte[16 * 1024];
-            foreach (KeyValuePair<ulong, CodeStoreJournal.Entry> record in added)
+            for (int i = next; i < candidates.Count && Fits(writer, candidates[i].Length, room); i++)
             {
-                if (!Fits(writer, record.Value.Length, room))
+                Candidate candidate = candidates[i];
+                bool read = candidate.File == null
+                    ? journal.Read(candidate.Entry, ref buffer)
+                    : candidate.File.Read(candidate.Key, ref buffer, out _) == CodeStoreRead.Found;
+                if (read)
                 {
-                    continue; // stays in the journal
+                    writer.Add(candidate.Key, buffer.AsSpan(0, candidate.Length)); // a damaged one is left out
                 }
 
-                if (journal.Read(record.Value, ref buffer))
+                if (candidate.File == null)
                 {
-                    writer.Add(record.Key, buffer.AsSpan(0, record.Value.Length));
-                    taken.Add(record.Key);
-                }
-
-                written.Add(record); // also one the disk does not give back
-            }
-
-            if (whole)
-            {
-                foreach (StoredPart part in old)
-                {
-                    CopyOld(part.File, writer, taken, ran, ranNow: true, ref buffer);
-                }
-
-                foreach (StoredPart part in old)
-                {
-                    CopyOld(part.File, writer, taken, ran, ranNow: false, ref buffer);
+                    written.Add(new(candidate.Key, candidate.Entry)); // also one the disk does not give back
                 }
             }
 
             if (writer.Count == 0)
             {
-                return;
+                return 0;
             }
 
             writer.Commit(path);
             module.NextPart++;
             journal.Forget(written);
+            dealtWith = whole ? added.Count : written.Count; // a join has what there is room for
             Interlocked.Add(ref s_writtenBlocks, writer.Count);
             Interlocked.Add(ref s_writtenBytes, writer.Length);
             Interlocked.Increment(ref s_writes);
@@ -730,6 +825,30 @@ public sealed class CodeStore : IDisposable
         {
             Volatile.Write(ref s_slowestWrite, ticks); // statistics only
         }
+
+        return dealtWith;
+    }
+
+    /// <summary>The new blocks and the old files' ones that no newer file has, in the order of first use; last, the ones
+    /// that did not run in this session.</summary>
+    private static List<Candidate> WithOld(List<Candidate> added, StoredPart[] old, Dictionary<uint, long> ran)
+    {
+        var all = new List<Candidate>(added);
+        var taken = new HashSet<ulong>(added.Select(static candidate => candidate.Key));
+        foreach (StoredPart part in old)
+        {
+            foreach (ulong key in part.File.Keys)
+            {
+                if (taken.Add(key))
+                {
+                    long order = ran.TryGetValue((uint)key, out long first) ? first : long.MaxValue;
+                    all.Add(new Candidate(key, order, part.File.LengthOf(key), default, part.File));
+                }
+            }
+        }
+
+        all.Sort(ByFirstUse);
+        return all;
     }
 
     private static void DeleteFile(string path)
@@ -745,24 +864,6 @@ public sealed class CodeStore : IDisposable
     }
 
     private static bool Fits(CodeStoreFile.Writer writer, int length, long room) => writer.Length + length + 64 <= room;
-
-    /// <summary>Copies an old file's blocks that ran in this session, or the ones that did not, unless a newer file had them.</summary>
-    private static void CopyOld(CodeStoreFile old, CodeStoreFile.Writer writer, HashSet<ulong> taken, HashSet<uint> ran, bool ranNow, ref byte[] buffer)
-    {
-        foreach (ulong key in old.Keys)
-        {
-            if (taken.Contains(key) || ran.Contains((uint)key) != ranNow || !Fits(writer, old.LengthOf(key), MaxFileBytes))
-            {
-                continue;
-            }
-
-            if (old.Read(key, ref buffer, out int length) == CodeStoreRead.Found)
-            {
-                writer.Add(key, buffer.AsSpan(0, length)); // a damaged one is left out
-                taken.Add(key);
-            }
-        }
-    }
 
     /// <summary>Deletes the files used longest ago until the folder holds <paramref name="maxBytes"/>; never the ones
     /// whose name begins with <paramref name="keep"/>'s.</summary>
@@ -840,13 +941,16 @@ public sealed class CodeStore : IDisposable
         lock (_saveLock)
         {
             CodeStoreJournal? journal;
+            Task readAhead;
             lock (_lock)
             {
                 _disposed = true;
+                readAhead = _readAhead;
                 journal = _journal;
                 Volatile.Write(ref _journal, null);
             }
 
+            readAhead.Wait(); // stops within one read
             journal?.Dispose();
             foreach (StoredModule module in Volatile.Read(ref _modules))
             {
@@ -862,6 +966,9 @@ public sealed class CodeStore : IDisposable
 
     /// <summary>Blocks refused for <paramref name="reason"/> since the process started (tests).</summary>
     internal static long Refused(Refusal reason) => Interlocked.Read(ref s_refused[(int)reason]);
+
+    /// <summary>Bytes of the files read ahead since the process started (tests).</summary>
+    internal static long ReadAheadBytes => Interlocked.Read(ref s_aheadBytes);
 
     /// <summary>The code store's part of the "CPU backend report" line (log and F8 report); empty with the key off.</summary>
     public static string Text()
@@ -881,7 +988,7 @@ public sealed class CodeStore : IDisposable
         text.Append(CultureInfo.InvariantCulture, $"{s_files[(int)CodeStoreFileState.Build]} another build, {s_files[(int)CodeStoreFileState.Processor]} another processor, ");
         text.Append(CultureInfo.InvariantCulture, $"{s_files[(int)CodeStoreFileState.Options]} other options, {otherFiles} another module or format, {s_files[(int)CodeStoreFileState.Damaged]} damaged; ");
         text.Append(CultureInfo.InvariantCulture, $"{s_installed} blocks installed ({s_installedBytes / Mb:F1} MB; {installMs:F1} ms, {installMs * 1000 / Math.Max(1, s_installed):F1} us each; ");
-        text.Append(CultureInfo.InvariantCulture, $"reading, refused ones too, {s_readTicks / perMs:F1} ms); ");
+        text.Append(CultureInfo.InvariantCulture, $"reading, refused ones too, {s_readTicks / perMs:F1} ms); files read ahead: {s_aheadBytes / Mb:F1} MB in {s_aheadTicks / perMs:F0} ms; ");
         text.Append(CultureInfo.InvariantCulture, $"translated although there was a file: {s_refused[(int)Refusal.NotKept]} not in it, {s_refused[(int)Refusal.GuestCode]} other guest code, ");
         text.Append(CultureInfo.InvariantCulture, $"{s_refused[(int)Refusal.Dependency]} other code after them, {s_refused[(int)Refusal.Rewritten]} rewritten meanwhile, {s_refused[(int)Refusal.Damaged]} damaged; ");
         text.Append(CultureInfo.InvariantCulture, $"{s_kept} translated blocks kept ({s_keptBytes / Mb:F1} MB), {s_changedMeanwhile} not kept (guest code changed meanwhile); ");

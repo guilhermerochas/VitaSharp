@@ -878,7 +878,7 @@ public sealed class CodeCache
 
     /// <summary>When <paramref name="block"/> first ran: interpreted (<see cref="Block.FirstRan"/>) or, never
     /// interpreted, as compiled code (<see cref="Block.FirstUse"/>; the same sequence).</summary>
-    private static long FirstRanOrUsed(Block block) => block.FirstRan != 0 ? block.FirstRan : block.FirstUse;
+    internal static long FirstRanOrUsed(Block block) => block.FirstRan != 0 ? block.FirstRan : block.FirstUse;
 
     /// <summary>Adds the blocks the process ran so far to the records, in the order they first ran (before the
     /// translation cache is cleared, and before every save).</summary>

@@ -1,4 +1,5 @@
 using Microsoft.Win32.SafeHandles;
+using System.Buffers;
 using System.Buffers.Binary;
 using System.IO.Hashing;
 
@@ -245,6 +246,37 @@ public sealed class CodeStoreFile : IDisposable
 
         length = location.Length;
         return CodeStoreRead.Found;
+    }
+
+    /// <summary>Reads the file at <paramref name="path"/>, the one this was opened from, from begin to end so that the system
+    /// has it in its file cache; the bytes go nowhere. Through a handle of its own: this one's is for reads here and there,
+    /// for which the system reads nothing ahead. Returns the bytes read; fewer when <paramref name="stop"/> says so or the
+    /// file is closed or gone.</summary>
+    public long ReadAhead(string path, Func<bool> stop)
+    {
+        long done = 0;
+        byte[] buffer = ArrayPool<byte>.Shared.Rent(256 * 1024);
+        try
+        {
+            using SafeFileHandle handle = File.OpenHandle(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete, FileOptions.SequentialScan);
+            while (!_handle.IsClosed && !stop())
+            {
+                int read = RandomAccess.Read(handle, buffer, done);
+                if (read <= 0)
+                {
+                    break;
+                }
+
+                done += read;
+            }
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            // the records are read from the storage when they are needed
+        }
+
+        ArrayPool<byte>.Shared.Return(buffer);
+        return done;
     }
 
     /// <summary>The length of a block's record; 0 when the file does not have the block.</summary>

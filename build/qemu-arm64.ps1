@@ -4,14 +4,16 @@
     phone: builds the linux-arm64 binaries here and runs them in WSL under qemu-user (build/qemu-arm64.sh).
 
 .DESCRIPTION
-    Usage: .\build\qemu-arm64.ps1 [-Install] [-Filter <filter>] [-NoTests] [-TestGame <vpk>] [-Seconds <n>]
-                                  [-Out <folder>] [-Distro <name>]
+    Usage: .\build\qemu-arm64.ps1 [-Install] [-Filter <filter>] [-NoTests] [-TestGame <vpk>] [-TestGameTwice]
+                                  [-Seconds <n>] [-Out <folder>] [-Distro <name>]
       -Install   installs qemu-user-static, binfmt-support, the arm64 libraries (apt, as root in WSL), qemu-user 10 in
                  ~/.qemu-arm64 (qemu-arm64.sh --install-qemu: 7.2 runs stale rewritten JIT code), the arm64 .NET
                  runtime in ~/.dotnet-arm64 and the portable test platform in ~/.vstest-portable inside WSL
       -Filter    dotnet test filter (default: the ARM64 backend tests, see qemu-arm64.sh)
       -NoTests   runs no tests
       -TestGame  also boots the test game headless (VitaSharp.Desktop run) under qemu
+      -TestGameTwice  with -TestGame: its CPU area twice with the code store on and the same data folder, the first run
+                 killed after a save (qemu-arm64.sh --testgame-twice)
       -Seconds   how long the test game runs (default 300)
       -Out       where the binaries, logs and results go (default: a temp folder)
       -Distro    WSL distribution to use (default: Debian)
@@ -24,6 +26,7 @@ param(
     [string]$Filter = "",
     [switch]$NoTests,
     [string]$TestGame = "",
+    [switch]$TestGameTwice,
     [int]$Seconds = 300,
     [string]$Out = "",
     [string]$Distro = "Debian"
@@ -114,6 +117,10 @@ if ($TestGame)
     $arguments += "--testgame '$(ConvertTo-WslPath (Resolve-Path $TestGame).Path)'"
     $arguments += "--desktop-dir '$(ConvertTo-WslPath $desktopDir)'"
     $arguments += "--seconds $Seconds"
+    if ($TestGameTwice)
+    {
+        $arguments += "--testgame-twice"
+    }
 }
 $arguments += "--out '$(ConvertTo-WslPath $Out)'"
 

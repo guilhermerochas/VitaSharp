@@ -243,7 +243,8 @@ project for `linux-arm64` and runs it with an arm64 test host under `qemu-aarch6
 execute the generated code natively (`Arm64HostRunner`) instead of in the Unicorn sandbox of the x64 runs (default
 filter: `NativeJit`, `Vfp`, `Neon`, `Arm64`, `HostCodeCoherence`; `--filter` / `-Filter` picks others). `--testgame <vpk>` / `-TestGame`
 also publishes `VitaSharp.Desktop` for `linux-arm64` (self-contained) and boots the test game headless under qemu
-(`--seconds`, default 300; the log gets a `# run under qemu-user` line). Logs, the `.trx` and the test game's
+(`--seconds`, default 300; the log gets a `# run under qemu-user` line). `--testgame-twice` / `-TestGameTwice` runs its
+CPU area twice with the code store on and kills the first run: the second one must install its code, with equal results. Logs, the `.trx` and the test game's
 `results.txt` go to `--out` / `-Out`. qemu emulates the processor, so times are not the phone's; only results count.
 
 | | Windows | Linux | macOS |

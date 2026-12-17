@@ -185,11 +185,16 @@ one `.vsjn` file per module image and load address, in `<internal>/cache/codesto
 - **Not kept**: blocks that did not run, short-vector expansions, blocks with a tier-up counter, code outside the modules and
   code regions, and blocks whose translation saw an invalidation.
 - **Writing**: records go to a temporary file on pool threads. A module has several files, read from the newest to the
-  oldest: the code cache's timer (every 2 minutes, with 256 new blocks or 5% more) adds one with the new blocks only, at most
-  8 MB, and does not touch the others. Unloading a module adds one on the guest's thread, with all that is new. The end of the
-  process writes the rest and, with 8 files or more than 96 MB, joins them in one. Each is written to a temporary name and then
-  renamed. Limits: 96 MB per module, 256 MB for the folder (the files used longest ago go first).
-- **Log and F8**: "code store:" in the CPU backend report (installed, translated and why, ms, MB) and the key in "PERF measure
+  oldest: the code cache's timer (every 2 minutes, with 256 new blocks or 5% more) writes all the new blocks, in the order
+  they first ran, in files of at most 8 MB one after the other, and does not touch the others (a phone ends the app without
+  the process's end). Unloading a module adds one on the guest's thread, with all that is new, and waits for one file of a
+  save at most. The end of the process writes the rest and, with 8 files or more than 192 MB, joins them in one. Each is
+  written to a temporary name and then renamed. Limits: 192 MB per module (the blocks that ran first stay), 256 MB for the
+  folder (the files used longest ago go first).
+- **Reading**: a block is read when it is prepared. When a module is loaded its files are read once from begin to end in the
+  background, so that those reads find them in the system's file cache: up to the files' size, memory that the system takes
+  back when it is short of it. The process keeps only the index (32 bytes per block).
+- **Log and F8**: "code store:" in the CPU backend report (installed, translated and why, ms, MB, read ahead) and the key in "PERF measure
   keys".
 
 ## perf/jit1st (2026-11-28): code outside the modules and short-vector expansions in the code cache

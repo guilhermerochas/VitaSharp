@@ -12,6 +12,8 @@
 #   --filter F          dotnet test filter of the tests (default: the ARM64 backend, see DEFAULT_FILTER)
 #   --no-tests          runs no tests
 #   --testgame VPK      also boots the test game headless (VitaSharp.Desktop run) under qemu; results in --out
+#   --testgame-twice    the test game runs its CPU area (threads) twice with the code store on and the same data folder:
+#                       the first run is killed after a save, the second one must install code and give the same results
 #   --desktop-dir DIR   VitaSharp.Desktop already built for linux-arm64 (skips its build)
 #   --seconds N         how long the test game runs (default 300: under qemu the emulator is ~10x slower)
 #   --out DIR           where logs, the test results and the test game's data folder go (default: a temp folder)
@@ -266,7 +268,57 @@ run_testgame() {
   return "${code}"
 }
 
+#######################################
+# Runs the test game's CPU area once, with the code store on (VITASHARP_JIT_CODE_STORE).
+# Arguments:
+#   VitaSharp.Desktop folder, VPK, seconds, data folder, log.
+#######################################
+run_cpu_area() {
+  # exec: the caller's $! is the emulator itself, the process to kill
+  VITASHARP_JIT_CODE_STORE=1 exec "$1/VitaSharp.Desktop" run "$2" --reinstall --data="$4" --seconds="$3" \
+    --dialogs=auto --ime-text=VitaSharp --log="$5" >"$5.out" 2>&1
+}
+
+#######################################
+# The code store across a killed process: the test game's CPU area twice with the same data folder. The first run is
+# killed (SIGKILL) once the code cache's timer (2 minutes) wrote a file; the second one must install blocks from it and
+# have the same results.
+# Arguments:
+#   VitaSharp.Desktop folder, VPK, seconds (of each run), output folder.
+#######################################
+run_testgame_twice() {
+  local data="$4/testgame-twice-data" state pid deadline installed
+  state="${data}/fs/ux0/data/VSTEST"
+  mkdir -p "${state}"
+  echo threads >"${state}/only_areas"
+  run_cpu_area "$1" "$2" "$3" "${data}" "$4/twice-1.log" &
+  pid=$!
+  deadline=$(($(date +%s) + $3))
+  until grep -qs '^# done' "${state}/results.txt" && compgen -G "${data}/codestore/*.vsjn" >/dev/null; do
+    if (($(date +%s) >= deadline)) || ! kill -0 "${pid}" 2>/dev/null; then
+      kill -9 "${pid}" 2>/dev/null || true
+      echo "qemu-arm64: the first run ended or took $3 s without results and a code store file ($4/twice-1.log)" >&2
+      return 1
+    fi
+    sleep 2
+  done
+  kill -9 "${pid}"
+  wait "${pid}" 2>/dev/null || true
+  cut -f1-3 "${state}/results.txt" | grep -v '^#' >"$4/twice-1.txt"
+  rm -f "${state}/results.txt"
+  : >"${state}/exit_after_run"
+  (run_cpu_area "$1" "$2" "$3" "${data}" "$4/twice-2.log") || true
+  grep -qs '^# done' "${state}/results.txt" || { echo "qemu-arm64: the second run did not finish ($4/twice-2.log)" >&2; return 1; }
+  cut -f1-3 "${state}/results.txt" | grep -v '^#' >"$4/twice-2.txt"
+  diff "$4/twice-1.txt" "$4/twice-2.txt" || { echo "qemu-arm64: the results with stored code are others" >&2; return 1; }
+  installed="$(grep -o '[0-9]* blocks installed' "$4/twice-2.log" | tail -n 1 | cut -d' ' -f1)"
+  echo "qemu-arm64: CPU area twice, first run killed: $(wc -l <"$4/twice-2.txt") equal results," \
+    "$(grep -c 'FAIL' "$4/twice-2.txt" || true) FAIL, ${installed:-0} blocks installed in the second run"
+  ((${installed:-0} > 0))
+}
+
 main() {
+  local twice=0
   local install=0 tests_dir="" filter="${DEFAULT_FILTER}" tests=1 vpk="" desktop_dir="" seconds=300 out=""
   local runtime="${DOTNET_ARM64_ROOT:-${HOME}/.dotnet-arm64}"
   local vstest_dir="${VSTEST_PORTABLE:-${HOME}/.vstest-portable}"
@@ -274,7 +326,7 @@ main() {
   while (($# > 0)); do
     case "$1" in
       -h | --help)
-        sed -n '3,27s/^# \{0,1\}//p' "${BASH_SOURCE[0]}"
+        sed -n '3,29s/^# \{0,1\}//p' "${BASH_SOURCE[0]}"
         return 0
         ;;
       --install) install=1 ;;
@@ -290,6 +342,7 @@ main() {
       --filter) filter="$2"; shift ;;
       --no-tests) tests=0 ;;
       --testgame) vpk="$2"; shift ;;
+      --testgame-twice) twice=1 ;;
       --desktop-dir) desktop_dir="$2"; shift ;;
       --seconds) seconds="$2"; shift ;;
       --out) out="$2"; shift ;;
@@ -327,7 +380,11 @@ main() {
       "${dotnet}" publish "${ROOT}/src/VitaSharp.Desktop" -c Release -r linux-arm64 --self-contained true \
         -o "${desktop_dir}" -m:2 -p:UseSharedCompilation=false -nologo -v:q
     fi
-    run_testgame "${desktop_dir}" "${vpk}" "${seconds}" "${out}" || code=$?
+    if ((twice == 1)); then
+      run_testgame_twice "${desktop_dir}" "${vpk}" "${seconds}" "${out}" || code=$?
+    else
+      run_testgame "${desktop_dir}" "${vpk}" "${seconds}" "${out}" || code=$?
+    fi
   fi
   echo "qemu-arm64: output in ${out}"
   return "${code}"

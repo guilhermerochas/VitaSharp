@@ -31,11 +31,17 @@ public sealed unsafe partial class NativeJitTests
             Store.Open(Module);
         }
 
+        /// <summary>When the next blocks kept first ran.</summary>
+        public long Order { get; set; } = 1;
+
+        /// <summary>The length of the next blocks' code.</summary>
+        public int CodeBytes { get; set; } = 64;
+
         /// <summary>Keeps a record for the block at <paramref name="address"/>, which counts as one that ran.</summary>
         public void Keep(uint address, params CodeDependency[] dependencies)
         {
             Block block = Cache.Get(address, false);
-            block.FirstRan = 1;
+            block.FirstRan = Order;
             var code = new StoredCode
             {
                 Start = block.Start,
@@ -45,7 +51,7 @@ public sealed unsafe partial class NativeJitTests
                 Fingerprint = block._encodingFingerprint,
                 InstructionBytes = 48,
             };
-            byte[] bytes = new byte[64];
+            byte[] bytes = new byte[CodeBytes];
             BitConverter.TryWriteBytes(bytes, address);
             code.SetCode(bytes);
             code.Dependencies.AddRange(dependencies);
@@ -103,6 +109,172 @@ public sealed unsafe partial class NativeJitTests
             {
                 Assert.True(second.Has(CodeBase + (i * 4)), $"block {i}: {CodeStore.Text()}");
             }
+        });
+    }
+
+    private const int LargeCode = 64 * 1024;
+
+    /// <summary>The phone ends the app without the process's end: what ran until the last save while the game ran is there,
+    /// however much it is.</summary>
+    [Fact]
+    public void ASessionThatIsKilledLeavesAllTheBlocksOfItsLastSave()
+    {
+        WithStore(directory =>
+        {
+            const uint Count = 300; // ~19 MB: three files of 8 MB at most
+            WriteReturns(Count);
+            using var killed = new PartsSession(directory) { CodeBytes = LargeCode };
+            for (uint i = 0; i < Count; i++)
+            {
+                killed.Order = Count - i;
+                killed.Keep(CodeBase + (i * 4));
+            }
+
+            killed.Store.Save(final: false);
+            Assert.All(StoreFiles(directory), path => Assert.InRange(new FileInfo(path).Length, 1, 8 << 20));
+            using var second = new PartsSession(directory); // the first one did not end
+            for (uint i = 0; i < Count; i++)
+            {
+                Assert.True(second.Has(CodeBase + (i * 4)), $"block {i}: {CodeStore.Text()}");
+            }
+        });
+    }
+
+    /// <summary>With less room than blocks, the ones that ran first stay: in a save while the game runs, at the end of the
+    /// process, and at an end that joins the files, where an old file has the blocks that ran first.</summary>
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void WithLittleRoomTheBlocksThatRanFirstStay(bool final, bool oldFile)
+    {
+        WithStore(directory =>
+        {
+            const uint Count = 300;
+            const uint InOldFile = 60;
+            const long Room = 10 << 20;
+            WriteReturns(Count);
+            if (oldFile)
+            {
+                using var earlier = new PartsSession(directory) { CodeBytes = LargeCode };
+                for (uint i = Count - InOldFile; i < Count; i++)
+                {
+                    earlier.Keep(CodeBase + (i * 4));
+                }
+
+                earlier.Store.Save(final: true);
+            }
+
+            using (var session = new PartsSession(directory) { CodeBytes = LargeCode })
+            {
+                session.Store.MaxModuleBytes = Room;
+                for (uint i = 0; i < Count; i++)
+                {
+                    session.Order = Count - i; // the last address ran first
+                    if (oldFile && i >= Count - InOldFile)
+                    {
+                        session.Cache.Get(CodeBase + (i * 4), false).FirstRan = session.Order; // installed from the old file
+                    }
+                    else
+                    {
+                        session.Keep(CodeBase + (i * 4));
+                    }
+                }
+
+                session.Store.Save(final);
+            }
+
+            Assert.InRange(StoreFiles(directory).Sum(static path => new FileInfo(path).Length), Room - (2 * LargeCode), Room);
+            using var last = new PartsSession(directory);
+            uint kept = 0;
+            while (kept < Count && last.Has(CodeBase + ((Count - 1 - kept) * 4)))
+            {
+                kept++;
+            }
+
+            Assert.InRange(kept, (uint)(Room / LargeCode) - 3, (uint)(Room / LargeCode));
+            for (uint i = kept; i < Count; i++)
+            {
+                Assert.False(last.Has(CodeBase + ((Count - 1 - i) * 4)), $"block {i} in the order of use is there, {kept} is not");
+            }
+        });
+    }
+
+    /// <summary>A guest thread unloads the module while a save writes file after file: it does not wait for the last one, and
+    /// each block is in one file.</summary>
+    [Fact]
+    public void AModuleIsUnloadedBetweenTheFilesOfASave()
+    {
+        WithStore(directory =>
+        {
+            const uint Count = 300;
+            WriteReturns(Count);
+            int files = 0;
+            using (var first = new PartsSession(directory) { CodeBytes = LargeCode })
+            {
+                for (uint i = 0; i < Count; i++)
+                {
+                    first.Keep(CodeBase + (i * 4));
+                }
+
+                first.Store.FileWritten = () =>
+                {
+                    if (++files == 1)
+                    {
+                        first.Store.FileWritten = null;
+                        var guest = new Thread(() => first.Store.Close(first.Module)) { IsBackground = true };
+                        guest.Start();
+                        Assert.True(guest.Join(TimeSpan.FromMinutes(2)), "the unload waits for the whole save");
+                    }
+                };
+                first.Store.Save(final: false);
+            }
+
+            Assert.Equal(1, files);
+            Assert.Equal(2, StoreFiles(directory).Length);
+            Assert.InRange(StoreFiles(directory).Sum(static path => new FileInfo(path).Length), Count * LargeCode, (Count + 4) * LargeCode);
+            using var second = new PartsSession(directory);
+            for (uint i = 0; i < Count; i++)
+            {
+                Assert.True(second.Has(CodeBase + (i * 4)), $"block {i}: {CodeStore.Text()}");
+            }
+        });
+    }
+
+    /// <summary>The files are read whole in the background when the module is loaded; ending meanwhile waits for no more than
+    /// one read, and the files can be deleted.</summary>
+    [Fact]
+    public void AModulesFilesAreReadAheadWhenItIsLoaded()
+    {
+        WithStore(directory =>
+        {
+            const uint Count = 300;
+            WriteReturns(Count);
+            using (var first = new PartsSession(directory) { CodeBytes = LargeCode })
+            {
+                for (uint i = 0; i < Count; i++)
+                {
+                    first.Keep(CodeBase + (i * 4));
+                }
+
+                first.Store.Save(final: false);
+            }
+
+            long bytes = StoreFiles(directory).Sum(static path => new FileInfo(path).Length);
+            long before = CodeStore.ReadAheadBytes;
+            using (var second = new PartsSession(directory))
+            {
+                Assert.True(SpinWait.SpinUntil(() => CodeStore.ReadAheadBytes - before >= bytes, TimeSpan.FromMinutes(2)), CodeStore.Text());
+                Assert.Equal(bytes, CodeStore.ReadAheadBytes - before);
+            }
+
+            new PartsSession(directory).Dispose();
+            foreach (string path in StoreFiles(directory))
+            {
+                File.Delete(path);
+            }
+
+            Assert.Empty(StoreFiles(directory));
         });
     }
 
