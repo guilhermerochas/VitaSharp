@@ -197,6 +197,12 @@ public sealed unsafe partial class Arm64Emitter
     /// Elsewhere the code is the one without them.</summary>
     internal static bool OnByDefault(bool android) => android;
 
+    /// <summary>
+    /// Grouped dirty-page marks in blocks whose data aborts come through host faults (<see cref="Util.EnvVars.JitFaultMarks"/>=1,
+    /// off by default; tests may change it): without it every store there marks its own page. See <see cref="PlanMarks"/>.
+    /// </summary>
+    public static bool GroupFaultMarks = Environment.GetEnvironmentVariable(Util.EnvVars.JitFaultMarks)?.Trim() == "1";
+
     public static A64Opt ParseOpts(string? noOpt)
     {
         if (string.IsNullOrWhiteSpace(noOpt))
@@ -387,6 +393,7 @@ public sealed unsafe partial class Arm64Emitter
         _rt = rt;
         _assembler.Reset();
         HotBytes = 0;
+        GuestStores = PageMarks = 0;
         PatchSites.Clear();
         A64Opt opts = Opts;
         _pin = rt.PinnedCounters;
@@ -3489,10 +3496,13 @@ public sealed unsafe partial class Arm64Emitter
     private void MarkPlanned(in IrInst x)
     {
         int plan = _markPlan[_cur];
+        GuestStores++;
         if (plan < 0 || !Memory.DirtyPages.Enabled)
         {
             return;
         }
+
+        PageMarks++;
 
         if (IsFoldedAccess(x))
         {
@@ -3568,6 +3578,12 @@ public sealed unsafe partial class Arm64Emitter
         assembler.LdStReg(LsKind.Strb, _scratchMark, X17, X16, xIndex: true);
         assembler.Bind(done);
     }
+
+    /// <summary>The plain stores of the prepared block and the page marks they make (fault exits aside), for the hot block
+    /// table of an F8 capture (<see cref="Arm64BlockCost"/>).</summary>
+    public int GuestStores { get; private set; }
+    /// <inheritdoc cref="GuestStores"/>
+    public int PageMarks { get; private set; }
 
     private static readonly int s_offStoreLog = StateLayout.Of(nameof(CpuState.StoreLog));
     private static readonly int s_offStoreLogCount = StateLayout.Of(nameof(CpuState.StoreLogCount));

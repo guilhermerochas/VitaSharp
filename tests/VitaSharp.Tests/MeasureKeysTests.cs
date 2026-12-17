@@ -22,6 +22,7 @@ public sealed class MeasureKeysTests
     [InlineData("VITASHARP_INDEX_RANGE_CARRY")]
     [InlineData("VITASHARP_JIT_HOTCODE")]
     [InlineData("VITASHARP_JIT_CODE_STORE")]
+    [InlineData("VITASHARP_JIT_FAULTMARKS")]
     public void TheSwitchesOfTheCpuWorkAreInTheLine(string key)
     {
         Assert.Matches($", {key} (on|off|no ARM64 code)(,|$)", MeasureKeys.Line(null));

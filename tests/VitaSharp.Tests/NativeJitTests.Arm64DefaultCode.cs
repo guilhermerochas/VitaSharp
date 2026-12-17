@@ -84,7 +84,7 @@ public sealed unsafe partial class NativeJitTests
     /// <param name="hostFaults">The blocks with data aborts and fault exits take them (the host has the handler), else page checks.</param>
     private static string DefaultCodeHash(bool hostFaults, out int blocks, out int words, int randomBlocks = 1500)
     {
-        bool wasStatic = Arm64Emitter.StaticRegs, wasFaults = HostFaultAborts.Arm64FaultExits, wasWide = NativeArm64Compiler.WideVfp;
+        bool wasStatic = Arm64Emitter.StaticRegs, wasFaults = HostFaultAborts.Arm64FaultExits, wasWide = NativeArm64Compiler.WideVfp, wasGrouped = Arm64Emitter.GroupFaultMarks;
         using var sha = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         var rng = new Random(20261213);
         blocks = words = 0;
@@ -92,6 +92,7 @@ public sealed unsafe partial class NativeJitTests
         {
             Arm64Emitter.StaticRegs = false;
             NativeArm64Compiler.WideVfp = false;
+            Arm64Emitter.GroupFaultMarks = false;
             foreach ((string _, bool thumb, string text) in s_perfBlocks)
             {
                 HashBlock(sha, GuestBytes(thumb, text), thumb, 0, hostFaults, ref blocks, ref words);
@@ -118,6 +119,7 @@ public sealed unsafe partial class NativeJitTests
         {
             Arm64Emitter.StaticRegs = wasStatic;
             NativeArm64Compiler.WideVfp = wasWide;
+            Arm64Emitter.GroupFaultMarks = wasGrouped;
             HostFaultAborts.Arm64FaultExits = wasFaults;
         }
 

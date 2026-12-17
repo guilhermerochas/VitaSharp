@@ -238,6 +238,8 @@ public sealed unsafe partial class Arm64Sandbox : IArm64Runner
     /// (sandboxes created with instruction counting only: Unicorn does not re-instrument code it already translated).</summary>
     public long Executed;
     public bool Counting;
+    /// <summary>With instruction counting: called before every host instruction of the arena while <see cref="Counting"/>.</summary>
+    public Action<long>? BeforeInstruction;
 
     private void HookCount()
     {
@@ -250,6 +252,7 @@ public sealed unsafe partial class Arm64Sandbox : IArm64Runner
     {
         if (t_current is { Counting: true } sb)
         {
+            sb.BeforeInstruction?.Invoke(sb.Executed);
             sb.Executed++;
         }
     }

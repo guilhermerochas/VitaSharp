@@ -193,6 +193,7 @@ public sealed unsafe partial class NativeJitTests
         bool wide = NativeArm64Compiler.WideVfp;
         bool vmsr = ArmFrontend.InlineVmsr;
         bool tierUp = NativeX64Compiler.TierUp;
+        bool grouped = Arm64Emitter.GroupFaultMarks;
         try
         {
             Arm64Emitter.Opts = opts ^ Arm64Emitter.A64Opt.Superblocks;
@@ -206,6 +207,9 @@ public sealed unsafe partial class NativeJitTests
             ArmFrontend.InlineVmsr = vmsr;
             NativeX64Compiler.TierUp = !tierUp;
             Assert.NotEqual(key, CodeStore.KeyOf(stubs));
+            NativeX64Compiler.TierUp = tierUp;
+            Arm64Emitter.GroupFaultMarks = !grouped;
+            Assert.NotEqual(key, CodeStore.KeyOf(stubs));
         }
         finally
         {
@@ -213,6 +217,7 @@ public sealed unsafe partial class NativeJitTests
             NativeArm64Compiler.WideVfp = wide;
             ArmFrontend.InlineVmsr = vmsr;
             NativeX64Compiler.TierUp = tierUp;
+            Arm64Emitter.GroupFaultMarks = grouped;
         }
 
         stubs.StaticRegs = !stubs.StaticRegs;

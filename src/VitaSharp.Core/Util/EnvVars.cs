@@ -420,6 +420,10 @@ public static class EnvVars
     /// <summary>1 (A/B; default: off): ARM64 backend keeps the translated code of the blocks a session ran in the app's own
     /// folder and the next session installs it instead of translating them again (Cpu/CodeStore.cs).</summary>
     public const string JitCodeStore = "VITASHARP_JIT_CODE_STORE";
+    /// <summary>1 (A/B; default: off): ARM64 blocks of a title with a data abort handler, whose aborts come through host
+    /// faults, mark the pages of several stores through one base register once, after the last of them, and their fault
+    /// exits mark the stores made by then (Arm64Emitter.GroupFaultMarks).</summary>
+    public const string JitFaultMarks = "VITASHARP_JIT_FAULTMARKS";
     public const string NativeNoinline = "VITASHARP_NATIVE_NOINLINE";
     public const string NativeNolink = "VITASHARP_NATIVE_NOLINK";
     public const string NativeTierup = "VITASHARP_NATIVE_TIERUP";

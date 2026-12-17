@@ -209,6 +209,7 @@ public sealed unsafe partial class NativeRuntime
         $"ARM64 code: block counts {(stubs.PinnedCounters && stubs.NoBlockCounts ? "off (blocks and instructions above count only interpreted blocks; VITASHARP_NATIVE_COUNTERS=1 counts native ones)" : "on")}, " +
         $"static registers {(stubs.StaticRegs ? "on" : "off")}, " +
         $"native flags {(stubs.NativeFlags ? "on" : "off")}, " +
+        $"page marks grouped with host-fault data aborts {(Arm64Emitter.GroupFaultMarks ? "on" : "off")}, " +
         $"64-bit VFP accesses {(Backends.NativeArm64Compiler.WideVfp ? "on" : "off")}";
 
     /// <summary>

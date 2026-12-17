@@ -42,8 +42,13 @@ public readonly record struct Arm64BlockCost(int GuestInstructions, long GuestCy
 
     /// <summary>The cost of <paramref name="b"/>, null when the backend rejects it. <paramref name="successors"/> finds
     /// the blocks its exits lead to, as for <see cref="NativeArm64Compiler"/>.</summary>
-    public static unsafe Arm64BlockCost? Of(Block b, Func<uint, bool, Block?>? successors = null)
+    public static Arm64BlockCost? Of(Block b, Func<uint, bool, Block?>? successors = null) => Of(b, successors, out _);
+
+    /// <summary><see cref="Of(Block, Func{uint, bool, Block?}?)"/>, with the plain stores of the whole block and the
+    /// dirty-page marks they make on the way through.</summary>
+    public static unsafe Arm64BlockCost? Of(Block b, Func<uint, bool, Block?>? successors, out (int Stores, int Marks) marking)
     {
+        marking = default;
         Arm64Emitter.Runtime stubs = Device;
         IrBlock ir = NativeArm64Compiler.Lower(b, stubs, hleCallouts: true, successors ?? (static (_, _) => null), out _);
         var emitter = new Arm64Emitter();
@@ -52,6 +57,7 @@ public readonly record struct Arm64BlockCost(int GuestInstructions, long GuestCy
             return null;
         }
 
+        marking = (emitter.GuestStores, emitter.PageMarks);
         ReadOnlySpan<uint> code = MemoryMarshal.Cast<byte, uint>(emitter.AssembleSpan());
         var exits = new HashSet<int>();
         foreach (int site in emitter.PatchSites)
