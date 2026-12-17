@@ -445,6 +445,24 @@ static int splice_timed_reader_thread(SceSize argumentSize, void *argument)
     return 0;
 }
 
+/* a second loader of the reader's priority, at work around each splice: on the Vita an equal never takes a core */
+static int splice_timed_equal_thread(SceSize argumentSize, void *argument)
+{
+    for (int round = 1; round <= SPLICE_TIMED_ROUNDS; round++)
+    {
+        SceUInt64 begin = g_spliceStart + (SceUInt64)round * SPLICE_PERIOD_US - 300;
+        splice_sleep_until(begin);
+        while (sceKernelGetProcessTimeWide() < begin + 100)
+        {
+        }
+        sceKernelDelayThread(50);
+        while (sceKernelGetProcessTimeWide() < begin + 600)
+        {
+        }
+    }
+    return 0;
+}
+
 static int splice_load_thread(SceSize argumentSize, void *argument)
 {
     SceUInt64 until = sceKernelGetProcessTimeWide() + 5000000; /* the reader ends it long before */
@@ -457,14 +475,15 @@ static int splice_load_thread(SceSize argumentSize, void *argument)
     return 0;
 }
 
-static void check_splice_timed(void)
+static void check_splice_timed(const char *check, bool withEqual)
 {
     g_spliceHeader = 0;
     g_spliceBlock = 0;
     g_spliceMissing = 0;
     g_spliceFirstMissing = 0;
     g_spliceSeen = 0;
-    SceUID threads[4];
+    int count = withEqual ? 5 : 4;
+    SceUID threads[5];
     threads[0] = sceKernelCreateThread("vstest_splice_sound", splice_timed_sound_thread, STREAM_VOICE_PRIORITY, 16 * 1024,
                                        0, SCE_KERNEL_CPU_MASK_USER_0, NULL);
     threads[1] = sceKernelCreateThread("vstest_splice_load0", splice_timed_load_thread, STREAM_LOAD_PRIORITY, 16 * 1024,
@@ -473,21 +492,26 @@ static void check_splice_timed(void)
                                        0, SCE_KERNEL_CPU_MASK_USER_1, NULL);
     threads[3] = sceKernelCreateThread("vstest_splice_reader", splice_timed_reader_thread, STREAM_READER_PRIORITY,
                                        16 * 1024, 0, SCE_KERNEL_CPU_MASK_USER_ALL, NULL);
+    if (withEqual)
+    {
+        threads[4] = sceKernelCreateThread("vstest_splice_equal", splice_timed_equal_thread, STREAM_READER_PRIORITY,
+                                           16 * 1024, 0, SCE_KERNEL_CPU_MASK_USER_ALL, NULL);
+    }
     int started = 0;
     int ended = 0;
     g_spliceStart = sceKernelGetProcessTimeWide() + 20000;
-    for (int index = 0; index < 4; index++)
+    for (int index = 0; index < count; index++)
     {
         started += threads[index] >= 0 && sceKernelStartThread(threads[index], 0, NULL) >= 0;
     }
-    for (int index = 0; index < 4; index++)
+    for (int index = 0; index < count; index++)
     {
         SceUInt timeout = 20000000;
         ended += sceKernelWaitThreadEnd(threads[index], NULL, &timeout) >= 0;
         sceKernelDeleteThread(threads[index]);
     }
-    result_check(AREA, "ngs_stream_splice_nobody_woken",
-                 started == 4 && ended == 4 && g_spliceSeen == SPLICE_TIMED_ROUNDS && g_spliceMissing == 0,
+    result_check(AREA, check,
+                 started == count && ended == count && g_spliceSeen == SPLICE_TIMED_ROUNDS && g_spliceMissing == 0,
                  "%d of %d clips still without their block after %d us (first %d), %d seen", g_spliceMissing,
                  SPLICE_TIMED_ROUNDS, SPLICE_LOOK_US, g_spliceFirstMissing, g_spliceSeen);
 }
@@ -695,7 +719,8 @@ void test_ngs_run(void)
     check_stream(system, master, voice, "ngs_stream_refilled", false);
     check_stream(system, master, voice, "ngs_stream_refilled_core0_busy", true);
     check_splice();
-    check_splice_timed();
+    check_splice_timed("ngs_stream_splice_nobody_woken", false);
+    check_splice_timed("ngs_stream_splice_two_loaders", true);
     check_draw_share();
 
     test_ngs_deadline_run(system, master, voice);

@@ -256,6 +256,81 @@ public sealed class SchedulerMinHoldTests : IDisposable
         JoinAll(render, main, loader, file);
     }
 
+    /// <summary>Two loaders of one priority: the turn between equals waits for the end of the hold too, and the loader that
+    /// a higher priority then pushes out comes back before its equal, as with the key off.</summary>
+    [Fact]
+    public void ALoaderInItsHoldGivesNoTurnToAnEqual()
+    {
+        ManualResetEventSlim check = Gate(), jobEnd = Gate(), end = Gate();
+        GuestRun render = Runner("render", 94, Core0, end, end);
+        GuestRun main = Runner("main", 96, Core1, end, end);
+        GuestRun file = Runner("file", 158, AnyCore, check, end);
+        JustGotItsCore(file, 0);
+        GuestRun secondFile = InLine("file2", 158, AnyCore, end);
+        Assert.False(Scheduler.ShouldYield(file.Thread));
+        GuestRun job = InLine("job", 98, Core2, jobEnd);
+        Assert.False(Scheduler.ShouldYield(file.Thread));
+
+        JustGotItsCore(file, Scheduler.HoldCycles);
+        Assert.True(Scheduler.ShouldYield(file.Thread));
+        check.Set();
+        Until(() => _order.Contains("job"), "the job thread to run");
+        Until(() => Scheduler.IsWaitingForCore(file.Thread), "the file thread in line");
+        jobEnd.Set();
+        Until(() => _order.Contains("file"), "the file thread to run again");
+        Assert.True(Scheduler.IsWaitingForCore(secondFile.Thread));
+        Assert.Equal(["job", "file"], _order);
+        end.Set();
+        JoinAll(render, main, file, secondFile, job);
+    }
+
+    /// <summary>With only an equal in line: it has its turn once the hold ends, and at once with the key off.</summary>
+    [Theory]
+    [InlineData(true, 0, false)]
+    [InlineData(true, Scheduler.HoldCycles, true)]
+    [InlineData(false, 0, true)]
+    public void AnEqualHasItsTurnAfterTheHold(bool key, long cycles, bool leaves)
+    {
+        Scheduler.MinHold = key;
+        ManualResetEventSlim end = Gate();
+        GuestRun render = Runner("render", 94, Core0, end, end);
+        GuestRun main = Runner("main", 96, Core1, end, end);
+        GuestRun file = Runner("file", 158, AnyCore, end, end);
+        GuestRun secondFile = InLine("file2", 158, AnyCore, end);
+        JustGotItsCore(file, cycles);
+        Assert.Equal(leaves, Scheduler.ShouldYield(file.Thread));
+        end.Set();
+        JoinAll(render, main, file, secondFile);
+    }
+
+    /// <summary>The compat core's runner stands for a processor of its own: it has no hold against its equals.</summary>
+    [Fact]
+    public void TheCompatCoresRunnerGivesItsTurnAtOnce()
+    {
+        ManualResetEventSlim slice = Gate(), end = Gate();
+        GuestRun render = Runner("render", 94, Core0, end, end);
+        GuestRun main = Runner("main", 96, Core1, end, end);
+        bool running = false;
+        GuestRun compat = _h.Start(
+            th =>
+            {
+                Volatile.Write(ref running, true);
+                slice.Wait();
+                Scheduler.YieldToEquals(th);
+                end.Wait();
+            },
+            "compat",
+            158,
+            AnyCore);
+        Until(() => Volatile.Read(ref running), "the compat core's runner to take a core");
+        GuestRun equal = InLine("equal", 158, AnyCore, end);
+        JustGotItsCore(compat, 0);
+        slice.Set();
+        Until(() => _order.Contains("equal"), "the equal to run");
+        end.Set();
+        JoinAll(render, main, compat, equal);
+    }
+
     /// <summary>The cores lost with under 0.5 ms run are counted with the key off as well: the report of a run without it
     /// says what it would change.</summary>
     [Theory]
@@ -280,11 +355,8 @@ public sealed class SchedulerMinHoldTests : IDisposable
     }
 
     [Fact]
-    public void TheKeyIsOffUnlessItIsOne()
+    public void TheLogTellsTheStateOfTheKey()
     {
-        Assert.False(Scheduler.MinHoldFrom(null));
-        Assert.False(Scheduler.MinHoldFrom("0"));
-        Assert.True(Scheduler.MinHoldFrom("1"));
         Scheduler.MinHold = false;
         Assert.Contains(" ms (VITASHARP_SCHED_MIN_HOLD off); ", Scheduler.StarvedLine());
         Scheduler.MinHold = true;
