@@ -1,0 +1,531 @@
+namespace VitaSharp.Core.Gxm.Shader;
+
+/// <summary>
+/// Keeps the operations behind the GLSL text and writes them as SPIR-V, the way glslang's unoptimised output has them
+/// (register banks as private arrays, a load and a store per statement), so the pixels are the same. The register banks'
+/// sizes are known only at the end of the translation: the statements are recorded and written by <see cref="Build"/>.
+/// The first thing that is only GLSL text gives <see cref="Unsupported"/>, the reason the shader needs shaderc.
+/// </summary>
+internal sealed class SpirvEmitter : IShaderEmitter
+{
+    private const int RenderInfoFields = (int)RenderInfoField.FaceCull + 1;
+
+    private enum StatementKind : byte
+    {
+        Assign,
+        ClearBank,
+        If,
+        Else,
+        EndIf,
+    }
+
+    private readonly record struct Statement(StatementKind Kind, ShaderExpression? Target = null, ShaderExpression? Value = null, Bank Bank = default);
+
+    private readonly record struct Variable(uint Id, SpirvStorage Storage);
+
+    [ThreadStatic]
+    private static SpirvModuleBuilder? s_builder;
+
+    private readonly GlslEmitter _glsl = new();
+    private readonly List<Statement> _statements = [];
+    private readonly List<ShaderExpression> _temporaries = [];
+    private int _clipDistances;
+
+    // while building
+    private readonly Dictionary<(ShaderOp Op, uint Data), Variable> _variables = [];
+    private readonly Dictionary<ShaderExpression, uint> _values = []; // of the current statement
+    private SpirvModuleBuilder _module = null!;
+
+    public string Body => _glsl.Body;
+
+    public int Depth
+    {
+        get => _glsl.Depth;
+        set => _glsl.Depth = value;
+    }
+
+    public string Context { get; set; } = "";
+
+    /// <summary>Why this shader needs the GLSL compiler, or null while everything in it has an operation.</summary>
+    public string? Unsupported { get; private set; }
+
+    /// <summary>Notes why the shader needs the GLSL compiler (the first reason is kept).</summary>
+    public void NotCovered(string reason) => Unsupported ??= reason;
+
+    private static Val With(Val text, ShaderOp op, ShaderExpression[] args, uint data = 0, int index = 0) =>
+        text with { Node = new ShaderExpression(op, text.K, text.N, args, data, index) };
+
+    /// <summary>The operations of <paramref name="values"/>, or null when one of them is only text.</summary>
+    private static ShaderExpression[]? Nodes(ReadOnlySpan<Val> values)
+    {
+        var nodes = new ShaderExpression[values.Length];
+        for (int i = 0; i < nodes.Length; i++)
+        {
+            if (values[i].Node is not { } node)
+            {
+                return null;
+            }
+
+            nodes[i] = node;
+        }
+
+        return nodes;
+    }
+
+    public Val Constant(string glsl, char kind, uint bits) => With(_glsl.Constant(glsl, kind, bits), ShaderOp.Constant, [], bits);
+
+    public Val Apply(ShaderOp op, char kind, int count, params ReadOnlySpan<Val> args)
+    {
+        Val text = _glsl.Apply(op, kind, count, args);
+        return Nodes(args) is { } nodes && !MixesTypes(op, args) ? With(text, op, nodes) : text;
+    }
+
+    /// <summary>GLSL spreads a scalar operand over a vector one, converts an int one to uint and takes the first component
+    /// in <c>int(vector)</c>: those are left to the GLSL compiler.</summary>
+    private static bool MixesTypes(ShaderOp op, ReadOnlySpan<Val> args)
+    {
+        if (op is ShaderOp.SignedShiftRight or ShaderOp.SignedSubtract)
+        {
+            return args[0].N != 1 || args[1].N != 1;
+        }
+
+        if (op is ShaderOp.ExtractBits or ShaderOp.InsertBits)
+        {
+            return false; // the offset and the count are always int scalars
+        }
+
+        foreach (Val arg in args)
+        {
+            if (arg.N != args[0].N || (arg.K != args[0].K && op is not (ShaderOp.ShiftLeft or ShaderOp.ShiftRight)))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    public Val Convert(Val value, char kind)
+    {
+        Val text = _glsl.Convert(value, kind);
+        return value.Node is { Kind: not 'b' } node ? With(text, ShaderOp.Convert, [node]) : text;
+    }
+
+    public Val Splat(Val scalar, int count)
+    {
+        Val text = _glsl.Splat(scalar, count);
+        return count > 1 && scalar.Node is { } node ? With(text, ShaderOp.Splat, [node]) : text;
+    }
+
+    public Val Compose(IReadOnlyList<Val> components, char kind)
+    {
+        Val text = _glsl.Compose(components, kind);
+        if (Nodes([.. components]) is not { } nodes || !Array.TrueForAll(nodes, node => node.Count == 1 && node.Kind == kind))
+        {
+            return text;
+        }
+
+        return nodes.Length == 1 ? text with { Node = nodes[0] } : With(text, ShaderOp.Compose, nodes);
+    }
+
+    public Val Component(Val value, int index)
+    {
+        Val text = _glsl.Component(value, index);
+        return value.N > 1 && value.Node is { } node ? With(text, ShaderOp.Component, [node], index: Math.Min(index, value.N - 1)) : text;
+    }
+
+    public Val Word(Bank bank, int word) => With(_glsl.Word(bank, word), ShaderOp.Word, [], (uint)bank, word);
+
+    public Val Input(string name, int location, char kind, int count, bool centroid) =>
+        With(_glsl.Input(name, location, kind, count, centroid), ShaderOp.Input, [], (uint)location, centroid ? 1 : 0);
+
+    public Val Output(string name, int location) => With(_glsl.Output(name, location), ShaderOp.Output, [], (uint)location);
+
+    public Val BuiltIn(ShaderBuiltIn builtIn) => With(_glsl.BuiltIn(builtIn), ShaderOp.BuiltIn, [], (uint)builtIn);
+
+    public Val ClipDistance(int index)
+    {
+        _clipDistances = Math.Max(_clipDistances, index + 1);
+        return With(_glsl.ClipDistance(index), ShaderOp.ClipDistance, [], index: index);
+    }
+
+    public Val RenderInfo(RenderInfoField field) => With(_glsl.RenderInfo(field), ShaderOp.RenderInfo, [], index: (int)field);
+
+    public Val Declare(Val value, string name)
+    {
+        Val declared = With(_glsl.Declare(value, name), ShaderOp.Temporary, [], (uint)_temporaries.Count);
+        _temporaries.Add(declared.Node!);
+        Record(declared, value);
+        return declared;
+    }
+
+    public void Assign(Val target, Val value)
+    {
+        _glsl.Assign(target, value);
+        Record(target, value);
+    }
+
+    private void Record(Val target, Val value)
+    {
+        if (target.Node is { } to && value.Node is { } from && to.Kind == from.Kind && to.Count == from.Count)
+        {
+            _statements.Add(new Statement(StatementKind.Assign, to, from));
+        }
+        else
+        {
+            NotCovered(Context);
+        }
+    }
+
+    public void ClearBank(Bank bank)
+    {
+        _glsl.ClearBank(bank);
+        _statements.Add(new Statement(StatementKind.ClearBank, Bank: bank));
+    }
+
+    // a program that names an index register needs GLSL, so there is nothing to clear here
+    public void ClearIndexRegisters() => _glsl.ClearIndexRegisters();
+
+    public void If(Val condition)
+    {
+        _glsl.If(condition);
+        if (condition.Node == null)
+        {
+            NotCovered(Context);
+        }
+
+        _statements.Add(new Statement(StatementKind.If, Value: condition.Node));
+    }
+
+    public void Else()
+    {
+        _glsl.Else();
+        _statements.Add(new Statement(StatementKind.Else));
+    }
+
+    public void EndIf()
+    {
+        _glsl.EndIf();
+        _statements.Add(new Statement(StatementKind.EndIf));
+    }
+
+    public void Comment(string text) => _glsl.Comment(text);
+
+    public void Raw(string glsl)
+    {
+        _glsl.Raw(glsl);
+        NotCovered(Context);
+    }
+
+    // ------------------------------------------------------------------ SPIR-V
+
+    /// <summary>The module, or null when the shader needs GLSL (<see cref="Unsupported"/>).</summary>
+    /// <param name="bankSizes">vec4 registers of each bank</param>
+    public byte[]? Build(bool vertex, IReadOnlyDictionary<Bank, int> bankSizes)
+    {
+        const uint ShaderCapability = 1, ClipDistanceCapability = 32;
+        if (Unsupported != null)
+        {
+            return null;
+        }
+
+        _module = s_builder ??= new SpirvModuleBuilder();
+        _module.Reset();
+        _module.Capability(ShaderCapability);
+        if (_clipDistances > 0)
+        {
+            _module.Capability(ClipDistanceCapability);
+        }
+
+        foreach ((Bank bank, int size) in bankSizes)
+        {
+            uint type = _module.ArrayType(_module.Type('f', 4), size);
+            _variables[(ShaderOp.Word, (uint)bank)] = new Variable(_module.GlobalVariable(SpirvStorage.Private, type), SpirvStorage.Private);
+        }
+
+        foreach (ShaderExpression temporary in _temporaries)
+        {
+            uint type = _module.Type(temporary.Kind, temporary.Count);
+            _variables[(ShaderOp.Temporary, temporary.Data)] = new Variable(_module.LocalVariable(type), SpirvStorage.Function);
+        }
+
+        // the GLSL has these two start at zero in their declarations
+        Clear(Bank.PrimAttr, bankSizes);
+        Clear(Bank.SecAttr, bankSizes);
+        var branches = new Stack<(uint Else, uint Merge, bool InElse)>();
+        foreach (Statement statement in _statements)
+        {
+            _values.Clear();
+            switch (statement.Kind)
+            {
+                case StatementKind.Assign:
+                    uint value = Evaluate(statement.Value!);
+                    _module.EmitStatement(SpirvOp.Store, Pointer(statement.Target!), value);
+                    break;
+                case StatementKind.ClearBank:
+                    Clear(statement.Bank, bankSizes);
+                    break;
+                case StatementKind.If:
+                    branches.Push(OpenBranch(Evaluate(statement.Value!)));
+                    break;
+                case StatementKind.Else:
+                    (uint otherwise, uint merge, _) = branches.Pop();
+                    _module.EmitStatement(SpirvOp.Branch, merge);
+                    _module.EmitStatement(SpirvOp.Label, otherwise);
+                    branches.Push((otherwise, merge, true));
+                    break;
+                default:
+                    CloseBranch(branches.Pop());
+                    break;
+            }
+        }
+
+        return _module.Build(vertex);
+    }
+
+    private (uint Else, uint Merge, bool InElse) OpenBranch(uint condition)
+    {
+        uint then = _module.NewId(), otherwise = _module.NewId(), merge = _module.NewId();
+        _module.EmitStatement(SpirvOp.SelectionMerge, merge, 0);
+        _module.EmitStatement(SpirvOp.BranchConditional, condition, then, otherwise);
+        _module.EmitStatement(SpirvOp.Label, then);
+        return (otherwise, merge, false);
+    }
+
+    private void CloseBranch((uint Else, uint Merge, bool InElse) branch)
+    {
+        _module.EmitStatement(SpirvOp.Branch, branch.Merge);
+        if (!branch.InElse)
+        {
+            _module.EmitStatement(SpirvOp.Label, branch.Else);
+            _module.EmitStatement(SpirvOp.Branch, branch.Merge);
+        }
+
+        _module.EmitStatement(SpirvOp.Label, branch.Merge);
+    }
+
+    private void Clear(Bank bank, IReadOnlyDictionary<Bank, int> bankSizes)
+    {
+        uint vector = _module.Type('f', 4);
+        uint zero = _module.RepeatedConstant(vector, _module.Constant('f', 0), 4);
+        uint zeros = _module.RepeatedConstant(_module.ArrayType(vector, bankSizes[bank]), zero, bankSizes[bank]);
+        _module.EmitStatement(SpirvOp.Store, _variables[(ShaderOp.Word, (uint)bank)].Id, zeros);
+    }
+
+    /// <summary>The variable a leaf names, declared with its decorations the first time.</summary>
+    private Variable VariableOf(ShaderExpression leaf)
+    {
+        const uint BuiltInDecoration = 11, Centroid = 16, Location = 30, ClipDistanceBuiltIn = 3;
+        (ShaderOp Op, uint Data) key = (leaf.Op, leaf.Data);
+        if (_variables.TryGetValue(key, out Variable variable))
+        {
+            return variable;
+        }
+
+        uint type = leaf.Op switch
+        {
+            ShaderOp.ClipDistance => _module.ArrayType(_module.Type('f', 1), _clipDistances),
+            ShaderOp.RenderInfo => _module.FloatBlockType(RenderInfoFields),
+            _ => _module.Type(leaf.Kind, leaf.Count),
+        };
+        SpirvStorage storage = leaf.Op switch
+        {
+            ShaderOp.Input => SpirvStorage.Input,
+            ShaderOp.RenderInfo => SpirvStorage.PushConstant,
+            ShaderOp.BuiltIn when (ShaderBuiltIn)leaf.Data is not (ShaderBuiltIn.Position or ShaderBuiltIn.PointSize) => SpirvStorage.Input,
+            _ => SpirvStorage.Output,
+        };
+        variable = new Variable(_module.GlobalVariable(storage, type), storage);
+        _variables.Add(key, variable);
+        switch (leaf.Op)
+        {
+            case ShaderOp.Input:
+            case ShaderOp.Output:
+                _module.Decorate(variable.Id, Location, leaf.Data);
+                if (leaf.Op == ShaderOp.Input && leaf.Index != 0)
+                {
+                    _module.Decorate(variable.Id, Centroid);
+                }
+
+                break;
+            case ShaderOp.BuiltIn:
+                _module.Decorate(variable.Id, BuiltInDecoration, leaf.Data);
+                break;
+            case ShaderOp.ClipDistance:
+                _module.Decorate(variable.Id, BuiltInDecoration, ClipDistanceBuiltIn);
+                break;
+        }
+
+        return variable;
+    }
+
+    /// <summary>A pointer to what an expression names: a variable, a register word or a component of a variable.</summary>
+    private uint Pointer(ShaderExpression target)
+    {
+        Variable variable = VariableOf(target.Op == ShaderOp.Component ? target.Args[0] : target);
+        uint pointer = _module.PointerType(variable.Storage, _module.Type(target.Kind, target.Count));
+        return target.Op switch
+        {
+            ShaderOp.Word => _module.Emit(SpirvOp.AccessChain, pointer, variable.Id, Index(target.Index >> 2), Index(target.Index & 3)),
+            ShaderOp.Component or ShaderOp.ClipDistance or ShaderOp.RenderInfo => _module.Emit(SpirvOp.AccessChain, pointer, variable.Id, Index(target.Index)),
+            _ => variable.Id,
+        };
+    }
+
+    private uint Index(int index) => _module.Constant('i', (uint)index);
+
+    private uint Evaluate(ShaderExpression expression)
+    {
+        if (_values.TryGetValue(expression, out uint id))
+        {
+            return id;
+        }
+
+        id = expression.Op switch
+        {
+            ShaderOp.Constant => ConstantValue(expression),
+            < ShaderOp.Component => _module.Emit(SpirvOp.Load, _module.Type(expression.Kind, expression.Count), Pointer(expression)),
+            _ => Operation(expression),
+        };
+        _values.Add(expression, id);
+        return id;
+    }
+
+    /// <summary>A NaN, infinity or denormal float is packed data: its bits, as GLSL's uintBitsToFloat gives them.</summary>
+    private uint ConstantValue(ShaderExpression constant)
+    {
+        bool plain = constant.Kind != 'f' || constant.Data == 0 || float.IsNormal(BitConverter.UInt32BitsToSingle(constant.Data));
+        return plain ? _module.Constant(constant.Kind, constant.Data) : _module.Emit(SpirvOp.Bitcast, _module.Type('f', 1), _module.Constant('u', constant.Data));
+    }
+
+    private uint Operation(ShaderExpression expression)
+    {
+        Span<uint> a = stackalloc uint[4];
+        for (int i = 0; i < expression.Args.Length; i++)
+        {
+            a[i] = Evaluate(expression.Args[i]);
+        }
+
+        char kind = expression.Kind;
+        char from = expression.Args[0].Kind;
+        int count = expression.Count;
+        uint type = _module.Type(kind, count);
+        switch (expression.Op)
+        {
+            case ShaderOp.Component:
+                return _module.Emit(SpirvOp.CompositeExtract, type, a[0], (uint)expression.Index);
+            case ShaderOp.Compose:
+                return _module.Emit(SpirvOp.CompositeConstruct, type, a[..count]);
+            case ShaderOp.Splat:
+                return Spread(a[0], type, count);
+            case ShaderOp.Convert:
+                return Converted(a[0], from, kind, type);
+            case ShaderOp.Abs:
+                return _module.EmitExtended(kind == 'f' ? GlslStd450.FAbs : GlslStd450.SAbs, type, a[0]);
+            case ShaderOp.Negate:
+                return _module.Emit(kind == 'f' ? SpirvOp.FNegate : SpirvOp.SNegate, type, a[0]);
+            case ShaderOp.NegateUnsigned:
+                return _module.Emit(SpirvOp.ISub, type, Spread(_module.Constant('u', 0), type, count), a[0]);
+            case ShaderOp.Add:
+                return _module.Emit(kind == 'f' ? SpirvOp.FAdd : SpirvOp.IAdd, type, a[0], a[1]);
+            case ShaderOp.Subtract:
+                return _module.Emit(kind == 'f' ? SpirvOp.FSub : SpirvOp.ISub, type, a[0], a[1]);
+            case ShaderOp.Multiply:
+                return _module.Emit(kind == 'f' ? SpirvOp.FMul : SpirvOp.IMul, type, a[0], a[1]);
+            case ShaderOp.Divide:
+                return _module.Emit(SpirvOp.FDiv, type, a[0], a[1]);
+            case ShaderOp.MultiplyAdd:
+                uint product = _module.Emit(kind == 'f' ? SpirvOp.FMul : SpirvOp.IMul, type, a[0], a[1]);
+                return _module.Emit(kind == 'f' ? SpirvOp.FAdd : SpirvOp.IAdd, type, product, a[2]);
+            case ShaderOp.FusedMultiplyAdd:
+                return _module.EmitExtended(GlslStd450.Fma, type, a[0], a[1], a[2]);
+            case ShaderOp.Dot:
+                return _module.Emit(SpirvOp.Dot, type, a[0], a[1]);
+            case ShaderOp.Min:
+                return _module.EmitExtended(kind switch { 'f' => GlslStd450.FMin, 'i' => GlslStd450.SMin, _ => GlslStd450.UMin }, type, a[0], a[1]);
+            case ShaderOp.Max:
+                return _module.EmitExtended(kind switch { 'f' => GlslStd450.FMax, 'i' => GlslStd450.SMax, _ => GlslStd450.UMax }, type, a[0], a[1]);
+            case ShaderOp.Fract:
+                return _module.EmitExtended(GlslStd450.Fract, type, a[0]);
+            case ShaderOp.SubtractFloor:
+                return _module.Emit(SpirvOp.FSub, type, a[0], _module.EmitExtended(GlslStd450.Floor, type, a[1]));
+            case ShaderOp.DerivativeX:
+                return _module.Emit(SpirvOp.DPdx, type, a[0]);
+            case ShaderOp.DerivativeY:
+                return _module.Emit(SpirvOp.DPdy, type, a[0]);
+            case ShaderOp.Reciprocal:
+                return _module.Emit(SpirvOp.FDiv, type, Spread(One(), type, count), a[0]);
+            case ShaderOp.InverseSqrt:
+                return _module.EmitExtended(GlslStd450.InverseSqrt, type, a[0]);
+            case ShaderOp.Log2:
+                return _module.EmitExtended(GlslStd450.Log2, type, a[0]);
+            case ShaderOp.Exp2:
+                return _module.EmitExtended(GlslStd450.Exp2, type, a[0]);
+            case ShaderOp.Exp2OrOne:
+                uint isNan = _module.Emit(SpirvOp.IsNan, _module.Type('b', count), a[0]);
+                return _module.Emit(SpirvOp.Select, type, isNan, One(), _module.EmitExtended(GlslStd450.Exp2, type, a[0]));
+            case ShaderOp.Exp2OrOneByComponent:
+                uint power = _module.EmitExtended(GlslStd450.Exp2, type, a[0]);
+                return _module.Emit(SpirvOp.Select, type, _module.Emit(SpirvOp.IsNan, _module.Type('b', count), power), a[1], power);
+            case ShaderOp.And:
+                return _module.Emit(SpirvOp.BitwiseAnd, type, a[0], a[1]);
+            case ShaderOp.Or:
+                return _module.Emit(SpirvOp.BitwiseOr, type, a[0], a[1]);
+            case ShaderOp.Xor:
+                return _module.Emit(SpirvOp.BitwiseXor, type, a[0], a[1]);
+            case ShaderOp.ShiftLeft:
+                return _module.Emit(SpirvOp.ShiftLeftLogical, type, a[0], a[1]);
+            case ShaderOp.ShiftRight:
+                return _module.Emit(kind == 'i' ? SpirvOp.ShiftRightArithmetic : SpirvOp.ShiftRightLogical, type, a[0], a[1]);
+            case ShaderOp.SignedShiftRight:
+            case ShaderOp.SignedSubtract:
+                uint left = Converted(a[0], from, 'i', type);
+                uint right = Converted(a[1], expression.Args[1].Kind, 'i', type);
+                return _module.Emit(expression.Op == ShaderOp.SignedSubtract ? SpirvOp.ISub : SpirvOp.ShiftRightArithmetic, type, left, right);
+            case ShaderOp.FloatBitsToUint:
+            case ShaderOp.FloatBitsToInt:
+            case ShaderOp.UintBitsToFloat:
+            case ShaderOp.IntBitsToFloat:
+                return _module.Emit(SpirvOp.Bitcast, type, a[0]);
+            case ShaderOp.UnpackHalf:
+                return _module.EmitExtended(GlslStd450.UnpackHalf2x16, type, a[0]);
+            case ShaderOp.PackHalf:
+                return _module.EmitExtended(GlslStd450.PackHalf2x16, type, a[0]);
+            case ShaderOp.ExtractBits:
+                return _module.Emit(kind == 'i' ? SpirvOp.BitFieldSExtract : SpirvOp.BitFieldUExtract, type, a[0], a[1], a[2]);
+            case ShaderOp.InsertBits:
+                return _module.Emit(SpirvOp.BitFieldInsert, type, a[0], a[1], a[2], a[3]);
+            case ShaderOp.QuantizeNormalized:
+                uint clamped = _module.EmitExtended(GlslStd450.FClamp, type, a[0], a[1], a[2]);
+                return _module.EmitExtended(GlslStd450.Round, type, _module.Emit(SpirvOp.FMul, type, clamped, a[3]));
+            case ShaderOp.Less:
+                return _module.Emit(SpirvOp.FOrdLessThan, type, a[0], a[1]);
+            default:
+                throw new InvalidOperationException($"no SPIR-V for {expression.Op}");
+        }
+    }
+
+    private uint Converted(uint value, char from, char to, uint type) => (from, to) switch
+    {
+        ('f', 'u') => _module.Emit(SpirvOp.ConvertFToU, type, value),
+        ('f', 'i') => _module.Emit(SpirvOp.ConvertFToS, type, value),
+        ('i', 'f') => _module.Emit(SpirvOp.ConvertSToF, type, value),
+        ('u', 'f') => _module.Emit(SpirvOp.ConvertUToF, type, value),
+        _ => from == to ? value : _module.Emit(SpirvOp.Bitcast, type, value),
+    };
+
+    private uint One() => _module.Constant('f', BitConverter.SingleToUInt32Bits(1f));
+
+    /// <summary><paramref name="scalar"/> in every component of <paramref name="type"/>.</summary>
+    private uint Spread(uint scalar, uint type, int count)
+    {
+        if (count == 1)
+        {
+            return scalar;
+        }
+
+        Span<uint> components = stackalloc uint[count];
+        components.Fill(scalar);
+        return _module.Emit(SpirvOp.CompositeConstruct, type, components);
+    }
+}

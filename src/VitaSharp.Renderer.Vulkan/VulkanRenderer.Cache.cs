@@ -369,7 +369,11 @@ public sealed unsafe partial class VulkanRenderer
             : null;
     }
 
-    private uint CompilerLevel => (uint)_compiler.OptLevel;
+    /// <summary>What compiled a shader, in its pack key: the shaderc level and, in bit 8, the direct SPIR-V path (the
+    /// two paths' modules never replace each other).</summary>
+    private uint CompilerLevel => CompilerKey((uint)_compiler.OptLevel, _spirvDirect);
+
+    internal static uint CompilerKey(uint shadercLevel, bool spirvDirect) => shadercLevel | (spirvDirect ? 0x100u : 0u);
 
     /// <summary>The option record of a shader (cached per session), or null when the pack has none.</summary>
     private ShaderPackOptions? PackOptions(BlobPack pack, ulong programHash, ulong hintKey)
@@ -460,7 +464,7 @@ public sealed unsafe partial class VulkanRenderer
 
             stale++;
             string reason = ShaderOptions.DescribeChanges(options.Mask, options.LastWord, current);
-            reason = reason.Length > 0 ? reason : "shaderc level or an older variant";
+            reason = reason.Length > 0 ? reason : "shader path, shaderc level or an older variant";
             staleBy[reason] = staleBy.GetValueOrDefault(reason) + 1;
         }
         _statPackNotStored = notStored;

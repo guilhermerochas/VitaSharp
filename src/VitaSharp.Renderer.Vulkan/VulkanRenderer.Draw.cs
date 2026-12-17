@@ -390,7 +390,7 @@ public sealed unsafe partial class VulkanRenderer
         return PublishModule(key, entry);
     }
 
-    /// <summary>GXP → GLSL → SPIR-V → module, stored in the shader pack (thread-safe: also run by the shader workers).</summary>
+    /// <summary>GXP → GLSL → SPIR-V (or GXP → SPIR-V, VulkanRendererOptions.SpirvDirect) → module, stored in the shader pack (thread-safe: also run by the shader workers).</summary>
     private ModuleEntry TranslateAndCompile(GxpProgram program, ulong hintKey, ShaderHints hints, bool background)
     {
         GeneratedShader? gen = null;
@@ -399,13 +399,14 @@ public sealed unsafe partial class VulkanRenderer
         try
         {
             long tg = System.Diagnostics.Stopwatch.GetTimestamp();
-            gen = ShaderGenerator.Generate(program, hints, _generatorOptions);
+            gen = ShaderGenerator.Generate(program, hints, _generatorOptions, _spirvDirect);
             long tc = System.Diagnostics.Stopwatch.GetTimestamp();
             FrameLedger.Add(background ? FrameLedger.Cat.BgShaderTranslate : FrameLedger.Cat.ShaderTranslate, tc - tg);
-            byte[]? spv = _compiler.Compile(gen.Glsl, gen.IsVertex, out string? err);
+            string? err = null;
+            byte[]? spv = gen.Spirv ?? _compiler.Compile(gen.Glsl, gen.IsVertex, out err);
             built = new ShaderBuildTimes(tg, tc, System.Diagnostics.Stopwatch.GetTimestamp());
             FrameLedger.Add(background ? FrameLedger.Cat.BgShaderCompile : FrameLedger.Cat.ShaderCompile, built.CompileEnd - tc);
-            _shaderPath.CountShader();
+            _shaderPath.CountShader(gen);
             if (spv == null)
             {
                 Log.Error($"Shader {program.Hash:X16} failed to compile: {err}");

@@ -1,7 +1,7 @@
 namespace VitaSharp.Core.Gxm.Shader;
 
 /// <summary>The operations an <see cref="IShaderEmitter"/> builds values from. The GLSL text of the operators is in
-/// <see cref="GlslEmitter"/>, their SPIR-V in <c>SpirvEmitter</c>.</summary>
+/// <see cref="GlslEmitter"/>, their SPIR-V in <see cref="SpirvEmitter"/>.</summary>
 public enum ShaderOp : byte
 {
     // leaves and constructors (built by their own emitter methods)

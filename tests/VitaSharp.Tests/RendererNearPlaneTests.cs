@@ -253,7 +253,7 @@ public sealed class RendererNearPlaneTests(GuestMemoryFixture fx)
         }
     }
 
-    private static byte[] Pixels(string png)
+    internal static byte[] Pixels(string png)
     {
         using var bitmap = SkiaSharp.SKBitmap.Decode(png);
         byte[] image = new byte[bitmap.Width * bitmap.Height * 3];

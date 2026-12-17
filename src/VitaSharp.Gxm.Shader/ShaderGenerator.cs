@@ -305,6 +305,13 @@ public sealed class GeneratedShader
     public ulong OptionsRead { get; set; }
     /// <summary>The values of <see cref="OptionsRead"/> when the shader was generated (fields of the option word).</summary>
     public ulong OptionValues { get; set; }
+    /// <summary>The shader's SPIR-V written by the translator (<see cref="ShaderGenerator.Generate(GxpProgram, ShaderHints, in ShaderGenerator.DeviceOptions, bool)"/>), or null: the
+    /// GLSL has to be compiled.</summary>
+    public byte[]? Spirv { get; init; }
+    /// <summary>When the SPIR-V was asked for, what in the shader still needs the GLSL compiler.</summary>
+    public string? GlslReason { get; init; }
+    /// <summary>Time spent writing <see cref="Spirv"/>, in stopwatch ticks.</summary>
+    public long SpirvTicks { get; init; }
 }
 
 /// <summary>
@@ -1032,19 +1039,21 @@ float packC10(vec3 c) {
             return null;
         }
 
-        GeneratedShader shader = GenerateGlsl(program, new ShaderHints([], [], 0x00000000, false, 0));
+        GeneratedShader shader = GenerateGlsl(program, new ShaderHints([], [], 0x00000000, false, 0), spirvDirect: false);
         uniformWordOffsets = shader.UniformWordOffsets;
         return shader.PositionSources;
     }
 
-    public static GeneratedShader Generate(GxpProgram program, ShaderHints hints)
+    public static GeneratedShader Generate(GxpProgram program, ShaderHints hints) => GenerateTracked(program, hints, spirvDirect: false);
+
+    private static GeneratedShader GenerateTracked(GxpProgram program, ShaderHints hints, bool spirvDirect)
     {
         ShaderOptions.BeginTracking();
         GeneratedShader shader;
         ulong read;
         try
         {
-            shader = GenerateGlsl(program, hints);
+            shader = GenerateGlsl(program, hints, spirvDirect);
         }
         finally
         {
@@ -1058,7 +1067,10 @@ float packC10(vec3 c) {
 
     /// <summary><see cref="Generate(GxpProgram, ShaderHints)"/> with a renderer's own options instead of the process
     /// defaults: they hold for this thread for the whole translation and nothing process-wide changes.</summary>
-    public static GeneratedShader Generate(GxpProgram program, ShaderHints hints, in DeviceOptions options)
+    /// <param name="spirvDirect">also write the shader's SPIR-V from the translation (<see cref="GeneratedShader.Spirv"/>),
+    /// without a GLSL compiler, when everything in it is covered. The GLSL does not depend on it, so it is no device
+    /// option: the shader pack tells the two paths apart by the compiler part of its key.</param>
+    public static GeneratedShader Generate(GxpProgram program, ShaderHints hints, in DeviceOptions options, bool spirvDirect = false)
     {
         bool outerScoped = s_threadScoped;
         DeviceOptions outerOptions = s_threadOptions;
@@ -1067,7 +1079,7 @@ float packC10(vec3 c) {
         s_threadScoped = true;
         try
         {
-            return Generate(program, hints);
+            return GenerateTracked(program, hints, spirvDirect);
         }
         finally
         {
@@ -1096,11 +1108,12 @@ float packC10(vec3 c) {
         }
     }
 
-    private static GeneratedShader GenerateGlsl(GxpProgram program, ShaderHints hints)
+    private static GeneratedShader GenerateGlsl(GxpProgram program, ShaderHints hints, bool spirvDirect)
     {
         bool vertex = program.IsVertex;
         var input = ProgramInput.From(program);
-        var t = new UsseTranslator(program);
+        SpirvEmitter? direct = spirvDirect ? new SpirvEmitter() : null;
+        var t = new UsseTranslator(program, direct);
         var result = new GeneratedShader { Glsl = "", IsVertex = vertex };
         var decl = new StringBuilder();
         string stagePrefix = vertex ? "vtex" : "ftex";
@@ -1550,9 +1563,10 @@ float packC10(vec3 c) {
         // menu text in some frames. Zero is the deterministic choice (Vita3K leaves its SA bank undefined as well).
         int saSize = Size(t.MaxSa, 8);
         sb.AppendLine($"vec4 sa[{saSize}] = vec4[{saSize}]({string.Join(", ", Enumerable.Repeat("vec4(0.0)", saSize))});");
-        sb.AppendLine($"vec4 r[{Size(t.MaxTemp, 8)}];");
-        sb.AppendLine($"vec4 o[{Size(t.MaxOut, vertex ? 16 : 8)}];");
-        sb.AppendLine($"vec4 fi[{Size(t.MaxFi, 8)}];");
+        int tempSize = Size(t.MaxTemp, 8), outSize = Size(t.MaxOut, vertex ? 16 : 8), internalSize = Size(t.MaxFi, 8);
+        sb.AppendLine($"vec4 r[{tempSize}];");
+        sb.AppendLine($"vec4 o[{outSize}];");
+        sb.AppendLine($"vec4 fi[{internalSize}];");
         sb.AppendLine("bool p[4] = bool[4](false, false, false, false);");
         sb.AppendLine("int idx[2];");
         if (t.DynBanks.Count > 0)
@@ -1594,11 +1608,26 @@ float packC10(vec3 c) {
         if (MayRelaxHalf(glsl) && RelaxHalfPrecision)
         {
             glsl = RelaxHalf(glsl);
+            direct?.NotCovered("half precision");
         }
+
+        long spirvStart = System.Diagnostics.Stopwatch.GetTimestamp();
+        byte[]? spirv = direct?.Build(vertex, new Dictionary<Bank, int>
+        {
+            [Bank.PrimAttr] = paSize,
+            [Bank.SecAttr] = saSize,
+            [Bank.Temp] = tempSize,
+            [Bank.Output] = outSize,
+            [Bank.FpInternal] = internalSize,
+        });
+        long spirvTicks = spirv == null ? 0 : System.Diagnostics.Stopwatch.GetTimestamp() - spirvStart;
 
         return new GeneratedShader
         {
             Glsl = glsl,
+            Spirv = spirv,
+            GlslReason = direct?.Unsupported,
+            SpirvTicks = spirvTicks,
             IsVertex = vertex,
             UniformBytes = result.UniformBytes,
             UsesFragColor = result.UsesFragColor,

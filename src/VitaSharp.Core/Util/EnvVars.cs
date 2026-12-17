@@ -512,6 +512,9 @@ public static class EnvVars
     /// <summary>0 (A/B): no background shaderc warm-up at renderer start (ShaderCompiler.WarmProcessInBackground).</summary>
     public const string ShadercWarm = "VITASHARP_SHADERC_WARM";
     public const string ShaderRebuild = "VITASHARP_SHADER_REBUILD";
+    /// <summary>1 (default 0): the translator writes the SPIR-V of the shaders it fully covers itself
+    /// (Gxm.Shader SpirvEmitter); every other shader still goes through GLSL and shaderc.</summary>
+    public const string ShaderSpirvDirect = "VITASHARP_SHADER_SPIRV_DIRECT";
     public const string ShaderWorkers = "VITASHARP_SHADER_WORKERS";
     public const string ShaderWorkerPrio = "VITASHARP_SHADER_WORKER_PRIO";
     /// <summary>N (A/B): the spare shader workers above the steady share, at below-normal priority, that run while the

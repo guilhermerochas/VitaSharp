@@ -2,7 +2,7 @@ namespace VitaSharp.Core.Gxm.Shader;
 
 /// <summary>
 /// What the translator writes a shader through: typed values and the statements that use them. <see cref="GlslEmitter"/>
-/// writes GLSL; <c>SpirvEmitter</c> also keeps the operations, to write SPIR-V without a GLSL compiler. What has no
+/// writes GLSL; <see cref="SpirvEmitter"/> also keeps the operations, to write SPIR-V without a GLSL compiler. What has no
 /// method here yet is GLSL text (<see cref="Raw"/>, or a <see cref="Val"/> built from text): only shaderc compiles it.
 /// </summary>
 public interface IShaderEmitter
