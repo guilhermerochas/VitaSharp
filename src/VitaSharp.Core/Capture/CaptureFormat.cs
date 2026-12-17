@@ -23,6 +23,9 @@ public struct PresentInfo
     public long FlipNs, PresentNs;
     public float IntervalMs, GpuMs, HitchMs;
     public int Draws, Scenes, NewShaders, NewPipelines;
+    /// <summary>GXM visibility answers written since the last present, and those that said visible (timeline.tsv only;
+    /// not in frames.vsfr).</summary>
+    public int VisTests, VisVisible;
     /// <summary>The biggest stall cause of the frame (FrameLedger category name), or empty.</summary>
     public string Hitch;
     public uint Address, SrcW, SrcH;

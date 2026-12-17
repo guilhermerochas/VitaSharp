@@ -282,7 +282,7 @@ public sealed unsafe partial class VulkanRenderer
     private struct FrameSummary
     {
         public long Present, GuestFrame;
-        public int Draws, Scenes, NewShaders, NewPipelines, NewTargets, NewTextures;
+        public int Draws, Scenes, NewShaders, NewPipelines, NewTargets, NewTextures, VisTests, VisVisible;
         public float IntervalMs, TopCauseMs;
         public int TopCause;
         public uint Address, Width, Height;
@@ -292,6 +292,8 @@ public sealed unsafe partial class VulkanRenderer
     private readonly FrameSummary[] _frameRing = new FrameSummary[FrameRingSize];
     private int _frameRingCount;
     private int _fScenes, _fNewShaders, _fNewPipelines, _fNewTargets, _fNewTextures;
+    /// <summary>Visibility answers written to guest memory since the last present, and those that said visible.</summary>
+    private int _fVisTests, _fVisVisible;
     private long _lastPresentTicks;
     private readonly long[] _ledgerPrev = new long[(int)FrameLedger.Cat.Count];
     private uint _lastFrameW, _lastFrameH;
@@ -331,6 +333,8 @@ public sealed unsafe partial class VulkanRenderer
             NewPipelines = _fNewPipelines,
             NewTargets = _fNewTargets,
             NewTextures = _fNewTextures,
+            VisTests = _fVisTests,
+            VisVisible = _fVisVisible,
             IntervalMs = _lastPresentTicks == 0 ? 0 : (float)((now - _lastPresentTicks) * 1000.0 / Stopwatch.Frequency),
             TopCause = top,
             TopCauseMs = (float)(topTicks * 1000.0 / Stopwatch.Frequency),
@@ -341,7 +345,7 @@ public sealed unsafe partial class VulkanRenderer
         _lastPresentTicks = now;
         _lastFrameW = frame.Width;
         _lastFrameH = frame.Height;
-        _fScenes = _fNewShaders = _fNewPipelines = _fNewTargets = _fNewTextures = 0;
+        _fScenes = _fNewShaders = _fNewPipelines = _fNewTargets = _fNewTextures = _fVisTests = _fVisVisible = 0;
     }
 
     /// <summary>The last <paramref name="count"/> frames, oldest first (GPU thread, or any thread for a hang report:

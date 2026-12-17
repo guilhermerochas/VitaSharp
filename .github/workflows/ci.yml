@@ -261,19 +261,20 @@ jobs:
         if: runner.os != 'Windows'
         shell: bash
         run: build/testgame-run.sh desktop-out/VitaSharp.Desktop.dll testgame-vpk/VitaSharpTest.vpk testgame-results 1200
-      # the light loop again below native scale (a phone's setting): a game that measures its picture must not go dark
-      - name: Run the test game's exposure area at 0.75x (Windows)
+      # the light loop again below native scale (a phone's setting): a game that measures its picture must not go dark,
+      # and the visibility test of a one-pixel box must say visible
+      - name: Run the test game's exposure and visibility areas at 0.75x (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         env:
-          TESTGAME_ONLY_AREAS: exposure
+          TESTGAME_ONLY_AREAS: exposure visibility
           TESTGAME_RES_SCALE: '0.75'
         run: ./build/testgame-run.ps1 desktop-out/VitaSharp.Desktop.dll testgame-vpk/VitaSharpTest.vpk testgame-results-075 300
-      - name: Run the test game's exposure area at 0.75x
+      - name: Run the test game's exposure and visibility areas at 0.75x
         if: runner.os != 'Windows'
         shell: bash
         env:
-          TESTGAME_ONLY_AREAS: exposure
+          TESTGAME_ONLY_AREAS: exposure visibility
           TESTGAME_RES_SCALE: '0.75'
         run: build/testgame-run.sh desktop-out/VitaSharp.Desktop.dll testgame-vpk/VitaSharpTest.vpk testgame-results-075 300
       - name: Upload the test game results
