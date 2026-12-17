@@ -17,6 +17,10 @@
  * boundary, with the bytes next to the copy untouched.
  * Code outside every module too (a block of sceKernelAllocMemBlockForVM, what a program's own translator writes): small
  * functions that call each other, written, run, written again with other values and run again.
+ * Code that runs for the first time all at once too, as after a save state is loaded (there the emulator may have
+ * translated it during the load, VITASHARP_STATE_WARMUP=1): 64 different functions, each called a few times, in order,
+ * backwards and in order again, must give what the same arithmetic gives in one loop. The area runs again in every run
+ * of the game, so a state saved before it and loaded twice runs it with and without code made in advance.
  */
 #include <psp2/kernel/sysmem.h>
 #include <psp2/kernel/threadmgr.h>
@@ -328,6 +332,45 @@ static void check_written_code(void)
     }
 }
 
+static void check_mix(const char *check, unsigned int result, unsigned int expected)
+{
+    result_check(AREA, check, result == expected, "0x%08X, expected 0x%08X", result, expected);
+}
+
+#define FIRST_CALLS 64
+
+static inline unsigned int first_call_model(unsigned int index, unsigned int value)
+{
+    unsigned int next = value * 0x01000193u + index * 0x9E3779B9u;
+    return (index & 1u) != 0 && (int)next < 0 ? ~next : rotate_left(next, (int)(index & 15u) + 1);
+}
+
+#define FIRST_CALL(n) __attribute__((noinline)) static unsigned int first_call_##n(unsigned int value) { return first_call_model(0##n, value); }
+#define FIRST_CALL_NAME(n) first_call_##n,
+#define EIGHT_TIMES(what, tens) what(tens##0) what(tens##1) what(tens##2) what(tens##3) what(tens##4) what(tens##5) what(tens##6) what(tens##7)
+#define EVERY_FIRST_CALL(what) EIGHT_TIMES(what, 0) EIGHT_TIMES(what, 1) EIGHT_TIMES(what, 2) EIGHT_TIMES(what, 3) \
+    EIGHT_TIMES(what, 4) EIGHT_TIMES(what, 5) EIGHT_TIMES(what, 6) EIGHT_TIMES(what, 7)
+
+/* the numbers are octal: 00 to 77 are the functions 0 to 63 */
+EVERY_FIRST_CALL(FIRST_CALL)
+static unsigned int (*const volatile g_firstCalls[FIRST_CALLS])(unsigned int) = { EVERY_FIRST_CALL(FIRST_CALL_NAME) };
+
+/* Functions that run for the first time one after the other, each only three times. */
+static void check_first_calls(void)
+{
+    unsigned int value = 0x2545F491u;
+    unsigned int expected = value;
+    for (unsigned int call = 0; call < 3 * FIRST_CALLS; call++)
+    {
+        unsigned int step = call % FIRST_CALLS;
+        unsigned int index = call / FIRST_CALLS == 1 ? FIRST_CALLS - 1 - step : step;
+        value = g_firstCalls[index](value);
+        expected = first_call_model(index, expected);
+    }
+
+    check_mix("jit_state_first_calls", value, expected);
+}
+
 static volatile unsigned int g_jitStateResults[2];
 static volatile int g_jitStateFlagResults[2];
 
@@ -338,11 +381,6 @@ static int jit_state_thread(SceSize argumentSize, void *argument)
     g_jitStateResults[index] = mix_registers(seed, 40000, 3, 1000);
     g_jitStateFlagResults[index] = check_flags(seed);
     return 0;
-}
-
-static void check_mix(const char *check, unsigned int result, unsigned int expected)
-{
-    result_check(AREA, check, result == expected, "0x%08X, expected 0x%08X", result, expected);
 }
 
 void test_jit_state_run(void)
@@ -386,4 +424,5 @@ void test_jit_state_run(void)
     result_check(AREA, "jit_state_vfp_matrix_word_aligned", wrongValue == 0, "first wrong value %d (0: none)", wrongValue);
     check_mix("jit_state_vfp_copy_across_pages", copy_across_pages(), 0x953029D8u);
     check_written_code();
+    check_first_calls();
 }

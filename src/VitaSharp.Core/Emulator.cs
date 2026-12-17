@@ -2089,6 +2089,10 @@ public sealed partial class Emulator : IDisposable
     }
 
     private CodeCache? _codeCache;
+
+    /// <summary>The process's code cache; null without one.</summary>
+    internal CodeCache? CodeCache => _codeCache;
+
     private Timer? _codeCacheTimer;
 
     /// <summary>The HLE routines written as guest code went into this process's space: the code cache records them too.</summary>

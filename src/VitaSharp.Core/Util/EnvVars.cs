@@ -420,6 +420,10 @@ public static class EnvVars
     /// <summary>1 (default on the phone, PhoneDefaults; 0: off): ARM64 backend keeps the translated code of the blocks a session ran in the app's own
     /// folder and the next session installs it instead of translating them again (Cpu/CodeStore.cs).</summary>
     public const string JitCodeStore = "VITASHARP_JIT_CODE_STORE";
+    /// <summary>1 (default on the phone, PhoneDefaults; 0: off): the blocks a game runs in the 30 s after a save state's
+    /// load are recorded (Cpu/StateBlockList.cs) and the next load of the state translates them before the game goes on
+    /// (Cpu/StateWarmup.cs). The log's and F8's PERF load state line counts them.</summary>
+    public const string StateWarmup = "VITASHARP_STATE_WARMUP";
     public const string NativeNoinline = "VITASHARP_NATIVE_NOINLINE";
     public const string NativeNolink = "VITASHARP_NATIVE_NOLINK";
     public const string NativeTierup = "VITASHARP_NATIVE_TIERUP";

@@ -569,6 +569,10 @@ public static class SessionReport
 
         yield return VitaSharp.Core.Cpu.CodePrecompiler.BackgroundBudget.Shared.Line();
         yield return VitaSharp.Core.Cpu.Jit.RequestsLine();
+        if (VitaSharp.Core.Cpu.StateWarmup.Line is { } stateLoad)
+        {
+            yield return stateLoad;
+        }
 
         foreach (string l in SteadyThreadLines(proc, frames))
         {

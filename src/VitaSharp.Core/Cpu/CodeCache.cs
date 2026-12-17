@@ -169,7 +169,7 @@ public readonly record struct CodePrecompileProgress(int Done, int Total, bool F
 /// backend only and when asked for (<see cref="CodeStore"/>).
 /// </para>
 /// </summary>
-public sealed class CodeCache
+public sealed partial class CodeCache
 {
     private readonly string? _directory;
     private readonly BlockCache _code;
@@ -870,6 +870,7 @@ public sealed class CodeCache
             _code.CoveredDemand = null;
         }
 
+        _stateLoad?.Dispose();
         foreach (CodePrecompiler run in runs)
         {
             run.Stop();
@@ -879,6 +880,8 @@ public sealed class CodeCache
     /// <summary>When <paramref name="block"/> first ran: interpreted (<see cref="Block.FirstRan"/>) or, never
     /// interpreted, as compiled code (<see cref="Block.FirstUse"/>; the same sequence).</summary>
     internal static long FirstRanOrUsed(Block block) => block.FirstRan != 0 ? block.FirstRan : block.FirstUse;
+
+    private static bool HasRun(Block block) => !block.Invalidated && (block.JitState == 2 || (block.FirstRan != 0 && block.JitState != 3));
 
     /// <summary>Adds the blocks the process ran so far to the records, in the order they first ran (before the
     /// translation cache is cleared, and before every save).</summary>
@@ -911,7 +914,7 @@ public sealed class CodeCache
             // workers: their first job 42k cycles, 26k of them in such scalar blocks). The references translate at the
             // first run and keep everything translated (Ryujinx PPTC, Box64's dynacache); here the next session
             // translates what ran before it runs. A block no backend takes (state 3) stays out.
-            if (!block.Invalidated && (block.JitState == 2 || (block.FirstRan != 0 && block.JitState != 3)))
+            if (HasRun(block))
             {
                 ran.Add(block);
             }

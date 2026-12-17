@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 using VitaSharp.Core.Hle;
 using VitaSharp.Core.Kernel;
 using VitaSharp.Core.Loader;
@@ -964,6 +965,12 @@ public static partial class SaveStates
             {
                 throw new SaveStateIncompatibleException(why);
             }
+
+            if (input == null) // not a front-end's own states: rewinding loads several a second
+            {
+                WarmUp(emu, header);
+            }
+
             // decompressed while the game still runs
             while (reader.Next(out string? name, out _))
             {
@@ -1000,11 +1007,18 @@ public static partial class SaveStates
             EmulationPause.Pause("load state", @internal: true);
             UndoState? undo = TakeUndoState(emu);
             long t0 = sw.ElapsedMilliseconds;
+            PauseWarmup(emu);
             try
             {
                 StopThreads(emu, tolerateStuck: false);
                 Log.Info($"Load state: threads stopped in {sw.ElapsedMilliseconds - t0} ms");
-                StartRestored(LoadCore(emu, sections, layouts, positional, backendFactory));
+                List<GuestThread> restored = LoadCore(emu, sections, layouts, positional, backendFactory);
+                if (input == null)
+                {
+                    FinishWarmup(emu);
+                }
+
+                StartRestored(restored);
                 // still stopped: the next guest frame is the first one from the state
                 FramesPresentedAtLastLoad = Hle.Modules.Display.FramesPresented;
                 RecordModuleCheck(emu, "loaded: ");
@@ -1048,6 +1062,36 @@ public static partial class SaveStates
             {
                 EmulationPause.Pause("load state");
             }
+        }
+    }
+
+    /// <summary>Begins to translate what the game ran after the last load of this state (<see cref="Cpu.StateWarmup"/>).</summary>
+    private static void WarmUp(Emulator emu, SaveStateHeader header)
+    {
+        ulong game = Cpu.StateBlockList.KeyOf(header.TitleId);
+        ulong state = Cpu.StateBlockList.KeyOf(string.Create(CultureInfo.InvariantCulture, $"{header.TitleId}|{header.CreatedUtc.Ticks}|{header.GuestSeconds:R}"));
+        foreach (Emulator process in SystemProcesses(emu))
+        {
+            process.CodeCache?.StateLoading(game, state);
+        }
+    }
+
+    private static void PauseWarmup(Emulator emu)
+    {
+        foreach (Emulator process in SystemProcesses(emu))
+        {
+            process.CodeCache?.StatePaused();
+        }
+    }
+
+    /// <summary>The rest of the translation with the state's memory in place and the game still stopped.</summary>
+    private static void FinishWarmup(Emulator emu)
+    {
+        long started = Stopwatch.GetTimestamp();
+        foreach (Emulator process in SystemProcesses(emu))
+        {
+            TimeSpan left = Cpu.StateWarmup.StoppedLimit - Stopwatch.GetElapsedTime(started);
+            process.CodeCache?.StateLoaded(left > TimeSpan.Zero ? left : TimeSpan.Zero);
         }
     }
 

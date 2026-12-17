@@ -72,6 +72,7 @@ public static class MeasureKeys
     private static string BatchKeys() =>
         $", {EnvVars.IdleSavings} {State(IdleSavings.Enabled)}"
             + $", {EnvVars.JitGameFirst} {State(Cpu.CodeCache.GameFirst)}"
+            + $", {EnvVars.StateWarmup} {State(Cpu.StateWarmup.Enabled)}"
             + $", {EnvVars.ThreadSpaces} {State(Memory.ThreadSpaces.Enabled)}";
 
     private static string State(bool on) => on ? "on" : "off";

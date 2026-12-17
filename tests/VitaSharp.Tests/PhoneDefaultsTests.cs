@@ -79,6 +79,7 @@ public sealed class PhoneDefaultsTests
     [InlineData("Gpu/GeometrySnapshot.IndexRange.cs", "IndexRangeCarry")]
     [InlineData("Cpu/Native/NativeRuntime.HotCode.cs", "JitHotCode")]
     [InlineData("Cpu/CodeStore.cs", "JitCodeStore")]
+    [InlineData("Cpu/StateWarmup.cs", "StateWarmup")]
     public void EverySwitchReadsThePhonesRule(string file, string key)
     {
         string source = File.ReadAllText(Path.Combine(TestRepoRoot.Get(), "src", "VitaSharp.Core", file));
