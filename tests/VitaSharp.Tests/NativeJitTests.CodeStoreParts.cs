@@ -12,6 +12,38 @@ namespace VitaSharp.Tests;
 /// </summary>
 public sealed unsafe partial class NativeJitTests
 {
+    /// <summary>A file kept with the other setting of <see cref="Arm64Emitter.GroupFaultMarks"/> gives no block: the code is
+    /// translated again and the file written then serves the next session.</summary>
+    [Arm64SandboxTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AStoreOfTheOtherPageMarkSettingIsWrittenAgain(bool grouped)
+    {
+        bool was = Arm64Emitter.GroupFaultMarks;
+        try
+        {
+            WithStore(directory =>
+            {
+                WriteWords(CodeBase, [0xE580_1000, 0xE580_3004, 0xE580_2008, 0xE12F_FF1E]); // three stores through r0; bx lr
+                Arm64Emitter.GroupFaultMarks = !grouped;
+                FirstSession(directory);
+                Arm64Emitter.GroupFaultMarks = grouped;
+                foreach (bool kept in new[] { false, true })
+                {
+                    using var session = new StoredSession(directory);
+                    (Block block, nint entry, bool installed) = session.Compile(CodeBase, false);
+                    Assert.True(kept == installed, CodeStore.Text());
+                    AssertAsInterpreted(session, block, entry);
+                    session.Store.Save(final: true);
+                }
+            });
+        }
+        finally
+        {
+            Arm64Emitter.GroupFaultMarks = was;
+        }
+    }
+
     private static readonly CodeStoreKey s_partsKey = new(0x1111, 0x2222, 0x3333);
 
     private sealed class PartsSession : IDisposable
@@ -366,6 +398,7 @@ public sealed unsafe partial class NativeJitTests
         bool wide = NativeArm64Compiler.WideVfp;
         bool vmsr = ArmFrontend.InlineVmsr;
         bool tierUp = NativeX64Compiler.TierUp;
+        bool grouped = Arm64Emitter.GroupFaultMarks;
         try
         {
             Arm64Emitter.Opts = opts ^ Arm64Emitter.A64Opt.Superblocks;
@@ -379,6 +412,9 @@ public sealed unsafe partial class NativeJitTests
             ArmFrontend.InlineVmsr = vmsr;
             NativeX64Compiler.TierUp = !tierUp;
             Assert.NotEqual(key, CodeStore.KeyOf(stubs));
+            NativeX64Compiler.TierUp = tierUp;
+            Arm64Emitter.GroupFaultMarks = !grouped;
+            Assert.NotEqual(key, CodeStore.KeyOf(stubs));
         }
         finally
         {
@@ -386,6 +422,7 @@ public sealed unsafe partial class NativeJitTests
             NativeArm64Compiler.WideVfp = wide;
             ArmFrontend.InlineVmsr = vmsr;
             NativeX64Compiler.TierUp = tierUp;
+            Arm64Emitter.GroupFaultMarks = grouped;
         }
 
         stubs.StaticRegs = !stubs.StaticRegs;

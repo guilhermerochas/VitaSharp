@@ -13,7 +13,7 @@ public static class FrameLedger
     {
         /// <summary>GXP to GLSL translation (GPU thread).</summary>
         ShaderTranslate,
-        /// <summary>shaderc GLSL to SPIR-V (any thread).</summary>
+        /// <summary>shaderc GLSL to SPIR-V (GPU thread).</summary>
         ShaderCompile,
         /// <summary>shader pack read + vkCreateShaderModule on the GPU thread.</summary>
         ShaderPackLoad,
@@ -41,8 +41,10 @@ public static class FrameLedger
         ShaderWait,
         /// <summary>pipeline creation on the background workers (reference).</summary>
         BgPipeline,
-        /// <summary>shader translation + compilation on the background workers (reference).</summary>
-        BgShader,
+        /// <summary>GXP to GLSL translation on the background workers (reference).</summary>
+        BgShaderTranslate,
+        /// <summary>shaderc GLSL to SPIR-V on the background workers (reference).</summary>
+        BgShaderCompile,
         /// <summary>Not the game's: the frontend (libretro) did not ask for a frame for longer than a vblank period (its
         /// menu, a window drag), before the emulation pauses itself (FramePace).</summary>
         FrontendAway,
@@ -54,7 +56,7 @@ public static class FrameLedger
         Count,
     }
 
-    public static readonly string[] Names = ["shTrans", "shaderc", "shPack", "pipeline", "texUpload", "fence", "writeback", "guestGpuWait", "fileIo", "jit", "gpuIdle", "pacing", "gc", "shWait", "bgPipeline", "bgShader", "frontendAway", "dumpWait", "gcPaused"];
+    public static readonly string[] Names = ["shTrans", "shaderc", "shPack", "pipeline", "texUpload", "fence", "writeback", "guestGpuWait", "fileIo", "jit", "gpuIdle", "pacing", "gc", "shWait", "bgPipeline", "bgTranslate", "bgShaderc", "frontendAway", "dumpWait", "gcPaused"];
 
     private static readonly long[] s_totals = new long[(int)Cat.Count];
     private const int Ring = 8192;

@@ -197,6 +197,12 @@ public sealed unsafe partial class Arm64Emitter
     /// Elsewhere the code is the one without them.</summary>
     internal static bool OnByDefault(bool android) => android;
 
+    /// <summary>
+    /// Grouped dirty-page marks in blocks whose data aborts come through host faults (<see cref="Util.EnvVars.JitFaultMarks"/>=1,
+    /// off by default; tests may change it): without it every store there marks its own page. See <see cref="PlanMarks"/>.
+    /// </summary>
+    public static bool GroupFaultMarks = Environment.GetEnvironmentVariable(Util.EnvVars.JitFaultMarks)?.Trim() == "1";
+
     public static A64Opt ParseOpts(string? noOpt)
     {
         if (string.IsNullOrWhiteSpace(noOpt))
@@ -387,6 +393,7 @@ public sealed unsafe partial class Arm64Emitter
         _rt = rt;
         _assembler.Reset();
         HotBytes = 0;
+        GuestStores = PageMarks = 0;
         PatchSites.Clear();
         A64Opt opts = Opts;
         _pin = rt.PinnedCounters;
@@ -449,12 +456,17 @@ public sealed unsafe partial class Arm64Emitter
         _vlazy = _vcache && (opts & A64Opt.LazyVec) != 0;
         _scache = _vcache && (opts & A64Opt.SingleCache) != 0;
         _sdirect = _scache && (opts & A64Opt.SingleDirect) != 0;
+        bool groupMarks = (opts & A64Opt.GroupMarks) != 0 && (!faultExits || GroupFaultMarks);
         if ((opts & A64Opt.BaseOffset) != 0 && !LogStores && Memory.GuestMemory.TopWraps && !_farExits)
         {
             // (_farExits: the first pass over this IR did it)
             // a store marking its own page needs its guest address: with a pointer that is one more add (no gain)
-            FoldAddressOffsets(ir, foldStores: !Memory.DirtyPages.Enabled || ((opts & A64Opt.GroupMarks) != 0 && !faultExits));
+            FoldAddressOffsets(ir, foldStores: !Memory.DirtyPages.Enabled || groupMarks);
         }
+
+        // before the allocation: a fault exit that marks stores of a group keeps the group's base live up to it. Without
+        // GroupFaultMarks a host fault can stop an instruction between two of its stores: each marks its own page then
+        PlanMarks(ir, groupMarks, faultExits);
 
         if (_sdirect)
         {
@@ -471,8 +483,6 @@ public sealed unsafe partial class Arm64Emitter
         }
 
         _loc = loc;
-        // a host fault can stop an instruction between two of its stores: every store marks its own page then
-        PlanMarks(ir, (opts & A64Opt.GroupMarks) != 0 && !faultExits);
         if (_labels.Length < ir.Labels)
         {
             _labels = new int[Math.Max(ir.Labels, _labels.Length * 2)];
@@ -696,6 +706,8 @@ public sealed unsafe partial class Arm64Emitter
             {
                 ExclusiveScratch(save: false); // the fault came while x5-x8 were scratch: R0-R3 are in the state
             }
+
+            MarkFaultedGroup(irFrom - 1);
 
             for (int k = irFrom; k < irTo; k++)
             {
@@ -3325,6 +3337,18 @@ public sealed unsafe partial class Arm64Emitter
     /// <summary>Per IR instruction (<see cref="PlanMarks"/>): -1 = a later store of its group marks the page, 0 = marks its
     /// own address, d &gt; 0 = marks its address minus d (the group's lowest address).</summary>
     private int[] _markPlan = new int[256];
+    /// <summary>Per IR instruction that marks for its group: the distance from the group's lowest store address to its
+    /// highest when both pages are marked (blocks with fault exits), else 0.</summary>
+    private int[] _markSpan = new int[256];
+    /// <summary>The fault exits of the block: the <see cref="IrBuilder.FaultMark"/> of the instruction and the
+    /// <see cref="IrBuilder.FaultExitBranch"/> after its accesses.</summary>
+    private readonly List<(int Mark, int Branch)> _faultExits = new();
+    /// <summary>The marks a fault exit makes (<see cref="GroupWithFaultExits"/>): its <see cref="IrBuilder.FaultExitBranch"/>,
+    /// the group's base temp, the lowest offset and the distance to the highest of the stores made by the instructions
+    /// before it (Span -1: none), and the first of its own stores when it makes several (OwnSize 0: not).</summary>
+    private readonly List<(int Branch, int Base, uint Low, int Span, uint OwnOffset, uint OwnSize)> _exitMarks = new();
+    /// <summary>The stores of the open group (<see cref="PlanMarks"/> with fault exits): IR index, offset from the base, size.</summary>
+    private readonly List<(int At, uint Offset, uint Size)> _groupStores = new();
 
     /// <summary>
     /// <see cref="A64Opt.GroupMarks"/>: stores whose addresses are one temp plus constants (the frontend's base + offset)
@@ -3332,16 +3356,24 @@ public sealed unsafe partial class Arm64Emitter
     /// of the lowest address after the last store: the sweep treats a marked page's next page as written too
     /// (<see cref="Memory.DirtyPages"/>), and marking after the stores keeps the mark-after-data order. Anything that may
     /// let another thread or the HLE look at the data (calls, exits, barriers, exclusives) ends a group.
+    /// <para>
+    /// With <paramref name="faultExits"/> the last store marks the pages of the group's lowest and highest address, which
+    /// are the pages its stores would mark one by one (also for <see cref="Memory.DirtyPages.MarkedNow"/>, which does not
+    /// take the page after a marked one as written), and a fault that leaves the block before that mark goes through an
+    /// exit that marks the stores already made (<see cref="GroupWithFaultExits"/>).
+    /// </para>
     /// </summary>
-    private void PlanMarks(IrBlock ir, bool group)
+    private void PlanMarks(IrBlock ir, bool group, bool faultExits)
     {
         Span<IrInst> insts = System.Runtime.InteropServices.CollectionsMarshal.AsSpan(ir.Insts);
         if (_markPlan.Length < insts.Length)
         {
             _markPlan = new int[Math.Max(insts.Length, _markPlan.Length * 2)];
+            _markSpan = new int[_markPlan.Length];
         }
 
         Array.Clear(_markPlan, 0, insts.Length);
+        Array.Clear(_markSpan, 0, insts.Length);
         if (!group || !Memory.DirtyPages.Enabled)
         {
             return;
@@ -3354,6 +3386,12 @@ public sealed unsafe partial class Arm64Emitter
             _addrOff = new uint[_addrBase.Length];
         }
         Array.Fill(_addrBase, -1, 0, n);
+        _groupStores.Clear();
+        if (faultExits)
+        {
+            FindFaultExits(insts);
+        }
+
         int gBase = -1, gLast = -1;
         uint gMin = 0, gEnd = 0, lastOff = 0;
         void Close()
@@ -3361,6 +3399,11 @@ public sealed unsafe partial class Arm64Emitter
             if (gLast >= 0)
             {
                 _markPlan[gLast] = (int)(lastOff - gMin);
+                if (faultExits)
+                {
+                    GroupWithFaultExits(ir, gBase);
+                    _groupStores.Clear();
+                }
             }
 
             gBase = gLast = -1;
@@ -3370,6 +3413,9 @@ public sealed unsafe partial class Arm64Emitter
             ref readonly IrInst x = ref insts[i];
             switch (x.Op)
             {
+                case IrOp.BranchIf when faultExits && x.Imm == IrBuilder.FaultExitBranch:
+                    i = SkipToLabel(insts, i); // only a fault enters the exit: the code after it follows the code before
+                    break;
                 case IrOp.Add when x.D >= 0 && x.A >= 0 && !IsConst(x.A, out _) && IsConst(x.B, out uint k) && k < 0x8000_0000:
                 {
                     // base + k, folded through chains of constant adds (both kept small: offsets of one access group)
@@ -3424,6 +3470,11 @@ public sealed unsafe partial class Arm64Emitter
                     }
                     gLast = i;
                     lastOff = off;
+                    if (faultExits)
+                    {
+                        _groupStores.Add((i, off, size));
+                    }
+
                     break;
                 }
                 case IrOp.Load8:
@@ -3485,15 +3536,185 @@ public sealed unsafe partial class Arm64Emitter
     private int[] _addrBase = new int[256];
     private uint[] _addrOff = new uint[256];
 
+    /// <summary>Fills <see cref="_faultExits"/>, none of them with marks yet (an IR may be prepared twice).</summary>
+    private void FindFaultExits(Span<IrInst> insts)
+    {
+        _faultExits.Clear();
+        _exitMarks.Clear();
+        int mark = -1;
+        for (int i = 0; i < insts.Length; i++)
+        {
+            ref IrInst x = ref insts[i];
+            if (x.Op == IrOp.Nop && x.Imm == IrBuilder.FaultMark)
+            {
+                mark = i;
+            }
+            else if (x.Op == IrOp.BranchIf && x.Imm == IrBuilder.FaultExitBranch)
+            {
+                x.C = -1;
+                _faultExits.Add((mark, i));
+                i = SkipToLabel(insts, i);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Ends a group (<see cref="_groupStores"/>, addresses from temp <paramref name="baseTemp"/>) in a block with fault
+    /// exits. The last store marks both ends. A fault before that mark leaves through the exit of its instruction, which
+    /// marks what was written by then, and nothing else (<see cref="_exitMarks"/>): the stores of the instructions before
+    /// it and, where the instruction makes several stores itself, its first one when the fault's address is past it: they
+    /// go up in memory, so the others made are in that page or in the faulting one, where no store can be made. C of the
+    /// exit's branch is the group's base: it stays live up to there.
+    /// Groups of two stores (two marks either way), an instruction whose stores do not go up and an exit that already
+    /// marks another group keep one mark per store.
+    /// </summary>
+    private void GroupWithFaultExits(IrBlock ir, int baseTemp)
+    {
+        Span<IrInst> insts = System.Runtime.InteropServices.CollectionsMarshal.AsSpan(ir.Insts);
+        ReadOnlySpan<(int At, uint Offset, uint Size)> stores = System.Runtime.InteropServices.CollectionsMarshal.AsSpan(_groupStores);
+        int first = stores[0].At, last = stores[^1].At;
+        bool grouped = stores.Length > 2;
+        foreach ((int mark, int branch) in _faultExits)
+        {
+            if (branch > first && mark < last && grouped)
+            {
+                grouped = insts[branch].C < 0 && StoresGoUp(stores, mark, branch);
+            }
+        }
+
+        if (!grouped)
+        {
+            foreach ((int at, uint _, uint _) in stores)
+            {
+                _markPlan[at] = 0;
+            }
+
+            return;
+        }
+
+        (uint low, uint high) = Ends(stores);
+        _markSpan[last] = (int)(high - low);
+        foreach ((int mark, int branch) in _faultExits)
+        {
+            if (branch < first || mark > last)
+            {
+                continue;
+            }
+
+            int before = 0;
+            while (before < stores.Length && stores[before].At < mark)
+            {
+                before++;
+            }
+
+            bool severalOwn = before + 1 < stores.Length && stores[before + 1].At < branch;
+            if (before == 0 && !severalOwn)
+            {
+                continue; // the group's first store faulted: nothing was written
+            }
+
+            (low, high) = Ends(stores[..before]);
+            _exitMarks.Add((branch, baseTemp, low, before > 0 ? (int)(high - low) : -1,
+                severalOwn ? stores[before].Offset : 0, severalOwn ? stores[before].Size : 0));
+            insts[branch].C = baseTemp;
+        }
+    }
+
+    /// <summary>Whether the stores between <paramref name="mark"/> and <paramref name="branch"/> are at rising addresses.</summary>
+    private static bool StoresGoUp(ReadOnlySpan<(int At, uint Offset, uint Size)> stores, int mark, int branch)
+    {
+        for (int i = 1; i < stores.Length; i++)
+        {
+            if (stores[i - 1].At > mark && stores[i].At < branch && stores[i].Offset < stores[i - 1].Offset + stores[i - 1].Size)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>The lowest and the highest offset of <paramref name="stores"/>.</summary>
+    private static (uint Low, uint High) Ends(ReadOnlySpan<(int At, uint Offset, uint Size)> stores)
+    {
+        uint low = uint.MaxValue, high = 0;
+        foreach ((int _, uint offset, uint _) in stores)
+        {
+            low = Math.Min(low, offset);
+            high = Math.Max(high, offset);
+        }
+
+        return (low, high);
+    }
+
+    /// <summary>At the start of the fault exit of the branch at IR index <paramref name="at"/>: the marks of the stores made
+    /// in a group the fault interrupted (<see cref="GroupWithFaultExits"/>). The guest flags may be in NZCV here: nothing
+    /// sets them.</summary>
+    private void MarkFaultedGroup(int at)
+    {
+        if (_ir.Insts[at].C < 0)
+        {
+            return;
+        }
+
+        (int _, int baseTemp, uint low, int span, uint ownOffset, uint ownSize) = _exitMarks.Find(exit => exit.Branch == at);
+        if (span >= 0)
+        {
+            AddressOf(X0, baseTemp, low);
+            MarkDirtyReg(X0);
+            if (span > 0)
+            {
+                _assembler.AddImm(X0, X0, (uint)span);
+                MarkDirtyReg(X0);
+            }
+        }
+
+        if (ownSize > 0)
+        {
+            int none = _assembler.NewLabel();
+            AddressOf(X0, baseTemp, ownOffset);
+            LdState(X16, s_offAbortAddr);
+            _assembler.Sub(X16, X16, X0);
+            _assembler.SubImm(X16, X16, ownSize);
+            _assembler.Tbnz(X16, 31, none); // the fault is in the instruction's first store
+            MarkDirtyReg(X0);
+            _assembler.Bind(none);
+        }
+    }
+
+    /// <summary>w<paramref name="rd"/> = the guest address in temp <paramref name="t"/> + <paramref name="offset"/>; clobbers w16.</summary>
+    private void AddressOf(int rd, int t, uint offset)
+    {
+        LoadTo(rd, t);
+        if (offset != 0)
+        {
+            _assembler.MovImm(X16, offset);
+            _assembler.Add(rd, rd, X16);
+        }
+    }
+
     /// <summary>The dirty mark of guest store <paramref name="x"/> as planned by <see cref="PlanMarks"/>.</summary>
     private void MarkPlanned(in IrInst x)
     {
         int plan = _markPlan[_cur];
+        GuestStores++;
         if (plan < 0 || !Memory.DirtyPages.Enabled)
         {
             return;
         }
 
+        PageMarks++;
+        MarkStored(x, plan);
+        if (_markSpan[_cur] > 0)
+        {
+            PageMarks++;
+            MarkStored(x, plan - _markSpan[_cur]); // the group's highest address
+        }
+    }
+
+    /// <summary>Marks the page of the address of store <paramref name="x"/> minus <paramref name="plan"/> bytes.</summary>
+    private void MarkStored(in IrInst x, int plan)
+    {
         if (IsFoldedAccess(x))
         {
             // the guest base (C) plus the store's offset minus the plan's: the group's lowest address
@@ -3524,7 +3745,15 @@ public sealed unsafe partial class Arm64Emitter
             return;
         }
         int r = Use(x.A, X0);
-        _assembler.SubImm(X16, r, (uint)plan);
+        if (plan > 0)
+        {
+            _assembler.SubImm(X16, r, (uint)plan);
+        }
+        else
+        {
+            _assembler.AddImm(X16, r, (uint)-plan);
+        }
+
         MarkDirtyReg(X16);
     }
 
@@ -3569,6 +3798,13 @@ public sealed unsafe partial class Arm64Emitter
         assembler.Bind(done);
     }
 
+    /// <summary>The plain stores of the prepared block and the page marks they make (fault exits aside), for the hot block
+    /// table of an F8 capture (<see cref="Arm64BlockCost"/>).</summary>
+    public int GuestStores { get; private set; }
+    /// <inheritdoc cref="GuestStores"/>
+    public int PageMarks { get; private set; }
+
+    private static readonly int s_offAbortAddr = StateLayout.Of(nameof(CpuState.AbortAddr));
     private static readonly int s_offStoreLog = StateLayout.Of(nameof(CpuState.StoreLog));
     private static readonly int s_offStoreLogCount = StateLayout.Of(nameof(CpuState.StoreLogCount));
 

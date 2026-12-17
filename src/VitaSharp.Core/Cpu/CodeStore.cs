@@ -188,7 +188,7 @@ public sealed class CodeStore : IDisposable
 
     private static string OptionsText(Arm64Emitter.Runtime stubs) =>
         $"{(ulong)Arm64Emitter.Opts:x}|{Arm64Emitter.MaxTempRegisters}|{stubs.PinnedCounters}|{stubs.PatchLinks}|{stubs.NoBlockCounts}|{stubs.TwoWayDispatch}"
-        + $"|{stubs.StaticRegs}|{stubs.NativeFlags}|{stubs.DispatchTable != 0}|{stubs.CodeBase != 0}|{NativeRuntime.NoLink}|{NativeArm64Compiler.WideVfp}|{NativeArm64Compiler.HleCallouts}"
+        + $"|{stubs.StaticRegs}|{stubs.NativeFlags}|{stubs.DispatchTable != 0}|{stubs.CodeBase != 0}|{NativeRuntime.NoLink}|{NativeArm64Compiler.WideVfp}|{Arm64Emitter.GroupFaultMarks}|{NativeArm64Compiler.HleCallouts}"
         + $"|{ArmFrontend.InlineVmsr}|{DirtyPages.Enabled}|{Environment.GetEnvironmentVariable(EnvVars.NativeNoinline)}"
         + $"|{Environment.GetEnvironmentVariable(EnvVars.NativeVcvtFixed)}|{Environment.GetEnvironmentVariable(EnvVars.DataAbortFaults)}"
         // a block kept without a tier-up counter would never go to the next backend where there is one
