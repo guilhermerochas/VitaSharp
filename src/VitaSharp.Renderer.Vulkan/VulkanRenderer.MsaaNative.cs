@@ -755,20 +755,20 @@ public sealed unsafe partial class VulkanRenderer
 
     private static bool IsUintFormat(Format f) => f is Format.R8G8B8A8Uint or Format.R16G16B16A16Uint or Format.R16G16Uint or Format.R32G32Uint or Format.R32Uint;
 
-    private const string LoadVs = """
+    internal const string LoadVs = """
 #version 450
 void main() {
     vec2 p = vec2((gl_VertexIndex << 1) & 2, gl_VertexIndex & 2);
     gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
 }
 """;
-    private const string LoadFsFloat = """
+    internal const string LoadFsFloat = """
 #version 450
 layout(set = 0, binding = 0) uniform sampler2D src;
 layout(location = 0) out vec4 o;
 void main() { o = texelFetch(src, ivec2(gl_FragCoord.xy), 0); }
 """;
-    private const string LoadFsUint = """
+    internal const string LoadFsUint = """
 #version 450
 layout(set = 0, binding = 0) uniform usampler2D src;
 layout(location = 0) out uvec4 o;
@@ -777,7 +777,7 @@ void main() { o = texelFetch(src, ivec2(gl_FragCoord.xy), 0); }
 
     private ShaderModule CompileBuiltin(string glsl, bool vertex)
     {
-        byte[] spv = _compiler.Compile(glsl, vertex, out string? err) ?? throw new InvalidOperationException($"built-in shader: {err}");
+        byte[] spv = _compiler.CompileBuiltin(glsl, vertex, out string? err) ?? throw new InvalidOperationException($"built-in shader: {err}");
         return CreateShaderModule(spv);
     }
 
