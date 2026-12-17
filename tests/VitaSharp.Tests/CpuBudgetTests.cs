@@ -70,12 +70,15 @@ public sealed unsafe class CpuBudgetTests : IDisposable
     }
 
     /// <summary>Runs the loop until all its blocks are hot (the exit block too: once per run, so the loop runs more
-    /// times than the JIT's threshold), compiled and published, then once more to link them.</summary>
+    /// times than the JIT's threshold), compiled and published, then once more to link them. The IL backend, the only one
+    /// of some hosts (macOS), takes a block after far more instructions than the native ones.</summary>
     private static void WarmUp(CpuCore core)
     {
-        for (int i = 0; i < Jit.MinExecutions * 2; i++)
+        const int Runs = Jit.MinExecutions * 2;
+        uint iterations = (uint)Math.Max(100, Jit.InitialThreshold / Runs);
+        for (int i = 0; i < Runs; i++)
         {
-            RunLoop(core, 100);
+            RunLoop(core, iterations);
         }
 
         Assert.True(Jit.WaitIdle(TimeSpan.FromSeconds(60)), "the JIT queue did not drain");
@@ -104,6 +107,26 @@ public sealed unsafe class CpuBudgetTests : IDisposable
         Assert.Equal(0, p.InterpreterCallouts - callouts);
         Assert.True(p.CyclesOf(CpuPhase.Native) + p.CyclesOf(CpuPhase.Il) - compiled >= 20_000 * 4, "the loop did not run as compiled code");
         Assert.Equal(hot, p.HotInterpretedCycles);
+    }
+
+    /// <summary>The same on a host whose only backend is IL (macOS).</summary>
+    [Fact]
+    public void HotBlockRunsAsCodeWithTheIlBackendAlone()
+    {
+        (bool enabled, string mode) = (Jit.Enabled, Jit.Mode);
+        try
+        {
+            Jit.Enabled = true;
+            if (Jit.Select("il"))
+            {
+                HotBlockRunsAsCodeWithNoInterpretedCyclesOrCallouts();
+            }
+        }
+        finally
+        {
+            Jit.Enabled = enabled;
+            Jit.Select(mode);
+        }
     }
 
     [Fact]
