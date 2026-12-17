@@ -31,7 +31,7 @@ public sealed class ControllerShortPressTests(GuestMemoryFixture fixture)
     private bool PressIsSeen(int heldMs, uint samples)
     {
         using var harness = new HleHarness(fixture, "shortpress");
-        using ControlledGuestClock clock = ControlledGuestClock.Stop();
+        using var clock = ControlledGuestClock.Stop();
         long hostUs = 1_000_000;
         var pad = new OnScreenPad(() => hostUs);
         harness.Emu.Host.Input = new AndroidInput(pad, new AndroidGamepads());
