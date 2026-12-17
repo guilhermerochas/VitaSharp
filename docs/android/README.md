@@ -388,6 +388,15 @@ The game process places its hot threads itself (`Platforms/Android/Game/GamePerf
 - **Presents on a queue of their own** (off by default, `VITASHARP_PRESENT_THREAD=queue` in `config/env.txt`):
   `vkQueuePresentKHR` may block until the GPU finished the image before; on a thread and a device queue of their own the
   presents hold no submit of the next frame. A device with no queue to spare presents from the GPU worker, as with `0`.
+- **A shorter time from the finger to the picture** (off by default, `VITASHARP_LOW_LATENCY`): `=1`, or a list of
+  `input` (movements of a finger or stick delivered as they happen instead of once per refresh; before Android 11 only
+  touch; presses are never held), `images` (the window shows the newest image, `MAILBOX`, where the surface offers it,
+  so a finished one never waits behind another) and `display` (asks for the fastest refresh rate the game's rate
+  divides: 120 Hz for a 60 fps game; uses more battery). Every 30 s the log, and the F8 capture's `session.txt`, has
+  an `input latency` line (median/p95 in ms): event to the app, age of the newest event when the game reads it, read to
+  present, present to the screen, and how much later than possible an image was shown (it waited behind another). The
+  last three need `VK_GOOGLE_display_timing`. With `images` an image can be replaced before it is shown: count the frames
+  with `dumpsys SurfaceFlinger --latency`, not only with the fps counter.
 - **The turn of a thread that waits for a core** (off by default, `VITASHARP_SCHED_STARVED_PICK=1`): a guest
   thread that the Vita would be running, in line for an emulated core for 2 ms, takes the one of a thread the Vita would
   not be running (a game's file thread behind its render and job threads: voices that ran out of data).
@@ -462,8 +471,8 @@ The decisions are in `VitaSharp.Mobile.Core/Performance` (`PowerSavingNotice`, `
   waits), and the vblank callback notifier sleeps to the next vblank instead of waking every millisecond. The CPU pacing
   (`CpuCore.Throttle`) already never spun and never sleeps while the guest is behind: it sleeps only when a thread is
   more than 1 ms ahead of real time, and restarts its ledger when it falls more than 10 ms behind.
-- **Not used**: Swappy (AGDK frame pacing) is a native library to build and bundle, and `VK_GOOGLE_display_timing` would
-  need present-time bookkeeping in the renderer; FIFO with 3 images plus the matching display rate covers the judder
+- **Not used**: Swappy (AGDK frame pacing) is a native library to build and bundle, and asking for present times
+  with `VK_GOOGLE_display_timing` (only read, for the `input latency` line); FIFO with 3 images plus the matching display rate covers the judder
   case. Both are options if the phone measurements show uneven frame times.
 
 **Measuring on/off** (Knightin'+, Devious Dungeon, F1 2011; same scene, phone cool, charger state the same): run each

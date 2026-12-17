@@ -1,5 +1,6 @@
 using Silk.NET.Vulkan;
 using Silk.NET.Vulkan.Extensions.KHR;
+using VitaSharp.Core.Input;
 using VitaSharp.Core.Util;
 
 namespace VitaSharp.Renderer.Vulkan;
@@ -99,8 +100,8 @@ public sealed unsafe partial class VulkanRenderer
             khrSurface.GetPhysicalDeviceSurfacePresentModes(_core.Physical, _core.Surface, ref pc, p);
         }
 
-        PresentModeKHR mode = _options.VSync ? PresentModeKHR.FifoKhr : modes.Contains(PresentModeKHR.MailboxKhr) ? PresentModeKHR.MailboxKhr
-            : modes.Contains(PresentModeKHR.ImmediateKhr) ? PresentModeKHR.ImmediateKhr : PresentModeKHR.FifoKhr;
+        // VulkanRenderer.PresentTiming.cs
+        PresentModeKHR mode = ChoosePresentMode(_options.VSync, OperatingSystem.IsAndroid() && LowLatency.Asked.Images, modes);
 
         (int w, int h) = _options.Surface!.FramebufferSize;
         Extent2D surfaceExtent = caps.CurrentExtent.Width != uint.MaxValue ? caps.CurrentExtent
@@ -186,6 +187,7 @@ public sealed unsafe partial class VulkanRenderer
         string presentation = DescribePresentation(orientation, caps.CurrentTransform);
         Volatile.Write(ref _presentationLine, presentation);
         Volatile.Write(ref _presentTurn, DescribeTurn(orientation.Rotation, caps.CurrentTransform));
+        InputLatency.ImagesInEffect = $"{mode} x{ic}";
         _swapchainsMade++;
         Volatile.Write(ref _swapchainLine, $"{_swapchainsMade} made, the last one: {reason}");
         Log.Info($"Swapchain {extent.Width}x{extent.Height} {chosen.Format} {mode} ({ic} images): {presentation}; {reason}");
@@ -373,17 +375,18 @@ public sealed unsafe partial class VulkanRenderer
 
     private void PresentSwapchain(uint index, Silk.NET.Vulkan.Semaphore wait)
     {
+        long inputReadUs = _presentCmd?.InputReadUs ?? 0;
         // VulkanRenderer.PresentThread.cs
         if (_presentMode == PresentMode.Queue && _core.TryGetPresentQueue(out Queue queue, out object queueLock))
         {
             _presentsOnOwnQueue++;
             Volatile.Write(ref _presentPath, "queue (a queue of its own)");
-            QueuePresentAsync(queue, queueLock, index, wait);
+            QueuePresentAsync(queue, queueLock, index, wait, inputReadUs);
         }
         else if (_presentMode == PresentMode.Thread)
         {
             Volatile.Write(ref _presentPath, "thread (the renderer's queue)");
-            QueuePresentAsync(_core.Queue, _queueLock, index, wait);
+            QueuePresentAsync(_core.Queue, _queueLock, index, wait, inputReadUs);
         }
         else
         {
@@ -393,13 +396,13 @@ public sealed unsafe partial class VulkanRenderer
             }
 
             Volatile.Write(ref _presentPath, _presentMode == PresentMode.Queue ? "worker (no queue to spare)" : "worker");
-            PresentNow(_core.Queue, _queueLock, _swapchain, index, wait);
+            PresentNow(_core.Queue, _queueLock, _swapchain, index, wait, inputReadUs);
         }
     }
 
     /// <summary>vkQueuePresentKHR (the GPU worker, or the present thread with VITASHARP_PRESENT_THREAD). The lock is the
     /// queue's external synchronization.</summary>
-    private void PresentNow(Queue queue, object queueLock, SwapchainKHR swapchainKHR, uint index, Silk.NET.Vulkan.Semaphore wait)
+    private void PresentNow(Queue queue, object queueLock, SwapchainKHR swapchainKHR, uint index, Silk.NET.Vulkan.Semaphore wait, long inputReadUs)
     {
         var pi = new PresentInfoKHR
         {
@@ -410,6 +413,16 @@ public sealed unsafe partial class VulkanRenderer
             PSwapchains = &swapchainKHR,
             PImageIndices = &index,
         };
+        long presentUs = InputLatency.NowUs;
+        InputLatency.Presented(inputReadUs, presentUs);
+        bool followed = FollowsPresent(inputReadUs, presentUs, out uint followedId);
+        var presentTime = new PresentTimeGOOGLE { PresentID = followedId };
+        var presentTimes = new PresentTimesInfoGOOGLE { SType = StructureType.PresentTimesInfoGoogle, SwapchainCount = 1, PTimes = &presentTime };
+        if (followed)
+        {
+            pi.PNext = &presentTimes;
+        }
+
         Result r;
         lock (queueLock)
         {
@@ -429,6 +442,11 @@ public sealed unsafe partial class VulkanRenderer
             }
 
             NotePresentCall(System.Diagnostics.Stopwatch.GetTimestamp() - t0);
+        }
+
+        if (followed && r is Result.Success or Result.SuboptimalKhr)
+        {
+            ReadPresentTimes(swapchainKHR, followedId);
         }
 
         if (_options.SwapchainResultForTests is { } change)

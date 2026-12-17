@@ -163,6 +163,10 @@ public sealed partial class Display : HleModule
     internal static bool OnDisplayQueue { get => t_onDisplayQueue; set => t_onDisplayQueue = value; }
     [System.Diagnostics.CodeAnalysis.SuppressMessage("Style", "IDE1006", Justification = "[ThreadStatic]: t_camelCase; .editorconfig cannot select the attribute")]
     [ThreadStatic] static bool t_onDisplayQueue;
+    /// <summary>The display queue thread: the game's last input read before it queued the frame being flipped.</summary>
+    internal static long QueuedInputReadUs { set => t_queuedInputReadUs = value; }
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Style", "IDE1006", Justification = "[ThreadStatic]: t_camelCase; .editorconfig cannot select the attribute")]
+    [ThreadStatic] static long t_queuedInputReadUs;
 
     [Hle("_sceDisplaySetFrameBuf")] // syscall: (pParam, sync, opt {pParam->size})
     [Hle("sceDisplaySetFrameBuf")]
@@ -276,6 +280,7 @@ public sealed partial class Display : HleModule
             VBlank = _lastSetVcount,
             GuestUs = GuestClock.Microseconds,
             HostTicks = now,
+            InputReadUs = Input.InputLatency.LastReadUs,
         };
         // the GXM display queue's callback flips a frame whose rendering is done: the flip is not ordered behind the
         // work the game queued since (a later scene into this very buffer, waiting for this flip: GpuQueue.SubmitFlip)
@@ -810,6 +815,11 @@ public sealed partial class Ctrl : HleModule
         // every requested sample, all with the current state, and the count as the result (Vita3K's ctrl_get): Need for
         // Speed Most Wanted peeks 2 samples into a 2-entry buffer, whose second entry was left as the game had it
         count = Math.Min(count, MaxSamples);
+        if (Emu.IsForeground)
+        {
+            Input.InputLatency.GuestRead(Input.InputLatency.NowUs);
+        }
+
         WriteData(data, count, negative, port, api);
         return (int)count;
     }
@@ -1425,8 +1435,18 @@ public sealed partial class Touch : HleModule
             _rings[port].Accounting.PeekAsked = count;
             _rings[port].Accounting.PeekReturned = buffers;
             TouchDiagnostics.Peeked(port, buffers);
+            NoteReadLatency();
             LogDelivered(port, "peek", count, buffers);
             return buffers;
+        }
+    }
+
+    /// <summary>The process in front read a panel (<see cref="InputLatency"/>).</summary>
+    void NoteReadLatency()
+    {
+        if (Emu.IsForeground)
+        {
+            InputLatency.GuestRead(InputLatency.NowUs);
         }
     }
 
@@ -1620,6 +1640,7 @@ public sealed partial class Touch : HleModule
             WriteSamples(port, data, buffers);
             ring.ReadUpTo = ring.Written;
             TouchDiagnostics.Peeked(port, buffers);
+            NoteReadLatency();
             LogDelivered(port, "read", count, buffers);
             return buffers;
         }
