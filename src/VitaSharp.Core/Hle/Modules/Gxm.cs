@@ -40,7 +40,7 @@ public sealed partial class Gxm : HleModule
     bool _initialized;
     uint _notificationRegion, _parameterBufferSize;
     uint _displayCallback, _displayDataSize;
-    BoundedQueue<(uint Data, GpuQueue.Fence Done, GxmSyncObject? Old, long OldDisplays)>? _displayQueue;
+    BoundedQueue<(uint Data, GpuQueue.Fence Done, GxmSyncObject? Old, long OldDisplays, long InputReadUs)>? _displayQueue;
     int _displayPending;
     /// <summary>displayQueueMaxPendingCount (capped at 3): entries queued or flipping at once.</summary>
     int _displayMaxInFlight = 2;
@@ -109,7 +109,7 @@ public sealed partial class Gxm : HleModule
     void CreateDisplayQueue()
     {
         int capacity = Math.Max(_displayMaxInFlight - 1, 1);
-        _displayQueue = new BoundedQueue<(uint, GpuQueue.Fence, GxmSyncObject?, long)>(capacity);
+        _displayQueue = new BoundedQueue<(uint, GpuQueue.Fence, GxmSyncObject?, long, long)>(capacity);
         FrameRate.EarlyHold = 0; // a new display queue: no early hold measured yet
         if (UbLate)
         {
@@ -121,7 +121,7 @@ public sealed partial class Gxm : HleModule
     {
         while (true)
         {
-            (uint data, GpuQueue.Fence done, GxmSyncObject? old, long oldDisplays) entry;
+            (uint data, GpuQueue.Fence done, GxmSyncObject? old, long oldDisplays, long inputReadUs) entry;
             // a thread a state load let go, or a queue a state load dropped (the state had none): no more entries
             if (_displayQueue is not { } queue || self.Core.StopRequested)
             {
@@ -135,7 +135,7 @@ public sealed partial class Gxm : HleModule
                 try { if (!queue.TryTake(out entry, () => !self.Core.StopRequested)) break; }
                 catch (InvalidOperationException) { break; } // queue completed
             }
-            var (data, done, oldSync, oldDisplays) = entry;
+            var (data, done, oldSync, oldDisplays, inputReadUs) = entry;
             // the hardware calls back once the frame's rendering completed and its results are in memory
             long rendering = System.Diagnostics.Stopwatch.GetTimestamp();
             using (Scheduler.Block())
@@ -151,6 +151,7 @@ public sealed partial class Gxm : HleModule
                 {
                     // the callback's sceDisplaySetFrameBuf flips this finished frame (Display.OnDisplayQueue)
                     Display.OnDisplayQueue = true;
+                    Display.QueuedInputReadUs = inputReadUs;
                     self.CallGuest(_displayCallback, data);
                 }
             }
@@ -1466,6 +1467,7 @@ public sealed partial class Gxm : HleModule
     {
         if (oldBuffer == 0 || newBuffer == 0) return ERR_INVALID_POINTER;
         if (_displayQueue == null) return ERR_UNINITIALIZED;
+        long inputReadUs = Input.InputLatency.LastReadUs; // before any wait here
         EndFrameGates();
         if (UbAudit) AuditFrameEnd();
         long tq = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -1514,7 +1516,7 @@ public sealed partial class Gxm : HleModule
         }
         // a full queue waits for the display thread; when the process is being stopped (a LoadExec the host started, the
         // shell ending it) that thread has already ended and nobody takes the entry: the wait ends with the thread's stop
-        var item = (copy, rendered ?? Gpu.SubmitFence(early), oldSync, oldDisplays);
+        var item = (copy, rendered ?? Gpu.SubmitFence(early), oldSync, oldDisplays, inputReadUs);
         using (Scheduler.Block()) using (FrameLedger.Time(FrameLedger.Cat.GuestGpuWait))
             _displayQueue.TryAdd(item, () => GuestThread.Current?.Core.StopRequested != true);
         GpuQueue.CountGuestWait(GpuQueue.GuestWait.DisplayQueue, t0);
