@@ -266,6 +266,7 @@ public sealed unsafe partial class NativeJitTests
             {
                 Assert.True(SpinWait.SpinUntil(() => CodeStore.ReadAheadBytes - before >= bytes, TimeSpan.FromMinutes(2)), CodeStore.Text());
                 Assert.Equal(bytes, CodeStore.ReadAheadBytes - before);
+                Assert.Contains("files read ahead: ", CodeStore.Text()); // the log's and the F8 report's line
             }
 
             new PartsSession(directory).Dispose();
