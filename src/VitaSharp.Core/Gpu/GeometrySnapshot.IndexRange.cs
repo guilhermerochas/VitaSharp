@@ -13,7 +13,7 @@ namespace VitaSharp.Core.Gpu;
 /// asked after the copy (<see cref="DirtyPages.FindWritten"/>, which also counts the pages marked now and not swept yet,
 /// the pages handed out to the HLE and the mirrors). Everything else is left to the worker, as without the switch: draws
 /// that read guest memory (no copy), pages written in the same frame, and every draw while the record of handed-out pages
-/// is off (VITASHARP_GXM_HELD_PAGES=0).
+/// is off.
 /// </summary>
 public sealed partial class GeometrySnapshot
 {
