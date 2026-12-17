@@ -67,6 +67,12 @@ public sealed partial class Gxm : HleModule
     /// <summary>The backend told about created programs and surfaces (null for a module without an emulator, in tests).</summary>
     IGpuBackend? CompileAheadBackend => Emu?.Gpu?.Backend;
 
+    /// <summary>The program objects of two live handles (tests).</summary>
+    internal (GxmVertexProgram? Vertex, GxmFragmentProgram? Fragment) ProgramsForTest(uint vertexProgram, uint fragmentProgram)
+    {
+        return (_vertexPrograms.GetValueOrDefault(vertexProgram), _fragmentPrograms.GetValueOrDefault(fragmentProgram));
+    }
+
     uint AllocObj(uint size, string name)
     {
         uint a = Emu.Memory.Alloc(Math.Max(size, 16), name, MemoryRegion.User, 16);

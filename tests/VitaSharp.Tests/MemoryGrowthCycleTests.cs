@@ -1,0 +1,260 @@
+using System.Diagnostics;
+using System.Runtime.CompilerServices;
+using VitaSharp.Core.Cpu;
+using VitaSharp.Core.Gpu;
+using VitaSharp.Core.Gxm;
+using VitaSharp.Core.Hle.Modules;
+using VitaSharp.Core.Kernel;
+using VitaSharp.Core.Memory;
+using VitaSharp.Core.SaveState;
+using VitaSharp.Renderer.Vulkan;
+using Xunit.Abstractions;
+using static VitaSharp.Tests.HleHarness;
+
+namespace VitaSharp.Tests;
+
+/// <summary>
+/// Memory that only grows: the same work repeated many times, measured after full collections at equal steps. What
+/// levels off is a cache that filled; what grows by the same amount at every step is kept by something for good. Each
+/// test asserts on what is held (objects, guest pages, renderer bytes) and prints the process's numbers beside it, which
+/// a shared test process makes too noisy to assert on.
+/// </summary>
+[Collection("guest")]
+public sealed class MemoryGrowthCycleTests(GuestMemoryFixture fixture, ITestOutputHelper output)
+{
+    private static VulkanRendererOptions Options() => new() { VSync = false, AsyncShaders = false, AsyncPipelines = false };
+
+    private static void CollectAll()
+    {
+        for (int i = 0; i < 3; i++)
+        {
+            GC.Collect(2, GCCollectionMode.Forced, blocking: true, compacting: true);
+            GC.WaitForPendingFinalizers();
+        }
+    }
+
+    /// <summary>Prints the process's numbers after full collections.</summary>
+    private void Report(string step, HleHarness harness, VulkanRenderer? renderer)
+    {
+        CollectAll();
+        using var process = Process.GetCurrentProcess();
+        BlockCache.HeapCensus census = BlockCache.Census();
+        string held = renderer == null ? "" : $", renderer {HeldBytes(renderer) / 1024} KB, program entries {renderer.HeldProgramEntries}";
+        output.WriteLine($"{step}: live heap {GC.GetTotalMemory(false) / 1024} KB, private {process.PrivateMemorySize64 / 1048576} MB, "
+            + $"guest committed {harness.Emu.Memory.CommittedBytes / 1024} KB, {census.Blocks} blocks in {census.Caches} caches, {GuestThread.LiveCount} guest threads{held}");
+    }
+
+    private static long HeldBytes(VulkanRenderer renderer)
+    {
+        long total = 0;
+        foreach (MemCat category in Enum.GetValues<MemCat>())
+        {
+            (long device, long host) = renderer.HeldBytes(category);
+            total += device + host;
+        }
+
+        return total;
+    }
+
+    /// <summary>A program released to its last reference and created again, each time drawn with: the renderer must not
+    /// keep the entries of the programs that are gone, and the guest memory of their handles must not add up.</summary>
+    [SoftwareVulkanFact]
+    public void ProgramsReleasedAndCreatedAgainAreNotKept()
+    {
+        using IDisposable driver = SoftwareVulkan.Use();
+        using var harness = new HleHarness(fixture, "growth-programs");
+        var renderer = new VulkanRenderer(Options());
+        try
+        {
+            harness.Emu.Gpu.Backend = renderer;
+            var scene = new FlashScene(harness);
+            uint result = harness.Alloc(8);
+            var programs = new List<WeakReference>();
+            const int Step = 512; // two of the renderer's sweeps: every measurement is at the same distance from one
+            Cycle(harness, scene, result, Step, programs);
+            Report("warm", harness, renderer);
+            int entries = renderer.HeldProgramEntries;
+            long guest = harness.Emu.Memory.CommittedBytes;
+            for (int step = 1; step <= 3; step++)
+            {
+                Cycle(harness, scene, result, Step, programs);
+                Report($"{step * Step} cycles", harness, renderer);
+            }
+
+            int alive = programs.Count(program => program.IsAlive);
+            output.WriteLine($"{alive} of {programs.Count} program objects alive, guest memory +{(harness.Emu.Memory.CommittedBytes - guest) / 1024} KB in {3 * Step} cycles");
+            Assert.True(alive <= 2 * Step, $"{alive} of {programs.Count} released programs are still held");
+            Assert.True(renderer.HeldProgramEntries <= entries + 8, $"the renderer's program entries went from {entries} to {renderer.HeldProgramEntries}");
+            Assert.True(harness.Emu.Memory.CommittedBytes - guest <= 256 * 1024, $"the handles of released programs took {(harness.Emu.Memory.CommittedBytes - guest) / 1024} KB of guest memory");
+            scene.Workload.Terminate();
+        }
+        finally
+        {
+            harness.Emu.Gpu.WaitIdle();
+            harness.Emu.Gpu.Backend = null;
+            renderer.Dispose();
+        }
+    }
+
+    /// <summary>The neighbour that must not change: the address of a released program is not given to another one (a
+    /// context or a precomputed state may still name it), and a released handle names no program.</summary>
+    [SoftwareVulkanFact]
+    public void AReleasedHandleNeverNamesAnotherProgram()
+    {
+        using IDisposable driver = SoftwareVulkan.Use();
+        using var harness = new HleHarness(fixture, "growth-handles");
+        var scene = new FlashScene(harness);
+        Gxm gxm = harness.Module<Gxm>();
+        uint result = harness.Alloc(8);
+        var handles = new HashSet<uint> { scene.Workload.Vp, scene.Workload.Fp };
+        for (int i = 0; i < 400; i++)
+        {
+            (uint vertex, uint fragment) = (scene.Workload.Vp, scene.Workload.Fp);
+            scene.Workload.RecreatePrograms(result);
+            Assert.True(handles.Add(scene.Workload.Vp) && handles.Add(scene.Workload.Fp), $"cycle {i} got the address of a released program");
+            Assert.Equal((null, null), gxm.ProgramsForTest(vertex, fragment));
+            (GxmVertexProgram? newVertex, GxmFragmentProgram? newFragment) = gxm.ProgramsForTest(scene.Workload.Vp, scene.Workload.Fp);
+            Assert.Equal(newVertex!.Info.Address, GuestMemory.R32(scene.Workload.Vp + 4));
+            Assert.Equal(newFragment!.Info.Address, GuestMemory.R32(scene.Workload.Fp + 4));
+        }
+
+        scene.Workload.Terminate();
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void Cycle(HleHarness harness, FlashScene scene, uint result, int cycles, List<WeakReference> programs)
+    {
+        Gxm gxm = harness.Module<Gxm>();
+        for (int i = 0; i < cycles; i++)
+        {
+            scene.Workload.RecreatePrograms(result);
+            (GxmVertexProgram? vertex, GxmFragmentProgram? fragment) = gxm.ProgramsForTest(scene.Workload.Vp, scene.Workload.Fp);
+            programs.Add(new WeakReference(vertex));
+            programs.Add(new WeakReference(fragment));
+            scene.Frame();
+        }
+
+        harness.Emu.Gpu.WaitIdle();
+    }
+
+    /// <summary>Only running: the same scene frame after frame, over many of the renderer's expiry sweeps.</summary>
+    [SoftwareVulkanFact]
+    public void TheSameSceneFrameAfterFrameHoldsNoMore()
+    {
+        using IDisposable driver = SoftwareVulkan.Use();
+        using var harness = new HleHarness(fixture, "growth-frames");
+        var renderer = new VulkanRenderer(Options());
+        try
+        {
+            harness.Emu.Gpu.Backend = renderer;
+            var scene = new FlashScene(harness);
+            Frames(harness, scene, 600);
+            Report("warm", harness, renderer);
+            long held = HeldBytes(renderer);
+            for (int step = 1; step <= 4; step++)
+            {
+                Frames(harness, scene, 1500);
+                Report($"{step * 1500} frames", harness, renderer);
+            }
+
+            Assert.True(HeldBytes(renderer) <= held, $"the renderer's memory went from {held} to {HeldBytes(renderer)} bytes");
+            scene.Workload.Terminate();
+        }
+        finally
+        {
+            harness.Emu.Gpu.WaitIdle();
+            harness.Emu.Gpu.Backend = null;
+            renderer.Dispose();
+        }
+    }
+
+    private static void Frames(HleHarness harness, FlashScene scene, int count)
+    {
+        for (int i = 0; i < count; i++)
+        {
+            scene.Frame();
+        }
+
+        harness.Emu.Gpu.WaitIdle();
+    }
+
+    /// <summary>The same state loaded again and again, as the app does it (a new renderer for each load, on the kept
+    /// device): the renderers, programs and guest threads of the earlier loads are gone.</summary>
+    [SoftwareVulkanFact]
+    public void TheSameStateLoadedAgainAndAgainHoldsNoMore()
+    {
+        using IDisposable driver = SoftwareVulkan.Use();
+        SyntheticTitle.FreeLeftoverBlocks(fixture.Memory);
+        using var harness = new HleHarness(fixture, "growth-loads");
+        harness.Emu.LoadTitle(SyntheticTitle.Install(harness.Root));
+        harness.Emu.Start();
+        SaveStateBootFromStateTests.StartCounter(harness.Emu, "VsTestGrowthCounter");
+        GpuQueue gpu = harness.Emu.Gpu;
+        VulkanRendererOptions options = Options();
+        gpu.Backend = new VulkanRenderer(options);
+        try
+        {
+            string state = Path.Combine(harness.Root, "state.vss");
+            var scene = new FlashScene(harness);
+            Frames(harness, scene, 4);
+            (uint Vertex, uint Fragment) saved = (scene.Workload.Vp, scene.Workload.Fp);
+            SaveStates.Save(harness.Emu, state, timeoutMs: 60_000);
+            var renderers = new List<WeakReference>();
+            var threads = new List<WeakReference>();
+            Loads(harness, scene, state, options, 5, renderers, threads);
+            Report("5 loads", harness, gpu.Backend as VulkanRenderer);
+            long guest = harness.Emu.Memory.CommittedBytes;
+            for (int step = 1; step <= 4; step++)
+            {
+                Loads(harness, scene, state, options, 10, renderers, threads);
+                Report($"{5 + step * 10} loads", harness, gpu.Backend as VulkanRenderer);
+            }
+
+            int aliveRenderers = renderers.Count(renderer => renderer.IsAlive);
+            int aliveThreads = threads.Count(thread => thread.IsAlive);
+            output.WriteLine($"{aliveRenderers} of {renderers.Count} renderers and {aliveThreads} of {threads.Count} guest threads alive");
+            Assert.True(aliveRenderers <= 2, $"{aliveRenderers} of {renderers.Count} renderers are still held");
+            Assert.True(aliveThreads <= 2 * threads.Count / renderers.Count, $"{aliveThreads} of {threads.Count} guest threads are still held");
+            Assert.Equal(guest, harness.Emu.Memory.CommittedBytes);
+
+            // handles made after the save are in memory the load takes away: the next ones are in memory that is there
+            uint result = scene.Workload.Idx; // (two words of the workload's own, not drawn with from here on)
+            for (int i = 0; i < 300; i++)
+            {
+                scene.Workload.RecreatePrograms(result);
+            }
+
+            SaveStates.Load(harness.Emu, state, () => new VulkanRenderer(options));
+            Assert.Equal(guest, harness.Emu.Memory.CommittedBytes);
+            (scene.Workload.Vp, scene.Workload.Fp) = saved;
+            scene.Workload.RecreatePrograms(result);
+            Assert.NotNull(harness.Emu.Memory.FindBlock(scene.Workload.Vp));
+            Assert.NotNull(harness.Emu.Memory.FindBlock(scene.Workload.Fp));
+        }
+        finally
+        {
+            harness.Emu.Stop();
+            gpu.WaitIdle();
+            IGpuBackend? last = gpu.Backend;
+            gpu.Backend = null;
+            last?.Dispose();
+            options.ReleaseKeptDevice();
+        }
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void Loads(HleHarness harness, FlashScene scene, string state, VulkanRendererOptions options, int count, List<WeakReference> renderers, List<WeakReference> threads)
+    {
+        for (int i = 0; i < count; i++)
+        {
+            SaveStates.Load(harness.Emu, state, () => new VulkanRenderer(options));
+            renderers.Add(new WeakReference(harness.Emu.Gpu.Backend));
+            foreach (GuestThread thread in harness.Emu.Kernel.Threads.ToArray())
+            {
+                threads.Add(new WeakReference(thread));
+            }
+
+            Frames(harness, scene, 2);
+        }
+    }
+}

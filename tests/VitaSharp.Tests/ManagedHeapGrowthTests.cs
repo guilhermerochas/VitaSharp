@@ -55,4 +55,25 @@ public sealed class ManagedHeapGrowthTests
         Assert.Contains("heap left by full GCs: first ", line);
         Assert.DoesNotContain("none seen yet", line);
     }
+
+    /// <summary>A full collection is recorded although younger collections ran after it, as nearly always in a game: the
+    /// line of a phone's 9 minutes with 12 background full collections said none had been seen.</summary>
+    [Fact]
+    public void AFullCollectionFollowedByYoungOnesIsRecorded()
+    {
+        long before = LastFullIndex();
+        GC.Collect(2, GCCollectionMode.Forced, blocking: false);
+        Assert.True(SpinWait.SpinUntil(() => LastFullIndex() > before, TimeSpan.FromSeconds(60)), "the full collection did not end");
+        long full = LastFullIndex();
+        GC.Collect(0, GCCollectionMode.Forced, blocking: true);
+        GC.Collect(0, GCCollectionMode.Forced, blocking: true);
+
+        string line = ManagedHeapGrowth.Line();
+
+        System.Text.RegularExpressions.Match last = System.Text.RegularExpressions.Regex.Match(line, @"last \d+ MB \(#(\d+)\)");
+        Assert.True(last.Success, line);
+        Assert.True(long.Parse(last.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture) >= full, $"full collection #{full} is not in: {line}");
+    }
+
+    private static long LastFullIndex() => Math.Max(GC.GetGCMemoryInfo(GCKind.FullBlocking).Index, GC.GetGCMemoryInfo(GCKind.Background).Index);
 }

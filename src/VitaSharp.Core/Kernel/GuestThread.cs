@@ -1477,6 +1477,9 @@ public sealed unsafe partial class GuestThread : KernelObject, IDisposable, Cpu.
     /// <summary>Guest threads whose host thread is running, in every process (<see cref="EmulationPause"/>).</summary>
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<GuestThread, byte> s_live = new();
 
+    /// <summary>Guest threads whose host thread is running now.</summary>
+    internal static int LiveCount => s_live.Count;
+
     /// <summary>The emulation was paused: every running guest thread leaves its guest code at the next block boundary
     /// and parks (threads blocked in HLE park when they return to guest code).</summary>
     internal static void InterruptAll()
