@@ -562,6 +562,11 @@ public static class SessionReport
             yield return clusters;
         }
 
+        if (HostClusters.ClocksLine(capture: false) is { } clocks)
+        {
+            yield return clocks;
+        }
+
         if (s_recorderWindow.Line(System.Diagnostics.Stopwatch.GetTimestamp()) is { } recorder)
         {
             yield return recorder;
