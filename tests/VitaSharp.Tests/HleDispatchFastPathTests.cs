@@ -22,6 +22,7 @@ public sealed unsafe class HleDispatchFastPathTests(GuestMemoryFixture fixture) 
     private const uint ReturnAddress = 0x81000000;
     private readonly HleHarness _harness = new(fixture, "hle-fast-path");
     private readonly int _period = GuestThread.HleDiagnosticPeriod;
+    private byte[]? _kept;
 
     public void Dispose()
     {
@@ -213,7 +214,11 @@ public sealed unsafe class HleDispatchFastPathTests(GuestMemoryFixture fixture) 
     {
         const int Threads = 256;
         const int Bytes = 1 << 14;
-        uint index = _harness.Emu.Hle.RegisterHostFunction("sceTestAllocates", context => context.Return(new byte[Bytes].Length & 0));
+        uint index = _harness.Emu.Hle.RegisterHostFunction("sceTestAllocates", context =>
+        {
+            _kept = new byte[Bytes]; // kept: the optimised code of an array nobody reads allocates nothing
+            context.Return(0);
+        });
         HleFunction function = _harness.Emu.Hle.GetFunction(index);
         GuestThread.HleDiagnosticPeriod = GuestThread.DefaultHleDiagnosticPeriod;
         for (int i = 0; i < Threads; i++)
