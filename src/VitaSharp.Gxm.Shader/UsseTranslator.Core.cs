@@ -454,6 +454,13 @@ public sealed partial class UsseTranslator
 
     private Val Literal(uint value) => _emitter.Constant(value.ToString(CultureInfo.InvariantCulture) + "u", 'u', value);
 
+    private Val Zero(char kind) => kind switch
+    {
+        'i' => Literal(0),
+        'u' => Literal(0u),
+        _ => Literal(0f),
+    };
+
     /// <summary><paramref name="value"/> in each of <paramref name="count"/> float components.</summary>
     public Val SplatLiteral(float value, int count) => _emitter.Splat(Literal(value), count);
 
@@ -745,7 +752,7 @@ public sealed partial class UsseTranslator
 
         if (op.Bank == Bank.Predicate)
         {
-            return new Val($"p[{op.Num}]", 'b', 1);
+            return _emitter.Predicate(op.Num);
         }
 
         if (op.Bank == Bank.Index)
@@ -950,7 +957,14 @@ public sealed partial class UsseTranslator
 
         if (dest.Bank == Bank.Predicate)
         {
-            Line($"p[{dest.Num}] = {(v.K == 'b' ? Comp(v, 0).E : $"({Comp(v, 0)} != {(v.K == 'f' ? "0.0" : v.K == 'u' ? "0u" : "0")})")};");
+            Val first = Comp(v, 0);
+            if (v.K != 'b')
+            {
+                first = _emitter.Apply(ShaderOp.NotEqual, 'b', 1, first, Zero(v.K));
+                first = first.As($"({first})");
+            }
+
+            _emitter.Assign(_emitter.Predicate(dest.Num), first);
             return;
         }
         if (dest.Bank == Bank.Index)

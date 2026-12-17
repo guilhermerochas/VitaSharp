@@ -6,7 +6,7 @@ namespace VitaSharp.Core.Gxm.Shader;
 /// sizes are known only at the end of the translation: the statements are recorded and written by <see cref="Build"/>.
 /// The first thing that is only GLSL text gives <see cref="Unsupported"/>, the reason the shader needs shaderc.
 /// </summary>
-internal sealed class SpirvEmitter : IShaderEmitter
+internal sealed partial class SpirvEmitter : IShaderEmitter
 {
     private const int RenderInfoFields = (int)RenderInfoField.FaceCull + 1;
 
@@ -18,6 +18,11 @@ internal sealed class SpirvEmitter : IShaderEmitter
         If,
         Else,
         EndIf,
+        Loop,
+        EndLoop,
+        Break,
+        Continue,
+        Discard,
     }
 
     private readonly record struct Statement(StatementKind Kind, ShaderExpression? Target = null, ShaderExpression? Value = null, Bank Bank = default, UniformWord Uniform = default);
@@ -188,29 +193,6 @@ internal sealed class SpirvEmitter : IShaderEmitter
     // a program that names an index register needs GLSL, so there is nothing to clear here
     public void ClearIndexRegisters() => _glsl.ClearIndexRegisters();
 
-    public void If(Val condition)
-    {
-        _glsl.If(condition);
-        if (condition.Node == null)
-        {
-            NotCovered(Context);
-        }
-
-        _statements.Add(new Statement(StatementKind.If, Value: condition.Node));
-    }
-
-    public void Else()
-    {
-        _glsl.Else();
-        _statements.Add(new Statement(StatementKind.Else));
-    }
-
-    public void EndIf()
-    {
-        _glsl.EndIf();
-        _statements.Add(new Statement(StatementKind.EndIf));
-    }
-
     public void Comment(string text) => _glsl.Comment(text);
 
     public void CopyUniforms(string glsl, int firstWord, IReadOnlyList<UniformWord> words)
@@ -235,6 +217,11 @@ internal sealed class SpirvEmitter : IShaderEmitter
     public byte[]? Build(bool vertex, IReadOnlyDictionary<Bank, int> bankSizes)
     {
         const uint ShaderCapability = 1, ClipDistanceCapability = 32;
+        if (vertex && _discards)
+        {
+            NotCovered("discard in a vertex program");
+        }
+
         if (Unsupported != null)
         {
             return null;
@@ -263,10 +250,15 @@ internal sealed class SpirvEmitter : IShaderEmitter
         // the GLSL has these two start at zero in their declarations
         Clear(Bank.PrimAttr, bankSizes);
         Clear(Bank.SecAttr, bankSizes);
-        var branches = new Stack<(uint Else, uint Merge, bool InElse)>();
+        ClearPredicates();
         foreach (Statement statement in _statements)
         {
             _values.Clear();
+            if (BuildFlow(statement))
+            {
+                continue;
+            }
+
             switch (statement.Kind)
             {
                 case StatementKind.Assign:
@@ -279,22 +271,12 @@ internal sealed class SpirvEmitter : IShaderEmitter
                 case StatementKind.CopyUniform:
                     CopyUniform(statement.Target!, statement.Uniform);
                     break;
-                case StatementKind.If:
-                    branches.Push(OpenBranch(Evaluate(statement.Value!)));
-                    break;
-                case StatementKind.Else:
-                    (uint otherwise, uint merge, _) = branches.Pop();
-                    _module.EmitStatement(SpirvOp.Branch, merge);
-                    _module.EmitStatement(SpirvOp.Label, otherwise);
-                    branches.Push((otherwise, merge, true));
-                    break;
                 default:
-                    CloseBranch(branches.Pop());
-                    break;
+                    throw new InvalidOperationException($"no SPIR-V for {statement.Kind}");
             }
         }
 
-        return _module.Build(vertex);
+        return _module.Build(vertex, returns: !_ended);
     }
 
     /// <summary>The copies stand before everything else of main, so a buffer's length is asked once for all of them.</summary>
@@ -422,7 +404,7 @@ internal sealed class SpirvEmitter : IShaderEmitter
         return target.Op switch
         {
             ShaderOp.Word => _module.Emit(SpirvOp.AccessChain, pointer, variable.Id, Index(target.Index >> 2), Index(target.Index & 3)),
-            ShaderOp.Component or ShaderOp.ClipDistance or ShaderOp.RenderInfo => _module.Emit(SpirvOp.AccessChain, pointer, variable.Id, Index(target.Index)),
+            ShaderOp.Predicate or ShaderOp.Component or ShaderOp.ClipDistance or ShaderOp.RenderInfo => _module.Emit(SpirvOp.AccessChain, pointer, variable.Id, Index(target.Index)),
             _ => variable.Id,
         };
     }
@@ -449,6 +431,11 @@ internal sealed class SpirvEmitter : IShaderEmitter
     /// <summary>A NaN, infinity or denormal float is packed data: its bits, as GLSL's uintBitsToFloat gives them.</summary>
     private uint ConstantValue(ShaderExpression constant)
     {
+        if (constant.Kind == 'b')
+        {
+            return _module.BoolConstant(constant.Data != 0);
+        }
+
         bool plain = constant.Kind != 'f' || constant.Data == 0 || float.IsNormal(BitConverter.UInt32BitsToSingle(constant.Data));
         return plain ? _module.Constant(constant.Kind, constant.Data) : _module.Emit(SpirvOp.Bitcast, _module.Type('f', 1), _module.Constant('u', constant.Data));
     }
@@ -525,7 +512,7 @@ internal sealed class SpirvEmitter : IShaderEmitter
             case ShaderOp.And:
                 return _module.Emit(SpirvOp.BitwiseAnd, type, a[0], a[1]);
             case ShaderOp.Or:
-                return _module.Emit(SpirvOp.BitwiseOr, type, a[0], a[1]);
+                return _module.Emit(kind == 'b' ? SpirvOp.LogicalOr : SpirvOp.BitwiseOr, type, a[0], a[1]);
             case ShaderOp.Xor:
                 return _module.Emit(SpirvOp.BitwiseXor, type, a[0], a[1]);
             case ShaderOp.ShiftLeft:
@@ -554,7 +541,14 @@ internal sealed class SpirvEmitter : IShaderEmitter
                 uint clamped = _module.EmitExtended(GlslStd450.FClamp, type, a[0], a[1], a[2]);
                 return _module.EmitExtended(GlslStd450.Round, type, _module.Emit(SpirvOp.FMul, type, clamped, a[3]));
             case ShaderOp.Less:
-                return _module.Emit(SpirvOp.FOrdLessThan, type, a[0], a[1]);
+            case ShaderOp.Equal:
+            case ShaderOp.NotEqual:
+            case ShaderOp.LessOrEqual:
+            case ShaderOp.Greater:
+            case ShaderOp.GreaterOrEqual:
+                return _module.Emit(Comparison(expression.Op, from), type, a[0], a[1]);
+            case ShaderOp.Not:
+                return _module.Emit(SpirvOp.LogicalNot, type, a[0]);
             default:
                 throw new InvalidOperationException($"no SPIR-V for {expression.Op}");
         }

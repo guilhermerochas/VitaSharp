@@ -21,6 +21,8 @@ internal enum SpirvOp : ushort
     TypeStruct = 30,
     TypePointer = 32,
     TypeFunction = 33,
+    ConstantTrue = 41,
+    ConstantFalse = 42,
     Constant = 43,
     ConstantComposite = 44,
     Function = 54,
@@ -50,9 +52,25 @@ internal enum SpirvOp : ushort
     FDiv = 136,
     Dot = 148,
     IsNan = 156,
+    LogicalOr = 166,
+    LogicalNot = 168,
     Select = 169,
+    IEqual = 170,
+    INotEqual = 171,
+    UGreaterThan = 172,
+    SGreaterThan = 173,
+    UGreaterThanEqual = 174,
+    SGreaterThanEqual = 175,
     ULessThan = 176,
+    SLessThan = 177,
+    ULessThanEqual = 178,
+    SLessThanEqual = 179,
+    FOrdEqual = 180,
+    FUnordNotEqual = 183,
     FOrdLessThan = 184,
+    FOrdGreaterThan = 186,
+    FOrdLessThanEqual = 188,
+    FOrdGreaterThanEqual = 190,
     ShiftRightLogical = 194,
     ShiftRightArithmetic = 195,
     ShiftLeftLogical = 196,
@@ -64,11 +82,14 @@ internal enum SpirvOp : ushort
     BitFieldUExtract = 203,
     DPdx = 207,
     DPdy = 208,
+    LoopMerge = 246,
     SelectionMerge = 247,
     Label = 248,
     Branch = 249,
     BranchConditional = 250,
+    Kill = 252,
     Return = 253,
+    Unreachable = 255,
 }
 
 /// <summary>The GLSL.std.450 extended instructions the emitter uses.</summary>
@@ -108,7 +129,7 @@ internal enum SpirvStorage : uint
 /// Builds one SPIR-V 1.0 module: the sections in the order the specification asks for, each type and constant declared
 /// once. <see cref="Reset"/> starts the next module in the same buffers.
 /// </summary>
-internal sealed class SpirvModuleBuilder
+internal sealed partial class SpirvModuleBuilder
 {
     private const uint Magic = 0x07230203, Version10 = 0x00010000;
 
@@ -187,7 +208,7 @@ internal sealed class SpirvModuleBuilder
 
         id = NewId();
         _declared.Add(declaration, id);
-        bool typed = declaration.Op is SpirvOp.Constant or SpirvOp.ConstantComposite;
+        bool typed = declaration.Type != 0; // a constant
         _globals.Write(declaration.Op, typed ? [declaration.Type, id, .. operands] : [id, .. operands]);
         return id;
     }
@@ -306,7 +327,8 @@ internal sealed class SpirvModuleBuilder
     public void EmitStatement(SpirvOp op, params ReadOnlySpan<uint> operands) => _body.Write(op, operands);
 
     /// <summary>The finished module, with main as its only function.</summary>
-    public byte[] Build(bool vertex)
+    /// <param name="returns">the end of main is reached (false: its last block already ended)</param>
+    public byte[] Build(bool vertex, bool returns = true)
     {
         const uint LogicalAddressing = 0, Glsl450 = 1, Vertex = 0, Fragment = 4, OriginUpperLeft = 7;
         uint voidType = Declare(new Declaration(SpirvOp.TypeVoid, 0));
@@ -323,7 +345,11 @@ internal sealed class SpirvModuleBuilder
 
         _globals.Write(SpirvOp.Function, [voidType, main, 0, functionType]);
         _globals.Write(SpirvOp.Label, [entry]);
-        _body.Write(SpirvOp.Return, []);
+        if (returns)
+        {
+            _body.Write(SpirvOp.Return, []);
+        }
+
         _body.Write(SpirvOp.FunctionEnd, []);
 
         ReadOnlySpan<uint> preamble = [Magic, Version10, 0, _nextId, 0];

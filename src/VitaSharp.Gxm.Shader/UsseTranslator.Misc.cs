@@ -79,21 +79,15 @@ public sealed partial class UsseTranslator
         {
             lhs = op switch
             {
-                VOp.VRcp => new Val($"(1.0 / {Load(src1, loadMask)})", 'f', BitOperations.PopCount((uint)loadMask)),
-                VOp.VRsq => new Val($"inversesqrt({Load(src1, loadMask)})", 'f', BitOperations.PopCount((uint)loadMask)),
-                VOp.VLog => new Val($"log2({Load(src1, loadMask)})", 'f', BitOperations.PopCount((uint)loadMask)),
-                VOp.VExp => new Val($"exp2({Load(src1, loadMask)})", 'f', BitOperations.PopCount((uint)loadMask)),
+                VOp.VRcp => _emitter.Apply(ShaderOp.Reciprocal, 'f', BitOperations.PopCount((uint)loadMask), Load(src1, loadMask)),
+                VOp.VRsq => _emitter.Apply(ShaderOp.InverseSqrt, 'f', BitOperations.PopCount((uint)loadMask), Load(src1, loadMask)),
+                VOp.VLog => _emitter.Apply(ShaderOp.Log2, 'f', BitOperations.PopCount((uint)loadMask), Load(src1, loadMask)),
+                VOp.VExp => _emitter.Apply(ShaderOp.Exp2, 'f', BitOperations.PopCount((uint)loadMask), Load(src1, loadMask)),
                 // A dot-product test reduces the whole vector (the compiler's "w = dot(pos, row3); if (w == 0)" guard
                 // before 1/w): loading only the tested channel made it src1.x * src2.x (a wrong clip w and fog).
                 _ => DoAluOp(op, src1, src2, op == VOp.VDp ? 0b1111 : loadMask, has4 ? 0b1111 : 0b1),
             };
-            int n = lhs.N;
-            rhs = lhs.K switch
-            {
-                'i' => new Val(n == 1 ? "0" : $"ivec{n}(0)", 'i', n),
-                'u' => new Val(n == 1 ? "0u" : $"uvec{n}(0u)", 'u', n),
-                _ => new Val(Splat(0f, n), 'f', n),
-            };
+            rhs = _emitter.Splat(Zero(lhs.K), lhs.N);
         }
         lhs = Bind(lhs);
         if (lhs.K != rhs.K)
@@ -106,22 +100,23 @@ public sealed partial class UsseTranslator
                 _ => rhs
             };
         }
-        alu = isSub ? new Val($"({lhs} - {rhs})", lhs.K, lhs.N) : lhs;
+        alu = isSub ? _emitter.Apply(ShaderOp.Subtract, lhs.K, lhs.N, lhs, rhs) : lhs;
         bool eq = zeroTest == 1;
         if (signTest == 3)
         {
-            return new Val("true", 'b', 1);
+            return _emitter.Constant("true", 'b', 1);
         }
 
         if (lhs.N == 1)
         {
-            string o = signTest switch
+            ShaderOp comparison = signTest switch
             {
-                0 => eq ? "==" : "!=",
-                1 => eq ? "<=" : "<",
-                _ => eq ? ">=" : ">"
+                0 => eq ? ShaderOp.Equal : ShaderOp.NotEqual,
+                1 => eq ? ShaderOp.LessOrEqual : ShaderOp.Less,
+                _ => eq ? ShaderOp.GreaterOrEqual : ShaderOp.Greater,
             };
-            return new Val($"({lhs} {o} {rhs})", 'b', 1);
+            Val test = _emitter.Apply(comparison, 'b', 1, lhs, rhs);
+            return test.As($"({test})");
         }
         string fn = signTest switch
         {

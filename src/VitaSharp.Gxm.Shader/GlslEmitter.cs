@@ -61,6 +61,12 @@ internal sealed class GlslEmitter : IShaderEmitter
             ShaderOp.InsertBits => $"bitfieldInsert({a}, {b}, {c}, {d})",
             ShaderOp.QuantizeNormalized => $"round(clamp({a}, {b}, {c}) * {d})",
             ShaderOp.Less => $"{a} < {b}",
+            ShaderOp.Equal => $"{a} == {b}",
+            ShaderOp.NotEqual => $"{a} != {b}",
+            ShaderOp.LessOrEqual => $"{a} <= {b}",
+            ShaderOp.Greater => $"{a} > {b}",
+            ShaderOp.GreaterOrEqual => $"{a} >= {b}",
+            ShaderOp.Not => $"!{a}",
             _ => throw new ArgumentOutOfRangeException(nameof(op), op, "not an operator"),
         };
         return new Val(text, kind, count);
@@ -84,6 +90,8 @@ internal sealed class GlslEmitter : IShaderEmitter
         : new Val($"{(UsseTranslator.IsSimple(value.E) ? value.E : $"({value.E})")}.{ShaderEmitterText.Components[Math.Min(index, value.N - 1)]}", value.K, 1);
 
     public Val Word(Bank bank, int word) => new($"{ShaderEmitterText.BankName(bank)}[{word >> 2}].{ShaderEmitterText.Components[word & 3]}", 'f', 1);
+
+    public Val Predicate(int index) => new($"p[{index}]", 'b', 1);
 
     public Val Input(string name, int location, char kind, int count, bool centroid) => new(name, kind, count);
 
@@ -135,10 +143,19 @@ internal sealed class GlslEmitter : IShaderEmitter
         Depth++;
     }
 
-    public void Else()
+    public void Else(bool sameLine = false)
     {
-        EndIf();
-        Raw("else {");
+        if (sameLine)
+        {
+            Depth--;
+            Raw("} else {");
+        }
+        else
+        {
+            EndIf();
+            Raw("else {");
+        }
+
         Depth++;
     }
 
@@ -147,6 +164,22 @@ internal sealed class GlslEmitter : IShaderEmitter
         Depth--;
         Raw("}");
     }
+
+    public void Loop()
+    {
+        Raw($"for (int loop_guard = 0; loop_guard < {ShaderEmitterText.LoopLimit}; loop_guard++) {{");
+        Depth++;
+    }
+
+    public void EndLoop() => EndIf();
+
+    public void Break(Val? condition = null) => Jump("break;", condition);
+
+    public void Continue(Val? condition = null) => Jump("continue;", condition);
+
+    public void Discard(Val? condition = null) => Jump("discard;", condition);
+
+    private void Jump(string jump, Val? condition) => Raw(condition is { } test ? $"if ({test.E}) {jump}" : jump);
 
     public void CopyUniforms(string glsl, int firstWord, IReadOnlyList<UniformWord> words) => Raw(glsl);
 

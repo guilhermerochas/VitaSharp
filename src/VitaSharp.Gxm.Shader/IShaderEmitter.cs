@@ -33,6 +33,9 @@ public interface IShaderEmitter
     /// <summary>A 32-bit register word, as a float.</summary>
     Val Word(Bank bank, int word);
 
+    /// <summary>Predicate register <paramref name="index"/> (0-3), a bool.</summary>
+    Val Predicate(int index);
+
     Val Input(string name, int location, char kind, int count, bool centroid);
 
     Val Output(string name, int location);
@@ -55,9 +58,25 @@ public interface IShaderEmitter
 
     void If(Val condition);
 
-    void Else();
+    /// <param name="sameLine">the GLSL closes the first part on the line of the <c>else</c></param>
+    void Else(bool sameLine = false);
 
     void EndIf();
+
+    /// <summary>Repeats what follows, up to <see cref="EndLoop"/>, until a <see cref="Break"/>; a program that never leaves
+    /// is stopped after <see cref="ShaderEmitterText.LoopLimit"/> rounds.</summary>
+    void Loop();
+
+    void EndLoop();
+
+    /// <summary>Leaves the innermost loop, when <paramref name="condition"/> holds (null: always).</summary>
+    void Break(Val? condition = null);
+
+    /// <summary>Starts the next round of the innermost loop, when <paramref name="condition"/> holds (null: always).</summary>
+    void Continue(Val? condition = null);
+
+    /// <summary>Ends the fragment without its outputs, when <paramref name="condition"/> holds (null: always).</summary>
+    void Discard(Val? condition = null);
 
     void Comment(string text);
 
@@ -73,6 +92,8 @@ public interface IShaderEmitter
 internal static class ShaderEmitterText
 {
     public const string Components = "xyzw";
+
+    public const int LoopLimit = 65536;
 
     public static string BankName(Bank bank) => bank switch
     {

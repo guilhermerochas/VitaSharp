@@ -81,7 +81,7 @@ public sealed partial class UsseTranslator
                 return true;
             case UsseOp.KILL:
                 UsesDiscard = true;
-                Line("discard;");
+                _emitter.Discard();
                 return true;
             case UsseOp.DEPTHF:
                 Depthf(usseInst);

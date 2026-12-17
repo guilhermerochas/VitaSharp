@@ -1459,7 +1459,7 @@ float packC10(vec3 c) {
             // control flow, the fragment's outputs are dropped with it
             decl.AppendLine("layout(location = 14) in float v_FarClip;");
             t.Emitter.Context = "far plane discard";
-            t.Line("if (v_FarClip < 0.0) discard;");
+            t.Emitter.Discard(Outside(t, FarClipInput(t.Emitter)));
         }
 
         result.WritesDepth = t.UsesFragDepth;
@@ -2658,16 +2658,25 @@ float packC10(vec3 c) {
     private static void EmitFragmentClip(uint fragmentClip, UsseTranslator usseTranslator, StringBuilder decl)
     {
         DeclareClipVaryings(decl, fragmentClip, vertex: false);
-        IEnumerable<string> outside = Enumerable.Range(0, ClipPlaneCount(fragmentClip)).Select(i => $"{ClipVarying(i)} < 0.0");
+        IShaderEmitter emitter = usseTranslator.Emitter;
+        IEnumerable<Val> distances = Enumerable.Range(0, ClipPlaneCount(fragmentClip))
+            .Select(i => emitter.Component(emitter.Input($"v_ClipPlanes{i / 4}", s_clipVaryingLocations[i / 4], 'f', 4, centroid: false), i % 4));
         if ((fragmentClip & FragmentClipFar) != 0)
         {
             decl.AppendLine("layout(location = 14) in float v_FarClip;");
-            outside = outside.Prepend("v_FarClip < 0.0");
+            distances = distances.Prepend(FarClipInput(emitter));
         }
 
+        Val[] outside = [.. distances.Select(distance => Outside(usseTranslator, distance))];
         decl.AppendLine($"bool clippedFragment() {{ return {string.Join(" || ", outside)}; }}");
-        usseTranslator.Line("if (clippedFragment()) discard;");
+        emitter.Context = "clip plane discard";
+        emitter.Discard(outside.Aggregate((first, second) => emitter.Apply(ShaderOp.Or, 'b', 1, first, second)).As("clippedFragment()"));
     }
+
+    private static Val FarClipInput(IShaderEmitter emitter) => emitter.Input("v_FarClip", 14, 'f', 1, centroid: false);
+
+    private static Val Outside(UsseTranslator usseTranslator, Val clipDistance) =>
+        usseTranslator.Emitter.Apply(ShaderOp.Less, 'b', 1, clipDistance, usseTranslator.Literal(0f));
 
     // ------------------------------------------------------------------ vertex outputs
 
