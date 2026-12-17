@@ -166,8 +166,7 @@ public sealed unsafe partial class VulkanRenderer
     private void KeepBlockTargetNative(in DrawState drawState)
     {
         RenderTarget target = _renderTarget!;
-        if (!KeepBlockTargets || target.Scale >= 1f || target.Address == 0 || _msaaNoDownscale || target.Width * target.Height > s_writebackMaxPixels
-            || _scene?.Depth is { ForceLoad: true } or { ForceStore: true })
+        if (!KeepBlockTargets || !SmallScaledTarget(target))
         {
             return;
         }
@@ -177,6 +176,32 @@ public sealed unsafe partial class VulkanRenderer
         if (pixels != 0 && pixels <= s_writebackRegionMaxPixels && pixels != _sceneW * _sceneH) // (not a small target drawn whole)
         {
             AddNativeTarget(target, "a draw was limited to a small block of it, which the CPU may read");
+        }
+    }
+
+    /// <summary>A scaled target small enough to go back to guest memory whole, whose scene neither loads nor stores its
+    /// depth (a surface shared with scaled scenes): one that may be made at guest size.</summary>
+    private bool SmallScaledTarget(RenderTarget target) =>
+        target.Scale < 1f && target.Address != 0 && !_msaaNoDownscale && target.Width * target.Height <= s_writebackMaxPixels
+        && _scene?.Depth is not ({ ForceLoad: true } or { ForceStore: true });
+
+    /// <summary>VITASHARP_VIS_NATIVE=0 (A/B): <see cref="KeepVisibilityTargetNative"/> off.</summary>
+    internal static bool KeepVisibilityTargets { get; set; } = Environment.GetEnvironmentVariable(EnvVars.VisNative) != "0";
+
+    /// <summary>
+    /// A visibility test in a small target: the boxes of distant objects cover a pixel or two there. Below native scale
+    /// such a box may lie between the pixel centres: it passes no sample and the game reads "hidden". Killzone Mercenary
+    /// tests about 70 boxes a frame in 128x64 pixels of a 384x192 target; in a replayed capture without MSAA, 12 of the
+    /// 70 sets of answers had a box that was visible at 1x and hidden at 0.75x, and none with this rule. The target is
+    /// made at guest size from its next scene on, as in
+    /// <see cref="KeepBlockTargetNative"/>. Larger targets keep the scale, their counts divided by its area.
+    /// </summary>
+    private void KeepVisibilityTargetNative(DrawCommand draw)
+    {
+        RenderTarget target = _renderTarget!;
+        if (KeepVisibilityTargets && draw.VisAddress != 0 && SmallScaledTarget(target))
+        {
+            AddNativeTarget(target, "visibility tests are drawn into it");
         }
     }
 

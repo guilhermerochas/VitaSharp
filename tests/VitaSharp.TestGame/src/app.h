@@ -71,6 +71,8 @@ void test_graphics_threads_run(void);
 void test_graphics_bindings_run(void);
 /* A picture measured by the CPU, frame by frame (test_exposure.c): the area "exposure" of the automatic run. */
 void test_exposure_run(void);
+/* Visibility tests read by the CPU (test_visibility.c): the area "visibility" of the automatic run. */
+void test_visibility_run(void);
 void test_input_run(int timeoutSeconds);
 /* As test_input_run, but the window also lasts until minFrames frames were presented (an automatic run feeds its steps by
  * frame number, so a busy host must get the frames, not lose them to the clock). */

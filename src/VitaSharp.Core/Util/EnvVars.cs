@@ -158,6 +158,9 @@ public static class EnvVars
     /// <summary>=0: below native scale, a target the CPU reads back is scaled even when a draw was limited to a small
     /// block of it (A/B of VulkanRenderer.ResScale.cs, KeepBlockTargetNative).</summary>
     public const string BlockNative = "VITASHARP_BLOCK_NATIVE";
+    /// <summary>=0: below native scale, a small target with visibility tests is scaled like the others (A/B of
+    /// VulkanRenderer.ResScale.cs, KeepVisibilityTargetNative).</summary>
+    public const string VisNative = "VITASHARP_VIS_NATIVE";
     /// <summary>=0: fragment programs that store to memory run before the depth and stencil tests, as before (A/B of
     /// Gxm.Shader ShaderGenerator.EarlyTestsWithStores).</summary>
     public const string StoreEarlyTests = Gxm.Shader.ShaderEnvVars.StoreEarlyTests;

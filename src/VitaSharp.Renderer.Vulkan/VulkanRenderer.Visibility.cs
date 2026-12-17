@@ -100,6 +100,7 @@ public sealed unsafe partial class VulkanRenderer
 
         Dictionary<(AddressSpace?, uint), (double Samples, bool Increment)> sums = visibilityFrame.Sums;
         sums.Clear();
+        int visible = 0;
         for (int i = 0; i < visibilityFrame.Queries.Count; i++)
         {
             (uint addr, bool inc, AddressSpace? space, float area) = visibilityFrame.Queries[i];
@@ -108,12 +109,15 @@ public sealed unsafe partial class VulkanRenderer
         }
         foreach (((AddressSpace? space, uint addr), (double samples, bool inc)) in sums)
         {
+            visible += samples > 0 ? 1 : 0;
             using (AddressSpace.Use(space))
             {
                 GuestMemory.W32(addr, inc ? (uint)Math.Min(samples > 0 ? Math.Max(1, Math.Round(samples)) : 0, uint.MaxValue) : samples > 0 ? 1u : 0u);
             }
         }
 
+        _fVisTests += sums.Count;
+        _fVisVisible += visible;
         if (s_traceVis)
         {
             Log.Info($"[vis] retire f{VitaSharp.Core.Hle.Modules.Display.FramesPresented} gpuframe={FrameCount} wrote {sums.Count} words, nonzero: " + string.Join(" ", sums.Where(k => k.Value.Samples > 0).OrderBy(k => k.Key.Item2).Select(k => $"{k.Key.Item2:X}={k.Value.Samples}")));
