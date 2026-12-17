@@ -14,7 +14,7 @@ namespace VitaSharp.Tests;
 /// until every operation the emitter covers is in one that writes the colour output.
 /// </summary>
 [Collection("guest")]
-public sealed class SpirvDirectParityTests(GuestMemoryFixture fx)
+public sealed partial class SpirvDirectParityTests(GuestMemoryFixture fx)
 {
     /// <summary>GLSL of the operations that have to be drawn.</summary>
     private static readonly string[] s_operations =
@@ -189,7 +189,7 @@ public sealed class SpirvDirectParityTests(GuestMemoryFixture fx)
         Assert.True(pictures > codes.Length / 4, $"only {pictures} different pictures in {codes.Length} programs");
     }
 
-    private List<byte[]> Render(byte[][] programs, bool direct, out string report)
+    private List<byte[]> Render(byte[][] programs, bool direct, out string report, string gpuQuirks = "", float firstW = 1)
     {
         string frames = Path.Combine(Path.GetTempPath(), "vitasharp-spirvdirect-" + Guid.NewGuid().ToString("N"));
         try
@@ -200,6 +200,7 @@ public sealed class SpirvDirectParityTests(GuestMemoryFixture fx)
                 AsyncShaders = false,
                 AsyncPipelines = false,
                 SpirvDirect = direct,
+                GpuQuirks = gpuQuirks,
                 DumpFramesDir = frames,
                 DumpEvery = 1,
             });
@@ -211,7 +212,7 @@ public sealed class SpirvDirectParityTests(GuestMemoryFixture fx)
                     RendererTextureTests.Workload workload = new(harness);
                     Gxm gxm = harness.Module<Gxm>();
                     uint texture = workload.Textures[workload.TextureFormats.IndexOf(TexBase.U8U8U8U8)];
-                    uint triangle = RendererNearPlaneTests.Triangle(harness, 0.5f, [1, 1, 1]);
+                    uint triangle = RendererNearPlaneTests.Triangle(harness, 0.5f, [firstW, 1, 1]);
                     uint uniforms = harness.Alloc(16);
                     float[] factors = [0.25f, 0.5f, 1.5f, 1f];
                     for (uint i = 0; i < factors.Length; i++)

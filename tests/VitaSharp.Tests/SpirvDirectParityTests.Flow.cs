@@ -1,0 +1,228 @@
+using System.Buffers.Binary;
+using VitaSharp.Core.Gxm.Shader;
+using VitaSharp.Renderer.Vulkan;
+
+namespace VitaSharp.Tests;
+
+/// <summary>
+/// Loops, jumps, predicates and discard written as SPIR-V. Every program but the discards halves the colour a number of
+/// times that depends on the pixel, so a jump to the wrong place gives another picture.
+/// </summary>
+public sealed partial class SpirvDirectParityTests
+{
+    private const string NmadPattern = "00001pppsrrydcbawwwwneeeemmoiittkkllffffffzzzzzzzggghhhhhhjjjjjj";
+    private const string TestPattern = "01001ppps-oydrceavttiizzmhhhnnbbkkffgggggggwlluuuujjjjjjjqqqqqqq";
+    private const string KillPattern = "11111001--11000000000pp0000001101111----------------------------";
+    private const string BranchPattern = "11111ppps000e-----wynba00r----------------iloooooooooooooooooooo";
+
+    // register numbers; the coordinate is in pa0-pa3
+    private const uint Colour = 0, Round = 4, Limit = 8, InnerRound = 12;
+
+    // banks, operations and swizzles as the instructions encode them
+    private const uint Temporary = 0, PrimaryAttribute = 2, Multiply = 0, Add = 1;
+
+    private enum Test : uint
+    {
+        NotEqual = 0 << 2,
+        Equal = (0 << 2) | 1,
+        Less = 1 << 2,
+        LessOrEqual = (1 << 2) | 1,
+        Greater = 2 << 2,
+        GreaterOrEqual = (2 << 2) | 1,
+        Always = 3 << 2,
+    }
+
+    /// <summary>V32NMAD: destination = constants (0, 1, 2 or h(alf) for each component) operation source.</summary>
+    private static ulong Nmad(uint operation, uint bank, uint register, string constants, uint sourceBank, uint source)
+    {
+        uint swizzle = 0;
+        for (int i = 0; i < 4; i++)
+        {
+            swizzle |= (uint)(4 + "012h".IndexOf(constants[i], StringComparison.Ordinal)) << (i * 3);
+        }
+
+        return UsseEncoding.Encode(NmadPattern, ('s', 1), ('e', 15), ('w', 4) /* XYZW */, ('g', operation), ('t', bank), ('f', register / 2),
+            ('z', swizzle & 0x7F), ('i', swizzle >> 7 & 3), ('c', swizzle >> 9 & 1), ('r', swizzle >> 10), ('l', sourceBank), ('j', source / 2));
+    }
+
+    private static readonly ulong s_colourIsCoordinate = Nmad(Add, Temporary, Colour, "0000", PrimaryAttribute, 0);
+    private static readonly ulong s_roundIsZero = Nmad(Multiply, Temporary, Round, "0000", PrimaryAttribute, 0);
+    private static readonly ulong s_limitIsCoordinatePlus2 = Nmad(Add, Temporary, Limit, "2222", PrimaryAttribute, 0);
+    private static readonly ulong s_innerRoundIsZero = Nmad(Multiply, Temporary, InnerRound, "0000", PrimaryAttribute, 0);
+    private static readonly ulong s_nextRound = Nmad(Add, Temporary, Round, "1111", Temporary, Round);
+    private static readonly ulong s_nextInnerRound = Nmad(Add, Temporary, InnerRound, "1111", Temporary, InnerRound);
+    private static readonly ulong s_halve = Nmad(Multiply, Temporary, Colour, "hhhh", Temporary, Colour);
+    private static readonly ulong s_halveRedAndBlue = Nmad(Multiply, Temporary, Colour, "h1h1", Temporary, Colour);
+    private static readonly ulong s_output = Nmad(Add, PrimaryAttribute, 0, "0000", Temporary, Colour);
+
+    /// <summary>VTST.F32: predicate = first.channel test second.channel (temporaries).</summary>
+    private static ulong Compare(uint predicate, uint first, Test test, uint second, uint channel) => UsseEncoding.Encode(TestPattern,
+        ('s', 1), ('a', 1) /* F32 */, ('u', 14) /* subtract */, ('i', (uint)test >> 2), ('z', (uint)test & 1), ('h', channel), ('n', predicate), ('j', first / 2), ('q', second / 2));
+
+    /// <summary>VTST of one operation of a primary attribute word and zero.</summary>
+    private static ulong CompareResult(uint predicate, uint operation, Test test, uint channel) => UsseEncoding.Encode(TestPattern,
+        ('s', 1), ('a', 1), ('u', operation), ('i', (uint)test >> 2), ('z', (uint)test & 1), ('h', channel), ('n', predicate), ('k', PrimaryAttribute), ('f', PrimaryAttribute));
+
+    /// <summary>VTST of two primary attribute words as 32-bit integers.</summary>
+    private static ulong CompareIntegers(bool signed, Test test) => UsseEncoding.Encode(TestPattern,
+        ('s', 1), ('l', 1), ('u', signed ? 14u : 15u), ('i', (uint)test >> 2), ('z', (uint)test & 1), ('k', PrimaryAttribute), ('f', PrimaryAttribute), ('q', 1));
+
+    /// <summary>BR at <paramref name="from"/> to <paramref name="to"/>, when the predicate is set (null: always).</summary>
+    private static ulong Branch(int from, int to, uint? predicate = null) =>
+        UsseEncoding.Encode(BranchPattern, ('p', predicate + 1 ?? 0), ('r', 1), ('o', (uint)(to - from) & 0xFFFFF));
+
+    /// <summary>KILL, when predicate 0 or 1 is clear (null: always).</summary>
+    private static ulong Kill(uint? unlessPredicate = null) => UsseEncoding.Encode(KillPattern, ('p', unlessPredicate + 1 ?? 0));
+
+    /// <summary>The program after the three instructions (0-2) that set the colour, the round and the limits.</summary>
+    private static ulong[] Flow(params ulong[] code) => [s_colourIsCoordinate, s_roundIsZero, s_limitIsCoordinatePlus2, .. code];
+
+    /// <summary>Predicate 0 (x) or 1 (y): the rounds are past the pixel's limit.</summary>
+    private static ulong PastLimit(uint predicate, uint round = Round) => Compare(predicate, round, Test.Greater, Limit, predicate);
+
+    /// <summary>The programs by name, with the GLSL each must have.</summary>
+    private static readonly Dictionary<string, (string Glsl, ulong[] Code)> s_flowPrograms = new(StringComparer.Ordinal)
+    {
+        ["conditional break"] = ("if (p[0]) break;", Flow(s_nextRound, s_halve, PastLimit(0), Branch(6, 8, 0), Branch(7, 3), s_output)),
+        ["break, code after it"] = (" break;", Flow(s_nextRound, s_halve, Branch(5, 8), s_halveRedAndBlue, Branch(7, 3), s_output)),
+        ["conditional continue"] = ("if (p[1]) continue;", Flow(s_nextRound, PastLimit(0), Branch(5, 10, 0), PastLimit(1), Branch(7, 3, 1), s_halve, Branch(9, 3), s_output)),
+        ["continue in a branch"] = (" continue;", Flow(s_nextRound, PastLimit(1), Branch(5, 7, 1), Branch(6, 3), s_halve, PastLimit(0), Branch(9, 11, 0), Branch(10, 3), s_output)),
+        ["nested loops"] = ("if (p[1]) break;", Flow(s_nextRound, s_innerRoundIsZero, s_nextInnerRound, s_halve, PastLimit(1, InnerRound), Branch(8, 10, 1), Branch(9, 5), PastLimit(0), Branch(11, 13, 0), Branch(12, 3), s_output)),
+        ["if and else in a loop"] = ("} else {", Flow(s_nextRound, PastLimit(1), Branch(5, 8, 1), s_halve, Branch(7, 9), s_halveRedAndBlue, PastLimit(0), Branch(10, 12, 0), Branch(11, 3), s_output)),
+        ["if and else that both leave"] = ("} else {", Flow(s_nextRound, s_halve, Compare(0, Round, Test.Less, Limit, 0), Branch(6, 8, 0), Branch(7, 11), s_halve, s_halveRedAndBlue, Branch(10, 3), s_output)),
+        ["conditional discard"] = ("if (!p[0]) {", Flow(Compare(0, Round, Test.Less, Colour, 0), Kill(0), s_output)),
+        ["discard"] = (" discard;", Flow(Kill(), s_output)),
+        ["discard in a loop"] = (" discard;", Flow(s_nextRound, s_halve, Compare(1, Round, Test.LessOrEqual, Limit, 1), Kill(1), PastLimit(0), Branch(8, 10, 0), Branch(9, 3), s_output)),
+        ["test of nothing"] = ("p[0] = true;", Flow(Compare(0, Round, Test.Always, Limit, 0), Kill(0), s_output)),
+        ["not equal with NaN"] = ("inversesqrt(pa[0].x)", Flow(CompareResult(0, 5, Test.NotEqual, 0), Kill(0), s_output)),
+        ["equal with NaN"] = ("inversesqrt(pa[0].x)", Flow(CompareResult(0, 5, Test.Equal, 0), Kill(0), s_output)),
+        ["less or equal with NaN"] = ("inversesqrt(pa[0].x)", Flow(CompareResult(0, 5, Test.LessOrEqual, 0), Kill(0), s_output)),
+        ["greater with NaN"] = ("inversesqrt(pa[0].x)", Flow(CompareResult(0, 5, Test.Greater, 0), Kill(0), s_output)),
+        ["greater or equal"] = (">= ", Flow(CompareResult(0, 13, Test.GreaterOrEqual, 1), Kill(0), s_output)),
+        ["signed less"] = (" < ", Flow(CompareIntegers(true, Test.Less), Kill(0), s_output)),
+        ["signed greater or equal"] = (" >= ", Flow(CompareIntegers(true, Test.GreaterOrEqual), Kill(0), s_output)),
+        ["unsigned greater"] = (" > ", Flow(CompareIntegers(false, Test.Greater), Kill(0), s_output)),
+        ["unsigned less or equal"] = (" <= ", Flow(CompareIntegers(false, Test.LessOrEqual), Kill(0), s_output)),
+        ["integers equal"] = (" == ", Flow(CompareIntegers(false, Test.Equal), Kill(0), s_output)),
+        ["integers different"] = (" != ", Flow(CompareIntegers(true, Test.NotEqual), Kill(0), s_output)),
+    };
+
+    public static TheoryData<string> FlowPrograms => [.. s_flowPrograms.Keys];
+
+    /// <summary><see cref="FragmentGxp"/> with more code than it has room for: the code goes after everything else.</summary>
+    private static byte[] FlowGxp(ulong[] code)
+    {
+        byte[] template = FragmentGxp(0);
+        byte[] gxp = new byte[template.Length + code.Length * sizeof(ulong)];
+        template.CopyTo(gxp, 0);
+        BinaryPrimitives.WriteInt32LittleEndian(gxp.AsSpan(0x08), gxp.Length);
+        BinaryPrimitives.WriteInt32LittleEndian(gxp.AsSpan(0x3C), code.Length);
+        BinaryPrimitives.WriteInt32LittleEndian(gxp.AsSpan(0x40), template.Length - 0x40);
+        for (int i = 0; i < code.Length; i++)
+        {
+            BinaryPrimitives.WriteUInt64LittleEndian(gxp.AsSpan(template.Length + i * sizeof(ulong)), code[i]);
+        }
+
+        return gxp;
+    }
+
+    private static GeneratedShader Direct(byte[] gxp, ShaderHints hints, in ShaderGenerator.DeviceOptions options) =>
+        ShaderGenerator.Generate(new GxpProgram(gxp, 0x81000000), hints, options, spirvDirect: true);
+
+    private static void AssertValid(GeneratedShader shader)
+    {
+        Assert.True(shader.Spirv != null, $"by GLSL: {shader.GlslReason}\n{shader.Glsl}");
+        if (Validator() is { } validator)
+        {
+            string error = Validate(validator, shader.Spirv!);
+            Assert.True(error.Length == 0, $"{error}\n{shader.Glsl}");
+        }
+    }
+
+    private static HashSet<uint> Opcodes(byte[] module)
+    {
+        var opcodes = new HashSet<uint>();
+        for (int at = 20; at < module.Length;)
+        {
+            uint word = BinaryPrimitives.ReadUInt32LittleEndian(module.AsSpan(at));
+            opcodes.Add(word & 0xFFFF);
+            at += (int)(word >> 16) * sizeof(uint);
+        }
+
+        return opcodes;
+    }
+
+    [Theory]
+    [MemberData(nameof(FlowPrograms))]
+    public void ControlFlowIsWrittenAsValidSpirv(string name)
+    {
+        (string glsl, ulong[] code) = s_flowPrograms[name];
+        GeneratedShader shader = Direct(FlowGxp(code), new ShaderHints([], [], 0, false, 0), s_options);
+        Assert.Contains(glsl, shader.Glsl[shader.Glsl.IndexOf("void main()", StringComparison.Ordinal)..], StringComparison.Ordinal);
+        AssertValid(shader);
+    }
+
+    /// <summary>shaderc decides what a discard is (kill, terminate or demote): derivatives and stores after it depend on it.</summary>
+    [Fact]
+    public void ADiscardIsTheInstructionShadercWrites()
+    {
+        uint[] endings = [252 /* OpKill */, 4416 /* OpTerminateInvocation */, 5380 /* OpDemoteToHelperInvocation */];
+        GeneratedShader shader = Direct(FlowGxp(s_flowPrograms["conditional discard"].Code), new ShaderHints([], [], 0, false, 0), s_options);
+        AssertValid(shader);
+        using var compiler = new ShaderCompiler(null);
+        byte[]? compiled = compiler.Compile(shader.Glsl, vertex: false, out string? error);
+        Assert.True(compiled != null, error);
+        Assert.Equal(endings.Where(Opcodes(compiled!).Contains), endings.Where(Opcodes(shader.Spirv!).Contains));
+        Assert.Contains(252u, Opcodes(shader.Spirv!));
+    }
+
+    /// <summary>The discards the generator adds for the far plane and the user clip planes; a discard has no meaning in a
+    /// vertex program, which stays GLSL.</summary>
+    [Fact]
+    public void TheClipDiscardsAreWrittenAsValidSpirv()
+    {
+        byte[] gxp = FlowGxp([s_colourIsCoordinate, s_output]);
+        ShaderHints plain = new([], [], 0, false, 0);
+        GeneratedShader farPlane = Direct(gxp, plain, s_options with { FarPlane = ShaderGenerator.FarPlaneClip.Discard });
+        Assert.Contains("if (v_FarClip < 0.0) discard;", farPlane.Glsl, StringComparison.Ordinal);
+        AssertValid(farPlane);
+        GeneratedShader planes = Direct(gxp, plain with { FragmentClip = ShaderGenerator.FragmentClipFar | 0x1F }, s_options);
+        Assert.Contains("return v_FarClip < 0.0 || v_ClipPlanes0.x < 0.0 || v_ClipPlanes0.y < 0.0 || v_ClipPlanes0.z < 0.0 || v_ClipPlanes0.w < 0.0 || v_ClipPlanes1.x < 0.0;", planes.Glsl, StringComparison.Ordinal);
+        AssertValid(planes);
+        GeneratedShader vertex = ShaderGenerator.Generate(ShaderGlslSnapshotTests.CodeProgram([Kill()], fragment: false), plain, s_options, spirvDirect: true);
+        Assert.Null(vertex.Spirv);
+        Assert.NotNull(vertex.GlslReason);
+    }
+
+    [SoftwareVulkanFact]
+    public void ControlFlowDrawsThePixelsOfTheGlsl()
+    {
+        using IDisposable driver = SoftwareVulkan.Use();
+        string[] names = [.. s_flowPrograms.Keys];
+        byte[][] programs = [.. names.Select(name => FlowGxp(s_flowPrograms[name].Code))];
+        List<byte[]> glsl = Render(programs, direct: false, out _), spirv = Render(programs, direct: true, out string report);
+        Assert.Contains($"shader path: direct ({programs.Length + 1} direct, ", report);
+        string[] different = [.. names.Where((_, i) => !glsl[i].SequenceEqual(spirv[i]))];
+        Assert.True(different.Length == 0, $"other pixels: {string.Join(", ", different)}");
+        string[] pictures = [.. glsl.Select(image => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(image)))];
+        string described = string.Join('\n', names.Select((name, i) => $"{pictures[i][..8]} {glsl[i].Distinct().Count()} {name}"));
+        // the loops and the discards that depend on the pixel are each a picture of their own
+        string[] flow = [.. names.TakeWhile(name => name != "test of nothing")];
+        Assert.True(pictures.Take(flow.Length).Distinct().Count() == flow.Length, described);
+        Assert.True(pictures.Distinct().Count() >= flow.Length + 4, described);
+    }
+
+    /// <summary>The far plane as a discard: the corner of the triangle with a w below its z is cut.</summary>
+    [SoftwareVulkanFact]
+    public void TheFarPlaneDiscardDrawsThePixelsOfTheGlsl()
+    {
+        using IDisposable driver = SoftwareVulkan.Use();
+        byte[][] programs = [FlowGxp([s_colourIsCoordinate, s_output])];
+        List<byte[]> whole = Render(programs, direct: false, out _, "+FarPlaneDiscard");
+        List<byte[]> glsl = Render(programs, direct: false, out _, "+FarPlaneDiscard", firstW: 0.25f);
+        List<byte[]> spirv = Render(programs, direct: true, out string report, "+FarPlaneDiscard", firstW: 0.25f);
+        Assert.Contains("shader path: direct (1 direct, ", report);
+        Assert.False(whole[0].SequenceEqual(glsl[0]), "nothing was cut");
+        Assert.True(glsl[0].SequenceEqual(spirv[0]), "other pixels");
+    }
+}
