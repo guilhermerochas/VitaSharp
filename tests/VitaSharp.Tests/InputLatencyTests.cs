@@ -1,6 +1,7 @@
 using Silk.NET.Vulkan;
 using VitaSharp.Core.Gpu;
 using VitaSharp.Core.Hle.Modules;
+using VitaSharp.Core.Host;
 using VitaSharp.Core.Input;
 using VitaSharp.Core.Memory;
 using VitaSharp.Core.Util;
