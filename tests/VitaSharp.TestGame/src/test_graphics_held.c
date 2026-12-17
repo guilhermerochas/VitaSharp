@@ -26,6 +26,7 @@
  *   held_index_kept                 a held scene with the index buffer unchanged since earlier frames (green, left)
  *   held_index_rewritten            the next held scene, the indices rewritten before its kick (red, right)
  *   held_index_rewritten_after      a held scene whose indices are rewritten right after its kick draws the old ones (green)
+ *   held_index_rewritten_thread     the next held scene, the indices rewritten before its kick by another thread (red)
  * Every scene here is clipped (region clip) to the 128x32 band of its checks: VitaSharp keeps a display-sized colour
  * buffer on the host GPU and writes back to memory only the small rectangles its draws can reach (up to 64x64 pixels,
  * as games read back luminance blocks), so a scene over the whole display would leave the checked pixels unread
@@ -33,6 +34,8 @@
  * check's colour.
  */
 #include <string.h>
+
+#include <psp2/kernel/threadmgr.h>
 
 #include "app.h"
 #include "gfx.h"
@@ -184,6 +187,27 @@ static void select_rectangle(uint16_t *indices, int firstVertex)
     }
 }
 
+static int select_second_thread(SceSize argumentSize, void *argument)
+{
+    (void)argumentSize;
+    select_rectangle(*(uint16_t **)argument, HELD_VERTICES);
+    return 0;
+}
+
+/* The indices of the second rectangle, written by a thread of its own that has ended; false when it could not run. */
+static bool select_second_on_thread(uint16_t *indices)
+{
+    SceUID thread = sceKernelCreateThread("vstest_indices", select_second_thread, 0x10000100, 16 * 1024, 0, 0, NULL);
+    if (thread < 0)
+    {
+        return false;
+    }
+    bool ended = sceKernelStartThread(thread, sizeof(indices), &indices) >= 0 &&
+                 sceKernelWaitThreadEnd(thread, NULL, NULL) >= 0;
+    sceKernelDeleteThread(thread);
+    return ended;
+}
+
 static void index_rewrite_run(void)
 {
     SceUID vertexUid;
@@ -228,6 +252,25 @@ static void index_rewrite_run(void)
     uint32_t other = front[208 * DISPLAY_STRIDE + 72];
     result_check(AREA, "held_index_rewritten_after", kept == RGBA(0, 255, 0, 255) && other == RGBA(0, 0, 0, 255),
                  "left 0x%08X (expected green), right 0x%08X (expected black)", (unsigned int)kept, (unsigned int)other);
+
+    /* the indices settle once more, then another thread changes them between two kicks */
+    select_rectangle(indices, 0);
+    for (int frame = 0; frame < PARTIAL_FRAMES; frame++)
+    {
+        indexed_scene(vertices, indices, true, 192);
+        gfx_flip_away();
+    }
+    front = gfx_front_pixels();
+    indexed_scene(vertices, indices, true, 192);
+    bool written = select_second_on_thread(indices);
+    indexed_scene(vertices, indices, false, 192);
+    gfx_flip_away();
+    kept = front[208 * DISPLAY_STRIDE + 24];
+    other = front[208 * DISPLAY_STRIDE + 72];
+    result_check(AREA, "held_index_rewritten_thread",
+                 written && kept == RGBA(0, 255, 0, 255) && other == RGBA(255, 0, 0, 255),
+                 "thread %d, left 0x%08X (expected green), right 0x%08X (expected red)", written, (unsigned int)kept,
+                 (unsigned int)other);
     gfx_free_gpu(indexUid, indices);
     gfx_free_gpu(vertexUid, vertices);
 }

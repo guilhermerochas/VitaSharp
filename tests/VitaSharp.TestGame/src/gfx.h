@@ -170,4 +170,22 @@ bool gfx_draw_textured_clip_matrix(const float *vertices, int count, const SceGx
  * could not be made). */
 bool gfx_precomputed_set_all_uniform_buffers(int results[3]);
 
+/* One quad drawn with sceGxmDrawPrecomputed from a precomputed draw and a precomputed fragment state made once. */
+typedef struct PrecomputedQuad
+{
+    SceGxmPrecomputedFragmentState state __attribute__((aligned(16)));
+    SceGxmPrecomputedDraw draw __attribute__((aligned(16)));
+    void *extra;
+    SceUID extraUid;
+} PrecomputedQuad;
+
+/* Makes both for the textured programs and the current blending (inside a scene; false when a call failed). */
+bool gfx_precomputed_quad_create(PrecomputedQuad *quad);
+
+/* Writes the texture into the state and the six vertices' stream into the draw, and draws. The GPU reads both until it is
+ * done: one call per scene, with sceGxmFinish between them. */
+bool gfx_precomputed_quad_draw(PrecomputedQuad *quad, const TextureVertex *vertices, const SceGxmTexture *texture);
+
+void gfx_precomputed_quad_free(PrecomputedQuad *quad);
+
 #endif
