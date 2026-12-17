@@ -26,7 +26,7 @@ public sealed unsafe partial class VulkanRenderer
         bool mailbox = modes.Contains(PresentModeKHR.MailboxKhr);
         if (vsync)
         {
-            return PresentModeKHR.FifoKhr;
+            return newestImage && mailbox ? PresentModeKHR.MailboxKhr : PresentModeKHR.FifoKhr;
         }
 
         if (mailbox)

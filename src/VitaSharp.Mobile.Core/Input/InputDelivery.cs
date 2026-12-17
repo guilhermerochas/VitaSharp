@@ -28,7 +28,7 @@ public static class InputDeliveryChoice
             return InputDelivery.Batched;
         }
 
-        return InputDelivery.Batched;
+        return apiLevel >= PerSourceApi ? InputDelivery.PerSource : InputDelivery.PerGesture;
     }
 
     /// <summary>The words of the input latency line.</summary>

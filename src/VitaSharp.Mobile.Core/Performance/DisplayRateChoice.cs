@@ -23,7 +23,7 @@ public static class DisplayRateChoice
         {
             float times = rate / gameRate;
             float whole = MathF.Round(times);
-            if (whole >= 1 && MathF.Abs(times - whole) <= whole * Tolerance && rate > chosen && !fastest)
+            if (whole >= 1 && MathF.Abs(times - whole) <= whole * Tolerance && rate > chosen)
             {
                 chosen = rate;
             }

@@ -280,7 +280,7 @@ public sealed partial class Display : HleModule
             VBlank = _lastSetVcount,
             GuestUs = GuestClock.Microseconds,
             HostTicks = now,
-            InputReadUs = Input.InputLatency.LastReadUs,
+            InputReadUs = t_onDisplayQueue ? t_queuedInputReadUs : Input.InputLatency.LastReadUs,
         };
         // the GXM display queue's callback flips a frame whose rendering is done: the flip is not ordered behind the
         // work the game queued since (a later scene into this very buffer, waiting for this flip: GpuQueue.SubmitFlip)
