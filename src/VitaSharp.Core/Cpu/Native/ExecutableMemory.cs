@@ -351,6 +351,11 @@ public sealed unsafe partial class ExecutableMemory : IDisposable
         Volatile.Write(ref _used, start + size);
     }
 
+    private long _written;
+
+    /// <summary>Bytes written by every placement so far, also the ones whose code moved later (statistics, tests).</summary>
+    internal long WrittenBytes => Interlocked.Read(ref _written);
+
     /// <summary>Copies code to a reserved range and makes it visible to instruction fetch.</summary>
     public void Write(byte* execAddr, ReadOnlySpan<byte> code)
     {
@@ -360,6 +365,7 @@ public sealed unsafe partial class ExecutableMemory : IDisposable
             throw new ArgumentOutOfRangeException(nameof(execAddr));
         }
 
+        Interlocked.Add(ref _written, code.Length);
         if (_mode == Mode.AppleJit)
         {
             AppleWriteProtect(false);

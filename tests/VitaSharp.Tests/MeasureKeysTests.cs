@@ -18,6 +18,7 @@ public sealed class MeasureKeysTests
     [InlineData("VITASHARP_IDLE_SAVINGS")]
     [InlineData("VITASHARP_JIT_GAME_FIRST")]
     [InlineData("VITASHARP_PRECOMPILE_LISTED_ONLY")]
+    [InlineData("VITASHARP_STATE_WARMUP")]
     [InlineData("VITASHARP_THREAD_SPACES")]
     [InlineData("VITASHARP_PREFETCH_SETTLED")]
     [InlineData("VITASHARP_INDEX_RANGE_CARRY")]

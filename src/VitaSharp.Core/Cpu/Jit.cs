@@ -135,6 +135,9 @@ public static unsafe class Jit
     /// <summary>The "PERF jit requests" line.</summary>
     internal static string RequestsLine() => JitRequests.Shared.Line(s_queue.Count);
 
+    /// <summary>Whether blocks the game asked for wait for a worker.</summary>
+    internal static bool RequestsWaiting => s_queue.Count > 0;
+
     private static int s_workersStarted;
     private static int s_inFlight; // queued or compiling
 
@@ -322,8 +325,9 @@ public static unsafe class Jit
     /// <summary>Compiles a block that has not been queued yet with the first backend, on the calling thread; false when
     /// it is already queued or compiled, or no backend takes it. <paramref name="priority"/> is recorded in
     /// <see cref="Block.AheadPriority"/>; a <paramref name="speculative"/> block counts in <see cref="SpeculativeBytes"/>
-    /// until it runs. <paramref name="group"/>: its counters (<see cref="AheadCounts.GroupOf"/>; 0: none).</summary>
-    public static bool CompileAheadOne(Block b, byte priority = 0, bool speculative = false, ushort group = 0)
+    /// until it runs. <paramref name="group"/>: its counters (<see cref="AheadCounts.GroupOf"/>; 0: none);
+    /// <paramref name="fromState"/> is <see cref="Block.FromState"/>.</summary>
+    public static bool CompileAheadOne(Block b, byte priority = 0, bool speculative = false, ushort group = 0, bool fromState = false)
     {
         if (!Enabled || b.Tier != 0 || Interlocked.CompareExchange(ref b.JitState, 1, 0) != 0)
         {
@@ -333,6 +337,7 @@ public static unsafe class Jit
         b.AheadPriority = priority;
         b.Speculative = speculative;
         b.AheadGroup = group;
+        b.FromState = fromState;
         Interlocked.Increment(ref s_inFlight);
         try
         {
@@ -377,13 +382,18 @@ public static unsafe class Jit
             Interlocked.Add(ref SpeculativeBytes, -size);
         }
 
+        Interlocked.Increment(ref EvictedBlocks);
+        if (b.FromState)
+        {
+            return true; // placed like code that runs, in two parts next to other blocks': such code is not given back
+        }
+
         Interlocked.Add(ref AheadBytes, -size);
         if (b.Owner is { } owner)
         {
             Interlocked.Add(ref owner._aheadBytes, -size);
         }
 
-        Interlocked.Increment(ref EvictedBlocks);
         Interlocked.Add(ref EvictedBytes, size);
         AheadCounts.GivenUp(b);
         if (entry != 0 && size > 0)
@@ -467,7 +477,7 @@ public static unsafe class Jit
 
     private static void CompileHere(Block b, bool ahead)
     {
-        CompilingAhead = ahead;
+        CompilingAhead = ahead && !b.FromState; // a state's block goes at once where it runs
         IBlockCompiler[] chain = Chain;
         if (b.Tier >= chain.Length)
         {
@@ -514,7 +524,7 @@ public static unsafe class Jit
             b.SetCode(cb);
             b.Ahead = true;
             Interlocked.Increment(ref AheadBlocks);
-            if (cb.Native is { } info)
+            if (cb.Native is { } info && !b.FromState)
             {
                 Interlocked.Add(ref AheadBytes, info.Size);
                 if (b.Owner is { } owner)

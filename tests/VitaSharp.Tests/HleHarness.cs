@@ -19,14 +19,14 @@ public sealed class HleHarness : IDisposable
     public string Root { get; }
     public Emulator Emu { get; }
 
-    public HleHarness(GuestMemoryFixture fixture, string tag, bool? kernelPlugins = null, string cpuBackend = "interp", Core.Hle.ConsoleModel model = Core.Hle.ConsoleModel.Handheld)
+    public HleHarness(GuestMemoryFixture fixture, string tag, bool? kernelPlugins = null, string cpuBackend = "interp", Core.Hle.ConsoleModel model = Core.Hle.ConsoleModel.Handheld, string? codeCacheDir = null)
     {
         _fixture = fixture;
         _tag = tag;
         _memoryScope = new GuestMemoryScope(fixture.Memory);
         Root = Path.Combine(Path.GetTempPath(), $"vitasharp-{tag}-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(Root);
-        Emu = new Emulator(new EmulatorOptions { FsRoot = Root, Memory = fixture.Memory, EnableJit = cpuBackend != "interp", CpuBackend = cpuBackend, KernelPlugins = kernelPlugins, KernelPluginsDir = Path.Combine(Root, "kernel_plugins"), Model = model });
+        Emu = new Emulator(new EmulatorOptions { FsRoot = Root, Memory = fixture.Memory, EnableJit = cpuBackend != "interp", CpuBackend = cpuBackend, KernelPlugins = kernelPlugins, KernelPluginsDir = Path.Combine(Root, "kernel_plugins"), Model = model, CodeCacheDir = codeCacheDir });
     }
 
     /// <summary>

@@ -164,6 +164,10 @@ public sealed unsafe class Block
     public bool Speculative;
     /// <summary>The counters of the block's module and origin (<see cref="AheadCounts.GroupOf"/>); 0: not counted.</summary>
     internal ushort AheadGroup { get; set; }
+    /// <summary>Translated during a save state's load because the game ran it after the last one (<see cref="StateWarmup"/>):
+    /// its code is where it runs from the start and stays for the life of the process, and it does not count in
+    /// <see cref="Jit.AheadBytes"/>, the limit of the code that may never run.</summary>
+    public bool FromState;
     /// <summary>When the block's compiled code was first used (a process-wide sequence number; 0: not yet): the code
     /// cache keeps the blocks in this order, so the next boot translates what the game needs first, first.</summary>
     public long FirstUse;

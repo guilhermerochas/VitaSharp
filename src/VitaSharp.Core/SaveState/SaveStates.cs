@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 using VitaSharp.Core.Hle;
 using VitaSharp.Core.Kernel;
 using VitaSharp.Core.Loader;
@@ -916,15 +917,24 @@ public static partial class SaveStates
     {
         lock (s_gate)
         {
+            bool loaded = false;
             try
             {
                 LoadLocked(emu, path, input, backendFactory);
+                loaded = true;
             }
             catch (SnapshotException e)
             {
                 // the log (and so a Gravar tudo capture) says which build, format and schema saved the refused state
                 Log.Warn($"Load state refused: {Path.GetFileName(path)} ({DescribeHeader(path, input)}): {e.Message}");
                 throw;
+            }
+            finally
+            {
+                if (!loaded)
+                {
+                    DropWarmup(emu);
+                }
             }
         }
 
@@ -964,12 +974,19 @@ public static partial class SaveStates
             {
                 throw new SaveStateIncompatibleException(why);
             }
+
+            if (input == null) // not a front-end's own states: rewinding loads several a second
+            {
+                WarmUp(emu, header);
+            }
+
             // decompressed while the game still runs
             while (reader.Next(out string? name, out _))
             {
                 sections.Add((name, reader.ReadAll()));
             }
         }
+        LoadSectionsRead?.Invoke();
         long readMs = sw.ElapsedMilliseconds;
         foreach (Emulator process in SystemProcesses(emu))
         {
@@ -1000,11 +1017,19 @@ public static partial class SaveStates
             EmulationPause.Pause("load state", @internal: true);
             UndoState? undo = TakeUndoState(emu);
             long t0 = sw.ElapsedMilliseconds;
+            PauseWarmup(emu);
             try
             {
                 StopThreads(emu, tolerateStuck: false);
                 Log.Info($"Load state: threads stopped in {sw.ElapsedMilliseconds - t0} ms");
-                StartRestored(LoadCore(emu, sections, layouts, positional, backendFactory));
+                List<GuestThread> restored = LoadCore(emu, sections, layouts, positional, backendFactory);
+                if (input == null)
+                {
+                    FinishWarmup(emu);
+                    StateLoadFrames.Begin(EmulationPause.ActiveHostTicks); // paused: it stands still until the game goes on
+                }
+
+                StartRestored(restored);
                 // still stopped: the next guest frame is the first one from the state
                 FramesPresentedAtLastLoad = Hle.Modules.Display.FramesPresented;
                 RecordModuleCheck(emu, "loaded: ");
@@ -1048,6 +1073,48 @@ public static partial class SaveStates
             {
                 EmulationPause.Pause("load state");
             }
+        }
+    }
+
+    /// <summary>Test point: a load has read the state's sections, with the game still running.</summary>
+    internal static Action? LoadSectionsRead { get; set; }
+
+    /// <summary>Begins to translate what the game ran after the last load of this state (<see cref="Cpu.StateWarmup"/>).</summary>
+    private static void WarmUp(Emulator emu, SaveStateHeader header)
+    {
+        ulong game = Cpu.StateBlockList.KeyOf(header.TitleId);
+        ulong state = Cpu.StateBlockList.KeyOf(string.Create(CultureInfo.InvariantCulture, $"{header.TitleId}|{header.CreatedUtc.Ticks}|{header.GuestSeconds:R}"));
+        foreach (Emulator process in SystemProcesses(emu))
+        {
+            process.CodeCache?.StateLoading(game, state);
+        }
+    }
+
+    private static void PauseWarmup(Emulator emu)
+    {
+        foreach (Emulator process in SystemProcesses(emu))
+        {
+            process.CodeCache?.StatePaused();
+        }
+    }
+
+    private static void DropWarmup(Emulator emu)
+    {
+        foreach (Emulator process in SystemProcesses(emu))
+        {
+            process.CodeCache?.StateDropped();
+        }
+    }
+
+    /// <summary>The rest of the translation with the state's memory in place and the game still stopped.</summary>
+    private static void FinishWarmup(Emulator emu)
+    {
+        long started = Stopwatch.GetTimestamp();
+        Cpu.StateWarmup.ForgetReport();
+        foreach (Emulator process in SystemProcesses(emu))
+        {
+            TimeSpan left = Cpu.StateWarmup.StoppedLimit - Stopwatch.GetElapsedTime(started);
+            process.CodeCache?.StateLoaded(left > TimeSpan.Zero ? left : TimeSpan.Zero);
         }
     }
 
@@ -1243,6 +1310,7 @@ public static partial class SaveStates
     /// <summary>Restores the <see cref="UndoState"/> after a failed load; false when that failed too.</summary>
     private static bool RollBack(Emulator emu, UndoState undo, Func<Gpu.IGpuBackend?>? backendFactory)
     {
+        DropWarmup(emu); // its threads read the memory that is replaced again
         try
         {
             StopThreads(emu, tolerateStuck: true);

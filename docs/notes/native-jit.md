@@ -197,6 +197,32 @@ one `.vsjn` file per module image and load address, in `<internal>/cache/codesto
 - **Log and F8**: "code store:" in the CPU backend report (installed, translated and why, ms, MB, read ahead) and the key in "PERF measure
   keys".
 
+## The blocks of a save state translated during its load (2026-12-17, `VITASHARP_STATE_WARMUP`, off by default)
+
+After a load FIFA 13 on a phone asked the JIT workers for ~70 thousand blocks in 10 s, each ready ~2.6 s late (p50), at 26 to
+45 fps instead of 50, in every load. All of them were in the code cache's record, with ~315 thousand others of other scenes.
+
+- **List** (`StateBlockList`, `.vsjs` in the code cache's folder): what the game ran in the 30 played seconds after the load,
+  in that order, then what the list before had and this session ran earlier, then what did not run this time, up to half
+  of the rest. Named by two hashes (title, state); it has module image hashes and offsets only. A state without a list takes
+  the newest one of its game. 16 per game. The state's own file does not change.
+- **Load** (`StateWarmup`): while the file is read the game still runs and the JIT workers' number of threads translate,
+  behind its requests. They stop before the memory is replaced. After `BlockCache.Revalidate`, with the game stopped, every
+  core translates, for 800 ms at most. Nothing goes on after that: the rest is dropped and translated when the game asks for
+  it. A background rest found no free moment while the game's requests waited, and a low-priority thread that loses its core
+  in the middle of a block keeps the game waiting for that block.
+- **End** (`StateWarmup.Stop`): waits 250 ms at most for the blocks being translated. A thread not done by then ends by itself
+  after its block; `BlockCache.Get` checks a block decoded across a memory change again, as for the JIT workers.
+- **Placement** (`Block.FromState`): in the hot code at once, outside `Jit.AheadBudget`. The last 32 MB of the arena stay for
+  the game's requests. The first run only publishes the block.
+- **A load refused, or undone after a failure**: the translation ends before the game from before is put back, and nothing is
+  recorded for that state.
+- **No list, a damaged one, another build or another version of the game**: the load is as before. States that a front-end
+  keeps in memory (rewinding) neither read nor write lists.
+- **Log and F8**: "PERF load state": blocks in the list, translated before and after the game stopped and in how long, the
+  ones dropped and the blocks the game asked for in the 10 s after; and, with the key at 0 too, the longest gap between frames
+  and the frames over 50 ms in the 15 s after (`StateLoadFrames`), which decide whether the key is worth it.
+
 ## perf/jit1st (2026-11-28): code outside the modules and short-vector expansions in the code cache
 
 Dead Space's mixer (an Android port: so_loader copies the game library's text into a `memblock:rx_block` and calls it)
