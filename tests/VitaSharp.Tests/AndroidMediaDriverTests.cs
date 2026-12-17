@@ -954,6 +954,7 @@ public sealed class AndroidMediaDriverTests : IDisposable
         Assert.False(screen.RestartNeeded(null));
         Assert.True(screen.Select("Turnip"));
         Assert.True(screen.RestartNeeded(running));
+        Assert.False(screen.RestartNeeded(running with { Leaving = true })); // it ends by itself, saving
         Assert.False(screen.Select("Turnip"));
         // the options are part of the configuration too
         GameProcessInfo withTurnip = running with
