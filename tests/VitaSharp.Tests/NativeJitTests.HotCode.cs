@@ -323,6 +323,31 @@ public sealed unsafe partial class NativeJitTests
         }
     }
 
+    /// <summary>A block the guest waits for is written once, where it runs; only one translated ahead is written again when
+    /// the guest reaches it.</summary>
+    [Arm64SandboxFact]
+    public void ABlockTheGuestWaitsForIsWrittenOnce()
+    {
+        EnsureGuestPages();
+        using var hot = new HotCodeScope();
+        using IArm64Runner runner = Arm64Runner.Create();
+        ExecutableMemory arena = NativeRuntime.Instance.Code;
+        Block block = AbortBlock(thumb: false, armed: false);
+        long coded = NativeX64Compiler.CodeBytes;
+        long before = arena.WrittenBytes;
+        NativeCodeInfo asked = NativeArm64Compiler.Instance.Compile(block, runner.Stubs)!.Native!.Value;
+        long written = arena.WrittenBytes - before;
+        Assert.Equal(1, hot.Moved);
+        Assert.Equal(0, asked.MoveRecord);
+        Assert.Equal(NativeX64Compiler.CodeBytes - coded, written); // the code's bytes, without a move record
+
+        before = arena.WrittenBytes;
+        TranslateAhead(block, runner);
+        Assert.True(Jit.ActivateAhead(block));
+        Assert.True(arena.WrittenBytes - before >= 2 * written, $"{arena.WrittenBytes - before} bytes written ahead and moved, {written} at once");
+        block.Owner!.Clear();
+    }
+
     /// <summary>The F8 report says what moving blocks cost the threads that reached them.</summary>
     [Arm64SandboxFact]
     public void TheReportSaysWhatMovingBlocksCost()
