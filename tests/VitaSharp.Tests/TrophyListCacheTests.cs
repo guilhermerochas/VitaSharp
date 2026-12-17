@@ -17,16 +17,7 @@ public sealed class TrophyListCacheTests : IDisposable
 
     public void Dispose()
     {
-        try
-        {
-            Directory.Delete(_root, true);
-        }
-        catch (IOException)
-        {
-        }
-        catch (UnauthorizedAccessException)
-        {
-        }
+        TempFolder.DeleteQuietly(_root);
     }
 
     private (GameEntry Game, DataLayout Data, string Trp) InstallGame(string firstName = "First")

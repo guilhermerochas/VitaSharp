@@ -257,16 +257,7 @@ public sealed class RendererRasterStateTests(GuestMemoryFixture fx)
         }
         finally
         {
-            try
-            {
-                Directory.Delete(traceDir, true);
-            }
-            catch (IOException)
-            {
-            }
-            catch (UnauthorizedAccessException)
-            {
-            }
+            TempFolder.DeleteQuietly(traceDir);
         }
     }
 
@@ -529,16 +520,7 @@ public sealed class RendererRasterStateTests(GuestMemoryFixture fx)
         }
         finally
         {
-            try
-            {
-                Directory.Delete(frames, true);
-            }
-            catch (IOException)
-            {
-            }
-            catch (UnauthorizedAccessException)
-            {
-            }
+            TempFolder.DeleteQuietly(frames);
         }
     }
 

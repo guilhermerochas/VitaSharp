@@ -498,11 +498,7 @@ internal sealed class C2Harness : IDisposable
         }
         _emu.Dispose();
         _memoryScope.End(_emu);
-        try
-        {
-            Directory.Delete(_root, true);
-        }
-        catch (IOException) { }
+        TempFolder.DeleteIgnoringIoErrors(_root);
     }
 }
 

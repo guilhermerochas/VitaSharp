@@ -20,16 +20,7 @@ public abstract class CoverageScriptTests : IDisposable
 
     public void Dispose()
     {
-        try
-        {
-            Directory.Delete(_root, true);
-        }
-        catch (IOException)
-        {
-        }
-        catch (UnauthorizedAccessException)
-        {
-        }
+        TempFolder.DeleteQuietly(_root);
     }
 
     /// <summary>The fake dotnet: logs its arguments and the coverage variable, writes a cobertura file into --results-directory.</summary>

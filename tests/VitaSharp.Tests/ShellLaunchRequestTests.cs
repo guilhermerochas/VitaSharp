@@ -27,11 +27,7 @@ public sealed class ShellLaunchRequestTests(GuestMemoryFixture fixture) : IDispo
     public void Dispose()
     {
         _emu?.Dispose();
-        try
-        {
-            Directory.Delete(_root, true);
-        }
-        catch (IOException) { }
+        TempFolder.DeleteIgnoringIoErrors(_root);
     }
 
     private static (int Type, int W1, int W2) Event(byte[] e) =>

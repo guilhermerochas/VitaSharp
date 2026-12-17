@@ -123,11 +123,7 @@ public sealed class LleLibrariesTests(GuestMemoryFixture fixture, ITestOutputHel
         }
         finally
         {
-            try
-            {
-                Directory.Delete(root, true);
-            }
-            catch (IOException) { }
+            TempFolder.DeleteIgnoringIoErrors(root);
         }
     }
 
@@ -172,11 +168,7 @@ public sealed class LleLibrariesTests(GuestMemoryFixture fixture, ITestOutputHel
         }
         finally
         {
-            try
-            {
-                Directory.Delete(root, true);
-            }
-            catch (IOException) { }
+            TempFolder.DeleteIgnoringIoErrors(root);
         }
     }
 }

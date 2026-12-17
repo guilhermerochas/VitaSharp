@@ -13,13 +13,7 @@ public sealed class CaptureCrashSafetyTests : IDisposable
 
     public void Dispose()
     {
-        try
-        {
-            Directory.Delete(_dir, true);
-        }
-        catch (IOException)
-        {
-        }
+        TempFolder.DeleteIgnoringIoErrors(_dir);
     }
 
     /// <summary>The control file round trips (paths with spaces, a title with a line break kept on one line), is found

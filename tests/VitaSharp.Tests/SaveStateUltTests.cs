@@ -26,13 +26,7 @@ public sealed class SaveStateUltTests : IDisposable
 
     public SaveStateUltTests(GuestMemoryFixture fixture)
     {
-        for (uint address = SyntheticTitle.Base; address < SyntheticTitle.Base + 0x0010_0000; address += 0x1000)
-        {
-            if (fixture.Memory.FindBlock(address) is { } leftover)
-            {
-                fixture.Memory.Free(leftover.Address);
-            }
-        }
+        SyntheticTitle.FreeLeftoverBlocks(fixture.Memory);
 
         _harness = new HleHarness(fixture, "ssult");
         _emu = _harness.Emu;

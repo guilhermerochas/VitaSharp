@@ -67,13 +67,7 @@ public sealed class SaveStateIncrementalTests(GuestMemoryFixture fixture, ITestO
 
     private void FreeTitleRange()
     {
-        for (uint address = SyntheticTitle.Base; address < SyntheticTitle.Base + 0x0010_0000; address += 0x1000)
-        {
-            if (fixture.Memory.FindBlock(address) is { } leftover)
-            {
-                fixture.Memory.Free(leftover.Address);
-            }
-        }
+        SyntheticTitle.FreeLeftoverBlocks(fixture.Memory);
     }
 
     private static uint ReadWord(Emulator emu, uint address)

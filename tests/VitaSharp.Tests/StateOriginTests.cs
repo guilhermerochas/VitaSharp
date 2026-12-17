@@ -75,14 +75,8 @@ public sealed class StateOriginTests(GuestMemoryFixture fixture)
     [Fact]
     public void TheCaptureAndInfoTxtFollowTheLoads()
     {
-        for (uint address = SyntheticTitle.Base; address < SyntheticTitle.Base + 0x0010_0000; address += 0x1000)
-        {
-            // the title's segment is fixed at the start of user memory: blocks other tests left there go
-            if (fixture.Memory.FindBlock(address) is { } leftover)
-            {
-                fixture.Memory.Free(leftover.Address);
-            }
-        }
+        // the title's segment is fixed at the start of user memory: blocks other tests left there go
+        SyntheticTitle.FreeLeftoverBlocks(fixture.Memory);
 
         using var harness = new HleHarness(fixture, "ssorigin");
         harness.Emu.LoadTitle(SyntheticTitle.Install(harness.Root));

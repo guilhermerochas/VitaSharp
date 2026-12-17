@@ -33,16 +33,7 @@ public sealed class PluginIdentityTests(GuestMemoryFixture fx) : IDisposable
     public void Dispose()
     {
         Log.Sink = _savedSink;
-        try
-        {
-            Directory.Delete(_root, true);
-        }
-        catch (IOException)
-        {
-        }
-        catch (UnauthorizedAccessException)
-        {
-        }
+        TempFolder.DeleteQuietly(_root);
     }
 
     private Emulator NewEmulator()

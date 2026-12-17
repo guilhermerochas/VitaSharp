@@ -27,13 +27,7 @@ public sealed partial class FirmwareLayoutTests : IDisposable
 
     public void Dispose()
     {
-        try
-        {
-            Directory.Delete(_root, true);
-        }
-        catch (IOException)
-        {
-        }
+        TempFolder.DeleteIgnoringIoErrors(_root);
     }
 
     // ------------------------------------------------------------------ the single source

@@ -27,13 +27,7 @@ public sealed class FirmwareLibrariesTests(GuestMemoryFixture fixture) : IDispos
 
     public void Dispose()
     {
-        try
-        {
-            Directory.Delete(_root, true);
-        }
-        catch (IOException)
-        {
-        }
+        TempFolder.DeleteIgnoringIoErrors(_root);
     }
 
     private void Module(string vs0Path, string name, params (string Library, uint LibNid, uint Function)[] exports)

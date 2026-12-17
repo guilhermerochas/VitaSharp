@@ -23,13 +23,7 @@ public sealed class ShaderPackPixelRegisterTests : IDisposable
 
     public void Dispose()
     {
-        try
-        {
-            Directory.Delete(_dir, true);
-        }
-        catch (IOException)
-        {
-        }
+        TempFolder.DeleteIgnoringIoErrors(_dir);
     }
 
     private static ulong Word => ShaderOptions.VectorLoads | ShaderOptions.SplitUniformSlots | ShaderOptions.PixelPositionRegisters;

@@ -142,12 +142,7 @@ public sealed class GpuSessionEndTests(GuestMemoryFixture fixture)
             Log.Sink = savedSink;
             VitaSharp.Core.Cpu.Jit.Enabled = jitEnabled;
             VitaSharp.Core.Cpu.Jit.Select(jitMode);
-            try
-            {
-                Directory.Delete(root, true);
-            }
-            catch (IOException) { }
-            catch (UnauthorizedAccessException) { }
+            TempFolder.DeleteQuietly(root);
         }
     }
 

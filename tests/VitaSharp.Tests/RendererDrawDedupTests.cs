@@ -82,13 +82,7 @@ public sealed class RendererDrawDedupTests(GuestMemoryFixture fx)
         }
         finally
         {
-            try
-            {
-                Directory.Delete(frames, true);
-            }
-            catch (IOException)
-            {
-            }
+            TempFolder.DeleteIgnoringIoErrors(frames);
         }
     }
 

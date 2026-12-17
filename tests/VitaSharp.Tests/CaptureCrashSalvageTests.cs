@@ -22,13 +22,7 @@ public sealed class CaptureCrashSalvageTests : IDisposable
 
     public void Dispose()
     {
-        try
-        {
-            Directory.Delete(_dir, true);
-        }
-        catch (IOException)
-        {
-        }
+        TempFolder.DeleteIgnoringIoErrors(_dir);
     }
 
     private string Root => Path.Combine(_dir, "captures");

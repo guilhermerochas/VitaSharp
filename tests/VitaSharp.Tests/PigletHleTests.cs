@@ -929,12 +929,7 @@ internal sealed class PigletHarness : IDisposable
         _emu.Dispose();
         backend?.Dispose();
         _memoryScope.End(_emu);
-        try
-        {
-            Directory.Delete(_root, true);
-        }
-        catch (IOException) { }
-        catch (UnauthorizedAccessException) { }
+        TempFolder.DeleteQuietly(_root);
     }
 }
 

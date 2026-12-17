@@ -104,11 +104,7 @@ public sealed class MonoBridgeTests(GuestMemoryFixture fixture) : IDisposable
     public void Dispose()
     {
         _emu?.Dispose();
-        try
-        {
-            Directory.Delete(_root, true);
-        }
-        catch (IOException) { }
+        TempFolder.DeleteIgnoringIoErrors(_root);
     }
 
     [Fact]

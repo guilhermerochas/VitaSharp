@@ -80,11 +80,7 @@ public sealed class VpkInstallerTests : IDisposable
 
     public void Dispose()
     {
-        try
-        {
-            Directory.Delete(_root, true);
-        }
-        catch (IOException) { }
+        TempFolder.DeleteIgnoringIoErrors(_root);
     }
 
     private static readonly byte[] s_fakeEboot = Encoding.ASCII.GetBytes("\u007fELF placeholder eboot");

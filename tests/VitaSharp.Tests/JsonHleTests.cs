@@ -1338,11 +1338,7 @@ internal sealed unsafe class JsonHarness : IDisposable
         _memoryScope.End(_emu);
         Jit.Enabled = _jitEnabled;
         Jit.Select(_jitMode);
-        try
-        {
-            Directory.Delete(_root, true);
-        }
-        catch (IOException) { }
+        TempFolder.DeleteIgnoringIoErrors(_root);
     }
 }
 
