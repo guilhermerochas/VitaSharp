@@ -14,6 +14,14 @@ public sealed class GxmProgramTableTests(GuestMemoryFixture fixture)
 
     private static GxmFragmentProgram Program(uint handle) => new() { Handle = handle, Info = null!, IsMaskUpdate = true };
 
+    /// <summary>A context with guest memory of its own, no precomputed state set.</summary>
+    private GxmContext Context()
+    {
+        uint memory = fixture.Memory.Alloc(0x1000, "context");
+        GuestMemory.Fill(memory, 0, 0x1000);
+        return new GxmContext { Handle = memory };
+    }
+
     /// <summary>Another handle whose program takes the same place in the array.</summary>
     private static uint SameSlot(uint handle)
     {
@@ -83,7 +91,7 @@ public sealed class GxmProgramTableTests(GuestMemoryFixture fixture)
     [Fact]
     public void WithoutAStateTheContextsOwnArraysAreUsed()
     {
-        var context = new GxmContext();
+        GxmContext context = Context();
         Gxm.ImmediateDrawState(context, out uint[] vertexBuffers, out uint[] fragmentBuffers, out GxmTextureDesc[] vertexTextures, out GxmTextureDesc[] fragmentTextures);
         Assert.Same(context.VertexUniformBuffers, vertexBuffers);
         Assert.Same(context.FragmentUniformBuffers, fragmentBuffers);
@@ -105,7 +113,8 @@ public sealed class GxmProgramTableTests(GuestMemoryFixture fixture)
         GuestMemory.Write(state + 10, (ushort)3);
         GuestMemory.W32(state + 12, extra + 0x100);
         GuestMemory.W32(extra + 0x100, 0x1111);
-        var context = new GxmContext { PrecomputedFragmentState = state };
+        GxmContext context = Context();
+        context.PrecomputedFragmentState = state;
         context.FragmentUniformBuffers[3] = 0x3333;
         context.FragmentTextures[2] = new GxmTextureDesc(7, 7, 7, 7);
 
