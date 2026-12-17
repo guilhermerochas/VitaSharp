@@ -637,6 +637,10 @@ public static class EnvVars
     /// phone (PhoneDefaults), 0 turns it off.
     /// The log's PERF index range line says how many draws took each path.</summary>
     public const string IndexRangeCarry = "VITASHARP_INDEX_RANGE_CARRY";
+    /// <summary>=1: the kick of a held scene reads an index buffer again only when its pages may have been written since the
+    /// last time it looked for the lowest and highest index in it (Gpu/GeometrySnapshot.IndexMemo.cs; needs the copy of
+    /// written pages only, which the phone has). Default: off. The log's PERF index range line says how much was read.</summary>
+    public const string IndexRangeMemo = "VITASHARP_INDEX_RANGE_MEMO";
     /// <summary>=all (A/B): a uniform buffer's copy stops at any bound buffer address after it, also at indices the
     /// program does not read (default: only the program's own buffers bound the copy).</summary>
     public const string UbClamp = "VITASHARP_UB_CLAMP";

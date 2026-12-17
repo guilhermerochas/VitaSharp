@@ -396,17 +396,7 @@ public sealed partial class GeometrySnapshot
 
         uint indexBytes = draw.IndexCount * (draw.Index32 ? 4u : 2u);
         AddRange(ranges, draw.IndexAddress, indexBytes);
-        uint minIndex, maxIndex;
-        if (draw.Index32)
-        {
-            (minIndex, maxIndex) = MinMax(GuestMemory.ReadSpan<uint>(draw.IndexAddress, (int)draw.IndexCount));
-        }
-        else
-        {
-            (ushort low, ushort high) = MinMax(GuestMemory.ReadSpan<ushort>(draw.IndexAddress, (int)draw.IndexCount));
-            (minIndex, maxIndex) = (low, high);
-        }
-
+        (uint minIndex, uint maxIndex) = FindIndexRange(draw, indexBytes); // GeometrySnapshot.IndexMemo.cs
         draw.FoundIndexRange(minIndex, maxIndex);
         GxmVertexProgram program = draw.VertexProgram;
         attributeEnds.Clear();
