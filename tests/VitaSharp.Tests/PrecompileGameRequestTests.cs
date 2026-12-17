@@ -297,7 +297,7 @@ public sealed class PrecompileGameRequestTests(GuestMemoryFixture fixture) : IDi
         List<((uint Pc, bool Thumb) Target, CodePrecompiler.Priority Priority)> seeds =
             [((code, false), CodePrecompiler.Priority.Flow), ((code + 8, false), CodePrecompiler.Priority.Flow)];
         var budget = new CodePrecompiler.BackgroundBudget(1);
-        CodePrecompiler run = CodePrecompiler.Run(cache, AddressSpace.Current, seeds, null, null, 1, null, CancellationToken.None, budget: budget);
+        var run = CodePrecompiler.Run(cache, AddressSpace.Current, seeds, null, null, 1, null, CancellationToken.None, budget: budget);
         Assert.True(run.WaitFinished(s_limit));
         run.Stop();
         Block[] guesses = [cache.Get(code, false), cache.Get(code + 8, false)];

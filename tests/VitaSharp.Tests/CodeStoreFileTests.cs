@@ -106,7 +106,7 @@ public sealed class CodeStoreFileTests : IDisposable
             byte[] changed = [.. whole];
             changed[at] ^= 0x10;
             File.WriteAllBytes(StorePath, changed);
-            using CodeStoreFile? file = CodeStoreFile.Open(StorePath, s_key, Module, out _);
+            using var file = CodeStoreFile.Open(StorePath, s_key, Module, out _);
             if (file == null)
             {
                 continue;

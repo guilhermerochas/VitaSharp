@@ -101,15 +101,12 @@ public sealed class MotionSensorSwitch(Action<bool, bool> apply, Action<Action>?
                 apply(on, magnetometer);
             }
 
-            if (_demand != null)
+            _demand?.HostSensors = (on, magnetometer) switch
             {
-                _demand.HostSensors = (on, magnetometer) switch
-                {
-                    (false, _) => "off",
-                    (true, false) => "on without the magnetometer",
-                    (true, true) => "on with the magnetometer",
-                };
-            }
+                (false, _) => "off",
+                (true, false) => "on without the magnetometer",
+                (true, true) => "on with the magnetometer",
+            };
         }
     }
 }

@@ -143,7 +143,7 @@ public sealed unsafe class HotCodePlacementTests
 
         using var arena = new ExecutableMemory();
         var lines = new HashSet<long>();
-        var sets = new int[256];
+        int[] sets = new int[256];
         var pages = new HashSet<long>();
         var ranges = new List<(long Start, long End)>();
         long executed = 0;

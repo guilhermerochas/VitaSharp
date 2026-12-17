@@ -283,7 +283,7 @@ public sealed class CodeStore : IDisposable
         var parts = new List<StoredPart>(found.Count);
         foreach ((_, string path) in found)
         {
-            CodeStoreFile? file = CodeStoreFile.Open(path, Key, stored.Identity, out CodeStoreFileState state);
+            var file = CodeStoreFile.Open(path, Key, stored.Identity, out CodeStoreFileState state);
             Interlocked.Increment(ref s_files[(int)state]);
             if (file == null)
             {

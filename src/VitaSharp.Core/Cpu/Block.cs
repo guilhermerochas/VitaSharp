@@ -1132,7 +1132,7 @@ public sealed unsafe class BlockCache
 
     /// <summary>This cache's part of <see cref="Jit.AheadBytes"/>: the code translated ahead for it and not evicted, with
     /// the blocks the game rewrote since.</summary>
-    internal long AheadBytes;
+    internal long _aheadBytes;
 
     /// <summary>The process ended: its code translated ahead no longer counts in <see cref="Jit.AheadBytes"/>, or the next
     /// game of the same host process would start with the limit spent; what never ran goes back to the arena.</summary>
@@ -1151,7 +1151,7 @@ public sealed unsafe class BlockCache
 
     private void ForgetAheadBytes()
     {
-        long bytes = Interlocked.Exchange(ref AheadBytes, 0);
+        long bytes = Interlocked.Exchange(ref _aheadBytes, 0);
         if (bytes != 0)
         {
             Interlocked.Add(ref Jit.AheadBytes, -bytes);
@@ -1181,7 +1181,7 @@ public sealed unsafe class BlockCache
         // also without code: a JIT worker may be installing it at this moment
         if (Native.NativeRuntime.Unlink(b) && !codeSeen)
         {
-            Interlocked.Increment(ref Native.NativeRuntime.RewrittenWhilePublished);
+            Interlocked.Increment(ref Native.NativeRuntime.s_rewrittenWhilePublished);
         }
     }
 
