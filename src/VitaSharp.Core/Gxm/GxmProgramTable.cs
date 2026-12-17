@@ -23,7 +23,7 @@ internal sealed class GxmProgramTable<T> : ConcurrentDictionary<uint, T> where T
     private readonly T?[] _recent = new T?[1 << SlotBits];
 
     /// <summary>Lookups the array did not answer (tests).</summary>
-    internal long DictionaryLookups;
+    internal long DictionaryLookups { get; private set; }
 
     internal static uint SlotIndex(uint handle) => (handle * 0x9E3779B1u) >> (32 - SlotBits);
 
