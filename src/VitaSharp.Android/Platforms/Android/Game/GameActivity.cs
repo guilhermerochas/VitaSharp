@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using VitaSharp.Core.Localization;
 using Android.App;
 using Android.Content;
@@ -20,6 +19,7 @@ using VitaSharp.Mobile.Core.Storage;
 using AView = Android.Views.View;
 using Color = Android.Graphics.Color;
 using Format = Android.Graphics.Format;
+using Stopwatch = System.Diagnostics.Stopwatch;
 
 namespace VitaSharp.Android.Game;
 
