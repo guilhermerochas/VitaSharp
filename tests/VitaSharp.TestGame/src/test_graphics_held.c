@@ -21,11 +21,13 @@
  * the pages the game did not write.
  *   held_partial_rewrite            the rewritten page's rectangle has its new colour (red)
  *   held_partial_rewrite_kept       the rectangles of the pages before and after it are drawn as they were (green)
- * Then one index buffer the test rewrites, over twelve vertices that never change (two rectangles, the second one's
+ * Then one index buffer the test rewrites, over the vertices of two rectangles (the second one's
  * indices above the first one's): what an emulator finds about the indices at a kick must be what the scene draws.
  *   held_index_kept                 a held scene with the index buffer unchanged since earlier frames (green, left)
  *   held_index_rewritten            the next held scene, the indices rewritten before its kick (red, right)
  *   held_index_rewritten_after      a held scene whose indices are rewritten right after its kick draws the old ones (green)
+ *   held_index_rewritten_thread     the next held scene, the indices rewritten before its kick by another thread, and the
+ *                                   vertices they name rewritten right after the kick: drawn as they were at it (red)
  * Every scene here is clipped (region clip) to the 128x32 band of its checks: VitaSharp keeps a display-sized colour
  * buffer on the host GPU and writes back to memory only the small rectangles its draws can reach (up to 64x64 pixels,
  * as games read back luminance blocks), so a scene over the whole display would leave the checked pixels unread
@@ -33,6 +35,8 @@
  * check's colour.
  */
 #include <string.h>
+
+#include <psp2/kernel/threadmgr.h>
 
 #include "app.h"
 #include "gfx.h"
@@ -48,6 +52,9 @@
 #define PARTIAL_REWRITTEN 5
 /* frames with a held scene over the unchanged buffer before the rewrite */
 #define PARTIAL_FRAMES 5
+/* first vertex of the second rectangle of the index buffer's checks: 32 KB after the first one's, so that a copy of the
+ * first one's vertices (an emulator may join ranges a few KB apart) does not hold it by chance */
+#define SECOND_RECTANGLE 2048
 
 static void sized_rect_vertices(ColorVertex *device, float x, float y, float size, uint32_t color)
 {
@@ -184,11 +191,33 @@ static void select_rectangle(uint16_t *indices, int firstVertex)
     }
 }
 
+static int select_second_thread(SceSize argumentSize, void *argument)
+{
+    (void)argumentSize;
+    select_rectangle(*(uint16_t **)argument, SECOND_RECTANGLE);
+    return 0;
+}
+
+/* The indices of the second rectangle, written by a thread of its own that has ended; false when it could not run. */
+static bool select_second_on_thread(uint16_t *indices)
+{
+    SceUID thread = sceKernelCreateThread("vstest_indices", select_second_thread, 0x10000100, 16 * 1024, 0, 0, NULL);
+    if (thread < 0)
+    {
+        return false;
+    }
+    bool ended = sceKernelStartThread(thread, sizeof(indices), &indices) >= 0 &&
+                 sceKernelWaitThreadEnd(thread, NULL, NULL) >= 0;
+    sceKernelDeleteThread(thread);
+    return ended;
+}
+
 static void index_rewrite_run(void)
 {
     SceUID vertexUid;
     SceUID indexUid;
-    ColorVertex *vertices = (ColorVertex *)gfx_alloc_gpu(2 * HELD_VERTICES * sizeof(ColorVertex), false, &vertexUid);
+    ColorVertex *vertices = (ColorVertex *)gfx_alloc_gpu((SECOND_RECTANGLE + HELD_VERTICES) * sizeof(ColorVertex), false,
+                                                          &vertexUid);
     uint16_t *indices = (uint16_t *)gfx_alloc_gpu(HELD_VERTICES * sizeof(uint16_t), false, &indexUid);
     if (vertices == NULL || indices == NULL)
     {
@@ -198,7 +227,7 @@ static void index_rewrite_run(void)
     gfx_frame_begin(RGBA(0, 0, 0, 255));
     gfx_frame_end();
     rect_vertices(vertices, 16.0f, 200.0f, RGBA(0, 255, 0, 255));
-    rect_vertices(vertices + HELD_VERTICES, 64.0f, 200.0f, RGBA(255, 0, 0, 255));
+    rect_vertices(vertices + SECOND_RECTANGLE, 64.0f, 200.0f, RGBA(255, 0, 0, 255));
     select_rectangle(indices, 0);
     for (int frame = 0; frame < PARTIAL_FRAMES; frame++)
     {
@@ -207,7 +236,7 @@ static void index_rewrite_run(void)
     }
     const volatile uint32_t *front = gfx_front_pixels();
     indexed_scene(vertices, indices, true, 192);
-    select_rectangle(indices, HELD_VERTICES);
+    select_rectangle(indices, SECOND_RECTANGLE);
     indexed_scene(vertices, indices, false, 192);
     gfx_flip_away();
     check_pixel("held_index_kept", front, 24, 208, RGBA(0, 255, 0, 255));
@@ -222,12 +251,33 @@ static void index_rewrite_run(void)
     }
     front = gfx_front_pixels();
     indexed_scene(vertices, indices, true, 192);
-    select_rectangle(indices, HELD_VERTICES);
+    select_rectangle(indices, SECOND_RECTANGLE);
     gfx_flip_away();
     uint32_t kept = front[208 * DISPLAY_STRIDE + 24];
     uint32_t other = front[208 * DISPLAY_STRIDE + 72];
     result_check(AREA, "held_index_rewritten_after", kept == RGBA(0, 255, 0, 255) && other == RGBA(0, 0, 0, 255),
                  "left 0x%08X (expected green), right 0x%08X (expected black)", (unsigned int)kept, (unsigned int)other);
+
+    /* the indices settle once more, then another thread changes them between two kicks */
+    select_rectangle(indices, 0);
+    for (int frame = 0; frame < PARTIAL_FRAMES; frame++)
+    {
+        indexed_scene(vertices, indices, true, 192);
+        gfx_flip_away();
+    }
+    front = gfx_front_pixels();
+    indexed_scene(vertices, indices, true, 192);
+    bool written = select_second_on_thread(indices);
+    indexed_scene(vertices, indices, false, 192);
+    /* after the kick: a scene that took the vertices of the old indices has to read these, and shows blue */
+    rect_vertices(vertices + SECOND_RECTANGLE, 64.0f, 200.0f, RGBA(0, 0, 255, 255));
+    gfx_flip_away();
+    kept = front[208 * DISPLAY_STRIDE + 24];
+    other = front[208 * DISPLAY_STRIDE + 72];
+    result_check(AREA, "held_index_rewritten_thread",
+                 written && kept == RGBA(0, 255, 0, 255) && other == RGBA(255, 0, 0, 255),
+                 "thread %d, left 0x%08X (expected green), right 0x%08X (expected red)", written, (unsigned int)kept,
+                 (unsigned int)other);
     gfx_free_gpu(indexUid, indices);
     gfx_free_gpu(vertexUid, vertices);
 }

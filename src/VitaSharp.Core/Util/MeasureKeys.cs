@@ -57,6 +57,7 @@ public static class MeasureKeys
     private static string WorkerKeys() =>
         $", {EnvVars.PrefetchSettled} {State(GpuQueue.s_skipSettledKey)}"
             + $", {EnvVars.IndexRangeCarry} {State(GeometrySnapshot.CarryIndexRanges)}"
+            + $", {EnvVars.IndexRangeMemo} {State(GeometrySnapshot.RememberIndexRanges)}"
             + $", {EnvVars.TexhashStats} {State(TextureCheckStats.Enabled)}";
 
     /// <summary>The keys of the ARM64 code, known once its runtime exists.</summary>

@@ -455,6 +455,12 @@ public static class EnvVars
     /// worker. Default: queue on the phone (PhoneDefaults), 0 elsewhere. With queue, a device with no queue to spare presents from the worker.</summary>
     public const string PresentThread = "VITASHARP_PRESENT_THREAD";
 
+    /// <summary>Android, a shorter time from the finger or button to the picture (Util/LowLatency.cs): 1 (input and images), or a list of
+    /// "input" (movements delivered as they happen, not once per refresh), "images" (the window shows the newest image,
+    /// MAILBOX, where the surface offers it) and "display" (the fastest refresh rate the game's rate divides; more battery, so not in 1). Default
+    /// off. The "input latency" line of the log and the F8 capture measures both sides.</summary>
+    public const string LowLatency = "VITASHARP_LOW_LATENCY";
+
     /// <summary>1: on a turned display (a landscape game on a portrait phone) the swapchain has the panel's orientation
     /// and the renderer draws the frame turned, instead of the system's compositor (VulkanRenderer.PresentRotation.cs).
     /// Default off.</summary>
@@ -629,7 +635,7 @@ public static class EnvVars
     /// share one copy (Hle/Modules/Gxm.CopySplit).</summary>
     public const string UbShare = "VITASHARP_UB_SHARE";
     /// <summary>=0: the PERF draw body line (the time of each step of a draw call on the game's thread, one call in 17
-    /// timed; Gpu/DrawStageStats) is not measured. Default: on.</summary>
+    /// timed; Gpu/DrawStageStats; the precomputed draws' state stage in its parts) is not measured. Default: on.</summary>
     public const string DrawStages = "VITASHARP_DRAW_STAGES";
     /// <summary>=0 (A/B): the held scenes' geometry copies (Gpu/GeometrySnapshot) use the old pool: last in first out,
     /// copy arrays above 8 MB dropped when their draws ran. Default: each free snapshot keeps its copy array and a kick
@@ -641,6 +647,10 @@ public static class EnvVars
     /// phone (PhoneDefaults), 0 turns it off.
     /// The log's PERF index range line says how many draws took each path.</summary>
     public const string IndexRangeCarry = "VITASHARP_INDEX_RANGE_CARRY";
+    /// <summary>=1: the kick of a held scene reads an index buffer again only when its pages may have been written since the
+    /// last time it looked for the lowest and highest index in it (Gpu/GeometrySnapshot.IndexMemo.cs; needs the copy of
+    /// written pages only, which the phone has). Default: off. The log's PERF index range line says how much was read.</summary>
+    public const string IndexRangeMemo = "VITASHARP_INDEX_RANGE_MEMO";
     /// <summary>=all (A/B): a uniform buffer's copy stops at any bound buffer address after it, also at indices the
     /// program does not read (default: only the program's own buffers bound the copy).</summary>
     public const string UbClamp = "VITASHARP_UB_CLAMP";
