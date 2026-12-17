@@ -42,6 +42,17 @@ public sealed class MemoryGrowthCycleTests(GuestMemoryFixture fixture, ITestOutp
         string held = renderer == null ? "" : $", renderer {HeldBytes(renderer) / 1024} KB, program entries {renderer.HeldProgramEntries}";
         output.WriteLine($"{step}: live heap {GC.GetTotalMemory(false) / 1024} KB, private {process.PrivateMemorySize64 / 1048576} MB, "
             + $"guest committed {harness.Emu.Memory.CommittedBytes / 1024} KB, {census.Blocks} blocks in {census.Caches} caches, {GuestThread.LiveCount} guest threads{held}");
+        if (renderer != null)
+        {
+            foreach (MemCat category in Enum.GetValues<MemCat>())
+            {
+                (long device, long host) = renderer.HeldBytes(category);
+                if (device + host != 0)
+                {
+                    output.WriteLine($"   {category}: {device / 1024} KB device-local, {host / 1024} KB host");
+                }
+            }
+        }
     }
 
     private static long HeldBytes(VulkanRenderer renderer)
@@ -204,6 +215,7 @@ public sealed class MemoryGrowthCycleTests(GuestMemoryFixture fixture, ITestOutp
             Loads(harness, scene, state, options, 5, renderers, threads);
             Report("5 loads", harness, gpu.Backend as VulkanRenderer);
             long guest = harness.Emu.Memory.CommittedBytes;
+            long held = HeldBytes((VulkanRenderer)gpu.Backend!);
             for (int step = 1; step <= 4; step++)
             {
                 Loads(harness, scene, state, options, 10, renderers, threads);
@@ -211,11 +223,17 @@ public sealed class MemoryGrowthCycleTests(GuestMemoryFixture fixture, ITestOutp
             }
 
             int aliveRenderers = renderers.Count(renderer => renderer.IsAlive);
-            int aliveThreads = threads.Count(thread => thread.IsAlive);
+            // a service thread the running session has (the GXM display queue) carries on through every load: one object,
+            // seen at every load
+            int aliveThreads = threads.Select(thread => thread.Target).OfType<GuestThread>().Distinct(ReferenceEqualityComparer.Instance).Count();
             output.WriteLine($"{aliveRenderers} of {renderers.Count} renderers and {aliveThreads} of {threads.Count} guest threads alive");
             Assert.True(aliveRenderers <= 2, $"{aliveRenderers} of {renderers.Count} renderers are still held");
             Assert.True(aliveThreads <= 2 * threads.Count / renderers.Count, $"{aliveThreads} of {threads.Count} guest threads are still held");
             Assert.Equal(guest, harness.Emu.Memory.CommittedBytes);
+            // the renderer of each load takes the device: what the one before held went with it, also in the accounting
+            // (one load may end with a render target more or less, ~0.5 MB; the bytes left behind were 21 MB in 40 loads)
+            long heldNow = HeldBytes((VulkanRenderer)gpu.Backend!);
+            Assert.True(heldNow <= held + 2 * 1024 * 1024, $"the renderer's memory went from {held / 1024} KB after 5 loads to {heldNow / 1024} KB after 45");
 
             // handles made after the save are in memory the load takes away: the next ones are in memory that is there
             uint result = scene.Workload.Idx; // (two words of the workload's own, not drawn with from here on)
