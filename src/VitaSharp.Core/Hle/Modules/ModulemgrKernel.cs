@@ -226,7 +226,7 @@ public sealed partial class ModulemgrKernel : HleModule
             }
             else
             {
-                var t = process.Kernel.CreateThread($"start:{m.Name}", m.StartEntry, 0x10000100, 0x40000, 0, 0x70000);
+                var t = process.Kernel.CreateThread($"start:{m.DisplayName}", m.StartEntry, 0x10000100, 0x40000, 0, 0x70000);
                 t.Start(args, argp);
                 r = t.WaitForExit(30_000) ? t.ExitStatus : Emulator.ModuleStartFailed;
             }
@@ -404,7 +404,7 @@ public sealed partial class ModulemgrKernel : HleModule
             {
                 using (ProcessScope.Enter(KernelSpace.KernelPid))
                 {
-                    cb = Mem.Alloc(0x40, $"kernel:modulecb:{m.Name}", MemoryRegion.Kernel);
+                    cb = Mem.Alloc(0x40, $"kernel:modulecb:{m.DisplayName}", MemoryRegion.Kernel);
                 }
 
                 GuestMemory.W32(cb + 0x0C, (uint)m.Uid);

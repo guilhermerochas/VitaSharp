@@ -25,7 +25,19 @@ public sealed class Arm64Assembler
     private readonly List<(int At, int Label, Fix Kind)> _fixups = new();
     private readonly List<(int At, int Literal)> _litFixups = new();
     private readonly List<(ulong Lo, ulong Hi, bool Wide)> _literals = new();
-    private readonly Dictionary<(ulong, ulong, bool), int> _literalIndex = new();
+    private readonly Dictionary<(ulong, ulong, int), int> _literalIndex = new();
+    private readonly List<(int Literal, RelocationKind Kind, ushort Index)> _hostLiterals = new();
+
+    /// <summary>What a literal is for, in the key it is shared by: guest constants, 128-bit values, or, from
+    /// <see cref="HostUse"/> on, the kinds of host addresses.</summary>
+    private const int GuestUse = 0, WideUse = 1, HostUse = 2;
+
+    /// <summary>Records where the host addresses are (<see cref="Relocations"/>). They then have literals of their own,
+    /// never shared with a guest constant of the same value; without it the code is as it always was.</summary>
+    public bool KeepRelocations { get; set; }
+
+    /// <summary>With <see cref="KeepRelocations"/>, after <see cref="FinishSpan"/>: the host addresses in the code.</summary>
+    public List<CodeRelocation> Relocations { get; } = new();
 
     private enum Fix
     {
@@ -43,6 +55,8 @@ public sealed class Arm64Assembler
         _litFixups.Clear();
         _literals.Clear();
         _literalIndex.Clear();
+        _hostLiterals.Clear();
+        Relocations.Clear();
     }
 
     public void Emit(uint w) => _code.Add(w);
@@ -62,15 +76,30 @@ public sealed class Arm64Assembler
         _code.Add(word);
     }
 
-    private int Literal(ulong lo, ulong hi, bool wide)
+    private int Literal(ulong lo, ulong hi, bool wide) => Literal(lo, hi, wide, wide ? WideUse : GuestUse);
+
+    private int Literal(ulong lo, ulong hi, bool wide, int use)
     {
-        if (!_literalIndex.TryGetValue((lo, hi, wide), out int i))
+        if (!_literalIndex.TryGetValue((lo, hi, use), out int i))
         {
             i = _literals.Count;
             _literals.Add((lo, hi, wide));
-            _literalIndex[(lo, hi, wide)] = i;
+            _literalIndex[(lo, hi, use)] = i;
         }
         return i;
+    }
+
+    /// <summary>The literal of a host address, recorded once.</summary>
+    private int HostLiteral(ulong address, RelocationKind kind, ushort index)
+    {
+        int known = _literals.Count;
+        int literal = Literal(address, 0, false, HostUse + (int)kind);
+        if (literal == known)
+        {
+            _hostLiterals.Add((literal, kind, index));
+        }
+
+        return literal;
     }
 
     /// <summary>Resolves labels and literals and returns the little-endian machine code.</summary>
@@ -145,6 +174,12 @@ public sealed class Arm64Assembler
         for (int i = 0; i < words.Count; i++)
         {
             BitConverter.TryWriteBytes(bytes.AsSpan(i * 4), words[i]);
+        }
+
+        Relocations.Clear();
+        foreach ((int literal, RelocationKind kind, ushort index) in _hostLiterals)
+        {
+            Relocations.Add(new CodeRelocation((uint)litPos[literal] * 4, kind, index));
         }
 
         return bytes.AsSpan(0, length);
@@ -431,10 +466,16 @@ public sealed class Arm64Assembler
         }
     }
 
-    /// <summary>Xd = 64-bit literal (LDR literal from the pool).</summary>
-    public void LdrLit(int rt, ulong v)
+    /// <summary>Xd = 64-bit literal (LDR literal from the pool) that is not said to be a host address: with
+    /// <see cref="KeepRelocations"/> the code cannot be used in another process.</summary>
+    public void LdrLit(int rt, ulong v) => LdrLit(rt, v, RelocationKind.Unknown);
+
+    /// <summary>Xd = a host address (LDR literal from the pool); <paramref name="kind"/> and <paramref name="index"/> say
+    /// which, for <see cref="Relocations"/>.</summary>
+    public void LdrLit(int rt, ulong v, RelocationKind kind, ushort index = 0)
     {
-        _litFixups.Add((_code.Count, Literal(v, 0, false)));
+        int literal = KeepRelocations ? HostLiteral(v, kind, index) : Literal(v, 0, false);
+        _litFixups.Add((_code.Count, literal));
         Emit(0x58000000 | (uint)rt);
     }
     /// <summary>Wt = 32-bit literal (the low word of a 64-bit pool entry, shared with <see cref="LdrLit"/> entries of the same value).</summary>

@@ -414,6 +414,7 @@ public sealed unsafe partial class ExecutableMemory : IDisposable
         lock (_lock)
         {
             _used = keepBytes;
+            _hotNext = _coldTop = 0; // the open hot code chunk is gone with the rest
             foreach (Stack<int>? ranges in _freeBySize)
             {
                 ranges?.Clear();

@@ -161,6 +161,15 @@ public sealed class GcPacerTests : IDisposable
         Assert.Equal("", GcPacer.Detail(0, 0, 0, 0, static _ => 0));
     }
 
+    /// <summary>On a phone with one fast core the pacer's thread waits for it behind the main thread: when the gen0
+    /// budget ran out meanwhile, a second collection would only pause the game again.</summary>
+    [Fact]
+    public void ACollectionThatRanBeforeThePacerGotItsCoreIsNotRepeated()
+    {
+        Assert.True(GcPacer.StillNeeded(gen0AtRequest: 7, gen0Now: 7));
+        Assert.False(GcPacer.StillNeeded(gen0AtRequest: 7, gen0Now: 8));
+    }
+
     private static void Churn(int bytes)
     {
         for (int done = 0; done < bytes; done += 1024)

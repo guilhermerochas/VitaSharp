@@ -19,6 +19,7 @@ namespace VitaSharp.Mobile.Core.Storage;
 /// &lt;internal&gt;/cache/shadercache    shader pack, pipelines, driver cache and ASTC textures (&lt;root&gt;/shadercache when
 ///                                  the root is the internal folder itself)
 /// &lt;internal&gt;/cache/codecache      the ARM blocks each module ran (same rule)
+/// &lt;internal&gt;/cache/codestore      their translated code (VITASHARP_JIT_CODE_STORE=1; never in &lt;root&gt;)
 /// </code>
 /// The root is chosen by <see cref="DataRoot"/>: /storage/emulated/0/.vitasharp (no root, all-files access), else the
 /// app-specific external storage (Context.GetExternalFilesDir(null), /sdcard/Android/data/&lt;package&gt;/files), else
@@ -60,6 +61,9 @@ public sealed class DataLayout(string root, string? internalRoot = null)
     public string ShaderCache => Path.Combine(CachesInternal ? CacheRoot : Root, "shadercache");
     /// <summary>The code cache a session uses: the ARM blocks each module had translated (<see cref="VitaSharp.Core.Cpu.CodeCache"/>).</summary>
     public string CodeCache => Path.Combine(CachesInternal ? CacheRoot : Root, "codecache");
+    /// <summary>The translated code kept between sessions (<see cref="VitaSharp.Core.Cpu.CodeStore"/>): always in the internal
+    /// folder, which no other app can write to, never in the data folder's shared storage.</summary>
+    public string CodeStore => Path.Combine(CacheRoot, "codestore");
     public string Np => Path.Combine(Root, "np");
     public string Patches => Path.Combine(Root, "patches");
     public string Config => Path.Combine(Root, "config");

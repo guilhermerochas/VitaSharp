@@ -94,7 +94,8 @@ public static class CaptureIdentity
         return list;
     }
 
-    /// <summary>Every loaded module of the process and the kernel: name, guest path, image hash, kernel or user.</summary>
+    /// <summary>Every loaded module of the process and the kernel: name and guest path (a plugin: its label only), image
+    /// hash, kernel or user.</summary>
     private static IEnumerable<string> Modules(Emulator emu)
     {
         var list = new List<string>();
@@ -112,7 +113,7 @@ public static class CaptureIdentity
         foreach (LoadedModule module in process.Kernel.Modules.Values.OrderBy(m => m.Uid).ToList())
         {
             uint seg0 = module.Segments.TryGetValue(0, out SegmentInfo segment) ? segment.Address : 0;
-            list.Add(FormattableString.Invariant($"{(module.IsKernel ? "kernel" : kind)} {module.Name} {module.Path} at 0x{seg0:X8} hash {module.ImageHash:X16}"));
+            list.Add(FormattableString.Invariant($"{(module.IsKernel ? "kernel" : kind)} {module.Description} at 0x{seg0:X8} hash {module.ImageHash:X16}"));
         }
     }
 

@@ -463,6 +463,12 @@ public static class ShaderGenerator
     [ThreadStatic]
     private static bool s_threadScoped;
 
+    /// <summary>Generations with options running now, on any thread: with none, <see cref="s_threadScoped"/> is false on
+    /// every thread and the options a draw reads need no lookup.</summary>
+    private static int s_scopedGenerations;
+
+    private static bool ThreadScoped => s_scopedGenerations != 0 && s_threadScoped;
+
     /// <summary>The options a generation on this thread reads now: the scoped ones inside a generation with options,
     /// else the process defaults (not a read).</summary>
     public static DeviceOptions CaptureDeviceOptions() => s_threadScoped ? s_threadOptions : ProcessDefaults();
@@ -735,13 +741,13 @@ public static class ShaderGenerator
         get
         {
             ShaderOptions.NoteRead(ShaderOptions.SplitUniformSlots);
-            return s_threadScoped ? s_threadOptions.SplitUniformSlots : s_splitUniformSlots;
+            return ThreadScoped ? s_threadOptions.SplitUniformSlots : s_splitUniformSlots;
         }
         set => s_splitUniformSlots = value;
     }
 
     /// <summary><see cref="SplitUniformSlots"/> without recording a read (only where the GLSL cannot depend on it).</summary>
-    internal static bool SplitUniformSlotsUntracked => s_threadScoped ? s_threadOptions.SplitUniformSlots : s_splitUniformSlots;
+    internal static bool SplitUniformSlotsUntracked => ThreadScoped ? s_threadOptions.SplitUniformSlots : s_splitUniformSlots;
 
     private static bool s_splitUniformSlots;
     /// <summary>Bound buffers at least this large get a split binding (two per stage at most).</summary>
@@ -1034,8 +1040,18 @@ float packC10(vec3 c) {
     public static GeneratedShader Generate(GxpProgram program, ShaderHints hints)
     {
         ShaderOptions.BeginTracking();
-        GeneratedShader shader = GenerateGlsl(program, hints);
-        shader.OptionsRead = ShaderOptions.EndTracking();
+        GeneratedShader shader;
+        ulong read;
+        try
+        {
+            shader = GenerateGlsl(program, hints);
+        }
+        finally
+        {
+            read = ShaderOptions.EndTracking(); // also when the translation throws
+        }
+
+        shader.OptionsRead = read;
         shader.OptionValues = CurrentOptionWord() & shader.OptionsRead;
         return shader;
     }
@@ -1047,6 +1063,7 @@ float packC10(vec3 c) {
         bool outerScoped = s_threadScoped;
         DeviceOptions outerOptions = s_threadOptions;
         s_threadOptions = options;
+        Interlocked.Increment(ref s_scopedGenerations);
         s_threadScoped = true;
         try
         {
@@ -1056,6 +1073,7 @@ float packC10(vec3 c) {
         {
             s_threadOptions = outerOptions;
             s_threadScoped = outerScoped;
+            Interlocked.Decrement(ref s_scopedGenerations);
         }
     }
 

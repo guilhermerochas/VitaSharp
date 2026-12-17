@@ -47,6 +47,10 @@ public sealed class EmulatorOptions
     public bool PrecompileCodeWaits { get; init; } = true;
     /// <summary>Folder of the code cache (one file per module image, <see cref="CodeCacheFile"/>); null: no cache.</summary>
     public string? CodeCacheDir { get; init; }
+    /// <summary>Folder of the translated code kept between sessions (<see cref="CodeStore"/>, only with
+    /// VITASHARP_JIT_CODE_STORE=1); null: none. It holds code this process runs: it must be in the app's own storage, where
+    /// no other app writes.</summary>
+    public string? CodeStoreDir { get; init; }
     /// <summary>Directory with per-title code patch files (TITLEID.txt); null = built-in patches only.</summary>
     public string? PatchDir { get; init; }
     /// <summary>The emulated PSN account (signed in by default, see <see cref="PsnAccount"/>).</summary>
@@ -391,7 +395,7 @@ public sealed partial class Emulator : IDisposable
             Linker.SystemKernel = () => Vita.KernelProcess?.Linker;
         }
 
-        _codeCache = IsKernelProcess || (Options.CodeCacheDir == null && !Options.PrecompileCode) ? null : new CodeCache(Options.CodeCacheDir, Code);
+        _codeCache = IsKernelProcess || (Options.CodeCacheDir == null && !Options.PrecompileCode) ? null : new CodeCache(Options.CodeCacheDir, Code, storeDirectory: Options.CodeStoreDir);
         if (_codeCache != null)
         {
             HleGuestCode.CodePlaced += OnHleGuestCodePlaced;
@@ -2048,7 +2052,7 @@ public sealed partial class Emulator : IDisposable
                     Log.Warn($"Firmware dependency {provider.VitaPath} (for {lib}) failed to load: {e.Message}");
                     continue;
                 }
-                Log.Info($"  {provider.VitaPath} provides {lib} for {m.Name} (LLE)");
+                Log.Info($"  {provider.VitaPath} provides {lib} for {m.DisplayName} (LLE)");
                 Visit(dep);
                 order.Add(dep);
             }
@@ -2276,7 +2280,7 @@ public sealed partial class Emulator : IDisposable
             catch (InvalidDataException e) when (Klicensee != null)
             {
                 // the F8 log says which licence's key failed (the file and its folder's title, never its contents)
-                Log.Error($"{vitaPath}: {e.Message} with the key of the licence {KlicenseeSource}{SecureProcessorKeyNote(_klicenseeFile)}");
+                Log.Error($"{(pluginLabel.Length > 0 ? pluginLabel : vitaPath)}: {e.Message} with the key of the licence {KlicenseeSource}{SecureProcessorKeyNote(_klicenseeFile)}");
                 throw;
             }
             if (Input.InputWaitMonitor.Active)
@@ -2313,12 +2317,11 @@ public sealed partial class Emulator : IDisposable
         LoadedModule loadedModule;
         using (ProcessScope.Enter(kernel ? KernelSpace.KernelPid : ProcessScope.CurrentPid))
         {
-            loadedModule = ModuleLoader.Load(elf, vitaPath, Memory, Linker, 0, kernel);
+            loadedModule = ModuleLoader.Load(elf, vitaPath, Memory, Linker, 0, kernel, pluginLabel: pluginLabel);
             loadedModule.Uid = Kernel.Objects.Register(new ModuleObject(loadedModule));
         }
 
         loadedModule.ImageHash = System.IO.Hashing.XxHash64.HashToUInt64(elf);
-        loadedModule.PluginLabel = pluginLabel;
 
         Kernel.Modules[loadedModule.Uid] = loadedModule;
         // only the new module's own range holds new code; the stubs of earlier modules that the linker rewrote (and the
@@ -2328,7 +2331,7 @@ public sealed partial class Emulator : IDisposable
             InvalidateCode(segmentInfo.Address, segmentInfo.Size);
         }
 
-        Log.Info($"Loaded {(kernel ? "kernel " : "")}module {(pluginLabel.Length > 0 ? pluginLabel : $"{loadedModule.Name} ({vitaPath})")} start=0x{loadedModule.StartEntry:X8} imports={loadedModule.Imports.Sum(i => i.FuncNids.Length)}");
+        Log.Info($"Loaded {(kernel ? "kernel " : "")}module {loadedModule.Description} start=0x{loadedModule.StartEntry:X8} imports={loadedModule.Imports.Sum(i => i.FuncNids.Length)}");
         CheckPendingVariables(loadedModule);
         if (!kernel)
         {
@@ -2425,7 +2428,7 @@ public sealed partial class Emulator : IDisposable
         }
         Kernel.Modules.TryRemove(loadedModule.Uid, out _);
         Kernel.Objects.Remove(loadedModule.Uid);
-        Log.Info($"Unloaded module {(loadedModule.PluginLabel.Length > 0 ? loadedModule.PluginLabel : $"{loadedModule.Name} ({loadedModule.Path})")}: {rebound} import stub(s) rebound");
+        Log.Info($"Unloaded module {loadedModule.Description}: {rebound} import stub(s) rebound");
     }
 
     /// <summary>The plugins of this process when the emulator option "Enable Kernel Plugins" is on (<see cref="LoadPlugins"/>);
@@ -2890,7 +2893,7 @@ public sealed partial class Emulator : IDisposable
                      .Where(m => m != MainModule && m.StartEntry != 0 && !m.Started && !m.IsKernel).ToList())
         {
             loadedModule.Started = true;
-            RunOnNewThread($"start:{loadedModule.Name}", loadedModule.StartEntry);
+            RunOnNewThread($"start:{loadedModule.DisplayName}", loadedModule.StartEntry);
         }
 
         // the preloaded modules are started: processmgr's call of modulemgr's export, for a kernel hook on it
@@ -3068,6 +3071,7 @@ public sealed partial class Emulator : IDisposable
         // (EmulatorOptions.Memory), so the next system finds its user addresses free, as a rebooted Vita does
         foreach (Emulator process in Vita.Processes)
         {
+            process.Code.ForgetAhead();
             Memory.FreeOwnedBy(process.Pid);
             Memory.ReleaseSpace(process.Space);
         }

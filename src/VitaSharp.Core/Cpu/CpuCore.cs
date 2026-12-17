@@ -50,6 +50,7 @@ public sealed unsafe partial class CpuCore : IDisposable
     /// <summary>The blocks this thread runs, sampled while an F8 capture records (<see cref="HotBlockSamples"/>).</summary>
     public HotBlockSamples HotBlocks { get; } = new();
     private int _phaseCountdown;
+    private int _outsideCountdown = OutsideSampleEvery; // a thread's first turn (cold caches) is not scaled up
 
     /// <summary>The core whose <see cref="Run"/> is on this host thread now (null outside a run): the block decoder and
     /// the compilers charge the work they do on a guest thread to its <see cref="Phases"/>.</summary>
@@ -227,7 +228,8 @@ public sealed unsafe partial class CpuCore : IDisposable
         long NativeHleTicks, long NativeEntries, long NativeReturnsUnlinked, long SimdOps, long CondBranches, long HostJitTicks = 0,
         long VectorInterpBlocks = 0, long VectorInterpCycles = 0, long VectorCodeBlocks = 0, long VectorCodeCycles = 0,
         long InstructionsExecuted = 0,
-        long InterpColdCycles = 0, long InterpOutsideCycles = 0, long InterpQueuedCycles = 0, long CoveredDemandBlocks = 0)
+        long InterpColdCycles = 0, long InterpOutsideCycles = 0, long InterpQueuedCycles = 0, long CoveredDemandBlocks = 0,
+        long OutsideDispatchTicks = 0, long OutsideInterpretTicks = 0)
     {
         public static PerfSample operator -(PerfSample a, PerfSample b) => new(a.Frames - b.Frames, a.BlockCycles - b.BlockCycles,
             a.BlocksExecuted - b.BlocksExecuted, a.ChargedCycles - b.ChargedCycles, a.NativeTicks - b.NativeTicks,
@@ -236,7 +238,8 @@ public sealed unsafe partial class CpuCore : IDisposable
             a.VectorInterpBlocks - b.VectorInterpBlocks, a.VectorInterpCycles - b.VectorInterpCycles,
             a.VectorCodeBlocks - b.VectorCodeBlocks, a.VectorCodeCycles - b.VectorCodeCycles, a.InstructionsExecuted - b.InstructionsExecuted,
             a.InterpColdCycles - b.InterpColdCycles, a.InterpOutsideCycles - b.InterpOutsideCycles,
-            a.InterpQueuedCycles - b.InterpQueuedCycles, a.CoveredDemandBlocks - b.CoveredDemandBlocks);
+            a.InterpQueuedCycles - b.InterpQueuedCycles, a.CoveredDemandBlocks - b.CoveredDemandBlocks,
+            a.OutsideDispatchTicks - b.OutsideDispatchTicks, a.OutsideInterpretTicks - b.OutsideInterpretTicks);
     }
 
     private PerfSample _perfAtReport;
@@ -245,7 +248,7 @@ public sealed unsafe partial class CpuCore : IDisposable
     public PerfSample PerfTotals(long frames) => new(frames, BlockCycles, BlocksExecuted, ChargedCycles, NativeTicks, NativeHleTicks,
         NativeEntries, NativeReturnsUnlinked, SimdOps, CondBranches, Volatile.Read(ref HostJitTicks),
         VectorInterpBlocks, VectorInterpCycles, VectorCodeBlocks, VectorCodeCycles, InstructionsExecuted,
-        InterpColdCycles, InterpOutsideCycles, InterpQueuedCycles, CoveredDemandBlocks);
+        InterpColdCycles, InterpOutsideCycles, InterpQueuedCycles, CoveredDemandBlocks, OutsideDispatchTicks, OutsideInterpretTicks);
 
     /// <summary>
     /// The counters since the previous call (the first call: since the thread started). The periodic PERF cycles lines
@@ -700,6 +703,11 @@ public sealed unsafe partial class CpuCore : IDisposable
         }
     }
 
+    /// <summary>Host ticks this thread spent outside translated code: between blocks (look-up, linking, decoding) and in
+    /// the interpreter; HLE calls, waits and pacing sleeps apart. Measured on one dispatcher turn in
+    /// <see cref="OutsideSampleEvery"/> and scaled back.</summary>
+    public long OutsideDispatchTicks, OutsideInterpretTicks;
+
     private long _flushedNative, _flushedIl, _flushedInterp;
 
     /// <summary>Counts an interpreted ordinary block's cycles by its reason (<see cref="InterpColdCycles"/>).</summary>
@@ -817,6 +825,11 @@ public sealed unsafe partial class CpuCore : IDisposable
     /// was a few percent of a phone core when HLE calls enter and leave native code hundreds of thousands of times a
     /// second); <see cref="NativeTicks"/> is scaled back.</summary>
     private const int NativeTimingSample = 16;
+
+    /// <summary>One dispatcher turn in this many is timed for <see cref="OutsideInterpretTicks"/> while the phase profile is
+    /// off (prime, as <see cref="PhaseProfile.DefaultSampleEvery"/>). Cost: a countdown per turn and three or four clock
+    /// reads per 61 turns, ~2 ns a turn by count; nothing inside translated code, nothing on the managed heap.</summary>
+    internal const int OutsideSampleEvery = 61;
     private int _nativeEntries;
 
     public ExitReason Run()
@@ -873,6 +886,11 @@ public sealed unsafe partial class CpuCore : IDisposable
             if (profile && --_phaseCountdown <= 0)
             {
                 _phaseCountdown = sampleEvery;
+                turnStart = System.Diagnostics.Stopwatch.GetTimestamp();
+            }
+            else if (!profile && --_outsideCountdown <= 0)
+            {
+                _outsideCountdown = OutsideSampleEvery;
                 turnStart = System.Diagnostics.Stopwatch.GetTimestamp();
             }
             if (resume)
@@ -1120,7 +1138,7 @@ public sealed unsafe partial class CpuCore : IDisposable
                         && b.ExecCount >= _cache.CoveredDemandRuns)
                     {
                         // a block that ran before the load (or before the code cache) has no first run left: covered code
-                        // goes to the demand work now instead of waiting for the JIT's threshold (CodeCache.OnCoveredDemand)
+                        // goes to the JIT workers now instead of waiting for their threshold (CodeCache.OnCoveredDemand)
                         b.DemandAsked = true;
                         CoveredDemandBlocks++;
                         coveredDemand(b);
@@ -1150,7 +1168,19 @@ public sealed unsafe partial class CpuCore : IDisposable
                     }
 
                     phases.AddTimed(phase, execTicks, Math.Max(0, turnEnd - turnStart - execTicks), hleTicks, sampleEvery);
+                    CountOutside(phase, execTicks, turnEnd - turnStart - execTicks, sampleEvery);
                 }
+            }
+            else if (turnStart != 0)
+            {
+                long turnEnd = System.Diagnostics.Stopwatch.GetTimestamp();
+                if (execTicks == 0 && execStart != 0)
+                {
+                    execTicks = turnEnd - execStart; // the interpreter / IL paths: the run until here
+                }
+
+                CountOutside(phase, execTicks, turnEnd - turnStart - execTicks, OutsideSampleEvery);
+                turnStart = 0; // what follows is timed for the phase profile only, which is off
             }
 
             if (s->Exit == ExitReason.FpMode)
@@ -1227,6 +1257,17 @@ public sealed unsafe partial class CpuCore : IDisposable
             }
         }
         return ExitReason.Halt;
+    }
+
+    /// <summary>A timed turn (<see cref="OutsideDispatchTicks"/>, <see cref="OutsideInterpretTicks"/>), scaled by
+    /// <paramref name="scale"/>.</summary>
+    private void CountOutside(CpuPhase phase, long execTicks, long dispatchTicks, int scale)
+    {
+        OutsideDispatchTicks += Math.Max(0, dispatchTicks) * scale;
+        if (phase is CpuPhase.Interpret or CpuPhase.InterpretVector)
+        {
+            OutsideInterpretTicks += execTicks * scale;
+        }
     }
 
     /// <summary>A host timestamp when the turn is timed (<paramref name="turnStart"/> != 0), else 0.</summary>

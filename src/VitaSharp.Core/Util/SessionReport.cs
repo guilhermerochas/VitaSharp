@@ -383,6 +383,11 @@ public static class SessionReport
             line.Append($"; VFP short-vector mode: interpreted {d.VectorInterpBlocks / fr:F1} blocks/frame ({d.VectorInterpCycles / 1e3 / fr:F1} K cycles/frame), compiled {d.VectorCodeBlocks / fr:F1} blocks/frame ({d.VectorCodeCycles / 1e3 / fr:F1} K cycles/frame)");
         }
 
+        if (d.OutsideDispatchTicks + d.OutsideInterpretTicks > 0)
+        {
+            line.Append(System.Globalization.CultureInfo.InvariantCulture, $"; outside translated code {(d.OutsideDispatchTicks + d.OutsideInterpretTicks) * msPerTick:F0} ms in the span (dispatch {d.OutsideDispatchTicks * msPerTick:F0}, interpreter {d.OutsideInterpretTicks * msPerTick:F0}; sampled)");
+        }
+
         line.Append(InterpretedWhy(d, fr));
 
         return line.ToString();
@@ -563,12 +568,14 @@ public static class SessionReport
         }
 
         yield return VitaSharp.Core.Cpu.CodePrecompiler.BackgroundBudget.Shared.Line();
+        yield return VitaSharp.Core.Cpu.Jit.RequestsLine();
 
         foreach (string l in SteadyThreadLines(proc, frames))
         {
             yield return l;
         }
 
+        yield return VitaSharp.Core.Memory.ThreadSpaces.Line();
         yield return $"PERF uniforms: recycled chunks zeroed {VitaSharp.Core.Gpu.UniformArena.ClearedBytes / 1024.0 / frames:F0} KB/frame in {VitaSharp.Core.Gpu.UniformArena.ClearTicks * 1000.0 / System.Diagnostics.Stopwatch.Frequency / frames:F3} ms/frame; copied by the guest {VitaSharp.Core.Hle.Modules.Gxm.UniformBytesCopied / 1024.0 / frames:F0} KB/frame; slot tails zeroed {VitaSharp.Core.Hle.Modules.Gxm.UniformTailBytesZeroed / 1024.0 / frames:F0} KB/frame; read from a copy shared in the scene {VitaSharp.Core.Hle.Modules.Gxm.UniformBytesShared / 1024.0 / frames:F0} KB/frame; managed chunks made {VitaSharp.Core.Gpu.UniformArena.NewManagedChunks} ({VitaSharp.Core.Gpu.UniformArena.NewManagedChunkBytes / 1048576.0:F1} MB)" + (VitaSharp.Core.Hle.Modules.Gxm.UbZeroCheckDraws > 0 ? $"; check: {VitaSharp.Core.Hle.Modules.Gxm.UbZeroCheckBad} of {VitaSharp.Core.Hle.Modules.Gxm.UbZeroCheckDraws} slices with unwritten words" : "");
         if (VitaSharp.Core.Hle.Modules.Gxm.UbStatReport() is { } ubs)
         {
@@ -583,6 +590,7 @@ public static class SessionReport
         yield return VitaSharp.Core.Gpu.DrawCopyStats.Line(frames);
         yield return VitaSharp.Core.Gpu.DrawStageStats.Line(frames);
 
+        yield return VitaSharp.Core.Gpu.IndexRangeStats.Line(frames);
         // scenes into a buffer still displayed: the worker waits for its release, and draws kicked meanwhile read a copy
         // of their geometry; both reuse their objects (a count that keeps growing means something allocates per scene)
         yield return $"PERF held scenes: {VitaSharp.Core.Gpu.GeometrySnapshot.Taken / (double)frames:F2} geometry snapshots/frame ({VitaSharp.Core.Gpu.GeometrySnapshot.CopiedBytes / 1024.0 / frames:F0} KB/frame copied), {VitaSharp.Core.Gpu.GeometrySnapshot.Made} snapshot objects and {VitaSharp.Core.Hle.Modules.Gxm.DisplayWaitsMade} display waits made in all (reused once passed); {VitaSharp.Core.Gpu.GeometrySnapshot.PoolText()}; {VitaSharp.Core.Gpu.GeometrySnapshot.PageText(frames)}";

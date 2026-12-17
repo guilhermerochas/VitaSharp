@@ -213,7 +213,7 @@ public sealed partial class SystemMisc
             }
 
             uint segmentBase = module.Segments.TryGetValue(0, out Loader.SegmentInfo first) ? first.Address : 0;
-            lines.Add($"({i}) PC:0x{pc:X8}, SP:0x{sp:X8}(size=0x{size:X8} byte) [{module.Name} + 0x{pc - segmentBase:X8}]");
+            lines.Add($"({i}) PC:0x{pc:X8}, SP:0x{sp:X8}(size=0x{size:X8} byte) [{module.DisplayName} + 0x{pc - segmentBase:X8}]");
         }
 
         lines.Add("=====================================");

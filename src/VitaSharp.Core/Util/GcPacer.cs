@@ -40,6 +40,7 @@ public static class GcPacer
     private static long s_pacedPauseTicks;
     private static int s_lastPacedThreadId;
     private static long s_lastRequestMs = long.MinValue / 2;
+    private static int s_gen0AtRequest;
 
     // since the previous PERF gc window line
     private static int s_windowCollections;
@@ -76,6 +77,12 @@ public static class GcPacer
     /// <summary>The policy (pure): collect once at least the threshold was allocated since the last gen0 collection.</summary>
     internal static bool ShouldCollect(long allocatedSinceLastGen0, long thresholdBytes) =>
         thresholdBytes > 0 && allocatedSinceLastGen0 >= thresholdBytes;
+
+    /// <summary>The request still stands when the pacer's thread gets its core (pure): no collection ran meanwhile.</summary>
+    internal static bool StillNeeded(int gen0AtRequest, int gen0Now)
+    {
+        return gen0AtRequest == gen0Now;
+    }
 
     /// <summary>Once per presented frame (Display), after the frame was handed to the GPU. Reads two runtime counters,
     /// allocates nothing; off: one read of a field.</summary>
@@ -114,6 +121,7 @@ public static class GcPacer
         }
 
         Interlocked.Exchange(ref s_lastRequestMs, now);
+        Volatile.Write(ref s_gen0AtRequest, gen0);
         EnsureThread().Set();
     }
 
@@ -218,7 +226,7 @@ public static class GcPacer
                 var created = new AutoResetEvent(false);
                 s_thread = new Thread(Loop) { IsBackground = true, Name = ThreadName };
                 Volatile.Write(ref s_wake, created);
-                s_thread.Start();
+                HostThreads.StartProcessWide(s_thread);
             }
 
             return s_wake;
@@ -236,6 +244,12 @@ public static class GcPacer
         while (true)
         {
             wake.WaitOne();
+            if (!StillNeeded(Volatile.Read(ref s_gen0AtRequest), GC.CollectionCount(0)))
+            {
+                Volatile.Write(ref s_pending, 0);
+                continue; // the gen0 budget ran out on another thread before this one got a core
+            }
+
             long pauseBefore = GC.GetTotalPauseDuration().Ticks;
             GC.Collect(0, GCCollectionMode.Forced, blocking: true);
             long pause = GC.GetTotalPauseDuration().Ticks - pauseBefore;

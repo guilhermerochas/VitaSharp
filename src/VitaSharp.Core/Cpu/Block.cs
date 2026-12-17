@@ -137,6 +137,13 @@ public sealed unsafe class Block
         _hasCode = true;
     }
 
+    /// <summary>The compiled code went to another place before anything ran it (<see cref="Native.NativeRuntime.MoveToHotCode"/>).</summary>
+    internal void MoveCode(nint entry, Backends.NativeCodeInfo info)
+    {
+        _codeEntry = entry;
+        _codeInfo = info;
+    }
+
     /// <summary>Forgets the compiled code (an evicted block translated ahead).</summary>
     internal void ClearCode()
     {
@@ -756,6 +763,12 @@ public sealed unsafe class BlockCache
     /// <summary>See <see cref="s_codeChanges"/>.</summary>
     public static long CodeChanges => Volatile.Read(ref s_codeChanges);
 
+    /// <summary>The invalidations so far (<see cref="CodeStore.Keep"/>).</summary>
+    internal long Invalidations => Volatile.Read(ref _invalidations);
+
+    /// <summary>The translated code kept between sessions, when the process has one.</summary>
+    internal CodeStore? Store { get; set; }
+
     /// <summary>Test point: called in <see cref="Get"/> between decoding a block and adding it to the cache.</summary>
     internal Action<Block>? AfterDecode { get; set; }
 
@@ -1113,7 +1126,42 @@ public sealed unsafe class BlockCache
         {
             _blocksByPage.Clear();
         }
+
+        ForgetAheadBytes();
     }
+
+    /// <summary>This cache's part of <see cref="Jit.AheadBytes"/>: the code translated ahead for it and not evicted, with
+    /// the blocks the game rewrote since.</summary>
+    internal long AheadBytes;
+
+    /// <summary>The process ended: its code translated ahead no longer counts in <see cref="Jit.AheadBytes"/>, or the next
+    /// game of the same host process would start with the limit spent; what never ran goes back to the arena.</summary>
+    internal void ForgetAhead()
+    {
+        foreach (Block block in _blocks.Snapshot())
+        {
+            if (block.JitState == Jit.AheadPending)
+            {
+                Jit.EvictAhead(block);
+            }
+        }
+
+        ForgetAheadBytes();
+    }
+
+    private void ForgetAheadBytes()
+    {
+        long bytes = Interlocked.Exchange(ref AheadBytes, 0);
+        if (bytes != 0)
+        {
+            Interlocked.Add(ref Jit.AheadBytes, -bytes);
+            CodePrecompiler.RoomMade();
+        }
+    }
+
+    /// <summary>Test point: called when a block that leaves the cache was seen without native code, before it is marked
+    /// (<see cref="Block.Invalidated"/>).</summary>
+    internal Action<Block>? NoCodeSeen { get; set; }
 
     /// <summary>A block left the cache: native exits linked to it must go back through the dispatcher. A block
     /// translated ahead that never ran gives its code back to the arena at once (it was never published).</summary>
@@ -1124,13 +1172,16 @@ public sealed unsafe class BlockCache
             return;
         }
 
-        if (b.NativeEntry != 0)
+        bool codeSeen = b.NativeEntry != 0;
+        if (!codeSeen)
         {
-            Native.NativeRuntime.Unlink(b);
+            b.Owner?.NoCodeSeen?.Invoke(b);
         }
-        else
+
+        // also without code: a JIT worker may be installing it at this moment
+        if (Native.NativeRuntime.Unlink(b) && !codeSeen)
         {
-            b.Invalidated = true;
+            Interlocked.Increment(ref Native.NativeRuntime.RewrittenWhilePublished);
         }
     }
 

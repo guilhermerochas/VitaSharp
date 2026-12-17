@@ -28,7 +28,11 @@ public sealed class GameSensors : IDisposable
     }
 
     /// <summary>Connects them to the session (the keyboard's tilt keys set before stay as the motion fallback).</summary>
-    public void Attach(EmulationSession session) => session.SetSensors(_motion.Motion, _camera, _microphone, _location);
+    public void Attach(EmulationSession session)
+    {
+        session.SetSensors(_motion.Motion, _camera, _microphone, _location);
+        _motion.Attach(session.MotionDemand);
+    }
 
     public void Resume()
     {

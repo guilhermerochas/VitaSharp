@@ -21,6 +21,11 @@
  * the pages the game did not write.
  *   held_partial_rewrite            the rewritten page's rectangle has its new colour (red)
  *   held_partial_rewrite_kept       the rectangles of the pages before and after it are drawn as they were (green)
+ * Then one index buffer the test rewrites, over twelve vertices that never change (two rectangles, the second one's
+ * indices above the first one's): what an emulator finds about the indices at a kick must be what the scene draws.
+ *   held_index_kept                 a held scene with the index buffer unchanged since earlier frames (green, left)
+ *   held_index_rewritten            the next held scene, the indices rewritten before its kick (red, right)
+ *   held_index_rewritten_after      a held scene whose indices are rewritten right after its kick draws the old ones (green)
  * Every scene here is clipped (region clip) to the 128x32 band of its checks: VitaSharp keeps a display-sized colour
  * buffer on the host GPU and writes back to memory only the small rectangles its draws can reach (up to 64x64 pixels,
  * as games read back luminance blocks), so a scene over the whole display would leave the checked pixels unread
@@ -154,6 +159,79 @@ static void partial_rewrite_run(void)
     gfx_free_gpu(uid, buffer);
 }
 
+/* A held scene drawing three rows' worth of indices: the rectangle the index buffer selects. */
+static void indexed_scene(const ColorVertex *vertices, const uint16_t *indices, bool clear, int bandTop)
+{
+    gfx_front_scene_begin();
+    clip_to_band(bandTop);
+    if (clear)
+    {
+        gfx_clear(RGBA(0, 0, 0, 255));
+    }
+    gfx_set_blend(BLEND_NONE);
+    gfx_draw_color_indexed(vertices, indices, HELD_VERTICES, SCE_GXM_PRIMITIVE_TRIANGLES);
+    /* a texture in every frame: see partial_scene */
+    gfx_draw_text(200.0f, 200.0f, 1, RGBA(255, 255, 255, 255), "held");
+    gfx_front_scene_end();
+}
+
+/* The index buffer selects the rectangle whose first vertex is given. */
+static void select_rectangle(uint16_t *indices, int firstVertex)
+{
+    for (int index = 0; index < HELD_VERTICES; index++)
+    {
+        indices[index] = (uint16_t)(firstVertex + index);
+    }
+}
+
+static void index_rewrite_run(void)
+{
+    SceUID vertexUid;
+    SceUID indexUid;
+    ColorVertex *vertices = (ColorVertex *)gfx_alloc_gpu(2 * HELD_VERTICES * sizeof(ColorVertex), false, &vertexUid);
+    uint16_t *indices = (uint16_t *)gfx_alloc_gpu(HELD_VERTICES * sizeof(uint16_t), false, &indexUid);
+    if (vertices == NULL || indices == NULL)
+    {
+        result_add(AREA, "held_index_kept", RESULT_FAIL, "cannot allocate the buffers");
+        return;
+    }
+    gfx_frame_begin(RGBA(0, 0, 0, 255));
+    gfx_frame_end();
+    rect_vertices(vertices, 16.0f, 200.0f, RGBA(0, 255, 0, 255));
+    rect_vertices(vertices + HELD_VERTICES, 64.0f, 200.0f, RGBA(255, 0, 0, 255));
+    select_rectangle(indices, 0);
+    for (int frame = 0; frame < PARTIAL_FRAMES; frame++)
+    {
+        indexed_scene(vertices, indices, true, 192);
+        gfx_flip_away();
+    }
+    const volatile uint32_t *front = gfx_front_pixels();
+    indexed_scene(vertices, indices, true, 192);
+    select_rectangle(indices, HELD_VERTICES);
+    indexed_scene(vertices, indices, false, 192);
+    gfx_flip_away();
+    check_pixel("held_index_kept", front, 24, 208, RGBA(0, 255, 0, 255));
+    check_pixel("held_index_rewritten", front, 72, 208, RGBA(255, 0, 0, 255));
+
+    /* the indices settle again, then change right after the kick */
+    select_rectangle(indices, 0);
+    for (int frame = 0; frame < PARTIAL_FRAMES; frame++)
+    {
+        indexed_scene(vertices, indices, true, 192);
+        gfx_flip_away();
+    }
+    front = gfx_front_pixels();
+    indexed_scene(vertices, indices, true, 192);
+    select_rectangle(indices, HELD_VERTICES);
+    gfx_flip_away();
+    uint32_t kept = front[208 * DISPLAY_STRIDE + 24];
+    uint32_t other = front[208 * DISPLAY_STRIDE + 72];
+    result_check(AREA, "held_index_rewritten_after", kept == RGBA(0, 255, 0, 255) && other == RGBA(0, 0, 0, 255),
+                 "left 0x%08X (expected green), right 0x%08X (expected black)", (unsigned int)kept, (unsigned int)other);
+    gfx_free_gpu(indexUid, indices);
+    gfx_free_gpu(vertexUid, vertices);
+}
+
 void test_graphics_held_run(void)
 {
     SceUID uid;
@@ -202,4 +280,5 @@ void test_graphics_held_run(void)
     gfx_free_gpu(uid, vertices);
 
     partial_rewrite_run();
+    index_rewrite_run();
 }

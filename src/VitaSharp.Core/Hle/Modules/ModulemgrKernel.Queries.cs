@@ -284,7 +284,7 @@ public sealed partial class ModulemgrKernel
             }
             else
             {
-                GuestThread starter = process.Kernel.CreateThread($"start:{module.Name}", module.StartEntry, 0x10000100, 0x40000, 0, 0x70000);
+                GuestThread starter = process.Kernel.CreateThread($"start:{module.DisplayName}", module.StartEntry, 0x10000100, 0x40000, 0, 0x70000);
                 starter.Start(args, argp);
                 result = starter.WaitForExit(30_000) ? starter.ExitStatus : Emulator.ModuleStartFailed;
             }

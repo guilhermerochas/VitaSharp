@@ -348,7 +348,22 @@ void test_input_run_frames(int timeoutSeconds, int minFrames)
                  "0x%08X area %d..%d x %d..%d", (unsigned int)panelResult, panelInfo.minAaX, panelInfo.maxAaX,
                  panelInfo.minAaY, panelInfo.maxAaY);
 
+    /* the sensors work between a start and a stop only: a read without a start is refused, and a new start gives
+       samples again (the checks after this one read them) */
     SceMotionState motion;
+    memset(&motion, 0, sizeof(motion));
+    int stopResult = sceMotionStopSampling();
+    int stoppedResult = sceMotionGetState(&motion);
+    int startResult = sceMotionStartSampling();
+    result_check(AREA, "motion_read_needs_start",
+                 stopResult == 0 && (unsigned int)stoppedResult == 0x80360206u && startResult == 0,
+                 "stop 0x%08X, read 0x%08X (expected 0x80360206), start 0x%08X", (unsigned int)stopResult,
+                 (unsigned int)stoppedResult, (unsigned int)startResult);
+    for (int frame = 0; frame < 3; frame++)
+    {
+        sceDisplayWaitVblankStart();
+    }
+
     memset(&motion, 0, sizeof(motion));
     int motionResult = sceMotionGetState(&motion);
     seen.restAcceleration = vector_length(motion.acceleration);

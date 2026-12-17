@@ -132,7 +132,7 @@ public abstract class HleModule
             {
                 if (returnAddress - segment.Address < segment.Size)
                 {
-                    return $"{module.Name}+0x{returnAddress - segment.Address:X}";
+                    return $"{module.DisplayName}+0x{returnAddress - segment.Address:X}";
                 }
             }
         }

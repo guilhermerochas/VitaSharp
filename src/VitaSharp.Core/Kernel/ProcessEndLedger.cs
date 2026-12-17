@@ -103,7 +103,7 @@ public sealed class ProcessEndLedger
             {
                 if (address - segment.Address < segment.Size)
                 {
-                    return string.Create(CultureInfo.InvariantCulture, $"{module.Name}+0x{address - segment.Address:X}");
+                    return string.Create(CultureInfo.InvariantCulture, $"{module.DisplayName}+0x{address - segment.Address:X}");
                 }
             }
         }

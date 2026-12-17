@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Runtime.InteropServices;
 using VitaSharp.Core.Gpu;
 using VitaSharp.Core.Gxm.Shader;
 using VitaSharp.Core.Memory;
@@ -348,9 +349,8 @@ public sealed class GxmContext
     public Func<uint, GxmFragmentProgram?>? ResolveFragmentProgram;
     private uint _syncedVp, _syncedFp;
 
-    private static void ReadStencil(uint a, ref StencilState stencilState)
+    private static void ReadStencil(ulong v, ref StencilState stencilState)
     {
-        ulong v = GuestMemory.Read<ulong>(a);
         stencilState.Func = (byte)v;
         stencilState.StencilFail = (byte)(v >> 8);
         stencilState.DepthFail = (byte)(v >> 16);
@@ -373,10 +373,11 @@ public sealed class GxmContext
 
     /// <summary>Copies the state guest code may have written into <see cref="State"/>, the programs, the visibility indices
     /// and the set flags.</summary>
-    public void SyncGuestState()
+    public unsafe void SyncGuestState()
     {
         uint h = Handle;
-        uint w = GuestMemory.R32(h + CullModeOffset);
+        byte* memory = GuestMemory.Base; // looked up once: every draw comes through here
+        uint w = GuestMemory.ReadAt<uint>(memory, h + CullModeOffset);
         State.CullMode = (byte)w;
         State.Front.PolygonMode = (byte)(w >> 8);
         State.Back.PolygonMode = (byte)(w >> 16);
@@ -385,7 +386,7 @@ public sealed class GxmContext
             return;
         }
 
-        uint vp = GuestMemory.R32(h + VertexProgramOffset), fp = GuestMemory.R32(h + FragmentProgramOffset);
+        uint vp = GuestMemory.ReadAt<uint>(memory, h + VertexProgramOffset), fp = GuestMemory.ReadAt<uint>(memory, h + FragmentProgramOffset);
         if (vp != _syncedVp || (vp != 0 && VertexProgram == null))
         {
             _syncedVp = vp;
@@ -396,9 +397,9 @@ public sealed class GxmContext
             _syncedFp = fp;
             FragmentProgram = fp == 0 ? null : ResolveFragmentProgram?.Invoke(fp);
         }
-        VisFrontIndex = GuestMemory.R32(h + VisFrontIndexOffset);
-        VisBackIndex = GuestMemory.R32(h + VisBackIndexOffset);
-        ulong b = GuestMemory.Read<ulong>(h + TwoSidedOffset); // bytes 28..35
+        VisFrontIndex = GuestMemory.ReadAt<uint>(memory, h + VisFrontIndexOffset);
+        VisBackIndex = GuestMemory.ReadAt<uint>(memory, h + VisBackIndexOffset);
+        ulong b = GuestMemory.ReadAt<ulong>(memory, h + TwoSidedOffset); // bytes 28..35
         State.TwoSided = (byte)b != 0;
         State.Front.DepthFunc = (byte)(b >> 8);
         State.Back.DepthFunc = (byte)(b >> 16);
@@ -409,21 +410,21 @@ public sealed class GxmContext
         byte flags = (byte)(b >> 56);
         ViewportSet = (flags & ViewportSetFlag) != 0;
         RegionClipSet = (flags & RegionClipSetFlag) != 0;
-        ReadStencil(h + FrontStencilOffset, ref State.Front.Stencil);
-        ReadStencil(h + BackStencilOffset, ref State.Back.Stencil);
-        State.RegionClipMode = GuestMemory.Read<byte>(h + RegionClipModeOffset);
+        ReadStencil(GuestMemory.ReadAt<ulong>(memory, h + FrontStencilOffset), ref State.Front.Stencil);
+        ReadStencil(GuestMemory.ReadAt<ulong>(memory, h + BackStencilOffset), ref State.Back.Stencil);
+        State.RegionClipMode = GuestMemory.ReadAt<byte>(memory, h + RegionClipModeOffset);
         uint c = h + ClipOffset;
-        State.ClipMinX = (int)GuestMemory.R32(c);
-        State.ClipMinY = (int)GuestMemory.R32(c + 4);
-        State.ClipMaxX = (int)GuestMemory.R32(c + 8);
-        State.ClipMaxY = (int)GuestMemory.R32(c + 12);
+        State.ClipMinX = (int)GuestMemory.ReadAt<uint>(memory, c);
+        State.ClipMinY = (int)GuestMemory.ReadAt<uint>(memory, c + 4);
+        State.ClipMaxX = (int)GuestMemory.ReadAt<uint>(memory, c + 8);
+        State.ClipMaxY = (int)GuestMemory.ReadAt<uint>(memory, c + 12);
         uint v = h + ViewportOffset;
-        State.VpOffX = GuestMemory.Read<float>(v);
-        State.VpScaleX = GuestMemory.Read<float>(v + 4);
-        State.VpOffY = GuestMemory.Read<float>(v + 8);
-        State.VpScaleY = GuestMemory.Read<float>(v + 12);
-        State.VpOffZ = GuestMemory.Read<float>(v + 16);
-        State.VpScaleZ = GuestMemory.Read<float>(v + 20);
+        State.VpOffX = GuestMemory.ReadAt<float>(memory, v);
+        State.VpScaleX = GuestMemory.ReadAt<float>(memory, v + 4);
+        State.VpOffY = GuestMemory.ReadAt<float>(memory, v + 8);
+        State.VpScaleY = GuestMemory.ReadAt<float>(memory, v + 12);
+        State.VpOffZ = GuestMemory.ReadAt<float>(memory, v + 16);
+        State.VpScaleZ = GuestMemory.ReadAt<float>(memory, v + 20);
         if (GuestBindings)
         {
             SyncGuestBindings(h);
@@ -433,10 +434,12 @@ public sealed class GxmContext
     /// <summary>Copies the bindings guest code may have written into the C# arrays, counting the changed ones.</summary>
     private void SyncGuestBindings(uint h)
     {
-        int changed = CopyWords(h + StreamsOffset, Streams.AsSpan());
-        changed += CopyWords(h + VertexUniformBuffersOffset, VertexUniformBuffers.AsSpan(0, BoundUniformBuffers));
-        changed += CopyWords(h + FragmentUniformBuffersOffset, FragmentUniformBuffers.AsSpan(0, BoundUniformBuffers));
-        ReadOnlySpan<GxmTextureDesc> textures = GuestMemory.ReadSpan<GxmTextureDesc>(h + FragmentTexturesOffset, FragmentTextures.Length);
+        // one read for all of them: they are next to each other
+        ReadOnlySpan<uint> words = MemoryMarshal.Cast<byte, uint>(GuestMemory.ReadSpan(h + StreamsOffset, (int)(GuestBindingsSize - StreamsOffset)));
+        int changed = CopyWords(words, Streams);
+        changed += CopyWords(words[(int)((VertexUniformBuffersOffset - StreamsOffset) / 4)..], VertexUniformBuffers.AsSpan(0, BoundUniformBuffers));
+        changed += CopyWords(words[(int)((FragmentUniformBuffersOffset - StreamsOffset) / 4)..], FragmentUniformBuffers.AsSpan(0, BoundUniformBuffers));
+        ReadOnlySpan<GxmTextureDesc> textures = MemoryMarshal.Cast<uint, GxmTextureDesc>(words[(int)((FragmentTexturesOffset - StreamsOffset) / 4)..]);
         for (int i = 0; i < textures.Length; i++)
         {
             if (textures[i] != FragmentTextures[i])
@@ -452,11 +455,11 @@ public sealed class GxmContext
         }
     }
 
-    private static int CopyWords(uint address, Span<uint> into)
+    /// <summary>Fills <paramref name="into"/> with the first of <paramref name="words"/>; returns how many changed.</summary>
+    private static int CopyWords(ReadOnlySpan<uint> words, Span<uint> into)
     {
-        ReadOnlySpan<uint> words = GuestMemory.ReadSpan<uint>(address, into.Length);
         int changed = 0;
-        for (int i = 0; i < words.Length; i++)
+        for (int i = 0; i < into.Length; i++)
         {
             if (words[i] != into[i])
             {

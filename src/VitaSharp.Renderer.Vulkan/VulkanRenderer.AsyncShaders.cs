@@ -356,6 +356,11 @@ public sealed unsafe partial class VulkanRenderer
         }
     }
 
+    /// <summary>A shader job is queued or running. A repeated prefetch promotes a queued one (<see cref="PromoteQueuedJob"/>)
+    /// and publishes the module of one that ended under the draw's own key (<see cref="TryProgramLoadModule"/>); with no job
+    /// left, it finds both modules in the table and the pipeline asked (<see cref="_seenDrawSignatures"/>).</summary>
+    public bool PrefetchPending => !_inflight.IsEmpty;
+
     // =================================================================== pipeline prefetch
 
     /// <summary>Scene state the pipeline key depends on, predicted from the last submitted BeginScene with the same

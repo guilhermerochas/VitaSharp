@@ -13,7 +13,7 @@ namespace VitaSharp.Core.Cpu.Backends;
 /// dispatch table). Unsupported instructions are interpreter callouts, exactly like on x64. It shares the command-line
 /// name "native" with <see cref="NativeX64Compiler"/>; the chain keeps whichever the host supports.
 /// </summary>
-public sealed unsafe class NativeArm64Compiler : IBlockCompiler
+public sealed unsafe partial class NativeArm64Compiler : IBlockCompiler
 {
     public static readonly NativeArm64Compiler Instance = new();
 
@@ -58,6 +58,22 @@ public sealed unsafe class NativeArm64Compiler : IBlockCompiler
     /// skip the stores of the state it overwrites first (<see cref="Arm64Emitter.A64Opt.Successors"/>).</param>
     public CompiledBlock? Compile(Block b, Arm64Emitter.Runtime stubs, bool hleCallouts = false, Func<uint, bool, Block?>? successors = null)
     {
+        bool ahead = Jit.CompilingAhead;
+        Jit.CompilingAhead = false; // another compile on this thread says it again
+        CodeStore? store = CodeStore.For(b);
+        byte mode = 0;
+        long codeChanges = 0;
+        if (store != null)
+        {
+            if (Install(store, b, stubs, ahead) is { } installed)
+            {
+                return installed;
+            }
+
+            mode = CodeStore.ModeOf(b.Owner!);
+            codeChanges = b.Owner!.Invalidations;
+        }
+
         long t0 = Stopwatch.GetTimestamp();
         IrBlock ir = Lower(b, stubs, hleCallouts, successors, out long t1);
         long t2 = Stopwatch.GetTimestamp();
@@ -105,6 +121,7 @@ public sealed unsafe class NativeArm64Compiler : IBlockCompiler
                 *(int*)tierUp = (int)Math.Clamp(IlJitCompiler.Instance.HotInstructions / Math.Max(1, b.Insts.Length), 64, int.MaxValue);
             }
         }
+        arm64Emitter.KeepRelocations = store != null;
         if (!arm64Emitter.PrepareWithSlots(ir, stubs, slots, stride, tierUp))
         {
             BackendStats.RejectReason = "register allocation out of spill slots";
@@ -115,28 +132,8 @@ public sealed unsafe class NativeArm64Compiler : IBlockCompiler
         // encoded before the arena lock, which then only covers the allocation
         ReadOnlySpan<byte> bytes = arm64Emitter.AssembleSpan(); // the emitter's buffer: no code array per block
         long encode = Stopwatch.GetTimestamp() - t3;
-        int size = bytes.Length;
-        byte* code = rt.Code.Place(bytes, Jit.ReuseFreedCode);
-        HostFaultAborts.Register((ulong)code, arm64Emitter.FaultSites);
-        Interlocked.Add(ref NativeX64Compiler.CodeBytes, size); // one counter for both native backends (Report)
-        NativeX64Compiler.CountBlock(b.Insts.Length);
-        if (stubs.PatchLinks)
-        {
-            for (int k = 0; k < arm64Emitter.PatchSites.Count; k++)
-            {
-                if (arm64Emitter.PatchSites[k] >= 0)
-                {
-                    slots[k * 2 + 1] = (nint)(code + arm64Emitter.PatchSites[k]);
-                }
-            }
-        }
-
-        rt.Register((nint)code, size, b);
-        if (NativeCodeMap.Enabled)
-        {
-            NativeCodeMap.Add((nint)code, size, b.Start, b.Thumb);
-        }
-
+        var parts = new EncodedParts(arm64Emitter.HotBytes, arm64Emitter.InstructionBytes, arm64Emitter.FaultSites, arm64Emitter.PatchSites);
+        byte* code = PlaceCode(b, bytes, parts, slots, stubs.PatchLinks, out int size, out ushort moveRecord);
         Stats.Phases!.Add(t1 - t0, t2 - t1, arm64Emitter.AllocTicks, t3 - t2 - arm64Emitter.AllocTicks, encode, Stopwatch.GetTimestamp() - t3 - encode);
         CompilePhases.Record(b);
         if (NativeX64Compiler.DumpCode)
@@ -153,7 +150,12 @@ public sealed unsafe class NativeArm64Compiler : IBlockCompiler
             }
         }
 
-        return new CompiledBlock(this, (nint)code, new NativeCodeInfo(size, exits, unlogged, Arm64: true));
+        if (store != null && tierUp == 0)
+        {
+            KeepCode(store, b, ir, returnStack, arm64Emitter, bytes, unlogged, mode, codeChanges); // the emitter's bytes: not linked
+        }
+
+        return Finish(b, code, new NativeCodeInfo(size, exits, unlogged, Arm64: true, moveRecord), ahead);
     }
 
     /// <summary>
@@ -176,6 +178,7 @@ public sealed unsafe class NativeArm64Compiler : IBlockCompiler
         armFrontend.HostFaultExits = HostFaultAborts.Arm64FaultExits; // data aborts through host faults where supported
         List<uint> deps = t_deps ??= new();
         deps.Clear();
+        t_readCode?.Clear();
         bool cross = successors != null && !NativeVerifier.Enabled && CpuCore.Probes == null; // analyses beyond the block
         List<Block>? chain = cross && (Arm64Emitter.Opts & Arm64Emitter.A64Opt.Superblocks) != 0 ? BuildChain(b, successors!, deps) : null;
         IrBlock ir = armFrontend.Translate(b, chain);
@@ -238,8 +241,7 @@ public sealed unsafe class NativeArm64Compiler : IBlockCompiler
 
             (chain ??= [b]).Add(next);
             n += next.Insts.Length;
-            deps.Add(next.Start);
-            deps.Add(next.End);
+            AddDependency(deps, next);
             cur = next;
         }
         return chain;
@@ -300,8 +302,7 @@ public sealed unsafe class NativeArm64Compiler : IBlockCompiler
 
             if (t!.Start < b.Start || t.End > b.End)
             {
-                deps.Add(t.Start);
-                deps.Add(t.End);
+                AddDependency(deps, t);
             }
         }
         if (targets.Count == 0 && !coldPc)

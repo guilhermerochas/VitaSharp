@@ -378,6 +378,10 @@ public static class EnvVars
     /// <summary>=off: the GPU queue releases its semaphore and pulses its progress monitor for every command, as before
     /// (Gpu/GpuQueue.LightSignals; default: only a sleeping worker or a waiting thread is signalled).</summary>
     public const string GpuQueueLight = "VITASHARP_GPU_QUEUE_LIGHT";
+    /// <summary>=1, where the GPU worker prefetches (the phone): a repeated draw stops being prefetched on the GPU worker once its
+    /// combination was prefetched there with no shader left to compile, so nothing pending can be pulled forward by
+    /// another repeat (Gpu/GpuQueue.Prefetch.cs). Default: off. The log's PERF prefetch line counts the repeats skipped.</summary>
+    public const string PrefetchSettled = "VITASHARP_PREFETCH_SETTLED";
     /// <summary>=0: one process's GPU scene at a time (the others' submissions wait); default: processes sharing the GPU
     /// (the shell and an application) keep a scene open each and the backend interleaves their renderings
     /// (Gpu/GpuQueue.InterleaveScenes).</summary>
@@ -399,6 +403,23 @@ public static class EnvVars
     /// pin, backedge, fuse, pair, vcache, fpcr, fpcheck, dirty, lit, patch, cond, stub, succ, count, fence, group, fpentry,
     /// packed, chain, vlazy, assoc, scache, guard, rsb, sdirect, abase; see Arm64Emitter.A64Opt and docs/notes/native-jit.md).</summary>
     public const string NativeA64NoOpt = "VITASHARP_NATIVE_A64_NOOPT";
+    /// <summary>1 (A/B; default: off): a block the game runs again without code goes straight to the JIT workers
+    /// (Cpu/CodeCache.cs, Jit.Request; only where BlockCache.CoveredDemandRuns is set, the phone) instead of waiting in the
+    /// background translation's queue behind the guesses, the guesses leave the code arena's last 32 MB to the game, and
+    /// with the arena full they give their code up to it. The log's PERF jit requests line counts the requests.</summary>
+    public const string JitGameFirst = "VITASHARP_JIT_GAME_FIRST";
+    /// <summary>1 (A/B; default: off): less work without use (Util/IdleSavings.cs): a block goes to one background
+    /// translation run instead of all, the runs sleep with the translated code at its limit, the phone's motion sensors are
+    /// on only while the game samples them instead of always in the foreground, and the core meter keeps its files open and
+    /// samples once a second instead of five times.</summary>
+    public const string IdleSavings = "VITASHARP_IDLE_SAVINGS";
+    /// <summary>1 (A/B; default: off): ARM64 backend puts each block's executed part next to those of the blocks the guest
+    /// reached around the same time, and its cold paths (exits to the dispatcher, abort exits, literals) apart from them
+    /// (NativeRuntime.HotCode): fewer instruction cache lines and pages for the same code.</summary>
+    public const string JitHotCode = "VITASHARP_JIT_HOTCODE";
+    /// <summary>1 (A/B; default: off): ARM64 backend keeps the translated code of the blocks a session ran in the app's own
+    /// folder and the next session installs it instead of translating them again (Cpu/CodeStore.cs).</summary>
+    public const string JitCodeStore = "VITASHARP_JIT_CODE_STORE";
     public const string NativeNoinline = "VITASHARP_NATIVE_NOINLINE";
     public const string NativeNolink = "VITASHARP_NATIVE_NOLINK";
     public const string NativeTierup = "VITASHARP_NATIVE_TIERUP";
@@ -474,6 +495,9 @@ public static class EnvVars
     /// <summary>1 = every process runs in the first process's address space (the model before per-process address
     /// spaces: executables linked at addresses another process uses cannot run next to it).</summary>
     public const string SharedAddressSpace = "VITASHARP_SHARED_ADDRESS_SPACE";
+    /// <summary>1 (A/B; default: off): a guest memory access looks the thread's address space up only while a thread works
+    /// in another space than the first, instead of always once a second space exists (Memory.ThreadSpaces).</summary>
+    public const string ThreadSpaces = "VITASHARP_THREAD_SPACES";
     public const string ShadercOpt = "VITASHARP_SHADERC_OPT";
     /// <summary>0 (A/B): no background shaderc warm-up at renderer start (ShaderCompiler.WarmProcessInBackground).</summary>
     public const string ShadercWarm = "VITASHARP_SHADERC_WARM";
@@ -555,6 +579,10 @@ public static class EnvVars
 
 
     public const string Texdirty = "VITASHARP_TEXDIRTY";
+    /// <summary>=1 (diagnostic): the PERF texhash line, why the renderer hashed each texture's memory again (first time,
+    /// page written, only an edge page, grace sweep, forced, no tracking...), the bytes and how many were uploaded
+    /// (Gpu/TextureCheckStats.cs). Default: off.</summary>
+    public const string TexhashStats = "VITASHARP_TEXHASH_STATS";
     /// <summary>=0: vertex and index data are uploaded for every draw (no cached copies of unchanged ranges).</summary>
     public const string VertexCache = "VITASHARP_VERTEX_CACHE";
     /// <summary>1: vertex/index ranges below 16 KB are cached too, sub-allocated from large buffers (VulkanRenderer.VertexCache.cs).</summary>
@@ -603,6 +631,11 @@ public static class EnvVars
     /// copy arrays above 8 MB dropped when their draws ran. Default: each free snapshot keeps its copy array and a kick
     /// takes the one that fits best (no new array once the pool holds the largest scenes in flight).</summary>
     public const string GxmPool = "VITASHARP_GXM_POOL";
+    /// <summary>=1: the lowest and highest index that the kick of a held scene finds for each draw go with the draw, and the
+    /// GPU worker does not read its indices again, unless their pages may have been written around the kick
+    /// (Gpu/GeometrySnapshot.IndexRange.cs; needs the copy of written pages only, which the phone has). Default: off.
+    /// The log's PERF index range line says how many draws took each path.</summary>
+    public const string IndexRangeCarry = "VITASHARP_INDEX_RANGE_CARRY";
     /// <summary>=all (A/B): a uniform buffer's copy stops at any bound buffer address after it, also at indices the
     /// program does not read (default: only the program's own buffers bound the copy).</summary>
     public const string UbClamp = "VITASHARP_UB_CLAMP";

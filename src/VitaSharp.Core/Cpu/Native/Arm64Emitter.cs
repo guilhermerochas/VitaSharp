@@ -327,6 +327,20 @@ public sealed unsafe partial class Arm64Emitter
     private static readonly int[] s_noRegisters = [], s_calleeSavedSra = [21, 22, 23, 24, 25, 27], s_calleeSavedSraCounting = [21, 22, 23, 24, 25];
     private bool _pin, _backEdge, _fuse, _pair, _vcache, _lazyFpcr, _fastFpCheck, _dirtyReg, _storeLit;
 
+    /// <summary>Records where the block's code has host addresses (<see cref="Arm64Assembler.KeepRelocations"/>).</summary>
+    public bool KeepRelocations
+    {
+        get => _assembler.KeepRelocations;
+        set => _assembler.KeepRelocations = value;
+    }
+
+    /// <summary>With <see cref="KeepRelocations"/>, after the block was encoded: its host addresses.</summary>
+    public List<CodeRelocation> Relocations => _assembler.Relocations;
+
+    /// <summary>The addresses code compiled for <paramref name="rt"/> and <paramref name="slots"/> holds.</summary>
+    internal static HostAddresses HostAddressesOf(Runtime rt, nint* slots, int slotWords) =>
+        new(rt.Epilogue, rt.Callout, rt.CodeBase, s_gensBase, (ulong)slots, slotWords);
+
     private nint* _slotBase;
     private int _slotStride;
     private Func<int, nint>? _slotFromBase;
@@ -372,6 +386,7 @@ public sealed unsafe partial class Arm64Emitter
         _ir = ir;
         _rt = rt;
         _assembler.Reset();
+        HotBytes = 0;
         PatchSites.Clear();
         A64Opt opts = Opts;
         _pin = rt.PinnedCounters;
@@ -588,6 +603,11 @@ public sealed unsafe partial class Arm64Emitter
             exclusiveSinceMark |= insts[i].Op is IrOp.LdrEx or IrOp.StrEx;
             Lower(insts[i], slotFor, ref exitIndex);
         }
+        if (_stub && EndsInJump(_assembler.Words))
+        {
+            HotBytes = _assembler.Count * 4; // everything below is entered by a branch only
+        }
+
         _exitCost = 0; // the abort path charges the whole block
         if (_abortReloadUsed)
         {
@@ -832,7 +852,7 @@ public sealed unsafe partial class Arm64Emitter
                 StorePc(p);
             }
 
-            assembler.LdrLit(X16, (ulong)slot);
+            LoadSlotAddress(slot);
             assembler.B(_slotPath);
         }
         foreach ((int label, nint slot, uint? pc) in _coldExits)
@@ -843,7 +863,7 @@ public sealed unsafe partial class Arm64Emitter
                 StorePc(p);
             }
 
-            assembler.LdrLit(X16, (ulong)slot);
+            LoadSlotAddress(slot);
             assembler.B(_tail);
         }
         if (_slotPathUsed)
@@ -881,13 +901,46 @@ public sealed unsafe partial class Arm64Emitter
     /// </summary>
     public List<(uint Start, uint End, uint Stub)> FaultSites { get; } = new();
 
+    /// <summary>After <see cref="Prepare"/>: the bytes of the block before its cold paths (0: not laid out apart); no
+    /// path falls from one part into the other.</summary>
+    public int HotBytes { get; private set; }
+
+    /// <summary>After <see cref="Prepare"/>: the bytes of instructions, the literal pool after them not counted.</summary>
+    public int InstructionBytes => _assembler.Count * 4;
+
+    /// <summary>Whether the last instruction is an unconditional B, BR or RET.</summary>
+    private static bool EndsInJump(IReadOnlyList<uint> words)
+    {
+        if (words.Count == 0)
+        {
+            return false;
+        }
+
+        uint last = words[^1];
+        return (last & 0xFC000000) == 0x14000000 || (last & 0xFFFFFC1F) is 0xD61F0000 or 0xD65F0000;
+    }
+
     /// <summary>The words of the prepared block (tests).</summary>
     public IReadOnlyList<uint> Words => _assembler.Words;
 
     private void JumpTo(ulong target)
     {
-        _assembler.LdrLit(X16, target);
+        _assembler.LdrLit(X16, target, target == _rt.Epilogue ? RelocationKind.Epilogue : RelocationKind.Unknown);
         _assembler.Br(X16);
+    }
+
+    /// <summary>x16 = the address of an exit's link slot.</summary>
+    private void LoadSlotAddress(nint slot)
+    {
+        long word = _slotBase == null ? -1 : (nint*)slot - _slotBase;
+        if (word is >= 0 and <= ushort.MaxValue)
+        {
+            _assembler.LdrLit(X16, (ulong)slot, RelocationKind.Slot, (ushort)word);
+        }
+        else
+        {
+            _assembler.LdrLit(X16, (ulong)slot);
+        }
     }
 
     // ------------------------------------------------------------------ operand helpers
@@ -2079,12 +2132,12 @@ public sealed unsafe partial class Arm64Emitter
                         _coldExits.Add((ret, slot, coldPc ? x.Imm : (uint?)null));
                         return;
                     }
-                    assembler.LdrLit(X16, (ulong)slot);
+                    LoadSlotAddress(slot);
                     assembler.LdrX(X17, X16, 0);
                     assembler.Cbz(X17, ret2, true);
                     assembler.Br(X17);
                     assembler.Bind(ret);
-                    assembler.LdrLit(X16, (ulong)slot);
+                    LoadSlotAddress(slot);
                     assembler.Bind(ret2);
                     assembler.StrX(X16, State, s_offLastExitSlot);
                     JumpTo(_rt.Epilogue);
@@ -2098,7 +2151,7 @@ public sealed unsafe partial class Arm64Emitter
                 if (_pin)
                 {
                     // the slot address first (it is also the return path's LastExitSlot), the link target load early
-                    assembler.LdrLit(X16, (ulong)slot);
+                    LoadSlotAddress(slot);
                     EmitAccounting();
                     assembler.LdrX(X17, X16, 0);
                     if (_stub)
@@ -2131,12 +2184,12 @@ public sealed unsafe partial class Arm64Emitter
                 }
                 EmitAccounting();
                 WindowChecks(ret, linkBreak);
-                assembler.LdrLit(X16, (ulong)slot);
+                LoadSlotAddress(slot);
                 assembler.LdrX(X17, X16, 0);
                 assembler.Cbz(X17, ret, true);
                 assembler.Br(X17);
                 assembler.Bind(ret);
-                assembler.LdrLit(X16, (ulong)slot);
+                LoadSlotAddress(slot);
                 ExitSlot();
                 return;
             }
@@ -2206,7 +2259,7 @@ public sealed unsafe partial class Arm64Emitter
                         }
                         BranchCompare(assembler, _nativeFlags, X4, X1, ifEqual: false, ret, X2);
                         assembler.Bind(hit);
-                        assembler.LdrLit(_scratchA, _rt.CodeBase);
+                        assembler.LdrLit(_scratchA, _rt.CodeBase, RelocationKind.CodeBase);
                         assembler.Add(_scratchA, _scratchA, X4, Shift.Lsr, 32, x: true);
                         assembler.Br(_scratchA);
                         assembler.Bind(ret);
@@ -2361,7 +2414,7 @@ public sealed unsafe partial class Arm64Emitter
         assembler.MovImm(X1, op);
         assembler.MovImm(X2, ins);
         assembler.MovImm(X3, pc);
-        assembler.LdrLit(X16, _rt.Callout);
+        assembler.LdrLit(X16, _rt.Callout, RelocationKind.Callout);
         assembler.Blr(X16);
         if (_sra)
         {
@@ -2883,7 +2936,7 @@ public sealed unsafe partial class Arm64Emitter
     private void GenPointer(int addr)
     {
         _assembler.Ubfx(X2, addr, 3, 12); // (addr >> 3) & (ExclusiveStripes - 1)
-        _assembler.LdrLit(X3, s_gensBase);
+        _assembler.LdrLit(X3, s_gensBase, RelocationKind.ExclusiveTable);
         _assembler.Add(X3, X3, X2, Shift.Lsl, 2, x: true);
     }
 

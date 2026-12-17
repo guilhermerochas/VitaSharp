@@ -448,7 +448,16 @@ public sealed unsafe partial class NativeRuntime
         Volatile.Write(ref *(ulong*)e, key == NoKey ? NoKey : PackedEntry(key, code)); // key and offset in one store
     }
 
-    /// <summary>Makes a native block reachable from indirect exits.</summary>
+    /// <summary>Test point: called in <see cref="Publish"/> between its first check and the write to the table.</summary>
+    internal Action<Block>? Publishing { get; set; }
+
+    /// <summary>Blocks whose guest code was rewritten while another thread made their native code reachable (log and F8
+    /// report): without the block's lock in <see cref="Publish"/> and <see cref="Unlink"/>, the old code stayed reachable.</summary>
+    internal static long RewrittenWhilePublished;
+
+    /// <summary>Makes a native block reachable from indirect exits. Under the block's lock, as <see cref="Link"/>: an
+    /// invalidation (<see cref="Unlink"/>) or a tier-up (<see cref="Retire(Block)"/>) comes whole before, and nothing is
+    /// published, or whole after, and takes the entry back.</summary>
     public void Publish(Block b)
     {
         if (b.NativeEntry == 0 || b.Invalidated || NoLink)
@@ -456,21 +465,33 @@ public sealed unsafe partial class NativeRuntime
             return;
         }
 
+        Publishing?.Invoke(b);
         DispatchEntry* e = EntryOf(b);
         uint key = KeyOf(b);
-        lock (_dispatchLock)
+        lock (b)
         {
-            if (TwoWay && e[1].Key == key)
+            nint entry = b.NativeEntry;
+            if (b.Invalidated || entry == 0)
             {
-                Write(e + 1, key, b.NativeEntry);
+                Interlocked.Increment(ref RewrittenWhilePublished);
                 return;
             }
-            if (TwoWay && e->Key != key && e->Key != NoKey)
-            {
-                Write(e + 1, e->Key, e->Code); // the previous one moves to the second way
-            }
 
-            Write(e, key, b.NativeEntry);
+            lock (_dispatchLock)
+            {
+                if (TwoWay && e[1].Key == key)
+                {
+                    Write(e + 1, key, entry);
+                    return;
+                }
+
+                if (TwoWay && e->Key != key && e->Key != NoKey)
+                {
+                    Write(e + 1, e->Key, e->Code); // the previous one moves to the second way
+                }
+
+                Write(e, key, entry);
+            }
         }
     }
 
@@ -544,13 +565,22 @@ public sealed unsafe partial class NativeRuntime
         Interlocked.Increment(ref Links);
     }
 
-    /// <summary>Clears every slot that jumps into the block (its code is stale: the guest rewrote it).</summary>
-    public static void Unlink(Block b)
+    /// <summary>Marks the block and clears every slot and table entry that jumps into it (its code is stale: the guest
+    /// rewrote it). The native entry is read after the mark, under the lock: a thread that installs the code meanwhile
+    /// either finds the mark or is found here. Returns whether the block had native code.</summary>
+    public static bool Unlink(Block b)
     {
         lock (b)
         {
             b.Invalidated = true;
-            DetachNative(b, b.NativeEntry);
+            nint entry = b.NativeEntry;
+            if (entry == 0)
+            {
+                return false;
+            }
+
+            DetachNative(b, entry);
+            return true;
         }
     }
 

@@ -129,7 +129,12 @@ public static unsafe class Jit
     /// <summary>Legacy totals (all backends).</summary>
     public static long CompiledBlocks => Chain.Sum(c => c.Stats.Blocks);
 
-    private static readonly BlockingCollection<Block> s_queue = new(new ConcurrentQueue<Block>());
+    /// <summary>The blocks the game asked for and the host time of each request (<see cref="JitRequests"/>).</summary>
+    private static readonly BlockingCollection<(Block Block, long Asked)> s_queue = new(new ConcurrentQueue<(Block Block, long Asked)>());
+
+    /// <summary>The "PERF jit requests" line.</summary>
+    internal static string RequestsLine() => JitRequests.Shared.Line(s_queue.Count);
+
     private static int s_workersStarted;
     private static int s_inFlight; // queued or compiling
 
@@ -142,15 +147,27 @@ public static unsafe class Jit
 
     public static void Enqueue(Block b)
     {
+        Request(b);
+    }
+
+    /// <summary>The game needs <paramref name="b"/> now: it goes to the JIT workers, whose queue holds only such blocks;
+    /// false when it is queued, compiled or translated ahead already (one translation, whoever asks).</summary>
+    public static bool Request(Block b)
+    {
         if (!Enabled || Interlocked.CompareExchange(ref b.JitState, 1, 0) != 0)
         {
-            return;
+            return false;
         }
 
         Interlocked.Increment(ref s_inFlight);
         EnsureWorkers();
-        s_queue.Add(b);
+        JitRequests.Shared.Ask();
+        s_queue.Add((b, System.Diagnostics.Stopwatch.GetTimestamp()));
+        return true;
     }
+
+    /// <summary>The compile workers of the process.</summary>
+    internal static int WorkerCount => Math.Clamp(Environment.ProcessorCount / 4, 1, 3);
 
     /// <summary>Host priority of the compile workers: the guest threads' (never below it, since a guest thread
     /// interprets a hot block until a worker compiled it; see <see cref="Util.HostThreads"/>).</summary>
@@ -163,14 +180,13 @@ public static unsafe class Jit
             return;
         }
 
-        int n = Math.Clamp(Environment.ProcessorCount / 4, 1, 3);
-        for (int i = 0; i < n; i++)
+        for (int i = 0; i < WorkerCount; i++)
         {
             var t = new Thread(() =>
             {
                 Util.NativeThread.Register("JIT worker", Util.NativeThread.Role.JitWorker);
                 Util.HostThreads.Apply(Util.HostThreads.Role.JitWorker);
-                foreach (Block b in s_queue.GetConsumingEnumerable())
+                foreach ((Block b, long asked) in s_queue.GetConsumingEnumerable())
                 {
                     try
                     {
@@ -178,6 +194,7 @@ public static unsafe class Jit
                     }
                     finally
                     {
+                        JitRequests.Shared.End(System.Diagnostics.Stopwatch.GetTimestamp() - asked, ready: b.JitState == 2);
                         Interlocked.Decrement(ref s_inFlight);
                     }
                 }
@@ -187,7 +204,7 @@ public static unsafe class Jit
                 Name = $"JIT worker {i}",
                 Priority = WorkerPriority
             };
-            t.Start();
+            Util.HostThreads.StartProcessWide(t);
         }
     }
 
@@ -197,12 +214,38 @@ public static unsafe class Jit
     {
         try
         {
-            compile(b);
+            CompileGivingUpGuesses(b, compile);
         }
         catch (Exception e)
         {
             Util.Log.WarnOnce($"jit-compile-{e.GetType().Name}", $"[JIT] {b} not compiled, interpreted instead: {e.GetType().Name} {e.Message}");
             b.JitState = 3;
+        }
+    }
+
+    /// <summary>The code a request takes back from the guesses each time it finds the arena full.</summary>
+    private const int GivenUpPerRequest = 64 << 10;
+
+    /// <summary>Compiles a block the game asked for; with the arena full and <see cref="CodeCache.GameFirst"/>, guesses that
+    /// never ran give up their code and the block goes there. It ends: each new try needs a guess that was given up.</summary>
+    private static void CompileGivingUpGuesses(Block b, Action<Block> compile)
+    {
+        while (true)
+        {
+            try
+            {
+                compile(b);
+                return;
+            }
+            catch (OutOfMemoryException)
+            {
+                if (!CodeCache.GameFirst || !CodePrecompiler.GiveUpGuesses(GivenUpPerRequest))
+                {
+                    throw;
+                }
+
+                ReuseFreedCode = true; // on this thread from now on: the end of the arena was reached
+            }
         }
     }
 
@@ -231,9 +274,9 @@ public static unsafe class Jit
     /// The most native code the ahead-of-time translation may keep in the arena (what ran and what waits to run), the
     /// rest being for the code the game compiles while it runs (a full arena would leave every later block
     /// interpreted): 128 MiB on a desktop (Assassin's Creed III: Liberation runs ~150k distinct blocks, ~48 MiB, in its
-    /// first minutes), 64 MiB on Android, where memory is shorter.
+    /// first minutes), 64 MiB on Android, where memory is shorter. Tests may lower it.
     /// </summary>
-    public static readonly long AheadBudget = DefaultAheadBudget(OperatingSystem.IsAndroid());
+    public static long AheadBudget = DefaultAheadBudget(OperatingSystem.IsAndroid());
 
     /// <summary>The most speculative code waiting to run (<see cref="SpeculativeBytes"/>): beyond it the
     /// precompilation evicts its oldest speculative blocks that never ran (<see cref="CodePrecompiler"/>), so the arena
@@ -248,8 +291,28 @@ public static unsafe class Jit
 
     public static long DefaultSpeculativeBudget(bool android) => android ? 24L << 20 : 64L << 20;
 
-    /// <summary>Whether ahead-of-time translation may still use the native code arena (<see cref="AheadBudget"/>).</summary>
-    public static bool ArenaHasRoomForAhead() => Volatile.Read(ref AheadBytes) < AheadBudget;
+    /// <summary>The end of the code arena, kept for the blocks the game asks for (<see cref="CodeCache.GameFirst"/>).</summary>
+    internal const long ArenaKeptForRequests = 32L << 20;
+
+    /// <summary>Whether the ahead-of-time translation may place code with <paramref name="arenaLeft"/> bytes of the arena left.</summary>
+    internal static bool LeavesRoomForRequests(long arenaLeft) => !CodeCache.GameFirst || arenaLeft > ArenaKeptForRequests;
+
+    /// <summary>Bytes of the code arena never used, or given back. The code of an ended game stays in the arena, though it
+    /// no longer counts in <see cref="AheadBytes"/>.</summary>
+    internal static long ArenaLeft()
+    {
+        if (!Native.NativeRuntime.IsCreated)
+        {
+            return Native.ExecutableMemory.ReserveSize;
+        }
+
+        Native.ExecutableMemory arena = Native.NativeRuntime.Instance.Code;
+        return Native.ExecutableMemory.ReserveSize - arena.Used + arena.FreeBytes;
+    }
+
+    /// <summary>Whether ahead-of-time translation may still use the native code arena (<see cref="AheadBudget"/>, and the
+    /// end of the arena kept for the game, <see cref="ArenaKeptForRequests"/>).</summary>
+    public static bool ArenaHasRoomForAhead() => Volatile.Read(ref AheadBytes) < AheadBudget && LeavesRoomForRequests(ArenaLeft());
 
     /// <summary>Whether the native backends place the code compiled on this thread in ranges freed by
     /// <see cref="EvictAhead"/> first (the precompilation's threads: an x64 placement then encodes twice).</summary>
@@ -314,6 +377,11 @@ public static unsafe class Jit
         }
 
         Interlocked.Add(ref AheadBytes, -size);
+        if (b.Owner is { } owner)
+        {
+            Interlocked.Add(ref owner.AheadBytes, -size);
+        }
+
         Interlocked.Increment(ref EvictedBlocks);
         Interlocked.Add(ref EvictedBytes, size);
         if (entry != 0 && size > 0)
@@ -321,6 +389,7 @@ public static unsafe class Jit
             Native.NativeRuntime.Instance.Release(entry, size);
         }
 
+        CodePrecompiler.RoomMade(); // last: the count and the arena both have the room by now
         return true;
     }
 
@@ -349,6 +418,13 @@ public static unsafe class Jit
         }
 
         b.FirstUse = Interlocked.Increment(ref s_uses);
+        if (b.NativeInfo is { MoveRecord: > 0 } info)
+        {
+            // the order in which the guest reaches its blocks is the order they go into the hot code
+            nint entry = Native.NativeRuntime.Instance.MoveToHotCode(b, b.CodeEntry, ref info);
+            b.MoveCode(entry, info);
+        }
+
         b.NativeEntry = b.CodeEntry;
         Native.NativeRuntime.Instance.Publish(b);
         b.Owner?.FirstUse?.Invoke(b);
@@ -380,8 +456,14 @@ public static unsafe class Jit
         }
     }
 
+    /// <summary>The block being compiled on this thread is translated ahead: it is published later, if ever
+    /// (<see cref="ActivateAhead"/>).</summary>
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Style", "IDE1006", Justification = "[ThreadStatic] flag, set per compile")]
+    [ThreadStatic] internal static bool CompilingAhead;
+
     private static void CompileHere(Block b, bool ahead)
     {
+        CompilingAhead = ahead;
         IBlockCompiler[] chain = Chain;
         if (b.Tier >= chain.Length)
         {
@@ -398,6 +480,7 @@ public static unsafe class Jit
 #else
         CompiledBlock? cb = backend.Compile(b);
 #endif
+        CompilingAhead = false; // a backend that does not move code did not read it
 
         long dt = System.Diagnostics.Stopwatch.GetTimestamp() - t0;
         BackendStats backendStats = backend.Stats;
@@ -430,6 +513,11 @@ public static unsafe class Jit
             if (cb.Native is { } info)
             {
                 Interlocked.Add(ref AheadBytes, info.Size);
+                if (b.Owner is { } owner)
+                {
+                    Interlocked.Add(ref owner.AheadBytes, info.Size);
+                }
+
                 if (b.Speculative)
                 {
                     Interlocked.Add(ref SpeculativeBytes, info.Size);

@@ -1,4 +1,6 @@
 using System.Globalization;
+using System.Runtime.InteropServices;
+using VitaSharp.Core.Cpu.Native;
 using VitaSharp.Core.Gpu;
 
 namespace VitaSharp.Core.Util;
@@ -24,6 +26,9 @@ public static class MeasureKeys
     {
         return Format(GcPacer.ThresholdInEffectKb)
             + MeasurementKeys(backend)
+            + WorkerKeys()
+            + CodeKeys()
+            + BatchKeys()
             + HostThreadKeys(backend?.PresentPath, GpuSubmitterThread.Changed != null, Kernel.Scheduler.StarvedPick, Kernel.Scheduler.CoreAffinity);
     }
 
@@ -47,6 +52,29 @@ public static class MeasureKeys
             + $", {EnvVars.AndroidSurfaceSize} {SurfaceSize ?? "the window's own"}{Asked(EnvVars.AndroidSurfaceSize)}"
             + $", {EnvVars.MeasureResScale} {scale}{Asked(EnvVars.MeasureResScale)}";
     }
+
+    /// <summary>The keys of the GPU worker's work for each draw.</summary>
+    private static string WorkerKeys() =>
+        $", {EnvVars.PrefetchSettled} {State(GpuQueue.s_skipSettledKey)}"
+            + $", {EnvVars.IndexRangeCarry} {State(GeometrySnapshot.CarryIndexRanges)}"
+            + $", {EnvVars.TexhashStats} {State(TextureCheckStats.Enabled)}";
+
+    /// <summary>The keys of the ARM64 code, known once its runtime exists.</summary>
+    private static string CodeKeys()
+    {
+        bool running = RuntimeInformation.ProcessArchitecture == Architecture.Arm64 && NativeRuntime.IsCreated;
+        return $", {EnvVars.JitHotCode} {(running ? State(NativeRuntime.HotCode) : "no ARM64 code")}"
+            + $", {EnvVars.JitCodeStore} {(running ? State(Cpu.CodeStore.Enabled) : "no ARM64 code")}";
+    }
+
+    /// <summary>The keys of the CPU work that act on every system: the old behaviour next to the new one in a
+    /// build.</summary>
+    private static string BatchKeys() =>
+        $", {EnvVars.IdleSavings} {State(IdleSavings.Enabled)}"
+            + $", {EnvVars.JitGameFirst} {State(Cpu.CodeCache.GameFirst)}"
+            + $", {EnvVars.ThreadSpaces} {State(Memory.ThreadSpaces.Enabled)}";
+
+    private static string State(bool on) => on ? "on" : "off";
 
     private static string Asked(string key)
     {

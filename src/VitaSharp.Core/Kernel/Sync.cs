@@ -5102,7 +5102,7 @@ public static class TimerDispatcher
             if (s_thread == null)
             {
                 s_thread = new Thread(Run) { IsBackground = true, Name = "Kernel timers" };
-                s_thread.Start();
+                Util.HostThreads.StartProcessWide(s_thread); // a waiter's memory is written in the waiter's own space
             }
 
             s_poked = true;

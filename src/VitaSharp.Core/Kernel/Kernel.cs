@@ -114,7 +114,7 @@ public sealed class Kernel
             {
                 if (a >= segmentInfo.Address && a - segmentInfo.Address < segmentInfo.Size)
                 {
-                    return $"{a:X8}({loadedModule.Name}+{(idx == 0 ? "" : $"s{idx}:")}{a - segmentInfo.Address:X})";
+                    return $"{a:X8}({loadedModule.DisplayName}+{(idx == 0 ? "" : $"s{idx}:")}{a - segmentInfo.Address:X})";
                 }
             }
         }

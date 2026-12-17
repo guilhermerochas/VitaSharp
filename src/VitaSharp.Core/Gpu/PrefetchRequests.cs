@@ -22,9 +22,36 @@ internal sealed class PrefetchRequests
 
     private readonly ulong[] _marks = new ulong[Ways * Sets];
 
+    /// <summary>What <see cref="Ask"/> found: a combination never asked for, one asked for, one that needs no more
+    /// prefetch (<see cref="Settle"/>).</summary>
+    public enum Answer
+    {
+        New, Known, Settled
+    }
+
     /// <summary>True the first time a draw with this key is asked for, and marks it. Several threads may call: a lost
     /// mark only means one more request.</summary>
-    public bool FirstTime(ulong key)
+    public bool FirstTime(ulong key) => Ask(key) == Answer.New;
+
+    /// <summary>A settled mark is the key without its low bit, which every key has set (<see cref="TryKey"/>).</summary>
+    private static ulong SettledMark(ulong key) => key & ~1UL;
+
+    /// <summary>The worker prefetched a draw with this key with nothing pending before or after: another one would start
+    /// nothing. Of a mark lost meanwhile nothing is recorded: the next draw asks again.</summary>
+    public void Settle(ulong key)
+    {
+        Span<ulong> marks = _marks.AsSpan((int)(key >> 55) * Ways, Ways);
+        for (int i = 0; i < marks.Length; i++)
+        {
+            if (Interlocked.CompareExchange(ref marks[i], SettledMark(key), key) == key)
+            {
+                return;
+            }
+        }
+    }
+
+    /// <summary>Asks for a draw with this key and marks a new one.</summary>
+    public Answer Ask(ulong key)
     {
         int set = (int)(key >> 55) * Ways; // the top 9 bits: the set
         Span<ulong> marks = _marks.AsSpan(set, Ways);
@@ -34,7 +61,12 @@ internal sealed class PrefetchRequests
             ulong mark = marks[i];
             if (mark == key)
             {
-                return false;
+                return Answer.Known;
+            }
+
+            if (mark != 0 && mark == SettledMark(key))
+            {
+                return Answer.Settled;
             }
 
             if (mark == 0)
@@ -45,7 +77,7 @@ internal sealed class PrefetchRequests
         }
 
         marks[free >= 0 ? free : (int)(key & (Ways - 1))] = key;
-        return true;
+        return Answer.New;
     }
 
     /// <summary>The part of a draw's key its scene gives: the colour surface's format, gamma, multisampling and downscale.</summary>

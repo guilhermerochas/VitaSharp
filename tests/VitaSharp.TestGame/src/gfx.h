@@ -98,6 +98,9 @@ const volatile uint32_t *gfx_front_pixels(void);
  * drawn straight from such vertices in memory the caller keeps (no per-draw copy, as a game's static vertex buffer). */
 void gfx_color_vertices_to_device(ColorVertex *out, const ColorVertex *vertices, int count);
 void gfx_draw_color_buffer(const ColorVertex *deviceVertices, int count, SceGxmPrimitiveType primitive);
+/* The same with the caller's own 16-bit index buffer (GPU memory the caller keeps). */
+void gfx_draw_color_indexed(const ColorVertex *deviceVertices, const uint16_t *indices, int count,
+                            SceGxmPrimitiveType primitive);
 
 /* Offscreen target (A8B8G8R8 linear colour, S8D24 depth/stencil); begin/end wrap one scene and end waits for the GPU. */
 bool gfx_offscreen_create(Offscreen *target, int width, int height, bool msaa);

@@ -50,6 +50,10 @@ public sealed class LoadedModule
     public string PluginLabel = "";
     /// <summary>What logs call the module: the plugin label of a plugin, the module name of any other.</summary>
     public string DisplayName => PluginLabel.Length > 0 ? PluginLabel : Name;
+    /// <summary>The module's path in logs: the plugin label of a plugin, the guest path of any other.</summary>
+    public string DisplayPath => PluginLabel.Length > 0 ? PluginLabel : Path;
+    /// <summary>The module's name and path in logs and captures: only the plugin label of a plugin.</summary>
+    public string Description => PluginLabel.Length > 0 ? PluginLabel : $"{Name} ({Path})";
     /// <summary>The module's metadata segment (program header type 0x6FFFFF00), which the kernel keeps for debuggers and
     /// core dumps. Empty in a module without one, and in one rebuilt from a save state's memory.</summary>
     public byte[] MetaData = [];
@@ -920,7 +924,7 @@ public sealed class Linker(IImportResolver importResolver)
                 }
                 else
                 {
-                    Log?.Invoke($"Variable import NID {bnid:X8} pointed into unloaded module {loadedModule.Name}");
+                    Log?.Invoke($"Variable import NID {bnid:X8} pointed into unloaded module {loadedModule.DisplayName}");
                 }
             }
             if (InModule(loadedModule, ProcessParam))
@@ -950,8 +954,11 @@ public static class ModuleLoader
     /// exports, and its imports bind only to kernel exports. <paramref name="syscallsForUsers"/> false keeps a kernel
     /// module's syscall libraries out of the user modules' linking (the firmware modules shown for HLE code: user code
     /// already reaches those functions through its HLE stubs, the emulator's syscall table).
+    /// <paramref name="pluginLabel"/>: <see cref="LoadedModule.PluginLabel"/>; it names the module's memory blocks and
+    /// errors too, in place of its file.
     /// </summary>
-    public static LoadedModule Load(byte[] elf, string path, GuestMemory mem, Linker linker, int uid, bool kernel = false, bool syscallsForUsers = true)
+    public static LoadedModule Load(byte[] elf, string path, GuestMemory mem, Linker linker, int uid, bool kernel = false, bool syscallsForUsers = true,
+        string pluginLabel = "")
     {
         ReadOnlySpan<byte> e = elf;
         if (U32LE(e, 0) != 0x464C457F)
@@ -974,7 +981,7 @@ public static class ModuleLoader
             throw new NotSupportedException($"{path}: a kernel module must be relocatable");
         }
 
-        var m = new LoadedModule { Uid = uid, Path = path, IsKernel = kernel };
+        var m = new LoadedModule { Uid = uid, Path = path, IsKernel = kernel, PluginLabel = pluginLabel };
         var relas = new List<byte[]>();
         for (int i = 0; i < phnum; i++)
         {
@@ -982,7 +989,7 @@ public static class ModuleLoader
             uint ptype = U32LE(ph, 0), off = U32LE(ph, 4), vaddr = U32LE(ph, 8), filesz = U32LE(ph, 16), memsz = U32LE(ph, 20), flags = U32LE(ph, 24);
             if (ptype == PT_LOAD && memsz != 0)
             {
-                string name = $"{System.IO.Path.GetFileName(path)}:seg{i}";
+                string name = $"{(pluginLabel.Length > 0 ? pluginLabel : System.IO.Path.GetFileName(path))}:seg{i}";
                 // a fixed segment only needs its range free in this process's address space (another process may use
                 // the same addresses in its own); a relocatable module takes its preferred address only when no process
                 // uses it, else any free range
@@ -1114,14 +1121,14 @@ public static class ModuleLoader
             if (U16LE(ex, 0) != ExportEntrySize)
             {
                 throw new ModuleRefusedException(Kernel.SceError.MODULEMGR_ILLEGAL_EXPORT_TABLE,
-                    $"{m.Path}: an export entry of 0x{U16LE(ex, 0):X} bytes (0x{ExportEntrySize:X} expected)");
+                    $"{m.DisplayPath}: an export entry of 0x{U16LE(ex, 0):X} bytes (0x{ExportEntrySize:X} expected)");
             }
 
             ushort attr = U16LE(ex, 4);
             if ((attr & Linker.SyscallExportAttr) != 0 && (!kernel || U16LE(ex, 8) != 0))
             {
                 throw new ModuleRefusedException(Kernel.SceError.MODULEMGR_ILLEGAL_EXPORT,
-                    $"{m.Path}: {(kernel ? "a syscall library with variables" : "a user module exporting a syscall library")} (library 0x{U32LE(ex, 0x10):X8})");
+                    $"{m.DisplayPath}: {(kernel ? "a syscall library with variables" : "a user module exporting a syscall library")} (library 0x{U32LE(ex, 0x10):X8})");
             }
 
             ushort size = U16LE(ex, 0);
@@ -1143,7 +1150,7 @@ public static class ModuleLoader
                 if (first is not (ImportEntrySize or ImportEntrySizeLong) || size != first)
                 {
                     throw new ModuleRefusedException(Kernel.SceError.MODULEMGR_ILLEGAL_IMPORT_TABLE,
-                        $"{m.Path}: an import entry of 0x{size:X} bytes (all 0x{ImportEntrySize:X} or all 0x{ImportEntrySizeLong:X} expected)");
+                        $"{m.DisplayPath}: an import entry of 0x{size:X} bytes (all 0x{ImportEntrySize:X} or all 0x{ImportEntrySizeLong:X} expected)");
                 }
 
                 p += size;
@@ -1247,7 +1254,7 @@ public static class ModuleLoader
                 uint[] ve = GuestMemory.Span<uint>(varEntries, nvar).ToArray();
                 for (int i = 0; i < nvar; i++)
                 {
-                    linker.BindVariableImport(vn[i], ve[i], m.Segments, $"{lib} (imported by {m.Name})");
+                    linker.BindVariableImport(vn[i], ve[i], m.Segments, $"{lib} (imported by {m.DisplayName})");
                 }
             }
             m.Imports.Add((lib, libNid, fn));
@@ -1308,7 +1315,7 @@ public static class ModuleLoader
 
         if (ImportEntryProblem(segments, library, functionEntries, variableEntries) is { } problem)
         {
-            throw new ModuleRefusedException(Kernel.SceError.MODULEMGR_ILLEGAL_EXPORT, $"{m.Path}: {problem}");
+            throw new ModuleRefusedException(Kernel.SceError.MODULEMGR_ILLEGAL_EXPORT, $"{m.DisplayPath}: {problem}");
         }
     }
 

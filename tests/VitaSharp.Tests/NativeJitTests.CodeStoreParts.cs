@@ -1,0 +1,224 @@
+using VitaSharp.Core.Cpu;
+using VitaSharp.Core.Cpu.Backends;
+using VitaSharp.Core.Cpu.Native;
+using VitaSharp.Core.Loader;
+using VitaSharp.Core.Memory;
+
+namespace VitaSharp.Tests;
+
+/// <summary>
+/// How a session's translated code goes to the disk and what is compared before it is used again
+/// (<see cref="CodeStore"/>). No ARM64 code is made or run: the records hold bytes of the test, so these run on every host.
+/// </summary>
+public sealed unsafe partial class NativeJitTests
+{
+    private static readonly CodeStoreKey s_partsKey = new(0x1111, 0x2222, 0x3333);
+
+    private sealed class PartsSession : IDisposable
+    {
+        public BlockCache Cache { get; } = new();
+        public CodeStore Store { get; }
+        public LoadedModule Module { get; } = new()
+        {
+            Name = "parts",
+            ImageHash = StoredImage,
+            Segments = { [0] = new SegmentInfo(CodeBase, 0x8100_0000, 0x1000) },
+        };
+
+        public PartsSession(string directory)
+        {
+            Store = new CodeStore(directory, Cache, s_partsKey);
+            Store.Open(Module);
+        }
+
+        /// <summary>Keeps a record for the block at <paramref name="address"/>, which counts as one that ran.</summary>
+        public void Keep(uint address, params CodeDependency[] dependencies)
+        {
+            Block block = Cache.Get(address, false);
+            block.FirstRan = 1;
+            var code = new StoredCode
+            {
+                Start = block.Start,
+                End = block.End,
+                Mode = CodeStore.ModeOf(Cache),
+                Instructions = block._instructionCount,
+                Fingerprint = block._encodingFingerprint,
+                InstructionBytes = 48,
+            };
+            byte[] bytes = new byte[64];
+            BitConverter.TryWriteBytes(bytes, address);
+            code.SetCode(bytes);
+            code.Dependencies.AddRange(dependencies);
+            Store.Keep(block, code, Cache.Invalidations);
+        }
+
+        public bool Has(uint address) => Store.TryRead(Cache.Get(address, false), new StoredCode());
+
+        public void Dispose() => Store.Dispose();
+    }
+
+    private static string[] StoreFiles(string directory) =>
+        Directory.Exists(directory) ? Directory.GetFiles(directory, "*" + CodeStoreFile.Extension) : [];
+
+    private static void WriteReturns(uint count)
+    {
+        for (uint i = 0; i < count; i++)
+        {
+            GuestMemory.Write(CodeBase + (i * 4), 0xE12F_FF1Eu); // bx lr: a block of one instruction
+        }
+    }
+
+    /// <summary>While the game runs a save writes the new blocks only: the file that is there is neither copied nor
+    /// replaced, and the blocks in it stay available during the write.</summary>
+    [Fact]
+    public void ASaveWhileTheGameRunsDoesNotWriteTheOldBlocksAgain()
+    {
+        WithStore(directory =>
+        {
+            const uint Half = 300;
+            WriteReturns(2 * Half);
+            using (var first = new PartsSession(directory))
+            {
+                for (uint i = 0; i < Half; i++)
+                {
+                    first.Keep(CodeBase + (i * 4));
+                }
+
+                first.Store.Save(final: false);
+                string before = Assert.Single(StoreFiles(directory));
+                long length = new FileInfo(before).Length;
+                for (uint i = Half; i < 2 * Half; i++)
+                {
+                    first.Keep(CodeBase + (i * 4));
+                }
+
+                first.Store.Save(final: false);
+                string added = Assert.Single(StoreFiles(directory), path => path != before);
+                Assert.Equal(length, new FileInfo(before).Length);
+                Assert.Equal(length, new FileInfo(added).Length);
+            }
+
+            using var second = new PartsSession(directory);
+            for (uint i = 0; i < 2 * Half; i++)
+            {
+                Assert.True(second.Has(CodeBase + (i * 4)), $"block {i}: {CodeStore.Text()}");
+            }
+        });
+    }
+
+    /// <summary>The end of a session joins the files when there are many, and nothing is lost.</summary>
+    [Fact]
+    public void ManySessionsLeaveFewFilesWithAllTheBlocks()
+    {
+        WithStore(directory =>
+        {
+            const uint Sessions = 20;
+            WriteReturns(Sessions);
+            for (uint i = 0; i < Sessions; i++)
+            {
+                using var session = new PartsSession(directory);
+                session.Keep(CodeBase + (i * 4));
+                session.Store.Save(final: true);
+            }
+
+            Assert.InRange(StoreFiles(directory).Length, 1, 8);
+            using var last = new PartsSession(directory);
+            for (uint i = 0; i < Sessions; i++)
+            {
+                Assert.True(last.Has(CodeBase + (i * 4)), $"block {i}: {CodeStore.Text()}");
+            }
+        });
+    }
+
+    [Fact]
+    public void AnUnloadedModulesBlocksAreWritten()
+    {
+        WithStore(directory =>
+        {
+            WriteReturns(1);
+            using (var first = new PartsSession(directory))
+            {
+                first.Keep(CodeBase);
+                first.Store.Close(first.Module);
+                Assert.Single(StoreFiles(directory));
+                Assert.False(first.Has(CodeBase));
+            }
+
+            using var second = new PartsSession(directory);
+            Assert.True(second.Has(CodeBase), CodeStore.Text());
+        });
+    }
+
+    /// <summary>
+    /// A save state load replaces the memory while a block is being installed: the check reads the code from before it, the
+    /// cache gets the following block as it is after it. <see cref="BlockCache.Revalidate"/> then finds that block unchanged
+    /// and would keep the installed code, made from the other one. Installed only when the cache's block is the same too.
+    /// </summary>
+    [Fact]
+    public void AStoredBlockIsNotUsedWhenTheCacheHasAnotherBlockAfterIt()
+    {
+        WithStore(directory =>
+        {
+            WriteWords(CodeBase, s_branchToTarget);
+            WriteWords(StoredTarget, s_storedTarget);
+            using (var first = new PartsSession(directory))
+            {
+                Block target = first.Cache.Get(StoredTarget, false);
+                first.Keep(CodeBase, new CodeDependency(target.Start, target.End, false, target._encodingFingerprint));
+                first.Store.Save(final: true);
+            }
+
+            using (var same = new PartsSession(directory))
+            {
+                Assert.True(same.Has(CodeBase), CodeStore.Text());
+            }
+
+            using var second = new PartsSession(directory);
+            GuestMemory.Write(StoredTarget, 0xE1A0_2001u); // mov r2, r1: the code after the load
+            second.Cache.Get(StoredTarget, false);
+            GuestMemory.Write(StoredTarget, s_storedTarget[0]); // what the check reads
+            Assert.False(second.Has(CodeBase));
+        });
+    }
+
+    /// <summary>Every switch that changes the generated code, or which backend ends up with a block, changes the files' key.</summary>
+    [Fact]
+    public void EachOptionOfTheTranslatorChangesTheKey()
+    {
+        Arm64Emitter.Runtime stubs = RelocationRuntime(0x7100_0000_0000);
+        CodeStoreKey key = CodeStore.KeyOf(stubs);
+        Assert.Equal(key, CodeStore.KeyOf(RelocationRuntime(0x7222_3333_0000))); // the addresses are not in it
+
+        Arm64Emitter.A64Opt opts = Arm64Emitter.Opts;
+        bool wide = NativeArm64Compiler.WideVfp;
+        bool vmsr = ArmFrontend.InlineVmsr;
+        bool tierUp = NativeX64Compiler.TierUp;
+        try
+        {
+            Arm64Emitter.Opts = opts ^ Arm64Emitter.A64Opt.Superblocks;
+            Assert.NotEqual(key, CodeStore.KeyOf(stubs));
+            Arm64Emitter.Opts = opts;
+            NativeArm64Compiler.WideVfp = !wide;
+            Assert.NotEqual(key, CodeStore.KeyOf(stubs));
+            NativeArm64Compiler.WideVfp = wide;
+            ArmFrontend.InlineVmsr = !vmsr;
+            Assert.NotEqual(key, CodeStore.KeyOf(stubs));
+            ArmFrontend.InlineVmsr = vmsr;
+            NativeX64Compiler.TierUp = !tierUp;
+            Assert.NotEqual(key, CodeStore.KeyOf(stubs));
+        }
+        finally
+        {
+            Arm64Emitter.Opts = opts;
+            NativeArm64Compiler.WideVfp = wide;
+            ArmFrontend.InlineVmsr = vmsr;
+            NativeX64Compiler.TierUp = tierUp;
+        }
+
+        stubs.StaticRegs = !stubs.StaticRegs;
+        Assert.NotEqual(key, CodeStore.KeyOf(stubs));
+        stubs.StaticRegs = !stubs.StaticRegs;
+        stubs.NativeFlags = !stubs.NativeFlags;
+        Assert.NotEqual(key, CodeStore.KeyOf(stubs));
+    }
+}

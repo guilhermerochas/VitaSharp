@@ -1222,6 +1222,20 @@ public sealed unsafe partial class VulkanRenderer
         return i32 ? MinMax(GuestMemory.ReadSpan<uint>(addr, (int)count)) : MinMax(GuestMemory.ReadSpan<ushort>(addr, (int)count));
     }
 
+    /// <summary>The draw's lowest and highest index: brought from the kick of its held scene
+    /// (Core/Gpu/GeometrySnapshot.IndexRange.cs), else found here.</summary>
+    private static (uint Min, uint Max) IndexRangeOf(DrawCommand d)
+    {
+        if (d.TryGetIndexRange(out uint lowest, out uint highest))
+        {
+            IndexRangeStats.Carried(d.IndexCount);
+            return (lowest, highest);
+        }
+
+        IndexRangeStats.Scanned(d.IndexCount);
+        return MinMaxIndex(d.IndexAddress, d.IndexCount, d.Index32);
+    }
+
     /// <summary>VITASHARP_MINMAX=old: the scalar scan of main b29e26a, for A/B runs on the phone.</summary>
     private static readonly bool s_minMaxOld = Environment.GetEnvironmentVariable(EnvVars.MinMaxScan)?.Trim() == "old";
 
@@ -1583,7 +1597,7 @@ public sealed unsafe partial class VulkanRenderer
 
         // ---- geometry upload
         int indexSize = d.Index32 ? 4 : 2;
-        (uint minIndex, uint maxIndex) = MinMaxIndex(d.IndexAddress, d.IndexCount, d.Index32);
+        (uint minIndex, uint maxIndex) = IndexRangeOf(d);
         ProfMark(ProfPhase.GeoMinMax);
         // per-vertex streams are uploaded from the lowest index used, the draw rebased with vertexOffset (meshes drawn in
         // pieces out of one big vertex buffer uploaded it whole for every piece: F1 2011's races copied tens of MB per

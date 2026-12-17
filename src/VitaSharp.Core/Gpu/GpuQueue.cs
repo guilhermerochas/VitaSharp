@@ -1174,6 +1174,8 @@ public sealed partial class GpuQueue : IDisposable
             ExecuteOne(cmd);
             Processed(cmd.Sequence);
         }
+
+        AddressSpace.MakeCurrent(null); // a worker that ends works in no process's space (Memory.ThreadSpaces counts them)
     }
 
     /// <summary>Runs one command on the backend (in its process's address space) and retires it.</summary>
@@ -1355,6 +1357,13 @@ public sealed partial class GpuQueue : IDisposable
                     }
                 }
                 break;
+        }
+
+        if (cmd is ProcessEndedCommand)
+        {
+            // the backend dropped what it held of the process: nothing is left to do in its space, which the next
+            // process gets
+            AddressSpace.MakeCurrent(null);
         }
 
         _executing = null;

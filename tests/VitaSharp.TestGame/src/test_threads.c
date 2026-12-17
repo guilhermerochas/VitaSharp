@@ -1570,4 +1570,8 @@ void test_threads_run(void)
     test_vfp_nan_run();
     app_show_progress("Threads and sync", "guest registers across blocks, HLE calls and threads ...");
     test_jit_state_run();
+    app_show_progress("Threads and sync", "code written and rewritten in executable memory ...");
+    test_vm_code_run();
+    app_show_progress("Threads and sync", "code that an earlier run translated ...");
+    test_code_store_run();
 }

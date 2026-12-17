@@ -56,6 +56,12 @@ public sealed unsafe partial class VulkanRenderer
     private long _sweptFrame = -1;
     private long _sweepTicks;
 
+    /// <summary>VITASHARP_TEXHASH_STATS: why each texture was hashed (null: not counted; tests set it before the first
+    /// draw).</summary>
+    internal TextureCheckStats? TextureChecks { get; set; } = TextureCheckStats.Enabled ? new TextureCheckStats() : null;
+
+    private string TextureCheckReport() => TextureChecks is { } checks ? "\n" + checks.Line(FrameCount) : "";
+
     /// <summary>Folds the CPU/HLE page dirty table into page versions, once per frame (GPU worker thread).</summary>
     private void SweepDirtyPages()
     {
@@ -71,7 +77,7 @@ public sealed unsafe partial class VulkanRenderer
     }
 
     /// <summary>One-line texture cache report: how much guest memory was re-hashed per frame and how much was skipped.</summary>
-    public string? Report() => TextureCacheReport() + "\n" + GpuTimeReport() + (PassTimeReport() is { } passTimes ? "\n" + passTimes : "") + "\n" + SyncReport() + ReplayReport() + DrawRingReport() + NanReport() + "\n" + VramReport() + ResScaleReport() + MobileReport() + WorkerProfReport();
+    public string? Report() => TextureCacheReport() + TextureCheckReport() + "\n" + GpuTimeReport() + (PassTimeReport() is { } passTimes ? "\n" + passTimes : "") + "\n" + SyncReport() + ReplayReport() + DrawRingReport() + NanReport() + "\n" + VramReport() + ResScaleReport() + MobileReport() + WorkerProfReport();
 
     public string TextureCacheReport()
     {
@@ -1170,6 +1176,16 @@ public sealed unsafe partial class VulkanRenderer
         _texHashTicks += System.Diagnostics.Stopwatch.GetTimestamp() - h0;
         _texHashed++;
         _texHashedBytes += src.Length;
+        TextureCheckReason checkReason = default;
+        if (TextureChecks is { } checks)
+        {
+            uint stamp = tex?.Stamp ?? 0;
+            DirtyPages.Writes writes = DirtyPages.Describe(addr + residentOffset, total - residentOffset, stamp);
+            DirtyPages.Writes paletteWrites = paletted ? DirtyPages.Describe(gxmTextureDesc.PaletteAddress, paletteBytes, stamp) : default;
+            checkReason = TextureCheckStats.Classify(tex != null, tex?.ForceCheck == true, tex != null && tex.SpaceId != spaceId, in writes, in paletteWrites);
+            checks.Hashed(checkReason, src.Length, in writes);
+        }
+
         if (tex != null && !written && tex.Hash != hash && _texMissed++ < 50)
         {
             Log.Warn($"[gpu] texdirty verify: texture 0x{addr:X8} {w}x{h} fmt 0x{gxmTextureDesc.Format:X8} changed without a dirty page (frame {FrameCount})");
@@ -1355,6 +1371,7 @@ public sealed unsafe partial class VulkanRenderer
         tex.ForceCheck = false;
         tex.SpaceId = spaceId;
         tex.AstcRefine = false;
+        TextureChecks?.Changed(checkReason, fromCache);
         _texUploads++;
         tex.CheckedFrame = FrameCount;
         tex.LastUsedFrame = FrameCount;

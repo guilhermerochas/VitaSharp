@@ -78,24 +78,26 @@ public sealed unsafe partial class GuestMemory : IDisposable
     [ThreadStatic] internal static byte* t_base;
     private static byte* s_primaryBase;
 
+    /// <summary>The first space's base while no host thread works in another space (<see cref="ThreadSpaces"/>), else
+    /// null: then each thread looks its own up.</summary>
+    internal static byte* s_everyThreadsBase;
+
     /// <summary>Host address of guest address 0 in the calling thread's address space.</summary>
     public static byte* Base
     {
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         get
         {
-            if (s_onePrimarySpace)
+            byte* everyThreads = s_everyThreadsBase;
+            if (everyThreads != null)
             {
-                return s_primaryBase; // a game run directly: no thread-static lookup
+                return everyThreads; // a game run directly: no thread-static lookup
             }
 
             byte* b = t_base;
             return b != null ? b : s_primaryBase;
         }
     }
-
-    // true until a second address space exists: then every thread's space is the first one, whatever it set
-    private static bool s_onePrimarySpace;
 
     /// <summary>The first process's address space (also the only one when <see cref="SeparateSpaces"/> is false).</summary>
     public AddressSpace Primary { get; }
@@ -166,7 +168,7 @@ public sealed unsafe partial class GuestMemory : IDisposable
         Primary = primary;
         Primary.Label = "first process";
         s_primaryBase = Primary.Base;
-        s_onePrimarySpace = true;
+        ThreadSpaces.Begin(s_primaryBase);
         Instance = this;
         _freeUser.Add(UserStart, UserEnd - UserStart);
         _freeCdram.Add(CdramStart, CdramEnd - CdramStart);
@@ -261,7 +263,7 @@ public sealed unsafe partial class GuestMemory : IDisposable
                 addressSpace = NewSpace(true) ?? throw new OutOfMemoryException("cannot reserve another guest address space");
             }
 
-            Volatile.Write(ref s_onePrimarySpace, false); // threads now follow their own space
+            ThreadSpaces.SpaceCreated();
             addressSpace.Label = label;
             Log.Info($"Guest memory: {addressSpace} created");
             return addressSpace;
@@ -358,6 +360,11 @@ public sealed unsafe partial class GuestMemory : IDisposable
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static T Read<T>(uint addr) where T : unmanaged => Unsafe.ReadUnaligned<T>(Base + addr);
+
+    /// <summary>A read through <paramref name="memory"/>, the <see cref="Base"/> its caller took once: code that reads
+    /// many words in a row looks the thread's space up one time (a thread-static lookup once a second space exists).</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static T ReadAt<T>(byte* memory, uint addr) where T : unmanaged => Unsafe.ReadUnaligned<T>(memory + addr);
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static void Write<T>(uint addr, T value) where T : unmanaged
@@ -1301,7 +1308,7 @@ public sealed unsafe partial class GuestMemory : IDisposable
         HostVirtualMemory.ReleaseSharedMemory(_cdramMemory);
         HostVirtualMemory.ReleaseSharedMemory(_aliasBacking);
         s_primaryBase = null;
-        s_onePrimarySpace = false;
+        ThreadSpaces.End();
         t_base = null;
         if (ReferenceEquals(Instance, this))
         {

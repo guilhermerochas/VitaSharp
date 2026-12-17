@@ -228,6 +228,8 @@ public sealed class HostServices : IDisposable
     public ICameraSource? Camera { get; set; }
     /// <summary>Motion sensors backing SceMotion (controller gyro, phone sensors); null = device at rest.</summary>
     public IMotionSource? Motion { get; set; }
+    /// <summary>Which SceMotion clients sample now: a host whose sensors cost power turns them on and off with it.</summary>
+    public MotionDemand MotionDemand { get; } = new();
 
     /// <summary>Camera streams the guest has started; survives a process exec so the new process can release them.</summary>
     [System.Diagnostics.CodeAnalysis.SuppressMessage("Style", "IDE1006", Justification = "used by Hle/Modules/Camera.cs, which is still in build/format-pending.txt: renamed to _cameraStreams with the Hle conversion")]

@@ -402,9 +402,22 @@ public sealed partial class Sensors
     [Hle]
     int sceMotionGetStateInternal(uint state) => WriteClientState(_locationSampling, state);
 
-    // ---- SceMotionDev: sampling switches of the sensor driver (the emulated sensors are always sampled)
-    [Hle] int sceMotionDevSamplingStart() => 0;
-    [Hle] int sceMotionDevSamplingStop() => 0;
+    // ---- SceMotionDev: sampling switches of the sensor driver (the host's sensors follow them; the emulated device
+    // answers a read without a start too)
+    [Hle]
+    int sceMotionDevSamplingStart()
+    {
+        SetDriverSampling(true);
+        return 0;
+    }
+
+    [Hle]
+    int sceMotionDevSamplingStop()
+    {
+        SetDriverSampling(false);
+        return 0;
+    }
+
     [Hle] int sceMotionDevMagnSamplingStart() => 0;
     [Hle] int sceMotionDevMagnSamplingStop() => 0;
     /// <summary>(void): whether the driver finished its start-up: always.</summary>
@@ -457,6 +470,7 @@ public sealed partial class Sensors
     /// <summary>Copies the reader's unread driver records (MotionDevice.WriteDriverRecords).</summary>
     private int ReadDriverRecords(uint records, int count, int reader)
     {
+        SetDriverSampling(true);
         lock (_driverReaders)
         {
             Poll();

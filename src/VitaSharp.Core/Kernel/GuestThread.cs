@@ -577,7 +577,8 @@ public sealed unsafe partial class GuestThread : KernelObject, IDisposable, Cpu.
         s_live[this] = 0;
         WorkClock.Register(WorkMark);
         // the HLE calls of this thread (and the tasks they start) work in its process's address space
-        Memory.AddressSpace.Enter(_emu.Space);
+        // (left at the end: a kernel plugin's start thread must not count as working there for the rest of the session)
+        using Memory.AddressSpace.FlowScope homeSpace = Memory.AddressSpace.Enter(_emu.Space);
         // a kernel thread's objects and memory are the kernel's (0: the thread's own process, as before)
         using ProcessScope.PidScope kernelScope = ProcessScope.Enter(KernelMode ? KernelSpace.KernelPid : 0);
         string hostName = Name;
