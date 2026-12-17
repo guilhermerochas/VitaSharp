@@ -29,6 +29,7 @@ public static class MeasureKeys
             + WorkerKeys()
             + CodeKeys()
             + BatchKeys()
+            + $", {EnvVars.SchedMinHold} {State(Kernel.Scheduler.MinHold)}"
             + HostThreadKeys(backend?.PresentPath, GpuSubmitterThread.Changed != null, Kernel.Scheduler.StarvedPick, Kernel.Scheduler.CoreAffinity);
     }
 

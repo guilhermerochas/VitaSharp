@@ -26,6 +26,7 @@ public static partial class Scheduler
         public int Uid;
         public int TakenBy;
         public long Microseconds;
+        public long RunCycles;
     }
 
     private static readonly CoreLoss[] s_coreLosses = new CoreLoss[CoreLossesKept];
@@ -38,6 +39,7 @@ public static partial class Scheduler
         if (pool == s_app && t.Priority >= LowPriority && core >= 0 && core < MaxCores && !t.CoreGranted)
         {
             t.CoreLostTo = pool.Owners[core]?.Uid ?? 0;
+            t.CoreLostAfterCycles = TurnCycles(t);
         }
     }
 
@@ -58,6 +60,7 @@ public static partial class Scheduler
             Uid = t.Uid,
             TakenBy = takenBy,
             Microseconds = microseconds,
+            RunCycles = t.CoreLostAfterCycles,
         };
         s_coreLossCount++;
     }
@@ -97,7 +100,7 @@ public static partial class Scheduler
                 continue;
             }
 
-            text.Append(CultureInfo.InvariantCulture, $"; {loss.At:HH:mm:ss.fff} {loss.Name} 0x{loss.Uid:X} to 0x{loss.TakenBy:X} {loss.Microseconds / 1000.0:F1} ms");
+            text.Append(CultureInfo.InvariantCulture, $"; {loss.At:HH:mm:ss.fff} {loss.Name} 0x{loss.Uid:X} to 0x{loss.TakenBy:X} {loss.Microseconds / 1000.0:F1} ms ({loss.RunCycles / 1000} k cycles into its turn)");
         }
 
         return text.ToString();
