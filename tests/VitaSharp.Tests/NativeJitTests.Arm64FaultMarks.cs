@@ -58,6 +58,7 @@ public sealed unsafe partial class NativeJitTests
     [InlineData(ThreeFields, 3, 2)]
     [InlineData("E5801000,E5803004,EAFFFFFE", 2, 2)]          // two stores: nothing to gain
     [InlineData("E5801000,E5883004,E5802008,EAFFFFFE", 3, 3)] // another base (r8) in between: no group
+    [InlineData("E5801000,E5803004,E1882F91,E5802008,E5801000,EAFFFFFE", 4, 4)] // strex r2, r1, [r8] ends the group
     public void Arm64FaultExitBlocksGroupTheirMarks(string words, int stores, int groupedMarks)
     {
         EnsureGuestPages();
@@ -154,9 +155,10 @@ public sealed unsafe partial class NativeJitTests
     /// every store, faulted or not.
     /// </summary>
     [Arm64SandboxTheory]
-    [InlineData(200, 8301, false)]
-    [InlineData(200, 8302, true)]
-    public void Arm64GroupedFaultMarksMatchOneMarkPerStore(int iterations, int seed, bool phoneModes)
+    [InlineData(200, 8301, false, false)]
+    [InlineData(200, 8302, true, false)]
+    [InlineData(200, 8303, true, true)]
+    public void Arm64GroupedFaultMarksMatchOneMarkPerStore(int iterations, int seed, bool phoneModes, bool unaligned)
     {
         EnsureGuestPages();
         if (!HostFaultAborts.Supported || !EndOfDataIsUnmapped() || (phoneModes && Arm64Runner.Native))
@@ -165,6 +167,8 @@ public sealed unsafe partial class NativeJitTests
         }
 
         const uint Hole = DataBase + DataSize;
+        // qemu-user's signal frame does not say whether the access was a write (WnR, the ESR record of a device's)
+        uint statusBits = Arm64Runner.Native ? ~0x800u : ~0u;
         var rng = new Random(seed);
         using var modes = new Arm64Modes(phoneModes || Arm64Emitter.NativeFlags, phoneModes || Arm64Emitter.StaticRegs);
         using var scope = new FaultMarkScope();
@@ -178,7 +182,7 @@ public sealed unsafe partial class NativeJitTests
             {
                 NativeArm64Compiler.WideVfp = phoneModes || rng.Next(2) == 0;
                 Arm64Emitter.MaxTempRegisters = it % 3 == 0 ? 2 : int.MaxValue; // the group's base may be spilled
-                string words = RandomStoresBlock(rng);
+                string words = RandomStoresBlock(rng, unaligned);
                 var state = new RandomState(rng) { Fpscr = 0x0300_0000 };
                 state.Regs[0] = (rng.Next(4) == 0 ? Hole : DataBase + 0x2000) - (uint)rng.Next(0x60) * 4;
                 state.Regs[8] = DataBase + 0x5000 - (uint)rng.Next(0x400) * 4;
@@ -188,7 +192,7 @@ public sealed unsafe partial class NativeJitTests
                 s->AbortGuard = 1;
                 Block reference = AbortMatrixBlock(false, words);
                 Snapshot expected = Take(s, Guard(() => CpuCore.Interpret(s, reference)));
-                (uint, uint) expectedFault = (s->AbortAddr, s->AbortStatus);
+                (uint, uint) expectedFault = (s->AbortAddr, s->AbortStatus & statusBits);
                 bool faulted = s->Exit == ExitReason.DataAbort;
                 byte[][] marks = new byte[2][];
                 byte[][] memory = new byte[2][];
@@ -210,7 +214,7 @@ public sealed unsafe partial class NativeJitTests
                     }
 
                     string diff = Diff(expected, left);
-                    Assert.True(diff == "" && expectedFault == (s->AbortAddr, s->AbortStatus), $"{words} grouped {grouped}:{diff} fault {expectedFault} vs {(s->AbortAddr, s->AbortStatus)}");
+                    Assert.True(diff == "" && expectedFault == (s->AbortAddr, s->AbortStatus & statusBits), $"{words} grouped {grouped}:{diff} fault {expectedFault} vs {(s->AbortAddr, s->AbortStatus)}");
                 }
 
                 Assert.True(memory[0].AsSpan().SequenceEqual(memory[1]), $"{words}: other memory");
@@ -232,8 +236,9 @@ public sealed unsafe partial class NativeJitTests
         Assert.True(fewer * 4 > iterations, $"only {fewer} blocks with fewer marks");
     }
 
-    /// <summary>3-10 loads and stores through r0 and r8, sometimes a load through r7, then <c>b .</c>.</summary>
-    private static string RandomStoresBlock(Random rng)
+    /// <summary>3-10 loads and stores through r0 and r8, sometimes a load through r7, then <c>b .</c>. With
+    /// <paramref name="unaligned"/> the word stores are at any byte: some cross into the next page.</summary>
+    private static string RandomStoresBlock(Random rng, bool unaligned)
     {
         var words = new List<uint>();
         int count = rng.Next(3, 11);
@@ -254,7 +259,7 @@ public sealed unsafe partial class NativeJitTests
                 7 => 0xE5900000 | rn | rt | offset,                                      // LDR
                 8 => 0xE5970000 | rt | (offset & 0xFC),                                  // LDR rt, [r7]
                 9 => 0xE2800000 | rn | rn >> 4 | 0xF00 | (uint)rng.Next(64),             // ADD rn, rn, #n * 4
-                _ => 0xE5800000 | rn | rt | offset,                                      // STR
+                _ => 0xE5800000 | rn | rt | (offset + (unaligned ? (uint)rng.Next(4) : 0)),                                      // STR
             });
         }
 
@@ -346,19 +351,20 @@ public sealed unsafe partial class NativeJitTests
     [InlineData(true, true)]
     public void Arm64GroupedFaultMarksDataAbortsMatchTheInterpreter(bool phoneModes, bool moved)
     {
-        if (phoneModes && Arm64Runner.Native)
+        if (!HostFaultAborts.Supported || Arm64Runner.Native)
         {
-            return; // an ARM64 host's modes are fixed for the process
+            return; // the sandbox runs the fault handler's logic
         }
 
         using var modes = new Arm64Modes(phoneModes || Arm64Emitter.NativeFlags, phoneModes || Arm64Emitter.StaticRegs);
         using var scope = new FaultMarkScope();
+        using var sandbox = (Arm64Sandbox)FaultRunner();
         using HotCodeScope? hot = moved ? new HotCodeScope() : null;
         Arm64Emitter.GroupFaultMarks = true;
         foreach (object?[] c in AbortMatrixCases)
         {
             output.WriteLine($"{c[1]} r0 {c[2]} {c[3]}");
-            NativeArm64HostFaultDataAbortsMatchTheInterpreter((bool)c[0]!, (string)c[1]!, (AbortBase)c[2]!, (int)c[3]!, (AbortBase)c[4]!, (int)c[5]!, (int)c[6]!);
+            CheckHostFaultAborts(sandbox, (bool)c[0]!, (string)c[1]!, (AbortBase)c[2]!, (int)c[3]!, (AbortBase)c[4]!, (int)c[5]!, (int)c[6]!);
         }
     }
 
