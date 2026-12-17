@@ -277,7 +277,7 @@ without translating (8.1 s of CPU in 10 s). Log: `JIT precompile: stopped, code 
 session; `PERF precompile` ends with the blocks queued, the MB and the limit, the threads asleep and the blocks left to
 the JIT. Tests: `PrecompileOwnerAndLimitTests`.
 
-**The game's block before any guess (2026-12-14, `VITASHARP_JIT_GAME_FIRST=1`, off by default).** A covered block the game runs a second time with no code
+**The game's block before any guess (2026-12-14, `VITASHARP_JIT_GAME_FIRST`, on by default on the phone).** A covered block the game runs a second time with no code
 (`CodeCache.OnCoveredDemand`, phones) goes straight to the JIT workers (`Jit.Request`), not to the background's queue:
 there it waited behind up to 1.2 million items, and at `Jit.AheadBudget` it was dropped (FIFA 13 on a phone: 180-320 ms
 of each second outside translated code in the first minute). The order of everything else is the same. With the code
