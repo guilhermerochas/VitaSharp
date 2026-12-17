@@ -378,7 +378,7 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
         ConfigureAsyncShaders(options);
         ConfigureProgramLoad(options);
         InitPipelineLibrary(options.PipelineLibrary);
-        ShaderCompiler.WarmProcessInBackground(); // glslang's one-time initialisation off the first new shader's frame
+        ShaderCompiler.WarmProcessInBackground(_spirvDirect); // glslang's one-time initialisation off the first new shader's frame
         InitTrace();
         for (int i = 0; i < s_framesInFlight; i++)
         {

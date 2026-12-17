@@ -8,7 +8,10 @@ namespace VitaSharp.Renderer.Vulkan;
 /// <summary>GLSL → SPIR-V through shaderc, with an on-disk cache keyed by the source hash.</summary>
 public sealed unsafe class ShaderCompiler : IDisposable
 {
-    private readonly Shaderc _shaderc = ShadercLoader.Load();
+    // loaded by the first shader that really is compiled: a cache, the embedded SPIR-V and the translator's own need none.
+    // One load for all threads; a failed one gives the same error to every shader that needs it
+    private readonly Lazy<Shaderc> _shaderc;
+    private string? _loadedFor;
     // one shaderc compiler per thread: the GPU thread and the shader workers compile concurrently
     private readonly ThreadLocal<nint> _compilers;
     private readonly string? _cacheDir;
@@ -41,7 +44,8 @@ public sealed unsafe class ShaderCompiler : IDisposable
     public ShaderCompiler(string? cacheDir, OptimizationLevel optLevel = OptimizationLevel.Zero)
     {
         OptLevel = optLevel;
-        _compilers = new(() => (nint)_shaderc.CompilerInitialize(), trackAllValues: true);
+        _shaderc = new(() => ShadercUse.Current.Load(_loadedFor ?? "a shader", ShadercLoader.Load));
+        _compilers = new(() => (nint)_shaderc.Value.CompilerInitialize(), trackAllValues: true);
         _cacheDir = cacheDir;
         if (cacheDir != null)
         {
@@ -55,10 +59,13 @@ public sealed unsafe class ShaderCompiler : IDisposable
     /// renderer start, so the first shader the game needs does not. Without it the first new shader of every session,
     /// even one with warm caches, stalled the frame that drew it by that much (FIFA 13: 2 new shaders, 211 ms).
     /// Uses a compiler of its own (the initialisation is process-wide; glslang guards it). Once per process.
+    /// With <paramref name="spirvDirect"/> most shaders need no shaderc, so nothing is loaded here: the first shader that
+    /// falls back to GLSL pays the initialisation in its own compile, normally on a shader worker. A separate thread
+    /// started at that moment could only wait for the same glslang lock.
     /// </summary>
-    public static void WarmProcessInBackground()
+    public static void WarmProcessInBackground(bool spirvDirect)
     {
-        if (Environment.GetEnvironmentVariable(EnvVars.ShadercWarm) is "0" or "off")
+        if (!WarmsAtStart(spirvDirect))
         {
             return;
         }
@@ -72,7 +79,7 @@ public sealed unsafe class ShaderCompiler : IDisposable
         {
             try
             {
-                Shaderc sc = ShadercLoader.Load();
+                Shaderc sc = ShadercUse.Current.Load("the warm-up at renderer start", ShadercLoader.Load);
                 long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
                 // never released: glslang counts its users and frees the tables when the last compiler goes away (a
                 // released warm-up compiler made the next shader pay the whole initialisation again)
@@ -94,8 +101,13 @@ public sealed unsafe class ShaderCompiler : IDisposable
         }.Start();
     }
 
+    /// <summary>A renderer start warms shaderc up.</summary>
+    internal static bool WarmsAtStart(bool spirvDirect) =>
+        !spirvDirect && Environment.GetEnvironmentVariable(EnvVars.ShadercWarm) is not ("0" or "off");
+
     private static int s_warmStarted;
-    /// <summary>The warm-up's compiler, kept for the process so glslang stays initialised.</summary>
+    /// <summary>The warm-up's compiler (without a warm-up: one made with the first shader), kept for the process so
+    /// glslang stays initialised.</summary>
     internal static nint WarmCompiler { get; private set; }
 
     private static void WarmCompile(Shaderc sc, Compiler* compiler, string glsl, ShaderKind kind)
@@ -135,10 +147,12 @@ public sealed unsafe class ShaderCompiler : IDisposable
     }
 
     /// <summary>The GLSL to SPIR-V check of the shader corpus table: null when it compiled, else the compiler's error.</summary>
-    public string? CompileError(string glsl, bool vertex) => Compile(glsl, vertex, out string? error) == null ? error ?? "no SPIR-V" : null;
+    public string? CompileError(string glsl, bool vertex) =>
+        Compile(glsl, vertex, out string? error, new ShadercNeed(0, "check of the GLSL")) == null ? error ?? "no SPIR-V" : null;
 
-    public byte[]? Compile(string glsl, bool vertex, out string? error) =>
-        Compile(glsl, vertex ? ShaderKind.VertexShader : ShaderKind.FragmentShader, out error);
+    /// <param name="need">the program and why it needs shaderc, for the log and the F8 report</param>
+    public byte[]? Compile(string glsl, bool vertex, out string? error, ShadercNeed need = default) =>
+        Compile(glsl, vertex ? ShaderKind.VertexShader : ShaderKind.FragmentShader, out error, need);
 
     /// <summary><see cref="CompileBuiltin(string, ShaderKind, out string?)"/> of a vertex or fragment shader.</summary>
     public byte[]? CompileBuiltin(string glsl, bool vertex, out string? error) =>
@@ -156,14 +170,14 @@ public sealed unsafe class ShaderCompiler : IDisposable
         }
 
         BuiltinShaders.CountCompiled(glsl, kind, OptLevel);
-        return Compile(glsl, kind, out error);
+        return Compile(glsl, kind, out error, new ShadercNeed(0, "built-in shader"));
     }
 
     /// <summary>This compiler compiled something (false: every request was answered by a cache or the embedded SPIR-V).</summary>
     internal bool UsedShaderc => _compilers.Values.Count > 0;
 
     /// <summary>Any stage.</summary>
-    public byte[]? Compile(string glsl, ShaderKind kind, out string? error)
+    public byte[]? Compile(string glsl, ShaderKind kind, out string? error, ShadercNeed need = default)
     {
         error = null;
         ulong hash = System.IO.Hashing.XxHash64.HashToUInt64(Encoding.UTF8.GetBytes(glsl));
@@ -200,37 +214,48 @@ public sealed unsafe class ShaderCompiler : IDisposable
         } + "\0");
         byte[] entry = "main\0"u8.ToArray();
         CompilationResult* res;
+        string user = $"shader {(need.Hash == 0 ? hash : need.Hash):X16} ({need.Reason ?? "GLSL"})";
+        Interlocked.CompareExchange(ref _loadedFor, user, null);
+        Shaderc shaderc = _shaderc.Value;
         var compiler = (Compiler*)_compilers.Value;
         {
-            CompileOptions* opts = _shaderc.CompileOptionsInitialize();
-            _shaderc.CompileOptionsSetTargetEnv(opts, TargetEnv.Vulkan, (uint)EnvVersion.Vulkan10);
-            _shaderc.CompileOptionsSetOptimizationLevel(opts, OptLevel);
+            CompileOptions* opts = shaderc.CompileOptionsInitialize();
+            shaderc.CompileOptionsSetTargetEnv(opts, TargetEnv.Vulkan, (uint)EnvVersion.Vulkan10);
+            shaderc.CompileOptionsSetOptimizationLevel(opts, OptLevel);
             long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
             fixed (byte* s = src)
             fixed (byte* n = name)
             fixed (byte* e = entry)
             {
-                res = _shaderc.CompileIntoSpv(compiler, s, (nuint)src.Length, kind, n, e, opts);
+                res = shaderc.CompileIntoSpv(compiler, s, (nuint)src.Length, kind, n, e, opts);
             }
 
             if (_counted)
             {
-                Interlocked.Add(ref CompileTicks, System.Diagnostics.Stopwatch.GetTimestamp() - t0);
+                long ticks = System.Diagnostics.Stopwatch.GetTimestamp() - t0;
+                Interlocked.Add(ref CompileTicks, ticks);
                 Interlocked.Increment(ref Compiled);
+                ShadercUse.Current.CountShader(user, ticks);
             }
 
-            _shaderc.CompileOptionsRelease(opts);
+            if (Interlocked.Exchange(ref s_warmStarted, 1) == 0)
+            {
+                // no warm-up ran: see WarmCompiler
+                WarmCompiler = (nint)shaderc.CompilerInitialize();
+            }
+
+            shaderc.CompileOptionsRelease(opts);
         }
         try
         {
-            if (_shaderc.ResultGetCompilationStatus(res) != CompilationStatus.Success)
+            if (shaderc.ResultGetCompilationStatus(res) != CompilationStatus.Success)
             {
-                error = Marshal.PtrToStringAnsi((nint)_shaderc.ResultGetErrorMessage(res));
+                error = Marshal.PtrToStringAnsi((nint)shaderc.ResultGetErrorMessage(res));
                 return null;
             }
-            int len = (int)_shaderc.ResultGetLength(res);
+            int len = (int)shaderc.ResultGetLength(res);
             byte[] bytes = new byte[len];
-            new ReadOnlySpan<byte>(_shaderc.ResultGetBytes(res), len).CopyTo(bytes);
+            new ReadOnlySpan<byte>(shaderc.ResultGetBytes(res), len).CopyTo(bytes);
             if (cachePath != null)
             {
                 // several threads may compile the same GLSL at once (shader workers and the GPU thread, or two hint keys
@@ -259,7 +284,7 @@ public sealed unsafe class ShaderCompiler : IDisposable
         }
         finally
         {
-            _shaderc.ResultRelease(res);
+            shaderc.ResultRelease(res);
         }
     }
 
@@ -267,7 +292,7 @@ public sealed unsafe class ShaderCompiler : IDisposable
     {
         foreach (nint c in _compilers.Values)
         {
-            _shaderc.CompilerRelease((Compiler*)c);
+            _shaderc.Value.CompilerRelease((Compiler*)c);
         }
 
         _compilers.Dispose();
