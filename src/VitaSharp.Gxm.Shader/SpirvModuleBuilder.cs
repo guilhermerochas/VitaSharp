@@ -16,6 +16,8 @@ internal enum SpirvOp : ushort
     TypeInt = 21,
     TypeFloat = 22,
     TypeVector = 23,
+    TypeImage = 25,
+    TypeSampledImage = 27,
     TypeArray = 28,
     TypeRuntimeArray = 29,
     TypeStruct = 30,
@@ -36,6 +38,13 @@ internal enum SpirvOp : ushort
     MemberDecorate = 72,
     CompositeConstruct = 80,
     CompositeExtract = 81,
+    ImageSampleImplicitLod = 87,
+    ImageSampleExplicitLod = 88,
+    ImageSampleProjImplicitLod = 91,
+    ImageGather = 96,
+    Image = 100,
+    ImageQuerySizeLod = 103,
+    ImageQueryLod = 105,
     ConvertFToU = 109,
     ConvertFToS = 110,
     ConvertSToF = 111,
@@ -117,6 +126,7 @@ internal enum GlslStd450 : uint
 
 internal enum SpirvStorage : uint
 {
+    UniformConstant = 0,
     Input = 1,
     Uniform = 2,
     Output = 3,

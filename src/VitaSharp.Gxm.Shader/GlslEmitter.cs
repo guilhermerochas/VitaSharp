@@ -35,6 +35,7 @@ internal sealed class GlslEmitter : IShaderEmitter
             ShaderOp.Min => $"min({a}, {b})",
             ShaderOp.Max => $"max({a}, {b})",
             ShaderOp.Fract => $"fract({a})",
+            ShaderOp.Round => $"round({a})",
             ShaderOp.SubtractFloor => $"({a} - floor({b}))",
             ShaderOp.DerivativeX => $"dFdx({a})",
             ShaderOp.DerivativeY => $"dFdy({a})",
@@ -120,6 +121,22 @@ internal sealed class GlslEmitter : IShaderEmitter
         RenderInfoField.FbSamples => "rinfo.fb_samples",
         _ => "rinfo.face_cull",
     }, 'f', 1);
+
+    public Val Sample(ShaderOp op, UsseTranslator.SamplerUse sampler, int component, params ReadOnlySpan<Val> args)
+    {
+        (string function, char kind, int count) = op switch
+        {
+            ShaderOp.SampleLod => ("textureLod", 'f', 4),
+            ShaderOp.SampleGradients => ("textureGrad", 'f', 4),
+            ShaderOp.SampleProjected => ("textureProj", 'f', 4),
+            ShaderOp.SampleGather => ("textureGather", 'f', 4),
+            ShaderOp.QueryLod => ("textureQueryLod", 'f', 2),
+            ShaderOp.QuerySize => ("textureSize", 'i', 2),
+            _ => ("texture", 'f', 4),
+        };
+        string arguments = string.Join(", ", args.ToArray());
+        return new Val($"{function}({sampler.GlslName}, {arguments}{(op == ShaderOp.SampleGather ? $", {component}" : "")})", kind, count);
+    }
 
     public Val Declare(Val value, string name)
     {

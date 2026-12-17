@@ -235,6 +235,8 @@ internal sealed partial class SpirvEmitter : IShaderEmitter
             _module.Capability(ClipDistanceCapability);
         }
 
+        DeclareImageQueries();
+
         foreach ((Bank bank, int size) in bankSizes)
         {
             uint type = _module.ArrayType(_module.Type('f', 4), size);
@@ -422,6 +424,7 @@ internal sealed partial class SpirvEmitter : IShaderEmitter
         {
             ShaderOp.Constant => ConstantValue(expression),
             < ShaderOp.Component => _module.Emit(SpirvOp.Load, _module.Type(expression.Kind, expression.Count), Pointer(expression)),
+            >= ShaderOp.Sample => TextureOperation(expression),
             _ => Operation(expression),
         };
         _values.Add(expression, id);
@@ -489,6 +492,8 @@ internal sealed partial class SpirvEmitter : IShaderEmitter
                 return _module.EmitExtended(kind switch { 'f' => GlslStd450.FMax, 'i' => GlslStd450.SMax, _ => GlslStd450.UMax }, type, a[0], a[1]);
             case ShaderOp.Fract:
                 return _module.EmitExtended(GlslStd450.Fract, type, a[0]);
+            case ShaderOp.Round:
+                return _module.EmitExtended(GlslStd450.Round, type, a[0]);
             case ShaderOp.SubtractFloor:
                 return _module.Emit(SpirvOp.FSub, type, a[0], _module.EmitExtended(GlslStd450.Floor, type, a[1]));
             case ShaderOp.DerivativeX:

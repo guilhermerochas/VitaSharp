@@ -46,6 +46,12 @@ public interface IShaderEmitter
 
     Val RenderInfo(RenderInfoField field);
 
+    /// <summary>A texture read or query (<see cref="ShaderOp.Sample"/> and after).</summary>
+    /// <param name="component">the texture component a <see cref="ShaderOp.SampleGather"/> reads, else 0</param>
+    /// <param name="args">the coordinate and what follows it: the bias, the level or the two gradients; for
+    /// <see cref="ShaderOp.QuerySize"/> only the level</param>
+    Val Sample(ShaderOp op, UsseTranslator.SamplerUse sampler, int component, params ReadOnlySpan<Val> args);
+
     /// <summary>Declares a local variable holding <paramref name="value"/>.</summary>
     Val Declare(Val value, string name);
 
@@ -104,6 +110,10 @@ internal static class ShaderEmitterText
         Bank.FpInternal => "fi",
         _ => "",
     };
+
+    /// <summary>GLSL's <c>value.components</c>.</summary>
+    public static Val Swizzle(this IShaderEmitter emitter, Val value, string components) =>
+        emitter.Compose([.. components.Select(component => emitter.Component(value, Components.IndexOf(component)))], value.K).As($"{value}.{components}");
 
     /// <summary>The same value with the GLSL text the shader always had, where it differs from the operators' own.</summary>
     public static Val As(this Val value, string glsl) => value with { E = glsl };

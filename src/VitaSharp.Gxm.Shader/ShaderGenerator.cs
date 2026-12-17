@@ -1112,7 +1112,7 @@ float packC10(vec3 c) {
     {
         bool vertex = program.IsVertex;
         var input = ProgramInput.From(program);
-        SpirvEmitter? direct = spirvDirect ? new SpirvEmitter() : null;
+        SpirvEmitter? direct = spirvDirect ? new SpirvEmitter { Vertex = vertex } : null;
         var t = new UsseTranslator(program, direct);
         var result = new GeneratedShader { Glsl = "", IsVertex = vertex };
         var decl = new StringBuilder();
@@ -2043,33 +2043,38 @@ float packC10(vec3 c) {
 
         foreach ((UsseTranslator.SamplerUse S, int CoordIndex, int ProdPos, uint Dest, DataType Store) q in queries)
         {
-            usseTranslator.Emitter.Context = "texture read";
-            string coord;
+            IShaderEmitter emitter = usseTranslator.Emitter;
+            emitter.Context = "texture read";
+            Val coord;
             if (q.CoordIndex == 10)
             {
-                coord = "vec4(gl_PointCoord, 0.0, 1.0)";
+                emitter.Context = "texture read at the point coordinate";
+                coord = new Val("vec4(gl_PointCoord, 0.0, 1.0)", 'f', 4);
             }
             else
             {
-                coord = coords[q.CoordIndex] ?? Varying(4 + q.CoordIndex, $"v_TexCoord{q.CoordIndex}");
+                int location = 4 + q.CoordIndex;
+                coord = emitter.Input(coords[q.CoordIndex] ?? Varying(location, $"v_TexCoord{q.CoordIndex}"), location, 'f', 4, centroid: true);
             }
 
-            string sampleExpr;
+            Val val;
             if (q.S.IsCube)
             {
-                sampleExpr = $"texture({q.S.GlslName}, {coord}.xyz)";
+                val = emitter.Sample(ShaderOp.Sample, q.S, 0, emitter.Swizzle(coord, "xyz"));
             }
             else if (q.S.RtFetch != null)
             {
-                sampleExpr = q.ProdPos >= 0 ? $"{q.S.RtFetch}({coord}.xy / {coord}.{"xyzw"[q.ProdPos]})" : $"{q.S.RtFetch}({coord}.xy)";
+                emitter.Context = UsseTranslator.AliasRead;
+                val = new Val(q.ProdPos >= 0 ? $"{q.S.RtFetch}({coord}.xy / {coord}.{"xyzw"[q.ProdPos]})" : $"{q.S.RtFetch}({coord}.xy)", 'f', 4);
             }
             else if (q.ProdPos >= 0)
             {
-                sampleExpr = $"textureProj({q.S.GlslName}, vec3({coord}.xy, {coord}.{"xyzw"[q.ProdPos]}))";
+                char divisor = "xyzw"[q.ProdPos];
+                val = emitter.Sample(ShaderOp.SampleProjected, q.S, 0, emitter.Swizzle(coord, $"xy{divisor}").As($"vec3({coord}.xy, {coord}.{divisor})"));
             }
             else
             {
-                sampleExpr = $"texture({q.S.GlslName}, {coord}.xy)";
+                val = emitter.Sample(ShaderOp.Sample, q.S, 0, emitter.Swizzle(coord, "xy"));
             }
 
             DataType type = q.Store == DataType.Unk ? q.S.ComponentType : q.Store;
@@ -2077,14 +2082,13 @@ float packC10(vec3 c) {
             reg.Bank = Bank.PrimAttr;
             reg.Num = (int)q.Dest;
             reg.Type = type;
-            var val = new Val(sampleExpr, 'f', 4);
             if (GxpProgram.IsInteger(type))
             {
                 val = usseTranslator.ToInt(val, type, true);
             }
 
             int cc = Math.Clamp(q.S.ComponentCount, 1, 4);
-            usseTranslator.Store(reg, cc == 4 ? val : new Val($"({val.E}).{"xyzw"[..cc]}", val.K, cc), (1 << cc) - 1);
+            usseTranslator.Store(reg, cc == 4 ? val : emitter.Swizzle(val, "xyzw"[..cc]).As($"({val}).{"xyzw"[..cc]}"), (1 << cc) - 1);
         }
 
         usseTranslator.Emitter.Context = "framebuffer fetch";

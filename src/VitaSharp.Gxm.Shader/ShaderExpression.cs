@@ -32,6 +32,7 @@ public enum ShaderOp : byte
     Min,
     Max,
     Fract,
+    Round,
     SubtractFloor,
     DerivativeX,
     DerivativeY,
@@ -64,6 +65,15 @@ public enum ShaderOp : byte
     InsertBits,
     QuantizeNormalized,
     Less,
+    // texture reads and queries (IShaderEmitter.Sample), kept last
+    Sample,
+    SampleBias,
+    SampleLod,
+    SampleGradients,
+    SampleProjected,
+    SampleGather,
+    QueryLod,
+    QuerySize,
 }
 
 /// <summary>The stage built-ins the direct path knows (the values are SPIR-V's BuiltIn numbers).</summary>

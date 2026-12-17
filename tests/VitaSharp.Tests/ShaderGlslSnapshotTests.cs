@@ -53,6 +53,7 @@ public sealed class ShaderGlslSnapshotTests
         ["phone options"] = "6DE4AF372494BBA7",
         ["sequences"] = "B42C608BC20D8343",
         ["switch helpers"] = "FDC2EF0F158E25A6",
+        ["texture reads"] = "AB5A6D28C45631A3",
         ["version cases"] = "C5ADB61B1831C07D",
     };
 
@@ -104,6 +105,11 @@ public sealed class ShaderGlslSnapshotTests
             yield return sequence;
         }
 
+        foreach ((GxpProgram program, ShaderHints hints) in TextureReadPrograms.All())
+        {
+            yield return ("texture reads", program, hints);
+        }
+
         foreach ((string _, GxpProgram program, ShaderHints hints) in ShaderGeneratorVersionTests.Cases())
         {
             yield return ("version cases", program, hints);
@@ -143,8 +149,11 @@ public sealed class ShaderGlslSnapshotTests
         foreach ((string group, GxpProgram program, ShaderHints hints) in Programs())
         {
             Add(group, Translate(program, hints, plain));
-            Add("switch helpers", Translate(program, hints, switches));
-            Add("phone options", Translate(program, hints, phone));
+            if (group != "texture reads") // recorded after these two: their hashes stay
+            {
+                Add("switch helpers", Translate(program, hints, switches));
+                Add("phone options", Translate(program, hints, phone));
+            }
         }
 
         return hashes.ToDictionary(e => e.Key, e => e.Value.GetCurrentHashAsUInt64().ToString("X16"));
