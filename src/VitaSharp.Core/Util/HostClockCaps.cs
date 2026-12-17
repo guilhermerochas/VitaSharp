@@ -94,8 +94,8 @@ public sealed class HostClockCaps
 
     /// <summary>How much of their speed the fastest cores (the highest own maximum), which run the game's busiest threads,
     /// may use since the last <see cref="Poll"/>: as a share of their highest cap since this object was made, and of their
-    /// own maximum. 1 when the host tells none.</summary>
-    public (double OfSession, double OfHardware) FastestShares()
+    /// own maximum. Null when the host tells none: no limit is known then, which is not the same as none being there.</summary>
+    public (double? OfSession, double? OfHardware) FastestShares()
     {
         lock (_lock)
         {
@@ -108,7 +108,7 @@ public sealed class HostClockCaps
                 }
             }
 
-            return fastest == null ? (1, 1) : (fastest.Cap / (double)fastest.HighestCap, fastest.Cap / (double)fastest.Highest);
+            return fastest == null ? (null, null) : (fastest.Cap / (double)fastest.HighestCap, fastest.Cap / (double)fastest.Highest);
         }
     }
 

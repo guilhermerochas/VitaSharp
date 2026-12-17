@@ -401,7 +401,7 @@ The game process places its hot threads itself (`Platforms/Android/Game/GamePerf
 - **The turn of a thread that waits for a core** (off by default, `VITASHARP_SCHED_STARVED_PICK=1`): a guest
   thread of several cores that the Vita would be running, in line for one for 2 ms, takes the one of a thread the Vita would
   not be running (a game's file thread behind its render and job threads: voices that ran out of data).
-- **The least turn of a low-priority thread** (off by default, `VITASHARP_SCHED_MIN_HOLD=1`): a guest thread of
+- **The least turn of a low-priority thread** (on by default, `VITASHARP_SCHED_MIN_HOLD=0` turns it off): a guest thread of
   priority 0x80 or lower that may run on several cores keeps the core it got for 0.5 ms of guest time, 2 ms of real time
   at most. The Vita takes the core at once; this makes up for an emulated processor slower than it. The log's `PERF core
   line` counts the switches put off and the cores lost with less than that run.
@@ -454,6 +454,10 @@ The decisions are in `VitaSharp.Mobile.Core/Performance` (`PowerSavingNotice`, `
 - **Cost**: one sample every 2 s on the placement timer, nothing per frame and nothing on a game thread.
 - **Log and F8**: `PERF limits:` (every 30 s in the log, and in `context.txt`) has each signal, how long each
   limit was in force in this game and the notices shown;
+  `PERF clocks` (with every report and in `context.txt`) has the highest and average clock each group of cores reached,
+  its ceiling with the time of the last change, and the thermal headroom. Some systems do not let an app read the allowed
+  clock: `PERF limits` then says what the busy fast cores reach ("reach", or "allowed unknown" before it is known). That
+  value does not show the message, because a light scene can look like a limit;
   `Battery saver notice shown: ...` is in `app.log`.
 - Not used: the performance game mode (measured on the test phone: no gain), a maker's own settings keys (below), and the
   background data and battery restrictions, which do not apply to the app in front.

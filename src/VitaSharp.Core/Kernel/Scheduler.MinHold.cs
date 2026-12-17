@@ -5,8 +5,8 @@ using VitaSharp.Core.Util;
 namespace VitaSharp.Core.Kernel;
 
 /// <summary>
-/// The least turn of a low-priority thread, off by default (<see cref="EnvVars.SchedMinHold"/>). The console has no such
-/// thing: threadmgr takes the core at once for a higher priority, and so does <see cref="PreemptForWaiters"/> without
+/// The least turn of a low-priority thread, on by default on Android only (<see cref="EnvVars.SchedMinHold"/>). The console
+/// has no such thing: threadmgr takes the core at once for a higher priority, and so does <see cref="PreemptForWaiters"/> without
 /// the key. It makes up for an emulated processor slower than the console's. There the higher priorities leave their
 /// cores idle for most of a frame and a loader thread that gets one goes on undisturbed; here they fill the frame, the
 /// loader loses its core within microseconds of getting it, over and over, and waits milliseconds for the next. What it
@@ -14,7 +14,7 @@ namespace VitaSharp.Core.Kernel;
 /// far longer than any game was tested with.
 /// With the key on, a runner of priority 0x80 or lower that may run on several cores (<see cref="IsOfSeveralCores"/>)
 /// is not preempted until it has run <see cref="HoldCycles"/> guest cycles since it got its core, nor for longer than
-/// <see cref="HoldMilliseconds"/> of host time. A thread that blocks leaves its core at once, as ever. The thread that
+/// <see cref="HoldMilliseconds"/> of host time, nor gives its turn to a thread of its own priority. A thread that blocks leaves its core at once, as ever. The thread that
 /// would take the core waits for that one, as if it were placed there already: sent to another core it would push out a
 /// runner of a higher priority. The runner sees the end of its hold at its periodic check (~0.25 ms of guest time).
 /// </summary>
@@ -26,17 +26,13 @@ public static partial class Scheduler
     /// <summary>The most a hold lasts in host time, however slowly the guest code runs.</summary>
     internal const int HoldMilliseconds = 2;
 
-    /// <summary>The hold is on (<see cref="EnvVars.SchedMinHold"/>; default: off).</summary>
-    public static bool MinHold = MinHoldFrom(Environment.GetEnvironmentVariable(EnvVars.SchedMinHold));
+    /// <summary>The hold is on (<see cref="EnvVars.SchedMinHold"/>; default: on on Android).</summary>
+    public static bool MinHold = PhoneDefaults.On(EnvVars.SchedMinHold);
 
     /// <summary>Statistics: threads in line that a hold kept waiting, the longest any of them then waited for a core, and
     /// the cores a thread the hold is for lost with less than <see cref="HoldCycles"/> run (counted without the key
     /// too).</summary>
     public static long HeldBack, LongestHeldBackMicroseconds, ShortTurnLosses;
-
-    /// <summary><see cref="MinHold"/> for a value of <see cref="EnvVars.SchedMinHold"/> (null: unset; anything but 1 is
-    /// off).</summary>
-    internal static bool MinHoldFrom(string? value) => value?.Trim() == "1";
 
     /// <summary>The thread may not be preempted yet. The caller holds the pool's lock.</summary>
     private static bool IsHeld(Pool pool, GuestThread t, int cores)

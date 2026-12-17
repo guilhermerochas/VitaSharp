@@ -211,7 +211,7 @@ public static class CaptureContext
     private static readonly GpuSubmitterThread.ReportWindow s_recorderWindow = new();
 
     /// <summary>The first words of the lines <see cref="HostThreadLines"/> picks.</summary>
-    private static readonly string[] s_hostThreadPrefixes = ["PERF clock caps: ", "PERF measure keys: ", "PERF scene recorder ", "PERF clusters ", "PERF core line: "];
+    private static readonly string[] s_hostThreadPrefixes = ["PERF clock caps: ", "PERF measure keys: ", "PERF scene recorder ", "PERF clusters ", "PERF clocks ", "PERF core line: "];
 
     /// <summary>The lines of a section of context.txt that say which side of each key ran and how the threads got their
     /// cores: report.txt's "Host threads and keys".</summary>
@@ -437,6 +437,11 @@ public static class CaptureContext
         if (HostClusters.CaptureLine() is { } clusters)
         {
             sb.AppendLine(clusters);
+        }
+
+        if (HostClusters.ClocksLine(capture: true) is { } clocks)
+        {
+            sb.AppendLine(clocks);
         }
 
         sb.AppendLine(Scheduler.StarvedLine());
