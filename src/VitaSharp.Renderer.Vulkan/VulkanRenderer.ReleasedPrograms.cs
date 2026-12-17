@@ -16,11 +16,17 @@ public sealed unsafe partial class VulkanRenderer
 
     private long _releasedProgramsSeen;
     private long _releasedEntriesDropped;
-
-    /// <summary>GPU thread, every 256 presents: nothing to do (one read) unless the guest released a program since. A draw
-    /// submitted before the release makes its entry again when it runs, and the next sweep after a release drops it.</summary>
+    /// <summary>GPU thread, every 256 presents. The draw-signature set restarts past its limit whether or not a program
+    /// was released (a game that never releases one still meets new signatures). The rest is one read unless the guest
+    /// released a program since the last sweep. A draw submitted before the release makes its entry again when it runs,
+    /// and the next sweep after a release drops it.</summary>
     private void DropReleasedPrograms()
     {
+        if (_seenDrawSignatures.Count > MaxSeenDrawSignatures)
+        {
+            _seenDrawSignatures.Clear();
+        }
+
         long released = GxmPatchedProgram.ReleasedCount;
         if (released == _releasedProgramsSeen)
         {
@@ -63,12 +69,31 @@ public sealed unsafe partial class VulkanRenderer
 
         ForgetReleased(_vsMemo);
         ForgetReleased(_fsMemo);
-        if (_seenDrawSignatures.Count > MaxSeenDrawSignatures)
-        {
-            _seenDrawSignatures.Clear();
-        }
-
         _releasedEntriesDropped += Math.Max(0, before - HeldProgramEntries);
+    }
+
+    /// <summary>What each collection keyed by a guest program object holds, and the draw signatures (tests).</summary>
+    internal readonly record struct ProgramEntryCounts(int VertexShaders, int FragmentShaders, int LoadedFragmentPrograms, int QueuedCombinations, int DrawSignatures);
+
+    /// <summary>Tests: what each collection keyed by a guest program object holds, and the draw signatures.</summary>
+    internal ProgramEntryCounts ProgramEntriesForTests
+    {
+        get
+        {
+            return new ProgramEntryCounts(_vsCache.Count, _fsCache.Count, _loadedFragmentPrograms.Count, _queuedCombinations.Count, _seenDrawSignatures.Count);
+        }
+    }
+
+    /// <summary>Tests: runs the sweep of every 256 presents now (GPU thread idle).</summary>
+    internal void DropReleasedProgramsForTests() => DropReleasedPrograms();
+
+    /// <summary>Tests: adds draw signatures as many draws of different state would.</summary>
+    internal void AddDrawSignaturesForTests(int count)
+    {
+        for (int i = 0; i < count; i++)
+        {
+            _seenDrawSignatures.TryAdd(0x8000_0000_0000_0000ul | (uint)i, 0);
+        }
     }
 
     private static void ForgetReleased(ShaderMemo[] memos)

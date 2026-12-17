@@ -132,6 +132,31 @@ public sealed class MemoryGrowthCycleTests(GuestMemoryFixture fixture, ITestOutp
         scene.Workload.Terminate();
     }
 
+    /// <summary>The draw signatures hold no program object, but one per program object and state: past the limit the set
+    /// starts again at the sweep, also in a game that never releases a program.</summary>
+    [SoftwareVulkanFact]
+    public void TheDrawSignaturesStartAgainPastTheLimitWithNoProgramReleased()
+    {
+        using IDisposable driver = SoftwareVulkan.Use();
+        var renderer = new VulkanRenderer(Options());
+        try
+        {
+            renderer.DropReleasedProgramsForTests(); // nothing released since this one
+            renderer.AddDrawSignaturesForTests(65536);
+            renderer.DropReleasedProgramsForTests();
+            Assert.Equal(65536, renderer.ProgramEntriesForTests.DrawSignatures); // at the limit: kept
+
+            renderer.AddDrawSignaturesForTests(65537);
+            renderer.DropReleasedProgramsForTests();
+
+            Assert.Equal(0, renderer.ProgramEntriesForTests.DrawSignatures);
+        }
+        finally
+        {
+            renderer.Dispose();
+        }
+    }
+
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static void Cycle(HleHarness harness, FlashScene scene, uint result, int cycles, List<WeakReference> programs)
     {
