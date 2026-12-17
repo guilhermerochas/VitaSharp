@@ -193,6 +193,13 @@ public sealed unsafe partial class Arm64Sandbox : IArm64Runner
         uc_reg_write(_unicorn, RegX0 + 1, &x1);
         uc_reg_write(_unicorn, RegX30, &lr);
         uc_reg_write(_unicorn, RegSp, &sp);
+        _steps = 0;
+        if (_trackPc)
+        {
+            // after a load faulted, the translated code finds the protected page in Unicorn's TLB and reads the host page
+            Check(uc_ctl(_unicorn, UC_CTL_FLUSH_TLB), "flush TLB");
+        }
+
         int err = uc_emu_start(_unicorn, _tramp, ReturnStub, 0, 0);
         while (err != 0 && TakeProtectedAccess() is not 0 and ulong exit)
         {
@@ -374,12 +381,24 @@ public sealed unsafe partial class Arm64Sandbox : IArm64Runner
     private bool _trackPc;
     private ulong _lastPc;
 
+    /// <summary>Host instructions a run may take with protected pages (single blocks): one that does not end fails.</summary>
+    private const int MaxSteps = 100_000;
+    private int _steps;
+
+    /// <summary>UC_CTL_WRITE(UC_CTL_TLB_FLUSH, 0).</summary>
+    private const uint UC_CTL_FLUSH_TLB = 11 | 1u << 30;
+
     [UnmanagedCallersOnly]
     private static void OnTrack(nint uc, ulong address, uint size, void* user)
     {
         if (t_current is { } sb)
         {
             sb._lastPc = address;
+            if (++sb._steps > MaxSteps)
+            {
+                sb._fault = $"still running after {MaxSteps} instructions";
+                uc_emu_stop(uc);
+            }
         }
     }
 
@@ -545,6 +564,8 @@ public sealed unsafe partial class Arm64Sandbox : IArm64Runner
     [LibraryImport("unicorn")] private static partial int uc_reg_write(nint uc, int regid, void* value);
     [LibraryImport("unicorn")] private static partial int uc_reg_read(nint uc, int regid, void* value);
     [LibraryImport("unicorn")] private static partial int uc_emu_start(nint uc, ulong begin, ulong until, ulong timeout, nuint count);
+    [LibraryImport("unicorn")] private static partial int uc_emu_stop(nint uc);
+    [LibraryImport("unicorn")] private static partial int uc_ctl(nint uc, uint control);
     [LibraryImport("unicorn")] private static partial nint uc_strerror(int err);
     // uc_hook_add is variadic after "end"; the fixed arguments are passed like a normal call on x64
     [LibraryImport("unicorn")] private static partial int uc_hook_add(nint uc, out nint hh, int type, void* callback, void* userData, ulong begin, ulong end);

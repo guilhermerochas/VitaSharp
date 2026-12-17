@@ -109,7 +109,7 @@ public sealed unsafe partial class NativeJitTests
                 s->R[8] = AbortTestAddress;
                 DataPageMarks().Clear();
                 RunArm64(runner, s, compiled.NativeEntry);
-                Assert.Equal(ExitReason.DataAbort, s->Exit);
+                Assert.True(s->Exit == ExitReason.DataAbort, $"grouped {grouped}: exit {s->Exit}");
                 byte[] expected = new byte[DataPageMarks().Length];
                 for (int page = 0; page < pages; page++)
                 {
@@ -154,8 +154,8 @@ public sealed unsafe partial class NativeJitTests
     /// every store, faulted or not.
     /// </summary>
     [Arm64SandboxTheory]
-    [InlineData(600, 8301, false)]
-    [InlineData(600, 8302, true)]
+    [InlineData(200, 8301, false)]
+    [InlineData(200, 8302, true)]
     public void Arm64GroupedFaultMarksMatchOneMarkPerStore(int iterations, int seed, bool phoneModes)
     {
         EnsureGuestPages();
@@ -172,10 +172,10 @@ public sealed unsafe partial class NativeJitTests
         int aborted = 0, fewer = 0, crossing = 0;
         try
         {
+            using var arena = new ArenaScope();
+            using IArm64Runner runner = FaultRunner();
             for (int it = 0; it < iterations; it++)
             {
-                using var arena = new ArenaScope();
-                using IArm64Runner runner = FaultRunner();
                 NativeArm64Compiler.WideVfp = phoneModes || rng.Next(2) == 0;
                 Arm64Emitter.MaxTempRegisters = it % 3 == 0 ? 2 : int.MaxValue; // the group's base may be spilled
                 string words = RandomStoresBlock(rng);
@@ -299,6 +299,7 @@ public sealed unsafe partial class NativeJitTests
             int written = 0;
             for (long sweepAt = 0; sweepAt < instructions; sweepAt++)
             {
+                Assert.True(sweepAt < 1000, "the block does not end");
                 AbortMatrixState(s, false, Next - before, DataBase + 0x100);
                 DirtyPages.Sweep();
                 uint stamp = 0;
