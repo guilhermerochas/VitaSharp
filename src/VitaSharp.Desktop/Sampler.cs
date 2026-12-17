@@ -266,7 +266,7 @@ sealed class Sampler
             int best = 0;
             for (int i = 1; i < w.Length; i++)
             {
-                if (i != (int)FrameLedger.Cat.BgShader && i != (int)FrameLedger.Cat.BgPipeline && w[i] > w[best])
+                if (i != (int)FrameLedger.Cat.BgShaderTranslate && i != (int)FrameLedger.Cat.BgShaderCompile && i != (int)FrameLedger.Cat.BgPipeline && w[i] > w[best])
                 {
                     best = i;
                 }
