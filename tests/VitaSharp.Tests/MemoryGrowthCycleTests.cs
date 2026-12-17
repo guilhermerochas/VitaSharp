@@ -132,6 +132,69 @@ public sealed class MemoryGrowthCycleTests(GuestMemoryFixture fixture, ITestOutp
         scene.Workload.Terminate();
     }
 
+    /// <summary>With program load and background pipelines on (the default of every front-end), each collection keyed by a
+    /// program object, one by one: the shaders resolved for draws, the fragment programs and combinations program load
+    /// predicted, and the vertex program objects it pairs them with. Released and created again 64 times, then the sweep:
+    /// what is left is what the live programs had after one time.</summary>
+    [SoftwareVulkanFact]
+    public void EveryCollectionKeyedByAProgramObjectLetsTheReleasedOnesGo()
+    {
+        using IDisposable driver = SoftwareVulkan.Use();
+        using var harness = new HleHarness(fixture, "growth-collections");
+        var renderer = new VulkanRenderer(new VulkanRendererOptions { VSync = false, AsyncShaders = true, AsyncPipelines = true, CompileOnProgramLoad = true });
+        try
+        {
+            harness.Emu.Gpu.Backend = renderer;
+            var scene = new FlashScene(harness);
+            uint result = harness.Alloc(8);
+            Recreate(harness, renderer, scene, result, 1);
+            renderer.DropReleasedProgramsForTests();
+            renderer.DropReleasedProgramsForTests();
+            VulkanRenderer.ProgramEntryCounts live = renderer.ProgramEntriesForTests; // the workload's other programs too
+            Recreate(harness, renderer, scene, result, 64); // under the 256 presents of the renderer's own sweep
+            VulkanRenderer.ProgramEntryCounts before = renderer.ProgramEntriesForTests;
+            renderer.DropReleasedProgramsForTests();
+            VulkanRenderer.ProgramEntryCounts after = renderer.ProgramEntriesForTests;
+            output.WriteLine($"after one time {live}; after 64, before the sweep {before}, after it {after}");
+            Assert.True(before.LoadedFragmentPrograms >= live.LoadedFragmentPrograms + 32 && before.QueuedCombinations >= live.QueuedCombinations + 32
+                && before.LoadedVertexPrograms > live.LoadedVertexPrograms, $"program load did not see the programs: {before}");
+            Assert.True(before.VertexShaders >= live.VertexShaders + 32 && before.FragmentShaders >= live.FragmentShaders + 32, $"the draws did not resolve their shaders: {before}");
+            Assert.True(after.VertexShaders <= live.VertexShaders, $"vertex shader entries {live.VertexShaders}, {before.VertexShaders} -> {after.VertexShaders}");
+            Assert.True(after.FragmentShaders <= live.FragmentShaders, $"fragment shader entries {live.FragmentShaders}, {before.FragmentShaders} -> {after.FragmentShaders}");
+            Assert.True(after.LoadedFragmentPrograms <= live.LoadedFragmentPrograms, $"fragment programs seen at load {live.LoadedFragmentPrograms}, {before.LoadedFragmentPrograms} -> {after.LoadedFragmentPrograms}");
+            Assert.True(after.QueuedCombinations <= live.QueuedCombinations, $"combinations queued at load {live.QueuedCombinations}, {before.QueuedCombinations} -> {after.QueuedCombinations}");
+            Assert.True(after.LoadedVertexPrograms <= live.LoadedVertexPrograms, $"vertex program objects kept for program load {live.LoadedVertexPrograms}, {before.LoadedVertexPrograms} -> {after.LoadedVertexPrograms}");
+
+            // F8 (renderer.txt, PERF vram): what is kept per program and what went with the released ones
+            string report = renderer.Report() ?? "";
+            System.Text.RegularExpressions.Match kept = System.Text.RegularExpressions.Regex.Match(report,
+                @"kept for guest programs (\d+) entries \((\d+) dropped with their programs\), \d+ pipelines, \d+ shader modules, \d+ destroys waiting for the GPU");
+            Assert.True(kept.Success, report);
+            Assert.Equal(renderer.HeldProgramEntries, int.Parse(kept.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture));
+            Assert.True(long.Parse(kept.Groups[2].Value, System.Globalization.CultureInfo.InvariantCulture) >= before.LoadedFragmentPrograms - after.LoadedFragmentPrograms, kept.Value);
+            scene.Workload.Terminate();
+        }
+        finally
+        {
+            harness.Emu.Gpu.WaitIdle();
+            harness.Emu.Gpu.Backend = null;
+            renderer.Dispose();
+        }
+    }
+
+    private static void Recreate(HleHarness harness, VulkanRenderer renderer, FlashScene scene, uint result, int count)
+    {
+        for (int i = 0; i < count; i++)
+        {
+            scene.Workload.RecreatePrograms(result);
+            scene.Frame();
+        }
+
+        harness.Emu.Gpu.WaitIdle();
+        Assert.True(renderer.WaitForBackgroundCompiles(CancellationToken.None));
+        harness.Emu.Gpu.WaitIdle();
+    }
+
     /// <summary>A draw submitted before its program's release runs after the sweep and makes its entry again: the next
     /// sweep drops it, although no program was released in between.</summary>
     [SoftwareVulkanFact]

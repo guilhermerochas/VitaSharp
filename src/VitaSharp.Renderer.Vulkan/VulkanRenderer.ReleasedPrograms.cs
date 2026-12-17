@@ -72,20 +72,34 @@ public sealed unsafe partial class VulkanRenderer
             }
         }
 
+        foreach (KeyValuePair<ulong, GxmVertexProgram[]> entry in _loadedVertexPrograms)
+        {
+            if (Array.Exists(entry.Value, IsReleased))
+            {
+                ForgetReleasedVertexPrograms(entry.Key, entry.Value);
+            }
+        }
+
         ForgetReleased(_vsMemo);
         ForgetReleased(_fsMemo);
         _releasedEntriesDropped += Math.Max(0, before - HeldProgramEntries);
     }
 
     /// <summary>What each collection keyed by a guest program object holds, and the draw signatures (tests).</summary>
-    internal readonly record struct ProgramEntryCounts(int VertexShaders, int FragmentShaders, int LoadedFragmentPrograms, int QueuedCombinations, int DrawSignatures);
+    internal readonly record struct ProgramEntryCounts(int VertexShaders, int FragmentShaders, int LoadedFragmentPrograms, int QueuedCombinations, int LoadedVertexPrograms, int DrawSignatures);
 
     /// <summary>Tests: what each collection keyed by a guest program object holds, and the draw signatures.</summary>
     internal ProgramEntryCounts ProgramEntriesForTests
     {
         get
         {
-            return new ProgramEntryCounts(_vsCache.Count, _fsCache.Count, _loadedFragmentPrograms.Count, _queuedCombinations.Count, _seenDrawSignatures.Count);
+            int loadedVertexPrograms = 0;
+            foreach (KeyValuePair<ulong, GxmVertexProgram[]> entry in _loadedVertexPrograms)
+            {
+                loadedVertexPrograms += entry.Value.Length;
+            }
+
+            return new ProgramEntryCounts(_vsCache.Count, _fsCache.Count, _loadedFragmentPrograms.Count, _queuedCombinations.Count, loadedVertexPrograms, _seenDrawSignatures.Count);
         }
     }
 
@@ -102,6 +116,22 @@ public sealed unsafe partial class VulkanRenderer
         {
             _seenDrawSignatures.TryAdd(0x8000_0000_0000_0000ul | (uint)i, 0);
         }
+    }
+
+    private static bool IsReleased(GxmVertexProgram vertexProgram) => vertexProgram.Released;
+
+    /// <summary>Takes the released objects out of a program's list (the program-load thread may have replaced the list
+    /// meanwhile: then the newer list is left as it is, and the next sweep looks at it).</summary>
+    private void ForgetReleasedVertexPrograms(ulong programHash, GxmVertexProgram[] list)
+    {
+        GxmVertexProgram[] kept = Array.FindAll(list, vertexProgram => !vertexProgram.Released);
+        if (kept.Length == 0)
+        {
+            _loadedVertexPrograms.TryRemove(new KeyValuePair<ulong, GxmVertexProgram[]>(programHash, list));
+            return;
+        }
+
+        _loadedVertexPrograms.TryUpdate(programHash, kept, list);
     }
 
     private static void ForgetReleased(ShaderMemo[] memos)
