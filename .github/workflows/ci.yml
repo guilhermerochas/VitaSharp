@@ -27,7 +27,7 @@ jobs:
   #   runs-on: ubuntu-latest
   #   timeout-minutes: 5
   #   steps:
-  #     - uses: actions/checkout@v4
+  #     - uses: actions/checkout@v5
   #     - name: Every script has a Windows and a Linux/macOS version
   #       run: bash build/check-script-parity.sh
 
@@ -40,11 +40,11 @@ jobs:
   #   runs-on: ubuntu-latest
   #   timeout-minutes: 20
   #   steps:
-  #     - uses: actions/checkout@v4
-  #     - uses: actions/setup-dotnet@v4
+  #     - uses: actions/checkout@v5
+  #     - uses: actions/setup-dotnet@v5
   #       with:
   #         dotnet-version: '10.0.x'
-  #     - uses: actions/cache@v4
+  #     - uses: actions/cache@v5
   #       with:
   #         path: third_party/ffmpeg
   #         key: ffmpeg-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('build/FFmpeg.targets') }}
@@ -60,7 +60,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: shellcheck
         run: git ls-files -z '*.sh' | xargs -0 shellcheck --severity=style
 
@@ -69,7 +69,7 @@ jobs:
     runs-on: macos-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Every script parses and prints its usage
         run: /bin/bash build/check-scripts-help.sh   # the system bash 3.2, not a newer one on PATH
 
@@ -82,14 +82,14 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/setup-dotnet@v5
         with:
           dotnet-version: '10.0.x'
 
       # FFmpeg shared libraries downloaded by build/FFmpeg.targets (none on macOS: it uses the system FFmpeg)
-      - uses: actions/cache@v4
+      - uses: actions/cache@v5
         with:
           path: third_party/ffmpeg
           key: ffmpeg-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('build/FFmpeg.targets') }}
@@ -170,7 +170,7 @@ jobs:
 
       - name: Upload test results
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: test-results-${{ matrix.os }}
           path: test-results
@@ -185,8 +185,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/cache@v4
+      - uses: actions/checkout@v5
+      - uses: actions/cache@v5
         with:
           path: ~/vitasdk
           key: vitasdk-${{ runner.os }}-${{ hashFiles('tests/VitaSharp.TestGame/build.sh') }}
@@ -195,7 +195,7 @@ jobs:
         run: |
           cd tests/VitaSharp.TestGame
           if [[ -x "${HOME}/vitasdk/bin/arm-vita-eabi-gcc" ]]; then ./build.sh; else ./build.sh --install-sdk; fi
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: testgame-vpk
           path: tests/VitaSharp.TestGame/build/VitaSharpTest.vpk
@@ -210,11 +210,11 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-dotnet@v5
         with:
           dotnet-version: '10.0.x'
-      - uses: actions/cache@v4
+      - uses: actions/cache@v5
         with:
           path: third_party/ffmpeg
           key: ffmpeg-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('build/FFmpeg.targets') }}
@@ -240,7 +240,7 @@ jobs:
           "registered $icd under $key"
       - name: Build VitaSharp.Desktop
         run: dotnet build src/VitaSharp.Desktop -c Release -o desktop-out
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           name: testgame-vpk
           path: testgame-vpk
@@ -269,7 +269,7 @@ jobs:
         run: build/testgame-run.sh desktop-out/VitaSharp.Desktop.dll testgame-vpk/VitaSharpTest.vpk testgame-results-075 300
       - name: Upload the test game results
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: testgame-results-${{ matrix.os }}
           path: |
@@ -289,11 +289,11 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-dotnet@v5
         with:
           dotnet-version: '10.0.x'
-      - uses: actions/cache@v4
+      - uses: actions/cache@v5
         with:
           path: third_party/ffmpeg
           key: ffmpeg-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('build/FFmpeg.targets') }}
@@ -327,7 +327,7 @@ jobs:
           if (Test-Path $summary) { Get-Content $summary | Add-Content $env:GITHUB_STEP_SUMMARY }
       - name: Upload coverage report
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: coverage-report
           path: coverage/report
@@ -356,11 +356,11 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 85
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-dotnet@v5
         with:
           dotnet-version: '10.0.x'
-      - uses: actions/cache@v4
+      - uses: actions/cache@v5
         with:
           path: third_party/ffmpeg
           key: ffmpeg-publish-${{ matrix.rid }}-${{ hashFiles('build/FFmpeg.targets') }}
@@ -390,16 +390,16 @@ jobs:
         if: runner.os == 'Linux'
         shell: bash
         run: bash build/check-glibc.sh --glibc=2.35 --glibcxx=3.4.30 artifacts/publish/packages/*.tar.gz artifacts/publish/packages/*.AppImage
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: VitaSharp-aot-${{ matrix.rid }}
           path: artifacts/publish/${{ matrix.rid }}
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: VitaSharp-aot-${{ matrix.rid }}-packages
           path: artifacts/publish/packages
           compression-level: 0
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: VitaSharp-aot-${{ matrix.rid }}-symbols
           path: artifacts/publish/${{ matrix.rid }}-symbols
@@ -420,7 +420,7 @@ jobs:
         timeout-minutes: 35
         shell: bash
         run: OUT=artifacts/publish VERSION="$PACKAGE_VERSION" bash build/publish.sh --libretro ${{ matrix.rid }}
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         if: steps.libretro-windows.outcome == 'success' || steps.libretro-unix.outcome == 'success'
         continue-on-error: true
         with:
@@ -435,15 +435,15 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v7
         with:
           pattern: VitaSharp-libretro-part-*
           path: artifacts/publish/vitasharp-libretro
           merge-multiple: true
       - name: Join the systems
         run: bash build/libretro-zip.sh artifacts/publish/vitasharp-libretro artifacts/libretro/vitasharp-libretro.zip
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: VitaSharp-libretro-packages
           path: artifacts/libretro
@@ -469,22 +469,22 @@ jobs:
       # the NDK the project uses (docs/android/README.md, "Building")
       NDK_VERSION: '30.0.16248370'
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       # .NET in the home folder: the workload install below then needs no sudo (the image's /usr/share/dotnet does)
       - name: Install .NET into the home folder
         run: echo "DOTNET_INSTALL_DIR=$HOME/.dotnet" >> "$GITHUB_ENV"
 
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/setup-dotnet@v5
         with:
           dotnet-version: '10.0.x'
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with:
           distribution: microsoft
           java-version: '17'
 
-      - uses: actions/cache@v4
+      - uses: actions/cache@v5
         with:
           path: ~/.nuget/packages
           key: nuget-android-${{ runner.os }}-${{ hashFiles('**/*.csproj', '**/*.props', '**/*.targets') }}
@@ -493,7 +493,7 @@ jobs:
       - name: Install the .NET Android workload
         run: dotnet workload install maui-android
 
-      - uses: actions/cache@v4
+      - uses: actions/cache@v5
         with:
           path: ${{ runner.temp }}/android-ndk
           key: android-ndk-${{ runner.os }}-${{ env.NDK_VERSION }}
@@ -515,7 +515,7 @@ jobs:
           echo "ANDROID_NDK_HOME=${ndk}" >> "${GITHUB_ENV}"
           echo "ANDROID_NDK_ROOT=${ndk}" >> "${GITHUB_ENV}"
 
-      - uses: actions/cache@v4
+      - uses: actions/cache@v5
         with:
           path: |
             third_party/android-shaderc/libs
@@ -554,7 +554,7 @@ jobs:
       # a VitaSharp-<rid>-packages artifact holding VitaSharp-<version>-android-arm64.apk: release.yml publishes it
       # with the desktop packages (the runtime is Native AOT, said in the summary above; the other runtimes,
       # mono-aot-llvm or coreclr, are local builds only)
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: VitaSharp-android-arm64-packages
           path: artifacts/android/packages
