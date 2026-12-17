@@ -57,7 +57,7 @@ jobs:
       commit: ${{ steps.version.outputs.commit }}
       source_version: ${{ steps.version.outputs.source_version }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           ref: ${{ github.event.workflow_run.head_sha || github.sha }}
           fetch-depth: 0 # the v* tags: the base version of an automatic build, the tag check of manual runs
@@ -137,18 +137,18 @@ jobs:
       SOURCE_VERSION: ${{ needs.prepare.outputs.source_version }}
       CI_RUN_URL: ${{ github.event.workflow_run.html_url }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           ref: ${{ needs.prepare.outputs.commit }}
           fetch-depth: 0 # the whole history and its tags, for the commit list since the previous release
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         if: needs.prepare.outputs.automatic != 'true'
         with:
           pattern: VitaSharp-*-packages
           path: packages
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         if: needs.prepare.outputs.automatic == 'true'
         with:
           pattern: VitaSharp-*-packages

@@ -257,7 +257,7 @@ padrão: `NativeJit`, `Vfp`, `Neon`, `Arm64`, `HostCodeCoherence`; `--filter` / 
 também publica o `VitaSharp.Desktop` para `linux-arm64` (self-contained) e inicia o test game sem janela sob o qemu
 (`--seconds`, padrão 300; o log ganha uma linha `# run under qemu-user`). `--testgame-twice` / `-TestGameTwice`
 roda a área de CPU dele duas vezes com o código guardado ligado e mata a primeira execução: a segunda tem de instalar o
-código dela, com os mesmos resultados. Logs, o `.trx` e o `results.txt` do test
+código dela e calcular os mesmos resultados (as verificações que medem tempo só são contadas). Logs, o `.trx` e o `results.txt` do test
 game vão para `--out` / `-Out`. O qemu emula o processador, então os tempos não são os do celular; só os resultados
 contam.
 

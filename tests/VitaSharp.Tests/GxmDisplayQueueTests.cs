@@ -211,4 +211,55 @@ public sealed class GxmDisplayQueueTests(GuestMemoryFixture fx)
             harness.Emu.Gpu.Backend = null;
         }
     }
+
+    /// <summary>The thread of a display queue that was terminated during its last callback ends after it, and takes no entry
+    /// of the queue of the next sceGxmInitialize. The test game's display_queue_2_pending_limit saw both threads deliver: 5
+    /// frames in 8 vblanks instead of 10.</summary>
+    [Fact]
+    public void TheThreadOfATerminatedQueueTakesNoEntryOfTheNextOne()
+    {
+        using var harness = new HleHarness(fx, "gxmdq");
+        harness.Emu.Gpu.Backend = new NoBackend();
+        Gxm gxm = harness.Module<Gxm>();
+        VitaSharp.Core.Kernel.GuestThread? old = null;
+        using var release = new ManualResetEventSlim(false);
+        uint callback = new VitaSharp.Core.Hle.HleGuestStubs(gxm, "gxmdq").Host("display callback", c =>
+        {
+            Volatile.Write(ref old, VitaSharp.Core.Kernel.GuestThread.Current);
+            using (VitaSharp.Core.Kernel.Scheduler.Block())
+            {
+                release.Wait();
+            }
+
+            c.Return(0);
+        });
+        uint parameters = harness.Alloc(0x14), word = harness.Word(0);
+        GuestMemory.W32(parameters + 4, 2);
+        GuestMemory.W32(parameters + 8, callback);
+        GuestMemory.W32(parameters + 12, 4);
+        GuestMemory.W32(parameters + 16, 0x200000);
+        Assert.Equal(0, Call(gxm, "sceGxmInitialize", parameters));
+        try
+        {
+            Assert.Equal(0, Call(gxm, "sceGxmSyncObjectCreate", new Ptr<uint>(word)));
+            uint first = GuestMemory.R32(word);
+            Assert.Equal(0, Call(gxm, "sceGxmSyncObjectCreate", new Ptr<uint>(word)));
+            uint second = GuestMemory.R32(word);
+            harness.Emu.Running = true;
+            harness.OnGuest(_ => Assert.Equal(0, Call(gxm, "sceGxmDisplayQueueAddEntry", first, second, harness.Word(1))));
+            Until(() => Volatile.Read(ref old) != null, "the first callback");
+            Assert.Equal(0, Call(gxm, "sceGxmTerminate"));
+            Assert.Equal(0, Call(gxm, "sceGxmInitialize", parameters));
+            release.Set();
+            Until(() => !old!.IsLive, "the thread of the terminated queue to end");
+        }
+        finally
+        {
+            release.Set();
+            harness.Emu.Running = false;
+            Call(gxm, "sceGxmTerminate");
+            harness.Emu.Gpu.WaitIdle();
+            harness.Emu.Gpu.Backend = null;
+        }
+    }
 }
