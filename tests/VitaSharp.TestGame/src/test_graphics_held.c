@@ -26,7 +26,8 @@
  *   held_index_kept                 a held scene with the index buffer unchanged since earlier frames (green, left)
  *   held_index_rewritten            the next held scene, the indices rewritten before its kick (red, right)
  *   held_index_rewritten_after      a held scene whose indices are rewritten right after its kick draws the old ones (green)
- *   held_index_rewritten_thread     the next held scene, the indices rewritten before its kick by another thread (red)
+ *   held_index_rewritten_thread     the next held scene, the indices rewritten before its kick by another thread, and the
+ *                                   vertices they name rewritten right after the kick: drawn as they were at it (red)
  * Every scene here is clipped (region clip) to the 128x32 band of its checks: VitaSharp keeps a display-sized colour
  * buffer on the host GPU and writes back to memory only the small rectangles its draws can reach (up to 64x64 pixels,
  * as games read back luminance blocks), so a scene over the whole display would leave the checked pixels unread
@@ -264,6 +265,8 @@ static void index_rewrite_run(void)
     indexed_scene(vertices, indices, true, 192);
     bool written = select_second_on_thread(indices);
     indexed_scene(vertices, indices, false, 192);
+    /* after the kick: a scene that took the vertices of the old indices has to read these, and shows blue */
+    rect_vertices(vertices + HELD_VERTICES, 64.0f, 200.0f, RGBA(0, 0, 255, 255));
     gfx_flip_away();
     kept = front[208 * DISPLAY_STRIDE + 24];
     other = front[208 * DISPLAY_STRIDE + 72];
