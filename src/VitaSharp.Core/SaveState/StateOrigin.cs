@@ -32,7 +32,7 @@ public static class StateOrigin
     /// <summary>When the renderer began to store the U5U6U5 and U1U5U5U5 surfaces in the order of their format (commit
     /// 59d658b57): before it every GPU stored them as RGB and ARGB. The date is the release's, whose last version
     /// before still saved the old order.</summary>
-    public static readonly DateTime FiveBitOrderFixedUtc = new(2026, 12, 15, 0, 0, 0, DateTimeKind.Utc);
+    public static readonly DateTime FiveBitOrderFixedUtc = new(2026, 12, 17, 14, 38, 0, DateTimeKind.Utc);
 
     /// <summary>The warning of a state for which <see cref="MayHoldOldFiveBitOrder"/> is true.</summary>
     public static string FiveBitOrderWarning { get; } = string.Create(CultureInfo.InvariantCulture,

@@ -11,6 +11,7 @@ namespace VitaSharp.Tests;
 /// (build/testgame-compare): the same results pass, a value the console did not give fails the run; without one the
 /// run says so and only the checks decide. The voice checks that need the starved thread's turn (off by default) run again
 /// with it on when they fail: OK there skips them with that reason, a FAIL there, or of any other check, fails the run.
+/// A few clips missed in the hold's run while the emulator kept the reader's core are the machine's, and skipped too.
 /// </summary>
 public abstract class TestGameRunScriptTests : IDisposable
 {
@@ -30,6 +31,7 @@ public abstract class TestGameRunScriptTests : IDisposable
     {
         "no-ffmpeg", "ffmpeg", "no-ffmpeg-gfx-fail", "pass", "console-match", "console-diverge",
         "voice-rule", "voice-rule-red", "voice-rule-not-done", "voice-rule-gfx-fail", "hold-rule", "hold-rule-red",
+        "voice-rule-third-run", "hold-machine", "hold-machine-core-taken", "hold-machine-many-clips", "hold-machine-no-count",
     };
 
     /// <summary>The fake dotnet: writes the scenario's results.txt under --data= and its log at --log=.</summary>
@@ -62,17 +64,26 @@ public abstract class TestGameRunScriptTests : IDisposable
           if [[ "${scenario}" == voice-* ]]; then
             voice=FAIL
             if [[ "${VITASHARP_SCHED_STARVED_PICK:-}" == "1" && "${scenario}" != "voice-rule-red" ]]; then
-              voice=OK
+              echo run >>"${dir}/runs.txt"
+              if [[ "${scenario}" != "voice-rule-third-run" || "$(grep -c run "${dir}/runs.txt")" -ge 3 ]]; then
+                voice=OK
+              fi
             fi
             printf 'audio\tngs_stream_refilled_core0_busy\t%s\tareas=%s\n' "${voice}" "$(cat "$(dirname "${results}")/only_areas" 2>/dev/null)"
             printf 'audio\tngs_stream_splice_header_then_block\t%s\t40 seen\n' "${voice}"
           fi
           if [[ "${scenario}" == hold-* ]]; then
             hold=FAIL
-            if [[ "${VITASHARP_SCHED_MIN_HOLD:-}" == "1" && "${scenario}" != "hold-rule-red" ]]; then
+            if [[ "${VITASHARP_SCHED_MIN_HOLD:-}" == "1" && "${scenario}" == "hold-rule" ]]; then
               hold=OK
             fi
-            printf 'audio\tngs_stream_splice_nobody_woken\t%s\tareas=%s\n' "${hold}" "$(cat "$(dirname "${results}")/only_areas" 2>/dev/null)"
+            clips="2 of 150 clips, "
+            if [[ "${scenario}" == "hold-machine-many-clips" ]]; then
+              clips="6 of 150 clips, "
+            elif [[ "${scenario}" == "hold-rule" ]]; then
+              clips=""
+            fi
+            printf 'audio\tngs_stream_splice_nobody_woken\t%s\t%sareas=%s\n' "${hold}" "${clips}" "$(cat "$(dirname "${results}")/only_areas" 2>/dev/null)"
           fi
           if [[ "${scenario}" == "voice-rule-gfx-fail" ]]; then
             printf 'gfx\ttriangle_fan\tFAIL\tright FF000000 left FF000000\n'
@@ -85,6 +96,8 @@ public abstract class TestGameRunScriptTests : IDisposable
           echo "[Info ] VitaSharp"
           case "${scenario}" in
             no-ffmpeg*) echo "[Warn ] [Guest:main] FFmpeg libraries not found: videos (SceAvPlayer) disabled" ;;
+            hold-machine | hold-machine-many-clips) echo "PERF core line: low-priority cores lost with under 0.5 ms run 2; more" ;;
+            hold-machine-core-taken | hold-rule-red) echo "PERF core line: low-priority cores lost with under 0.5 ms run 21; more" ;;
           esac
         } >"${log}"
         exit 0
@@ -143,6 +156,16 @@ public abstract class TestGameRunScriptTests : IDisposable
                 Assert.Contains("the voice checks fail with the rule on too", result.Output);
                 Assert.Contains("audio\tngs_stream_splice_header_then_block\tFAIL\t40 seen", results);
                 break;
+            case "voice-rule-third-run":
+                Assert.True(result.ExitCode == 0, result.Output);
+                Assert.Equal(3, result.Output.Split("the audio area again with").Length - 1);
+                Assert.Contains("audio\tngs_stream_splice_header_then_block\tSKIP\toff by default; OK with VITASHARP_SCHED_STARVED_PICK=1", results);
+                break;
+            case "hold-machine":
+                Assert.True(result.ExitCode == 0, result.Output);
+                Assert.Contains("the emulator took a low-priority core 2 times", result.Output);
+                Assert.Contains("audio\tngs_stream_splice_nobody_woken\tSKIP\toff by default; the machine stopped the reader with VITASHARP_SCHED_MIN_HOLD=1 (2 of 150 clips, areas=audio): 2 of 150 clips, areas=\n", results);
+                break;
             case "voice-rule-gfx-fail":
                 Assert.True(result.ExitCode != 0, result.Output);
                 Assert.Contains("audio\tngs_stream_refilled_core0_busy\tSKIP\toff by default", results);
@@ -154,6 +177,9 @@ public abstract class TestGameRunScriptTests : IDisposable
                 Assert.DoesNotContain("VITASHARP_SCHED_STARVED_PICK=1", result.Output);
                 break;
             case "hold-rule-red":
+            case "hold-machine-core-taken":
+            case "hold-machine-many-clips":
+            case "hold-machine-no-count":
                 Assert.True(result.ExitCode != 0, result.Output);
                 Assert.Contains("the voice checks fail with the rule on too", result.Output);
                 Assert.Contains("audio\tngs_stream_splice_nobody_woken\tFAIL", results);
