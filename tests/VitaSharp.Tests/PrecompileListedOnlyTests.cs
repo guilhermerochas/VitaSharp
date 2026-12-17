@@ -2,13 +2,14 @@ using VitaSharp.Core.Cpu;
 using VitaSharp.Core.Cpu.Backends;
 using VitaSharp.Core.Loader;
 using VitaSharp.Core.Memory;
+using VitaSharp.Core.Util;
 using Xunit.Abstractions;
 
 namespace VitaSharp.Tests;
 
 /// <summary>
 /// What the background translates after a block the game reached, when the code cache has a list of what ran
-/// (<see cref="AheadCounts"/>). FIFA 13 on a phone: 104 of 175 thousand blocks
+/// (<see cref="AheadCounts"/>, <c>VITASHARP_PRECOMPILE_LISTED_ONLY</c>). FIFA 13 on a phone: 104 of 175 thousand blocks
 /// translated ahead never ran, most of them right after a block that did.
 /// </summary>
 [Collection("guest")]
@@ -175,5 +176,134 @@ public sealed unsafe class PrecompileListedOnlyTests(GuestMemoryFixture fixture,
         modules.Add(Module("listed first", 0x82000000, 0x1000, 11));
         Assert.Equal(first, modules.Of(0x82000000));
         Assert.Equal(0, modules.Of(0x82001000));
+    }
+
+    /// <summary>With the list only: the way the list does not have is not translated after a block that is in it, and the
+    /// game still gets its code when it goes there. Without: as before.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void AfterABlockOfTheListOnlyTheListIsTranslated(bool listedOnly)
+    {
+        if (!Supported)
+        {
+            return;
+        }
+
+        using var rule = new ListedOnlyScope(listedOnly);
+        uint code = WriteBranches();
+        WithRun(code, $"listed rule {listedOnly}", List(code, First, Usual), CodePrecompiler.GameplayPolicy.Demand, (run, cache, module) =>
+        {
+            Reach(run, cache, code + First);
+            Reach(run, cache, code + First); // again, as compiled code: counted once
+            Assert.True(HasCode(cache, code + Usual));
+            Assert.Equal(!listedOnly, HasCode(cache, code + Other));
+            Assert.Equal((listedOnly ? 1L : 0L, 0L), AheadCounts.ReadCut(module));
+
+            Reach(run, cache, code + Other); // the other way this time
+            Assert.True(HasCode(cache, code + Other), "a block that was left out never got its code");
+            Reach(run, cache, code + Other);
+            Assert.Equal((listedOnly ? 1L : 0L, listedOnly ? 1L : 0L), AheadCounts.ReadCut(module));
+        });
+    }
+
+    /// <summary>Code no session was recorded in is followed as before: after a block outside the list, and in a module
+    /// with no list.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void CodeOutsideTheListIsFollowedAsBefore(bool withList)
+    {
+        if (!Supported)
+        {
+            return;
+        }
+
+        using var rule = new ListedOnlyScope(true);
+        uint code = WriteBranches();
+        WithRun(code, $"listed new {withList}", withList ? List(code, First, Usual) : [], CodePrecompiler.GameplayPolicy.Demand, (run, cache, module) =>
+        {
+            Reach(run, cache, code + NewCode);
+            Assert.True(HasCode(cache, code + NewNext));
+            Assert.True(HasCode(cache, code + NewOther));
+            Assert.Equal((0L, 0L), AheadCounts.ReadCut(module));
+        });
+    }
+
+    /// <summary>An exit into another module is looked up in that module's list.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void AnExitIntoAnotherModuleAsksThatModulesList(bool listedThere)
+    {
+        if (!Supported)
+        {
+            return;
+        }
+
+        using var rule = new ListedOnlyScope(true);
+        uint far = fixture.Memory.Alloc(0x1000, "listed only, the other module");
+        uint code = WriteBranches(far);
+        WithRun(code, $"listed near {listedThere}", List(code, First, Usual), CodePrecompiler.GameplayPolicy.Demand, (run, cache, _) =>
+        {
+            var other = CodePrecompiler.Run(cache, AddressSpace.Current, listedThere ? List(far, 0) : [], pc => pc - far < 0x1000, null, 1, null,
+                CancellationToken.None, budget: new CodePrecompiler.BackgroundBudget(1, CodePrecompiler.GameplayPolicy.Demand));
+            try
+            {
+                run.OwnerOf = pc => pc - far < 0x1000 ? other : null;
+                Reach(run, cache, code + First);
+                WaitIdle(other);
+                Assert.Equal(listedThere, HasCode(cache, far));
+            }
+            finally
+            {
+                other.Stop();
+            }
+        });
+    }
+
+    /// <summary>Where everything queued is translated (the desktop) the key changes nothing.</summary>
+    [Fact]
+    public void WithoutTheDemandPolicyNothingIsLeftOut()
+    {
+        if (!Supported)
+        {
+            return;
+        }
+
+        using var rule = new ListedOnlyScope(true);
+        uint code = WriteBranches();
+        WithRun(code, "listed full", List(code, First, Usual), CodePrecompiler.GameplayPolicy.Full, (run, cache, module) =>
+        {
+            run.Expand(cache.Get(code + First, false), interpreted: true);
+            Assert.True(run.WaitFinished(TimeSpan.FromMinutes(1)));
+            Assert.True(HasCode(cache, code + Other));
+            Assert.Equal((0L, 0L), AheadCounts.ReadCut(module));
+        });
+    }
+
+    /// <summary>Off unless it is asked for; the log's line of keys says which.</summary>
+    [Fact]
+    public void TheKeyIsOffByDefaultAndInTheLineOfKeys()
+    {
+        bool asked = IdleSavings.AskedFor(Environment.GetEnvironmentVariable(EnvVars.PrecompileListedOnly));
+        Assert.Equal(asked, CodePrecompiler.ListedOnly);
+        using var rule = new ListedOnlyScope(true);
+        Assert.Contains($", {EnvVars.PrecompileListedOnly} on", MeasureKeys.Line(null));
+    }
+
+    private sealed class ListedOnlyScope : IDisposable
+    {
+        private readonly bool _before = CodePrecompiler.ListedOnly;
+
+        public ListedOnlyScope(bool on)
+        {
+            CodePrecompiler.ListedOnly = on;
+        }
+
+        public void Dispose()
+        {
+            CodePrecompiler.ListedOnly = _before;
+        }
     }
 }

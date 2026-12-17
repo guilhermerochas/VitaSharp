@@ -929,6 +929,10 @@ public static class EnvVars
     /// many KB per second of allocations; unset, "demand" on a phone (Android, or the desktop's phone profile) and "full"
     /// elsewhere. The garbage of the translation made young GCs of ~90 ms in the first minute of FIFA 13 on a phone.</summary>
     public const string PrecompileGameplay = "VITASHARP_PRECOMPILE_GAMEPLAY";
+    /// <summary>1 (A/B; default: off): with the "demand" policy, after a block that an earlier session ran (the code
+    /// cache's list) the background translates only the blocks of that list; code outside the list is followed as without
+    /// the key (Cpu/CodePrecompiler.cs ListedOnly). The log's PERF ahead lines count what was left out and what of it ran.</summary>
+    public const string PrecompileListedOnly = "VITASHARP_PRECOMPILE_LISTED_ONLY";
     /// <summary>The phone profile's host cores: a mask, hex (0x30) or decimal; 0 = not pinned; default two cores of the
     /// upper half (CPUs n-4 and n-2).</summary>
     public const string PhoneAffinity = "VITASHARP_PHONE_AFFINITY";

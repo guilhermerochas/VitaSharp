@@ -13,6 +13,7 @@
 #include <arm_neon.h>
 #include <string.h>
 
+#include <psp2/io/fcntl.h>
 #include <psp2/kernel/processmgr.h>
 #include <psp2/kernel/sysmem.h>
 #include <psp2/kernel/threadmgr.h>
@@ -191,8 +192,66 @@ static void check_rewritten(void)
     sceKernelFreeMemBlock(block);
 }
 
+/*
+ * A way the earlier run did not take. The emulator's list of what ran has one side of a branch; with
+ * VITASHARP_PRECOMPILE_LISTED_ONLY=1 (and the phone's policy) the next run does not translate the other side ahead, and
+ * must still run it right the first time and every time after. A file says whether this data folder had a run before:
+ * the results are the same in both.
+ */
+#define SIDE_FILE "ux0:data/VSTEST/other_side"
+#define SIDE_CALLS 300
+
+__attribute__((noinline)) static unsigned int store_side(unsigned int value, int other)
+{
+    if (other != 0)
+    {
+        return store_leaf(value ^ 0x5A5A5A5Au) + 11u;
+    }
+
+    return store_leaf(value) - 5u;
+}
+
+__attribute__((noinline)) static unsigned int store_same_side(unsigned int value, int other)
+{
+    if (other != 0)
+    {
+        return store_leaf(value + 21u) ^ 0x33u;
+    }
+
+    return store_leaf(value) ^ 0x77u;
+}
+
+static void check_other_side(void)
+{
+    SceUID file = sceIoOpen(SIDE_FILE, SCE_O_RDONLY, 0);
+    volatile int other = file >= 0 ? 1 : 0;
+    volatile int same = 0;
+    if (file < 0)
+    {
+        file = sceIoOpen(SIDE_FILE, SCE_O_WRONLY | SCE_O_CREAT, 0777);
+    }
+
+    if (file >= 0)
+    {
+        sceIoClose(file);
+    }
+
+    int right = 0;
+    int rightSame = 0;
+    for (unsigned int i = 0; i < SIDE_CALLS; i++)
+    {
+        unsigned int expected = other != 0 ? store_leaf_model(i ^ 0x5A5A5A5Au) + 11u : store_leaf_model(i) - 5u;
+        right += store_side(i, other) == expected ? 1 : 0;
+        rightSame += store_same_side(i, same) == (store_leaf_model(i) ^ 0x77u) ? 1 : 0;
+    }
+
+    result_check(AREA, "code_store_other_side", right == SIDE_CALLS, "%d right, expected %d", right, SIDE_CALLS);
+    result_check(AREA, "code_store_same_side", rightSame == SIDE_CALLS, "%d right, expected %d", rightSame, SIDE_CALLS);
+}
+
 void test_code_store_run(void)
 {
+    check_other_side();
     check_calls();
     check_branches();
     check_exclusive();

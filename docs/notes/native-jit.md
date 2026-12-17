@@ -292,6 +292,16 @@ the game (`Jit.ArenaKeptForRequests`). The code of an ended process no longer co
 refused) and, in `PERF cycles`, `outside translated code N ms in the span (dispatch, interpreter)`. Tests:
 `PrecompileGameRequestTests`.
 
+**Only the list after code of the list (2026-12-17, `VITASHARP_PRECOMPILE_LISTED_ONLY=1`, off by default).** On demand the
+background translates every way out of a block the game reached. FIFA 13 on a phone, 163 s: 104 of 175 thousand blocks
+translated ahead never ran, at least three quarters of them such guesses. With the key, after a block the code cache's list
+has (an earlier session ran it) only blocks of the list are translated; after a block outside the list, and in a module
+without one, everything as before. A block left out is translated when the game reaches it. Log/F8: the `PERF ahead` lines
+(`AheadCounts`), for all modules and for the ones with the most blocks: blocks translated / ran / given up, ms and MB, by
+origin (`start, in the list`, `start, no list`, `next, in the list`, `next, past the list`, `next, new code`,
+`reached first`). Without the key `next, past the list` is what the rule would leave out and how much of it ran; with
+it, `left out N, M of them ran later`. Tests: `PrecompileListedOnlyTests`.
+
 **perf/fifajit1 (2026-12-11): covered blocks that ran before a load go to the demand too.** Only a block's first
 interpreted run sent it to the demand work (`CpuCore` `ExecCount == 1` -> `CodeCache.OnFirstRun`). After a save-state
 load that keeps the translations, the kept blocks with no code ran before the load: no first run is left, and the

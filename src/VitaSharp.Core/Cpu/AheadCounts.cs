@@ -17,7 +17,8 @@ internal enum AheadOrigin : byte
     /// <summary>Near a block the game reached, and in the list.</summary>
     NextListed,
 
-    /// <summary>Right after a block of the list, and not in the list itself: no session that took that way was recorded.</summary>
+    /// <summary>Right after a block of the list, and not in the list itself: no session that took that way was recorded.
+    /// What <see cref="CodePrecompiler.ListedOnly"/> leaves out.</summary>
     NextPastList,
 
     /// <summary>Near a block that is not in the list either: code no session was recorded in.</summary>
@@ -62,6 +63,8 @@ internal static class AheadCounts
     private static readonly Dictionary<(string Name, ulong Hash), int> s_modules = [];
     private static readonly string[] s_names = new string[MaxModules];
     private static readonly long[] s_counts = new long[MaxModules * Origins * Fields];
+    private static readonly long[] s_cut = new long[MaxModules];
+    private static readonly long[] s_cutRan = new long[MaxModules];
 
     /// <summary>The counters of a module: the same ones when it is loaded again.</summary>
     internal static int ModuleOf(string name, ulong imageHash)
@@ -118,12 +121,21 @@ internal static class AheadCounts
         }
     }
 
+    /// <summary><see cref="CodePrecompiler.ListedOnly"/> left a block out.</summary>
+    internal static void Cut(int module) => Interlocked.Increment(ref s_cut[module]);
+
+    /// <summary>The game reached a block that was left out.</summary>
+    internal static void CutRan(int module) => Interlocked.Increment(ref s_cutRan[module]);
+
     private static void Add(Block block, Field field, long value) =>
         Interlocked.Add(ref s_counts[((block.AheadGroup - 1) * Fields) + (int)field], value);
 
     /// <summary>The counters of a module now (tests).</summary>
     internal static (long Translated, long Ran, long GivenUp) Read(int module, AheadOrigin origin) =>
         (Sum([module], origin, Field.Translated), Sum([module], origin, Field.Ran), Sum([module], origin, Field.GivenUp));
+
+    /// <summary>The blocks left out of a module, and how many of them ran afterwards (tests).</summary>
+    internal static (long Cut, long Ran) ReadCut(int module) => (Volatile.Read(ref s_cut[module]), Volatile.Read(ref s_cutRan[module]));
 
     private static long Sum(ReadOnlySpan<int> modules, AheadOrigin origin, Field field)
     {
@@ -138,7 +150,7 @@ internal static class AheadCounts
 
     private static long Weight(int module)
     {
-        long weight = 0;
+        long weight = Volatile.Read(ref s_cut[module]);
         for (AheadOrigin origin = 0; origin < AheadOrigin.Count; origin++)
         {
             weight += Sum([module], origin, Field.Translated);
@@ -157,8 +169,8 @@ internal static class AheadCounts
         }
 
         int[] all = [.. Enumerable.Range(0, count).Where(module => Weight(module) > 0).OrderByDescending(Weight)];
-        yield return $"PERF ahead, all {all.Length} modules since the program started "
-            + $"(blocks translated/ran/given up, ms, MB, MB that ran): {Describe(all)}";
+        yield return $"PERF ahead, all {all.Length} modules since the program started, only what the list has after code of the list "
+            + $"{(CodePrecompiler.ListedOnly ? "on" : "off")} (blocks translated/ran/given up, ms, MB, MB that ran): {Describe(all)}";
         foreach (int module in all.Take(ShownModules))
         {
             yield return $"PERF ahead, {(module == 0 ? "outside the modules" : s_names[module])}: {Describe([module])}";
@@ -188,7 +200,15 @@ internal static class AheadCounts
                 + $"{Sum(modules, origin, Field.Bytes) / Mb:F1} MB, {Sum(modules, origin, Field.RanBytes) / Mb:F1} MB; ");
         }
 
-        return text.ToString().TrimEnd(' ', ';');
+        long cut = 0;
+        long cutRan = 0;
+        foreach (int module in modules)
+        {
+            cut += Volatile.Read(ref s_cut[module]);
+            cutRan += Volatile.Read(ref s_cutRan[module]);
+        }
+
+        return text.Append(CultureInfo.InvariantCulture, $"left out {cut}, {cutRan} of them ran later").ToString();
     }
 
     private static string NameOf(AheadOrigin origin) => origin switch
