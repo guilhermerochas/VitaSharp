@@ -26,13 +26,7 @@ public sealed class ExceptionFreeParsingTests : IDisposable
 
     public void Dispose()
     {
-        try
-        {
-            Directory.Delete(_root, true);
-        }
-        catch (IOException)
-        {
-        }
+        TempFolder.DeleteIgnoringIoErrors(_root);
     }
 
     /// <summary>First-chance throws on this thread while <paramref name="action"/> runs (other tests' threads are not

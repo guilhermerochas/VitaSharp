@@ -20,12 +20,7 @@ public sealed class RunnerOptionsTests(GuestMemoryFixture fixture) : IDisposable
 
     public void Dispose()
     {
-        try
-        {
-            Directory.Delete(_root, true);
-        }
-        catch (IOException) { }
-        catch (UnauthorizedAccessException) { }
+        TempFolder.DeleteQuietly(_root);
     }
 
     [Fact]

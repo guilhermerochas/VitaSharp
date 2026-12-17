@@ -28,6 +28,9 @@ typedef struct ResultEntry
 
 void results_init(void);
 
+/* While quiet, the checks are recorded without a log line (the table's own check adds hundreds of fillers). */
+void results_set_quiet(bool quiet);
+
 /* Records a check (replacing an earlier entry of the same area and check) and logs it. */
 void result_add(const char *area, const char *check, ResultStatus status, const char *valueFormat, ...)
     __attribute__((format(printf, 4, 5)));

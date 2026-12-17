@@ -176,6 +176,68 @@ public sealed class SchedulerStarvedPickTests : IDisposable
         JoinAll(render, job, secondJob, pinned);
     }
 
+    /// <summary>A thread pinned to one core takes nobody's, however long it waits and although the console would be
+    /// running it: main (core 1) behind the sound and render threads of core 0. With such turns FIFA 13's render thread
+    /// waited two to three times as long for a core and the game went no faster. With the masks off these threads go by
+    /// priority alone.</summary>
+    [Fact]
+    public void AStarvedThreadOfOneCoreTakesNobodysCore()
+    {
+        ManualResetEventSlim check = Gate(), end = Gate();
+        GuestRun sound = Runner("sound", 93, Core0, check, end);
+        GuestRun render = Runner("render", 94, Core0, check, end);
+        GuestRun job = Runner("job", 96, Core2, check, end);
+        GuestRun main = InLine("main", 97, Core1, end);
+        SetWait(main, starved: true);
+        Assert.All([sound, render, job], runner => Assert.False(Scheduler.ShouldYield(runner.Thread)));
+        check.Set();
+        end.Set();
+        JoinAll(sound, render, job, main);
+    }
+
+    /// <summary>Nor does its wait change who a freed core goes to: the highest priority in line, as without the
+    /// rule.</summary>
+    [Fact]
+    public void AFreedCoreGoesByPriorityWhenOnlyThreadsOfOneCoreAreStarved()
+    {
+        ManualResetEventSlim check = Gate(), firstEnd = Gate(), end = Gate();
+        check.Set();
+        GuestRun first = Runner("first", 90, Core1, check, firstEnd);
+        GuestRun sound = Runner("sound", 93, Core0, check, end);
+        GuestRun job = Runner("job", 96, Core2, check, end);
+        Until(() => _order.Count == 3, "the three runners");
+        GuestRun render = InLine("render", 94, Core0, end);
+        GuestRun main = InLine("main", 96, Core1, end);
+        SetWait(render, starved: true);
+        SetWait(main, starved: true);
+        firstEnd.Set();
+        Until(() => _order.Count >= 4, "a thread to take the freed core");
+        Assert.Equal("render", _order.ElementAt(3));
+        end.Set();
+        JoinAll(first, sound, job, render, main);
+    }
+
+    /// <summary>Two cores in a mask are enough, and no mask is every core: such a thread still takes its turn from the
+    /// second thread of a busy core.</summary>
+    [Theory]
+    [InlineData(Core1 | Core2)]
+    [InlineData(0)]
+    public void AStarvedThreadOfSeveralCoresStillTakesItsTurn(int mask)
+    {
+        ManualResetEventSlim check = Gate(), end = Gate();
+        GuestRun sound = Runner("sound", 93, Core0, check, end);
+        GuestRun render = Runner("render", 94, Core0, check, end);
+        GuestRun job = Runner("job", 96, Core2, check, end);
+        GuestRun file = InLine("file", 158, mask, end);
+        SetWait(file, starved: true);
+        Assert.False(Scheduler.ShouldYield(sound.Thread));
+        Assert.True(Scheduler.ShouldYield(render.Thread));
+        Assert.False(Scheduler.ShouldYield(job.Thread));
+        check.Set();
+        end.Set();
+        JoinAll(sound, render, job, file);
+    }
+
     /// <summary>A freed core goes to the starved thread the console would run before a higher priority whose own core is
     /// taken; with the key off it goes by priority alone, as before.</summary>
     [Theory]
@@ -611,6 +673,60 @@ public sealed class SchedulerStarvedPickTests : IDisposable
         Assert.False(Scheduler.ShouldYield(sound.Thread));
         end.Set();
         JoinAll(render, main, file, sound);
+    }
+
+    /// <summary>With the key off the masks and the time in line decide nothing: whatever they are, the runner of the lowest
+    /// priority leaves for the thread in line that outranks it and no other one does, and no core counts as given by the
+    /// rule. The same threads with the key on answer otherwise for some of the masks, so the comparison can fail.</summary>
+    [Fact]
+    public void WithTheKeyOffOnlyThePriorityDecides()
+    {
+        int[] masks = [0, Core0, Core1, Core2, Core1 | Core2, AnyCore];
+        ManualResetEventSlim check = Gate(), end = Gate();
+        GuestRun render = Runner("render", 94, Core0, check, end);
+        GuestRun job = Runner("job", 96, Core2, check, end);
+        GuestRun file = Runner("file", 158, AnyCore, check, end);
+        GuestRun sound = InLine("sound", 93, Core0, end);
+        GuestRun loader = InLine("loader", 160, AnyCore, end);
+        GuestRun[] threads = [render, job, file, sound, loader];
+        int[] original = [.. threads.Select(run => run.Thread.Affinity)];
+        long picks = Scheduler.StarvedPicks;
+        int combinations = 0, otherwiseWithTheKey = 0;
+        foreach (bool starved in new[] { false, true })
+        {
+            SetWait(sound, starved);
+            SetWait(loader, starved);
+            for (int combination = 0; combination < masks.Length * masks.Length * masks.Length * masks.Length * masks.Length; combination++)
+            {
+                int rest = combination;
+                foreach (GuestRun run in threads)
+                {
+                    run.Thread.Affinity = masks[rest % masks.Length];
+                    rest /= masks.Length;
+                }
+
+                Scheduler.StarvedPick = false;
+                Assert.True(
+                    !Scheduler.ShouldYield(render.Thread) && !Scheduler.ShouldYield(job.Thread) && Scheduler.ShouldYield(file.Thread),
+                    $"masks {combination}, starved {starved}");
+                Scheduler.StarvedPick = true;
+                otherwiseWithTheKey += Scheduler.ShouldYield(file.Thread) ? 0 : 1;
+                combinations++;
+            }
+        }
+
+        Scheduler.StarvedPick = false;
+        Assert.Equal(2 * 7776, combinations);
+        Assert.True(otherwiseWithTheKey > 0);
+        for (int i = 0; i < threads.Length; i++)
+        {
+            threads[i].Thread.Affinity = original[i];
+        }
+
+        check.Set();
+        end.Set();
+        JoinAll(threads);
+        Assert.Equal(picks, Scheduler.StarvedPicks);
     }
 
     /// <summary>The key is off unless it is 1, and off the rule never asks a runner for its core.</summary>

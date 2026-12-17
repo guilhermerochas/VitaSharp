@@ -38,6 +38,10 @@ public sealed class RendererCpuReadBlockTests(GuestMemoryFixture fx)
         Constant,
         /// <summary>The value plus the pixel's x in its tile, in the last bits: every column has its own.</summary>
         PerColumn,
+        /// <summary>The value plus the pixel's y in its tile.</summary>
+        PerRow,
+        /// <summary>The value plus the pixel's tile: x | y &lt;&lt; 8.</summary>
+        PerTile,
         /// <summary>The value, and a byte stored to memory at the pixel's tile (Killzone Mercenary's program stores by
         /// its position: VulkanRenderer.KeepTargetNative).</summary>
         StoresByPosition,
@@ -101,6 +105,58 @@ public sealed class RendererCpuReadBlockTests(GuestMemoryFixture fx)
     [MemberData(nameof(BlocksOfTargetsCopiedWhole))]
     public void EachPixelOfABlockReadsBackItsOwnValue(float scale, int targetWidth, int x, int y, int width, int height, string? gpuQuirks) =>
         AssertBlock(Content.PerColumn, scale, targetWidth, new Block(x, y, width, height), gpuQuirks);
+
+    /// <summary>
+    /// A target drawn whole keeps the internal resolution, and a program that only draws its position (G23, G24, G43)
+    /// sees the pixel of the console there: at 1x and above every pixel its own; below, the guest pixel under the centre
+    /// of the attachment pixel that covers it. The attachment's own coordinate (4 at x 5, 0.75x) is wrong.
+    /// </summary>
+    [SoftwareVulkanTheory]
+    [InlineData(0.5f, Content.PerColumn)]
+    [InlineData(0.5f, Content.PerRow)]
+    [InlineData(0.5f, Content.PerTile)]
+    [InlineData(0.75f, Content.PerColumn)]
+    [InlineData(0.75f, Content.PerRow)]
+    [InlineData(0.75f, Content.PerTile)]
+    [InlineData(1f, Content.PerColumn)]
+    [InlineData(1f, Content.PerRow)]
+    [InlineData(1f, Content.PerTile)]
+    [InlineData(2f, Content.PerColumn)]
+    [InlineData(2f, Content.PerRow)]
+    [InlineData(2f, Content.PerTile)]
+    public void APixelReadsItsPositionInGuestPixels(float scale, Content content)
+    {
+        Block whole = new(0, 0, 384, 512);
+        uint[] got = [];
+        string report = "";
+        Run($"cpureadposition{scale}{content}", scale, null, whole.Width, content, scene =>
+        {
+            for (int frame = 0; frame < 2; frame++)
+            {
+                scene.Draw(() => scene.FillWithProgram(0));
+            }
+
+            got = scene.Read(whole);
+        }, inspect: renderer => report = ScaleReport(renderer));
+
+        int GuestPixel(int position) => scale >= 1f ? position : (int)((MathF.Floor((position + 0.5f) * scale) + 0.5f) / scale);
+        List<string> wrong = [];
+        for (int index = 0; index < got.Length; index++)
+        {
+            int x = GuestPixel(index % whole.Width);
+            int y = GuestPixel(index / whole.Width);
+            int want = content == Content.PerColumn ? x & 15 : content == Content.PerRow ? y & 15 : x / 16 | y / 16 << 8;
+            if (got[index] != want)
+            {
+                wrong.Add($"({index % whole.Width}, {index / whole.Width}) {got[index]:X}, want {want:X}");
+            }
+        }
+
+        Assert.True(wrong.Count == 0, $"{content}, scale {scale}: {wrong.Count} of {got.Length} pixels wrong: {string.Join("; ", wrong.Take(4))}");
+        // the F8 report names the case
+        Assert.Equal(scale < 1f, report.Contains("2 draws of 1 programs read the pixel position on a scaled target", StringComparison.Ordinal));
+        Assert.DoesNotContain("kept native", report, StringComparison.Ordinal);
+    }
 
     /// <summary>
     /// The whole loop: a dark picture of three parts is reduced to the block (one float per pixel), the CPU averages the
@@ -190,7 +246,9 @@ public sealed class RendererCpuReadBlockTests(GuestMemoryFixture fx)
                     }
                 });
             }
-        }, depthLoaded, renderer => report = (string)typeof(VulkanRenderer).GetMethod("ResScaleReport", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(renderer, null)!);
+        }, depthLoaded, renderer => report = ScaleReport(renderer));
+
+        Assert.DoesNotContain("pixel position", report, StringComparison.Ordinal);
 
         Assert.Equal(native, report.Contains("(1 targets kept native)", StringComparison.Ordinal));
         Assert.Equal(native, report.Contains("kept native", StringComparison.Ordinal));
@@ -270,6 +328,9 @@ public sealed class RendererCpuReadBlockTests(GuestMemoryFixture fx)
         Assert.Null(VulkanRenderer.FindFloatBlock(words, Side)); // five values left
     }
 
+    private static string ScaleReport(VulkanRenderer renderer) =>
+        (string)typeof(VulkanRenderer).GetMethod("ResScaleReport", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(renderer, null)!;
+
     private void AssertBlock(Content content, float scale, int targetWidth, Block block, string? gpuQuirks)
     {
         uint value = BitConverter.SingleToUInt32Bits(0.734375f);
@@ -323,6 +384,9 @@ public sealed class RendererCpuReadBlockTests(GuestMemoryFixture fx)
         }
 
         public void Fill() => Rectangle(new Block(0, 0, width, height), Background, plain, wholeClip: true);
+
+        /// <summary>The whole target drawn by the program of the block.</summary>
+        public void FillWithProgram(uint value) => Rectangle(new Block(0, 0, width, height), value, blockProgram, wholeClip: true);
 
         /// <summary>The block as games draw it: the region clip around its 64x64 cells, the quad on its pixels.</summary>
         public void Rectangle(Block block, uint value) => Rectangle(block, value, blockProgram, wholeClip: false);
@@ -390,10 +454,13 @@ public sealed class RendererCpuReadBlockTests(GuestMemoryFixture fx)
         switch (content)
         {
             case Content.PerColumn:
-                // I32MAD2 pa0 = pa0 * #1 + G23
-                ulong column = UsseEncoding.Encode(Mad32Pattern, ('r', 1), ('c', 1), ('k', 1), ('t', 2), ('f', 2), ('h', 1), ('m', 1),
-                    ('q', 0x40 | (uint)GlobalRegisters.QuadrantX));
-                return RendererMemoryStoreTests.BufferProgramGxp([load, column, RendererMemoryStoreTests.s_movPa0ToO0], nativeColour: true);
+            case Content.PerRow:
+            case Content.PerTile:
+                int register = content == Content.PerColumn ? GlobalRegisters.QuadrantX : content == Content.PerRow ? GlobalRegisters.TileY : GlobalRegisters.TileXY;
+                // I32MAD2 pa0 = pa0 * #1 + the register
+                ulong position = UsseEncoding.Encode(Mad32Pattern, ('r', 1), ('c', 1), ('k', 1), ('t', 2), ('f', 2), ('h', 1), ('m', 1),
+                    ('q', 0x40 | (uint)register));
+                return RendererMemoryStoreTests.BufferProgramGxp([load, position, RendererMemoryStoreTests.s_movPa0ToO0], nativeColour: true);
             case Content.StoresByPosition:
                 const uint StoresAt = 0x4000; // past the value, whatever the tile
                 byte[] gxp = RendererMemoryStoreTests.BufferProgramGxp([.. RendererStencilMemoryTests.StorePerTileCode(), load, RendererMemoryStoreTests.s_movPa0ToO0], nativeColour: true);

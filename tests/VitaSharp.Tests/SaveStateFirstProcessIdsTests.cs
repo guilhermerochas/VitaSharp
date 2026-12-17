@@ -24,13 +24,7 @@ public sealed class SaveStateFirstProcessIdsTests
     public SaveStateFirstProcessIdsTests(GuestMemoryFixture fixture)
     {
         _fixture = fixture;
-        for (uint address = SyntheticTitle.Base; address < SyntheticTitle.Base + 0x0010_0000; address += 0x1000)
-        {
-            if (fixture.Memory.FindBlock(address) is { } leftover)
-            {
-                fixture.Memory.Free(leftover.Address);
-            }
-        }
+        SyntheticTitle.FreeLeftoverBlocks(fixture.Memory);
     }
 
     private static string NewStatePath() => Path.Combine(Path.GetTempPath(), $"vitasharp-firstpid-{Guid.NewGuid():N}.vss");

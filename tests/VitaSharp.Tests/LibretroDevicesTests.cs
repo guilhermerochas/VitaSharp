@@ -51,13 +51,7 @@ public sealed unsafe partial class LibretroDevicesTests : IDisposable
     public LibretroDevicesTests(GuestMemoryFixture fixture)
     {
         // the title's segment is fixed at the start of user memory: blocks other tests of the shared memory left there
-        for (uint address = SyntheticTitle.Base; address < SyntheticTitle.Base + SyntheticTitle.GxmMemorySize; address += 0x1000)
-        {
-            if (fixture.Memory.FindBlock(address) is { } leftover)
-            {
-                fixture.Memory.Free(leftover.Address);
-            }
-        }
+        SyntheticTitle.FreeLeftoverBlocks(fixture.Memory, SyntheticTitle.GxmMemorySize);
 
         Directory.CreateDirectory(_root);
         s_systemDirectory = Marshal.StringToCoTaskMemUTF8(_root);
@@ -102,16 +96,7 @@ public sealed unsafe partial class LibretroDevicesTests : IDisposable
         }
 
         s_options.Clear();
-        try
-        {
-            Directory.Delete(_root, true);
-        }
-        catch (IOException)
-        {
-        }
-        catch (UnauthorizedAccessException)
-        {
-        }
+        TempFolder.DeleteQuietly(_root);
     }
 
     /// <summary>A service the desktop gives a game is one the core gives too, or a pending one with its reason.</summary>

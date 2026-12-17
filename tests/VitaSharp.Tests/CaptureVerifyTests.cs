@@ -17,13 +17,7 @@ public sealed class CaptureVerifyTests : IDisposable
 
     public void Dispose()
     {
-        try
-        {
-            Directory.Delete(_dir, true);
-        }
-        catch (IOException)
-        {
-        }
+        TempFolder.DeleteIgnoringIoErrors(_dir);
     }
 
     private const int Width = 96, Height = 54;

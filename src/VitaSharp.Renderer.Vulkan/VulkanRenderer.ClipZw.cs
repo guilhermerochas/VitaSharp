@@ -149,8 +149,10 @@ public sealed unsafe partial class VulkanRenderer
     {
         GxmVertexProgram gxmVertexProgram = d.VertexProgram;
         uint mask = VertexVaryingMask(d);
+        uint fragmentClip = FragmentClip(d);
         ulong hintKey = ShaderHints.Fnv.Mix(HintKey(d.VertexTextures, gxmVertexProgram.Info.TexturesUsed, gxmVertexProgram.Attributes, gxmVertexProgram.Streams, 0,
-            varyingMask: mask, scaledPointSize: gxmVertexProgram.Info.Program.WritesPointSize, texcoordRemap: d.FragmentProgram.TexcoordRemap), ShaderHints.PositionRangeKey);
+            varyingMask: mask, scaledPointSize: gxmVertexProgram.Info.Program.WritesPointSize, texcoordRemap: d.FragmentProgram.TexcoordRemap,
+            fragmentClip: fragmentClip), ShaderHints.PositionRangeKey);
         if (_vsCache.TryGetValue((gxmVertexProgram, hintKey), out VsEntry? cached))
         {
             return cached.Failed ? null : cached;
@@ -159,7 +161,7 @@ public sealed unsafe partial class VulkanRenderer
         var entry = new VsEntry { Failed = true, ProgramHash = gxmVertexProgram.Info.Program.Hash, HintKey = hintKey, Vp = gxmVertexProgram, PositionRange = true };
         try
         {
-            GeneratedShader gen = ShaderGenerator.Generate(gxmVertexProgram.Info.Program, VertexHints(d, mask) with { PositionRange = true }, _generatorOptions);
+            GeneratedShader gen = ShaderGenerator.Generate(gxmVertexProgram.Info.Program, VertexHints(d, mask) with { PositionRange = true, FragmentClip = fragmentClip }, _generatorOptions);
             if (gen.MeasuresPositionRange)
             {
                 // a compiler without a disk cache: the variants exist only while a capture records

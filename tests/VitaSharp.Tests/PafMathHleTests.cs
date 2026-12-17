@@ -218,11 +218,7 @@ public sealed unsafe class PafMathHleTests(GuestMemoryFixture fx)
         }
         finally
         {
-            try
-            {
-                Directory.Delete(root, true);
-            }
-            catch (IOException) { }
+            TempFolder.DeleteIgnoringIoErrors(root);
         }
     }
 
@@ -253,11 +249,7 @@ public sealed unsafe class PafMathHleTests(GuestMemoryFixture fx)
         }
         finally
         {
-            try
-            {
-                Directory.Delete(root, true);
-            }
-            catch (IOException) { }
+            TempFolder.DeleteIgnoringIoErrors(root);
         }
     }
 }

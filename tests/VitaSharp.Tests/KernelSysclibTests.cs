@@ -33,13 +33,7 @@ public sealed class KernelSysclibTests : IDisposable
     public void Dispose()
     {
         _emu.Dispose();
-        try
-        {
-            Directory.Delete(_root, true);
-        }
-        catch (IOException)
-        {
-        }
+        TempFolder.DeleteIgnoringIoErrors(_root);
     }
 
     private uint Stub(uint nid)

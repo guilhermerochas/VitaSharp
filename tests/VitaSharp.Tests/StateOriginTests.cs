@@ -46,8 +46,8 @@ public sealed class StateOriginTests(GuestMemoryFixture fixture)
     public void TheOriginNamesTheSlotAndNeverTheFile(string? file, string expected)
     {
         string? path = file == null ? null : Path.Combine("some folder", file);
-        Assert.Equal(expected + ", saved by VitaSharp 1.0.0+60d6517 on 2026-12-10 08:05 UTC",
-            StateOrigin.Describe(Header(new DateTime(2026, 12, 10, 8, 5, 0, DateTimeKind.Utc)), path));
+        Assert.Equal(expected + ", saved by VitaSharp 1.0.0+60d6517 on 2026-12-20 08:05 UTC",
+            StateOrigin.Describe(Header(new DateTime(2026, 12, 20, 8, 5, 0, DateTimeKind.Utc)), path));
     }
 
     [Fact]
@@ -64,7 +64,10 @@ public sealed class StateOriginTests(GuestMemoryFixture fixture)
     public void OnlyAStateFromBeforeTheFixIsWarnedAbout()
     {
         Assert.Contains(StateOrigin.FourBitOrderWarning, StateOrigin.Describe(Header(StateOrigin.FourBitOrderFixedUtc.AddSeconds(-1)), "slot1.vss"), StringComparison.Ordinal);
-        Assert.DoesNotContain("WARNING", StateOrigin.Describe(Header(StateOrigin.FourBitOrderFixedUtc), "slot1.vss"), StringComparison.Ordinal);
+        Assert.DoesNotContain(StateOrigin.FourBitOrderWarning, StateOrigin.Describe(Header(StateOrigin.FourBitOrderFixedUtc), "slot1.vss"), StringComparison.Ordinal);
+        // a state of the version before the U5U6U5 and U1U5U5U5 orders were kept, then one after
+        Assert.Contains("U5U6U5", StateOrigin.Describe(Header(StateOrigin.FiveBitOrderFixedUtc.AddMinutes(-1)), "slot1.vss"), StringComparison.Ordinal);
+        Assert.DoesNotContain("WARNING", StateOrigin.Describe(Header(StateOrigin.FiveBitOrderFixedUtc), "slot1.vss"), StringComparison.Ordinal);
     }
 
     /// <summary>A session that started by itself, then one loaded from a new state, then from the same state dated before
@@ -72,14 +75,8 @@ public sealed class StateOriginTests(GuestMemoryFixture fixture)
     [Fact]
     public void TheCaptureAndInfoTxtFollowTheLoads()
     {
-        for (uint address = SyntheticTitle.Base; address < SyntheticTitle.Base + 0x0010_0000; address += 0x1000)
-        {
-            // the title's segment is fixed at the start of user memory: blocks other tests left there go
-            if (fixture.Memory.FindBlock(address) is { } leftover)
-            {
-                fixture.Memory.Free(leftover.Address);
-            }
-        }
+        // the title's segment is fixed at the start of user memory: blocks other tests left there go
+        SyntheticTitle.FreeLeftoverBlocks(fixture.Memory);
 
         using var harness = new HleHarness(fixture, "ssorigin");
         harness.Emu.LoadTitle(SyntheticTitle.Install(harness.Root));
@@ -111,7 +108,8 @@ public sealed class StateOriginTests(GuestMemoryFixture fixture)
             WriteDated(slot, old, new DateTime(2026, 12, 1, 18, 20, 0, DateTimeKind.Utc));
             int before = log.Warnings().Count;
             SaveStates.Load(harness.Emu, old);
-            Expect($"the quick save slot, saved by VitaSharp {version} on 2026-12-01 18:20 UTC; WARNING: {StateOrigin.FourBitOrderWarning}");
+            Assert.StartsWith($"the quick save slot, saved by VitaSharp {version} on 2026-12-01 18:20 UTC; WARNING: {StateOrigin.FourBitOrderWarning}", harness.Emu.StateOrigin, StringComparison.Ordinal);
+            Expect(harness.Emu.StateOrigin!);
             List<(LogLevel Level, string Text)> warnings = log.Warnings();
             Assert.Equal(before + 1, warnings.Count);
             Assert.Equal(LogLevel.Warn, warnings[^1].Level);

@@ -61,9 +61,10 @@ public enum GpuFeature : long
     /// (<see cref="GpuQuirk.StaticExtendedDynamicState"/>, <see cref="GpuQuirk.StaticDepthBiasEnable"/>).</summary>
     ExtendedDynamicState = 1L << 23,
     /// <summary>shaderClipDistance: the GXM far plane (z &lt;= w) is a clip distance, because depth clamp (the GXM
-    /// near plane) also turns off the hardware's far-plane clip. Without it (Mali Bifrost/Valhall) the fragment shader
-    /// discards beyond the far plane (<see cref="GpuQuirk.FarPlaneDiscard"/>), or, without depth clamp, the hardware
-    /// clips there itself.</summary>
+    /// near plane) also turns off the hardware's far-plane clip. Without it (Mali Bifrost/Valhall) the hardware clips
+    /// the far plane of the pipelines without depth clamp, and the fragment programs that write their own depth (the
+    /// only ones with depth clamp) discard beyond it (ShaderGenerator.FragmentClipFar; every fragment shader
+    /// with <see cref="GpuQuirk.FarPlaneDiscard"/> forced on).</summary>
     ShaderClipDistance = 1L << 24,
     /// <summary>VK_EXT_graphics_pipeline_library with graphicsPipelineLibraryFastLinking: a first-use pipeline is linked
     /// from shader libraries compiled once per module instead of compiled whole, and the optimised pipeline replaces it
@@ -123,10 +124,11 @@ public enum GpuQuirk : long
     /// drivers; VITASHARP_GPU_QUIRKS=+RenderPasses forces it on a desktop GPU for testing.</summary>
     RenderPasses = 1L << 12,
     /// <summary>Only when forced on (VITASHARP_GPU_QUIRKS=+FarPlaneDiscard, testing): the vertex shader passes the
-    /// far-plane distance (w - z) as a varying and the fragment shader discards where it is negative. By default a
-    /// device without shaderClipDistance runs without depth clamp and the hardware clips the far plane (and the near
-    /// plane, as GXM does): the discard repeated that clip and, on Mali, cost the early depth/stencil tests and forward
-    /// pixel kill of every draw.</summary>
+    /// far-plane distance (w - z) as a varying and every fragment shader discards where it is negative. By default a
+    /// device without shaderClipDistance clips the far plane (and the near plane, as GXM does) in the hardware for
+    /// every pipeline without depth clamp, and only the programs that write their own depth discard: the discard in
+    /// every program repeated that clip and, on Mali, cost the early depth/stencil tests and forward pixel kill of
+    /// every draw.</summary>
     FarPlaneDiscard = 1L << 13,
     /// <summary>VK_EXT_graphics_pipeline_library is not used even when the driver reports fast linking: every pipeline
     /// is compiled whole, as without the extension.</summary>
@@ -136,6 +138,11 @@ public enum GpuQuirk : long
     /// driver) a vertex shader reading its bone palette from such a binding lost the device (FIFA 13 match start,
     /// reproduced with one draw replayed on the phone; VITASHARP_UB_SHARE=0 runs the same frame).</summary>
     AvoidSplitUniformSlots = 1L << 15,
+    /// <summary>Draws never use a negative vertexOffset: a draw whose lowest index is not 0 gets its indices rewritten to
+    /// start at 0 (the vertices are uploaded from that index on). The virtual machine GPU of the macOS CI runner ("Apple
+    /// Paravirtual device") loses draws with a negative Metal baseVertex when the vertex buffer is bound further into
+    /// the upload ring. Not seen on another GPU; VITASHARP_GPU_QUIRKS=+AvoidNegativeVertexOffset tries it on one.</summary>
+    AvoidNegativeVertexOffset = 1L << 16,
 }
 
 /// <summary>Driver limits the renderer checks (a subset of VkPhysicalDeviceLimits).</summary>
@@ -571,6 +578,11 @@ public static class GpuQuirkTable
             quirks |= GpuQuirk.TileBased;
             reasons.Add($"{GpuQuirk.TileBased}: {GpuCapabilities.VendorName(vendor)} renders in tiles");
         }
+        if (DriverOf(dev.VendorId, dev.DriverId, dev.DriverVersion) == GpuDriver.MoltenVk && dev.DeviceName.Contains("Paravirtual", StringComparison.OrdinalIgnoreCase))
+        {
+            quirks |= GpuQuirk.AvoidNegativeVertexOffset;
+            reasons.Add($"{GpuQuirk.AvoidNegativeVertexOffset}: the {dev.DeviceName} of a macOS virtual machine loses draws with a negative vertex offset, their indices are rewritten");
+        }
         if ((limits.FramebufferSampleCounts & 2) == 0 && (limits.FramebufferSampleCounts & 4) != 0)
         {
             quirks |= GpuQuirk.Msaa2xAs4x;
@@ -634,16 +646,17 @@ public static class GpuQuirkTable
                 reasons.Add($"{q}: no extended dynamic state (Vulkan 1.3 core)");
             }
         }
-        // the GXM far plane: a clip distance; without it the hardware's own clip. The renderer no longer enables depth
-        // clamp (GXM clips the near plane: VkCore.DepthClamp), so the hardware clips the far plane too and a
-        // fragment-shader discard (GpuQuirk.FarPlaneDiscard, now only when forced on) would only repeat that clip. On Mali
-        // that discard in every fragment shader turned off early depth/stencil tests and forward pixel kill everywhere.
+        // the GXM far plane: a clip distance; without it the hardware's own clip. The renderer enables depth clamp only
+        // for the pipelines of programs that write their own depth (VkCore.FragmentDepthClamp), so depthClamp stays
+        // available without shaderClipDistance too (Mali-G57): those fragment programs discard beyond the far plane
+        // (ShaderGenerator.FragmentClipFar), every other pipeline keeps the hardware's far and near clip and
+        // its early depth/stencil tests. Masking depthClamp here (until 06/12/2026) clipped Zero Time Dilemma's DEPTHF
+        // rooms at z < 0 on Mali and left the scenes black.
         if ((features & (GpuFeature.ShaderClipDistance | GpuFeature.DepthClamp)) == GpuFeature.DepthClamp && (quirks & GpuQuirk.FarPlaneDiscard) == 0)
         {
-            features &= ~GpuFeature.DepthClamp;
-            mask |= GpuFeature.DepthClamp & dev.Features;
-            reasons.Add($"{GpuFeature.ShaderClipDistance} missing: depth clamp off, the hardware clips the far and the near plane (no fragment discard)");
+            reasons.Add($"{GpuFeature.ShaderClipDistance} missing: the hardware clips the far and the near plane; only programs that write their own depth clamp depth and discard past the far plane");
         }
+
         // a quirk forced off must not leave its reason line behind
         reasons.RemoveAll(r => !r.Contains(" forced ") && Enum.TryParse<GpuQuirk>(r[..r.IndexOf(':')], out GpuQuirk q) && (quirks & q) == 0);
         return new GpuCapabilities

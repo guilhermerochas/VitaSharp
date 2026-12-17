@@ -57,10 +57,6 @@ public sealed class PowerSavingNotice
         new(MuteValue, Loc.Get("MPowerSavingMute")),
     ];
 
-    /// <summary>Whether a maker's own performance mode was measured to make games faster. Not measured yet: while this is
-    /// false the app does not mention it.</summary>
-    public static bool MakerModeHelps => false;
-
     /// <summary>Whether to ask before this game; <paramref name="powerSaving"/> is null when the phone does not tell. Both
     /// seen off: an earlier answer is forgotten in <paramref name="preferences"/>, which the caller saves.</summary>
     public static bool ShouldAsk(bool? powerSaving, bool batteryGameMode, AppPreferences preferences)
@@ -111,12 +107,5 @@ public sealed class PowerSavingNotice
         }
 
         return null;
-    }
-
-    /// <summary>The hint about a maker's own performance mode; null while it does not help
-    /// (<see cref="MakerModeHelps"/>).</summary>
-    public static string? MakerModeHint(bool helps)
-    {
-        return helps ? Loc.Get("MMakerModeHint") : null;
     }
 }

@@ -30,7 +30,7 @@ public sealed partial class GpuQueue
     }
 
     /// <summary>VITASHARP_PREFETCH_SETTLED=1: what every queue starts with (<see cref="SkipSettledPrefetches"/>).</summary>
-    internal static readonly bool s_skipSettledKey = Environment.GetEnvironmentVariable(EnvVars.PrefetchSettled)?.Trim() == "1";
+    internal static readonly bool s_skipSettledKey = PhoneDefaults.On(EnvVars.PrefetchSettled);
 
     private volatile bool _skipSettledPrefetches = s_skipSettledKey;
 

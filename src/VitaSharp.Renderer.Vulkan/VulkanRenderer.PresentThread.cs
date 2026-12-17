@@ -40,7 +40,11 @@ public sealed unsafe partial class VulkanRenderer
 
     /// <summary>The mode a renderer or a device made now gets.</summary>
     internal static PresentMode PresentModeAsked() =>
-        PresentModeFrom(Environment.GetEnvironmentVariable(EnvVars.PresentThread));
+        PresentModeFrom(Environment.GetEnvironmentVariable(EnvVars.PresentThread), OperatingSystem.IsAndroid());
+
+    /// <summary>Unset is <see cref="PresentMode.Queue"/> on the phone (PhoneDefaults) and the GPU worker elsewhere.</summary>
+    internal static PresentMode PresentModeFrom(string? value, bool phone) =>
+        phone && string.IsNullOrWhiteSpace(value) ? PresentMode.Queue : PresentModeFrom(value);
 
     /// <summary>Read per renderer (not static): tests compare the modes in one process.</summary>
     private readonly PresentMode _presentMode = PresentModeAsked();

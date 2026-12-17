@@ -197,11 +197,7 @@ public sealed class CxxExceptionHleTests(GuestMemoryFixture fixture)
         public void Dispose()
         {
             Emu.Kernel.Modules.TryRemove(_module.Uid, out _);
-            try
-            {
-                Directory.Delete(_root, true);
-            }
-            catch (IOException) { }
+            TempFolder.DeleteIgnoringIoErrors(_root);
         }
     }
 

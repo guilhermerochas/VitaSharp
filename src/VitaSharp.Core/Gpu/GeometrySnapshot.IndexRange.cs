@@ -18,7 +18,7 @@ namespace VitaSharp.Core.Gpu;
 public sealed partial class GeometrySnapshot
 {
     /// <summary><see cref="EnvVars.IndexRangeCarry"/> at start (tests switch it).</summary>
-    public static bool CarryIndexRanges { get; set; } = Environment.GetEnvironmentVariable(EnvVars.IndexRangeCarry)?.Trim() == "1";
+    public static bool CarryIndexRanges { get; set; } = PhoneDefaults.On(EnvVars.IndexRangeCarry);
 
     /// <summary>Tests: called by <see cref="Take"/> between the search for the index ranges and the copy (null otherwise).</summary>
     internal static Action? TestAfterIndexSearch { get; set; }

@@ -21,13 +21,7 @@ public sealed class SessionCaptureCrashTests(GuestMemoryFixture fixture) : IDisp
     public void Dispose()
     {
         _harness.Dispose();
-        try
-        {
-            Directory.Delete(_dir, true);
-        }
-        catch (IOException)
-        {
-        }
+        TempFolder.DeleteIgnoringIoErrors(_dir);
     }
 
     private SessionCapture NewCapture(string root, Action<IPresentTap?> setTap) => new(_harness.Emu, new SessionCaptureOptions

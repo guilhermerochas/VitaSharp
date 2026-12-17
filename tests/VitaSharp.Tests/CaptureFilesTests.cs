@@ -22,16 +22,7 @@ public sealed class CaptureFilesTests : IDisposable
 
     public void Dispose()
     {
-        try
-        {
-            Directory.Delete(_root, true);
-        }
-        catch (IOException)
-        {
-        }
-        catch (UnauthorizedAccessException)
-        {
-        }
+        TempFolder.DeleteQuietly(_root);
     }
 
     private static byte[] Bytes(string text) => Encoding.ASCII.GetBytes(text);

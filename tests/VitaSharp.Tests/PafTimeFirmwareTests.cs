@@ -59,11 +59,7 @@ public sealed unsafe class PafTimeFirmwareTests(GuestMemoryFixture fx, ITestOutp
         public void Dispose()
         {
             Emu.Dispose();
-            try
-            {
-                Directory.Delete(_root, true);
-            }
-            catch (IOException) { }
+            TempFolder.DeleteIgnoringIoErrors(_root);
         }
 
         public uint Alloc(uint n)

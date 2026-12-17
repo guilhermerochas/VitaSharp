@@ -48,11 +48,7 @@ public sealed class LsdbAppInfoTests(GuestMemoryFixture fixture) : IDisposable
     public void Dispose()
     {
         _emu?.Dispose();
-        try
-        {
-            Directory.Delete(_root, true);
-        }
-        catch (IOException) { }
+        TempFolder.DeleteIgnoringIoErrors(_root);
     }
 
     /// <summary>An AppInfo as the module builds it: { -> { header } }, a binary search tree of nodes { +4 larger,

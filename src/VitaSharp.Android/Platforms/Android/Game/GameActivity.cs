@@ -505,6 +505,8 @@ public sealed partial class GameActivity : Activity, ISurfaceHolderCallback, Inp
     /// controls and saves the choice (<see cref="OnScreenVisibility"/>).</summary>
     void SetControlsShown(bool shown)
     {
+        // the screens are another process: what the player changed there while the game was open stays
+        AppServices.ReloadPrefs();
         OnScreenVisibility.Set(_pad, AppServices.Prefs, shown);
         AppServices.SavePrefs();
         OnControlsVisibilityChanged();

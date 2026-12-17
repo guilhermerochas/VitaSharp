@@ -52,8 +52,8 @@ public sealed class CodeStore : IDisposable
     /// <summary>With this many files no more are added while the game runs.</summary>
     private const int MaxPartsWhileRunning = 24;
 
-    /// <summary>On with <see cref="EnvVars.JitCodeStore"/>=1 (tests may change it).</summary>
-    public static bool Enabled { get; set; } = Environment.GetEnvironmentVariable(EnvVars.JitCodeStore)?.Trim() == "1";
+    /// <summary><see cref="EnvVars.JitCodeStore"/>, on by default on the phone only (tests may change it).</summary>
+    public static bool Enabled { get; set; } = PhoneDefaults.On(EnvVars.JitCodeStore);
 
     /// <summary>Why a block was translated although its module has a file.</summary>
     internal enum Refusal

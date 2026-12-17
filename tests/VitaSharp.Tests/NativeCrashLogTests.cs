@@ -17,12 +17,7 @@ public sealed class NativeCrashLogTests : IDisposable
 
     public void Dispose()
     {
-        try
-        {
-            Directory.Delete(_root, true);
-        }
-        catch (IOException) { }
-        catch (UnauthorizedAccessException) { }
+        TempFolder.DeleteQuietly(_root);
     }
 
     private (DesktopProcess.Result Result, string Log) CrashWith(string kind)

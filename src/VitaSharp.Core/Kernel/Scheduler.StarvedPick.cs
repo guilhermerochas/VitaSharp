@@ -12,7 +12,8 @@ namespace VitaSharp.Core.Kernel;
 /// next block late and the voice stuck on the same words.
 /// With the masks on, a pinned thread waits for its own busy core with another one free, which costs more than the host
 /// can pay (FIFA 13 went from 38 to 19 frames/s). This rule uses the masks only to say who the console would be running
-/// now (<see cref="ConsoleOwners"/>): a thread of that set in line for <see cref="StarvedMilliseconds"/> takes the core
+/// now (<see cref="ConsoleOwners"/>): a thread of that set whose mask names several cores (<see cref="IsStarved"/>),
+/// in line for <see cref="StarvedMilliseconds"/>, takes the core
 /// of the lowest-priority runner outside it, and keeps it against the threads outside the set. A runner of the set
 /// whose mask names several cores keeps its core too, however it got it (<see cref="IsOfSeveralCores"/>). No core is
 /// ever left free, and a thread the console would not run either gets nothing: strict priority holds. Without masks the
@@ -32,8 +33,9 @@ public static partial class Scheduler
     /// <summary>Statistics: cores given by the rule, and waits for a core that lasted over 2, 10 and 28 ms.</summary>
     public static long StarvedPicks, WaitsOver2Ms, WaitsOver10Ms, WaitsOver28Ms;
 
-    /// <summary>The longest wait of the low-priority threads (0x80 and up: a game's file and loader threads).</summary>
-    public static long LongestLowPriorityWaitMicroseconds;
+    /// <summary>The longest wait of the low-priority threads (0x80 and up: a game's file and loader threads), and how
+    /// many of theirs lasted over 10 and 28 ms.</summary>
+    public static long LongestLowPriorityWaitMicroseconds, LowPriorityWaitsOver10Ms, LowPriorityWaitsOver28Ms;
 
     /// <summary><see cref="StarvedPick"/> for a value of <see cref="EnvVars.SchedStarvedPick"/> (null: unset; anything
     /// but 1 is off).</summary>
@@ -50,6 +52,8 @@ public static partial class Scheduler
             WaitsOver10Ms = 0;
             WaitsOver28Ms = 0;
             LongestLowPriorityWaitMicroseconds = 0;
+            LowPriorityWaitsOver10Ms = 0;
+            LowPriorityWaitsOver28Ms = 0;
         }
 
         ForgetCoreLosses();
@@ -59,7 +63,7 @@ public static partial class Scheduler
     internal static string StarvedLine()
     {
         return string.Create(CultureInfo.InvariantCulture,
-            $"PERF core line: waits over 2 ms {WaitsOver2Ms}, 10 ms {WaitsOver10Ms}, 28 ms {WaitsOver28Ms}; longest of a low-priority thread {LongestLowPriorityWaitMicroseconds / 1000.0:F1} ms; cores given to starved threads {StarvedPicks} ({EnvVars.SchedStarvedPick} {OnOff(StarvedPick)})");
+            $"PERF core line: waits over 2 ms {WaitsOver2Ms}, 10 ms {WaitsOver10Ms}, 28 ms {WaitsOver28Ms}; longest of a low-priority thread {LongestLowPriorityWaitMicroseconds / 1000.0:F1} ms; cores given to starved threads {StarvedPicks} ({EnvVars.SchedStarvedPick} {OnOff(StarvedPick)}); low-priority waits over 10 ms {LowPriorityWaitsOver10Ms}, 28 ms {LowPriorityWaitsOver28Ms}");
     }
 
     /// <summary>Counts a wait for a core that ended. The caller holds the pool's lock.</summary>
@@ -75,15 +79,18 @@ public static partial class Scheduler
             return;
         }
 
+        int lowPriority = t.Priority >= LowPriority ? 1 : 0;
         WaitsOver2Ms++;
         if (microseconds >= 10000)
         {
             WaitsOver10Ms++;
+            LowPriorityWaitsOver10Ms += lowPriority;
         }
 
         if (microseconds >= 28000)
         {
             WaitsOver28Ms++;
+            LowPriorityWaitsOver28Ms += lowPriority;
         }
 
         if (t.Priority >= 0x80 && microseconds > LongestLowPriorityWaitMicroseconds)
@@ -92,10 +99,16 @@ public static partial class Scheduler
         }
     }
 
-    /// <summary>The thread has been in line for <see cref="StarvedMilliseconds"/>.</summary>
-    private static bool IsStarved(GuestThread t, long now)
+    /// <summary>
+    /// The thread has been in line for <see cref="StarvedMilliseconds"/> and its mask names several cores: the console
+    /// gives it whichever is idle, so behind the threads of one busy core it goes on there and stops here. A thread of
+    /// one core goes by priority alone, as with the rule off: with turns for these too FIFA 13's render thread waited two
+    /// to three times as long for a core, and the game went no faster.
+    /// </summary>
+    private static bool IsStarved(GuestThread t, long now, int cores)
     {
-        return t.InLineSince != 0 && now - t.InLineSince >= StarvedMilliseconds * Stopwatch.Frequency / 1000;
+        return t.InLineSince != 0 && now - t.InLineSince >= StarvedMilliseconds * Stopwatch.Frequency / 1000
+            && IsOfSeveralCores(t, cores);
     }
 
     /// <summary>The rule has something to decide: a starved thread in line, or a runner that got its core from it. The
@@ -118,7 +131,7 @@ public static partial class Scheduler
         long now = Stopwatch.GetTimestamp();
         foreach (GuestThread waiter in pool.Waiting)
         {
-            if (IsStarved(waiter, now))
+            if (IsStarved(waiter, now, cores))
             {
                 return true;
             }
@@ -276,7 +289,7 @@ public static partial class Scheduler
                 first = nextWaiter;
             }
 
-            if (starved < 0 && IsStarved(next, now))
+            if (starved < 0 && IsStarved(next, now, cores))
             {
                 starved = nextWaiter;
             }

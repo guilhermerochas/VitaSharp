@@ -67,12 +67,7 @@ public sealed class HleHarness : IDisposable
             _memoryScope.End(Emu);
         }
 
-        try
-        {
-            Directory.Delete(Root, true);
-        }
-        catch (IOException) { }
-        catch (UnauthorizedAccessException) { }
+        TempFolder.DeleteQuietly(Root);
     }
 
     public T Module<T>() => Emu.Hle.Modules.OfType<T>().Single();

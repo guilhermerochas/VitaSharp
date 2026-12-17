@@ -103,4 +103,7 @@ void test_kplugin_run(void);
 /* The GXM display queue with displayQueueMaxPendingCount 1 and 2: runs before the app initialises GXM. */
 void test_display_queue_run(void);
 
+/* The results table checks itself (src/test_results.c): run first, it empties the table. */
+void test_results_table_run(void);
+
 #endif

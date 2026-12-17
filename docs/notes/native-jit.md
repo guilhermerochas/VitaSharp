@@ -169,7 +169,7 @@ context's `data aborts:` line says which way a run found them.
   x86-64 handler through a System V thunk on Windows). Only a device / Linux host runs the install, the chaining to the
   real runtime handler, the `mprotect` path and the default action. Tests: `NativeJitTests.DataAbortMatrix` (the same 23
 forms with guards and with host faults, the fault counter, a freed shared page in both modes and a host read of it).
-## Translated code kept between sessions (2026-12-14, `VITASHARP_JIT_CODE_STORE=1`, off by default, ARM64 only)
+## Translated code kept between sessions (2026-12-14, `VITASHARP_JIT_CODE_STORE`, on by default on the phone, ARM64 only)
 
 The code cache (`.vsjc`) only says which blocks ran, so every session translated them again. `CodeStore` keeps their code:
 one `.vsjn` file per module image and load address, in `<internal>/cache/codestore` (Android) or `<data>/codestore`
@@ -268,7 +268,7 @@ waited for by the one thread holding the single slot. Log/F8: `PERF precompile: 
 so far (B B allocated per block in steady state, W KB thread warm-up), M blocks left; ...; policy demand: ...` (or
 `policy budget: ...`, `policy full: ...`). Tests: `PrecompileGameplayPolicyTests`.
 
-**One run per block, and asleep at the limit (2026-12-14, `VITASHARP_IDLE_SAVINGS=1`, off by default).** Each module loaded after the boot has its own run, and every
+**One run per block, and asleep at the limit (2026-12-14, `VITASHARP_IDLE_SAVINGS`, on by default on the phone).** Each module loaded after the boot has its own run, and every
 run used to get every block the game reached (FIFA 13 on a phone: 76.7 thousand blocks, 312 thousand queue items in
 10 s). A block now goes only to the run of its module, or to the first run when it is outside every module. When the code
 translated ahead reaches `Jit.AheadBudget` (64 MB on Android, 128 MB elsewhere) with no guess left to evict, the
@@ -277,7 +277,7 @@ without translating (8.1 s of CPU in 10 s). Log: `JIT precompile: stopped, code 
 session; `PERF precompile` ends with the blocks queued, the MB and the limit, the threads asleep and the blocks left to
 the JIT. Tests: `PrecompileOwnerAndLimitTests`.
 
-**The game's block before any guess (2026-12-14, `VITASHARP_JIT_GAME_FIRST=1`, off by default).** A covered block the game runs a second time with no code
+**The game's block before any guess (2026-12-14, `VITASHARP_JIT_GAME_FIRST`, on by default on the phone).** A covered block the game runs a second time with no code
 (`CodeCache.OnCoveredDemand`, phones) goes straight to the JIT workers (`Jit.Request`), not to the background's queue:
 there it waited behind up to 1.2 million items, and at `Jit.AheadBudget` it was dropped (FIFA 13 on a phone: 180-320 ms
 of each second outside translated code in the first minute). The order of everything else is the same. With the code

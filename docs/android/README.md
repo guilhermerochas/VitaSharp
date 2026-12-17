@@ -296,7 +296,7 @@ The game process places its hot threads itself (`Platforms/Android/Game/GamePerf
   entirely on the thread whose allocation crossed the gen0 budget, while every managed thread waits; on the phone that
   is often a nice-10 precompile thread or a guest thread on a slow core, and FIFA 13's match paused 44-55 ms per GC
   (160 ms with background shader compiles busy) against 8.8 ms when a nice-0 thread crossed it.
-  `VITASHARP_GC_PACE=<KB>` (in `config/env.txt`; `3072` is below the 4-6 MB gen0 budget) runs the gen0 collection
+  `VITASHARP_GC_PACE=<KB>` (in `config/env.txt`; on by default with `3072`, `0` turns it off; that is below the 4-6 MB gen0 budget) runs the gen0 collection
   on a nice-0 thread of its own, pinned to the fastest cluster (the A76s) and in the ADPF session, right after a
   present once that much was allocated since the last one (the match's young GCs on the A55s took 33 ms at the median
   for ~10 ms of work). The
@@ -385,7 +385,7 @@ The game process places its hot threads itself (`Platforms/Android/Game/GamePerf
   that are not hot (a game's job, audio and file threads) run on every core while the hot threads leave at least half a
   fast core idle (the shader workers' rule), and sends them back to the slow cores once the hot threads fill the fast
   ones. For games whose main thread waits for its job threads.
-- **Presents on a queue of their own** (off by default, `VITASHARP_PRESENT_THREAD=queue` in `config/env.txt`):
+- **Presents on a queue of their own** (on by default, `VITASHARP_PRESENT_THREAD=0` in `config/env.txt` turns it off):
   `vkQueuePresentKHR` may block until the GPU finished the image before; on a thread and a device queue of their own the
   presents hold no submit of the next frame. A device with no queue to spare presents from the GPU worker, as with `0`.
 - **A shorter time from the finger to the picture** (off by default, `VITASHARP_LOW_LATENCY`): `=1`, or a list of
@@ -398,7 +398,7 @@ The game process places its hot threads itself (`Platforms/Android/Game/GamePerf
   last three need `VK_GOOGLE_display_timing`. With `images` an image can be replaced before it is shown: count the frames
   with `dumpsys SurfaceFlinger --latency`, not only with the fps counter.
 - **The turn of a thread that waits for a core** (off by default, `VITASHARP_SCHED_STARVED_PICK=1`): a guest
-  thread that the Vita would be running, in line for an emulated core for 2 ms, takes the one of a thread the Vita would
+  thread of several cores that the Vita would be running, in line for one for 2 ms, takes the one of a thread the Vita would
   not be running (a game's file thread behind its render and job threads: voices that ran out of data).
 - **GXM scene recorder on the fast cores** (off by default, `VITASHARP_ANDROID_GXM_THREAD`): `=big` moves the guest
   thread that began the last GXM scene (often a game's render job thread, not its main thread) to the fast cluster as
@@ -451,8 +451,7 @@ The decisions are in `VitaSharp.Mobile.Core/Performance` (`PowerSavingNotice`, `
   limit was in force in this game and the notices shown;
   `Battery saver notice shown: ...` is in `app.log`.
 - Not used: the performance game mode (measured on the test phone: no gain), a maker's own settings keys (below), and the
-  background data and battery restrictions, which do not apply to the app in front. The hint about a maker's own
-  performance mode is written and off (`PowerSavingNotice.MakerModeHelps`) until it is measured.
+  background data and battery restrictions, which do not apply to the app in front.
 - A maker's key in `Settings.Secure`/`System`: Android 12+ throws a `SecurityException` for a key that the `Settings`
   classes define without `@Readable` (or with a lower `maxTargetSdk`); a key they do not define counts as readable and gives
   its value, or null when absent (`SettingsProvider.checkReadableAnnotation`). A maker can add its keys to those classes, and
@@ -843,7 +842,7 @@ adb shell (Get-Content -Raw tools\dev\android-data-root.txt).Trim()             
 
 Compiled into the app, not run on a device yet (item 11 of the list at the end). `GameSensors` (game process) owns both
 and follows the activity: listeners and cameras only between `onResume` and `onPause`. With
-`VITASHARP_IDLE_SAVINGS=1` (off by default) the motion listeners also follow the game (`MotionSensorSwitch`,
+`VITASHARP_IDLE_SAVINGS` (on by default, `0` turns it off) the motion listeners also follow the game (`MotionSensorSwitch`,
 `HostServices.MotionDemand`): registered while one of SceMotion's clients samples
 (`sceMotionStartSampling` to `sceMotionStopSampling`, as the console's sensors) and the player has not paused, the
 magnetometer only between `sceMotionMagnetometerOn` and `Off`; a loaded save state that samples turns them on. The F8

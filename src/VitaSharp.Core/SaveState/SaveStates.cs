@@ -1027,6 +1027,11 @@ public static partial class SaveStates
             {
                 Log.Warn($"Load state: {StateOrigin.FourBitOrderWarning}");
             }
+
+            if (StateOrigin.MayHoldOldFiveBitOrder(header))
+            {
+                Log.Warn($"Load state: {StateOrigin.FiveBitOrderWarning}");
+            }
         }
         finally
         {

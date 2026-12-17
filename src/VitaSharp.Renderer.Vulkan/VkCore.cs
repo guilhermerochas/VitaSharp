@@ -992,8 +992,8 @@ public sealed unsafe class VkCore : IDisposable
     /// fragment program writes the real depth ld with DEPTHF. Clipped at z &lt; 0 (DepthClamp off) the whole room
     /// disappeared and only the subtitles were left. Only those pipelines change: every other program keeps the near
     /// clip of The Amazing Spider-Man fix. The far plane stays clipped by the vertex shader's clip distance (or the
-    /// GpuQuirk.FarPlaneDiscard discard); without either (Mali without the quirk) GpuQuirkTable masks the depthClamp
-    /// feature and this stays off. Vita3K clamps z instead of clipping it for every program (spirv_recompiler.cpp,
+    /// GpuQuirk.FarPlaneDiscard discard); without either (Mali) those fragment programs discard beyond it
+    /// (ShaderGenerator.FragmentClipFar). Vita3K clamps z instead of clipping it for every program (spirv_recompiler.cpp,
     /// make_vert_finalize_function: max(z, 0) per vertex).</summary>
     public bool FragmentDepthClamp;
 

@@ -27,13 +27,7 @@ public sealed class VpkPfsInstallTests : IDisposable
 
     public void Dispose()
     {
-        try
-        {
-            Directory.Delete(_root, true);
-        }
-        catch (IOException)
-        {
-        }
+        TempFolder.DeleteIgnoringIoErrors(_root);
     }
 
     /// <summary>A license (work.bin / .rif) carrying <see cref="s_titleKey"/> at 0x50, where the installer reads it.</summary>

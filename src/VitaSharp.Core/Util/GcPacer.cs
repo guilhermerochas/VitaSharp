@@ -130,7 +130,10 @@ public static class GcPacer
     /// in 35 with it; the longest pause of a window, median, 105 to 49 ms. Not measured with a single fast core.</summary>
     internal const long PhoneKb = 3072;
 
-    /// <summary>The threshold in KB for a value of <see cref="EnvVars.GcPace"/> (null or not a number: 0, off).</summary>
+    /// <summary>The threshold in KB for a value of <see cref="EnvVars.GcPace"/>: unset is <see cref="PhoneKb"/> on the phone.</summary>
+    internal static long ThresholdKb(string? value, bool phone) => phone && string.IsNullOrWhiteSpace(value) ? PhoneKb : ThresholdKb(value);
+
+    /// <summary>The threshold in KB for a value that is set (null or not a number: 0, off).</summary>
     internal static long ThresholdKb(string? value) => long.TryParse(value, out long kb) ? Math.Max(0, kb) : 0;
 
     /// <summary>What the frame-boundary collections of a window did (pure, unit-tested); empty without any.</summary>
@@ -206,7 +209,7 @@ public static class GcPacer
             return threshold;
         }
 
-        long kb = ThresholdKb(Environment.GetEnvironmentVariable(EnvVars.GcPace));
+        long kb = ThresholdKb(Environment.GetEnvironmentVariable(EnvVars.GcPace), OperatingSystem.IsAndroid());
         Interlocked.CompareExchange(ref s_thresholdBytes, kb * 1024, -1);
         return Interlocked.Read(ref s_thresholdBytes);
     }

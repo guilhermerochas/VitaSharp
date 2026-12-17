@@ -47,15 +47,6 @@ internal static class TestDataIsolation
 
     private static void Delete()
     {
-        try
-        {
-            Directory.Delete(Root, true);
-        }
-        catch (IOException)
-        {
-        }
-        catch (UnauthorizedAccessException)
-        {
-        }
+        TempFolder.DeleteQuietly(Root);
     }
 }

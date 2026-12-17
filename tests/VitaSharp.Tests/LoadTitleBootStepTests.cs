@@ -23,13 +23,7 @@ public sealed class LoadTitleBootStepTests : IDisposable
     {
         _fixture = fixture;
         // the title's segment is fixed at the start of user memory: blocks other tests of the shared memory left there
-        for (uint address = SyntheticTitle.Base; address < SyntheticTitle.Base + 0x0010_0000; address += 0x1000)
-        {
-            if (fixture.Memory.FindBlock(address) is { } leftover)
-            {
-                fixture.Memory.Free(leftover.Address);
-            }
-        }
+        SyntheticTitle.FreeLeftoverBlocks(fixture.Memory);
 
         Directory.CreateDirectory(_root);
         BootProgress.Reported += OnStep;
@@ -44,16 +38,7 @@ public sealed class LoadTitleBootStepTests : IDisposable
             emu.Dispose();
         }
 
-        try
-        {
-            Directory.Delete(_root, true);
-        }
-        catch (IOException)
-        {
-        }
-        catch (UnauthorizedAccessException)
-        {
-        }
+        TempFolder.DeleteQuietly(_root);
     }
 
     /// <summary>Only the steps of this test's thread (another test may load a title meanwhile).</summary>

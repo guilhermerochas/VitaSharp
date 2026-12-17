@@ -106,6 +106,43 @@ public sealed class FiveBitSurfaceOrderTests(GuestMemoryFixture fixture, ITestOu
         Assert.Equal("load Raw store None", VulkanRenderer.SurfaceMemoryPath(0x40100000, Silk.NET.Vulkan.Format.A1R5G5B5UnormPack16));
     }
 
+    /// <summary>A GPU dump recorded when every order was stored as RGB and ARGB starts its replay with the same colours:
+    /// its targets are taken, not left as in guest memory.</summary>
+    [SoftwareVulkanFact]
+    public void ADumpOfTheOldOrderKeepsItsTargets()
+    {
+        using IDisposable driver = SoftwareVulkan.Use();
+        using var harness = new HleHarness(fixture, "fivebitdump");
+        using var renderer = new VulkanRenderer(new VulkanRendererOptions { VSync = false, AsyncShaders = false, AsyncPipelines = false, CompileOnProgramLoad = false });
+        foreach (Surface surface in s_surfaces)
+        {
+            Surface old = s_surfaces.Single(other => !other.Reordered && other.IsU5U6U5 == surface.IsU5U6U5);
+            Silk.NET.Vulkan.Format recorded = surface.IsU5U6U5 ? Silk.NET.Vulkan.Format.R5G6B5UnormPack16 : Silk.NET.Vulkan.Format.A1R5G5B5UnormPack16;
+            uint address = harness.Alloc(Pixels * 2);
+            var state = new Core.Gpu.DumpBuffer();
+            foreach (uint value in new uint[] { 2, 1, address, Size, Size, surface.ColorFormat, Size, (uint)recorded, 2, Size, Size, BitConverter.SingleToUInt32Bits(1f) })
+            {
+                state.U32(value);
+            }
+
+            for (uint index = 0; index < Pixels; index++)
+            {
+                state.U16(old.Store(Drawn));
+            }
+
+            renderer.ImportDumpState(state.Span);
+            byte[] exported = renderer.ExportDumpState()!;
+            int target = 8;
+            while (BitConverter.ToUInt32(exported, target) != address)
+            {
+                target += 40 + (int)(BitConverter.ToUInt32(exported, target + 24) * BitConverter.ToUInt32(exported, target + 28) * BitConverter.ToUInt32(exported, target + 32));
+            }
+
+            bool kept = BitConverter.ToInt32(exported, target + 20) == (int)recorded;
+            Assert.Equal(kept ? old.Store(Drawn) : surface.Store(Drawn), BitConverter.ToUInt16(exported, target + 40));
+        }
+    }
+
     private void Run()
     {
         using var harness = new HleHarness(fixture, "fivebit");

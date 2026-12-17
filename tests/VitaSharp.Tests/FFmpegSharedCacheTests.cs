@@ -54,16 +54,7 @@ public sealed class FFmpegSharedCacheTests : IDisposable
         {
         }
 
-        try
-        {
-            Directory.Delete(_root, true);
-        }
-        catch (IOException)
-        {
-        }
-        catch (UnauthorizedAccessException)
-        {
-        }
+        TempFolder.DeleteQuietly(_root);
     }
 
     private string Shared => Path.Combine(_root, "shared");

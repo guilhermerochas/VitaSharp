@@ -22,16 +22,7 @@ public abstract class TestGameBenchScriptTests : IDisposable
 
     public void Dispose()
     {
-        try
-        {
-            Directory.Delete(_root, true);
-        }
-        catch (IOException)
-        {
-        }
-        catch (UnauthorizedAccessException)
-        {
-        }
+        TempFolder.DeleteQuietly(_root);
     }
 
     /// <summary>The fake dotnet: the end-of-run lines of a bench run of 100 drawn frames, one in 4 presented (25).

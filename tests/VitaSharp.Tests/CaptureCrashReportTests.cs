@@ -22,13 +22,7 @@ public sealed class CaptureCrashReportTests : IDisposable
 
     public void Dispose()
     {
-        try
-        {
-            Directory.Delete(_dir, true);
-        }
-        catch (IOException)
-        {
-        }
+        TempFolder.DeleteIgnoringIoErrors(_dir);
     }
 
     /// <summary>frames.vsfr with <paramref name="frames"/> records, as bytes (header first).</summary>

@@ -1783,7 +1783,7 @@ public sealed unsafe partial class VulkanRenderer
         ReinterpretGeo? geo = ScaledReinterpretGeometry(rt, addr, w, h, texRow, (uint)rtBpp, texBpp);
         // above native the scaled rows are in the target's own buffer, else in the mirror
         Silk.NET.Vulkan.Buffer src = _mirror;
-        if (geo is { Own: true } && ScaledRowsCopyable(rt) && ScaledRowsOf(rt) is { Handle: not 0 } own)
+        if (geo is { Own: true } && ImageHoldsGuestBytes(rt) && ScaledRowsOf(rt) is { Handle: not 0 } own)
         {
             src = own;
         }
