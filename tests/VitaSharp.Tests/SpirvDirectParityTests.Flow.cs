@@ -126,6 +126,14 @@ public sealed partial class SpirvDirectParityTests
         return gxp;
     }
 
+    /// <summary>The program with a discard that depends on the pixel, with more flags.</summary>
+    internal static byte[] DiscardingGxp(uint flags)
+    {
+        byte[] gxp = FlowGxp(s_flowPrograms["conditional discard"].Code);
+        BinaryPrimitives.WriteUInt32LittleEndian(gxp.AsSpan(0x14), GxpProgram.FlagFragment | flags);
+        return gxp;
+    }
+
     private static GeneratedShader Direct(byte[] gxp, ShaderHints hints, in ShaderGenerator.DeviceOptions options) =>
         ShaderGenerator.Generate(new GxpProgram(gxp, 0x81000000), hints, options, spirvDirect: true);
 

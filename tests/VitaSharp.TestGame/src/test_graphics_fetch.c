@@ -13,6 +13,8 @@
  *   fetch_u32_half2     one U32 word with NaN halves on F16F16
  *   fetch_half4_float   neighbour: F16x4 output of finite halves on F16F16F16F16 (read through a float view)
  *   fetch_uchar4        neighbour: U8x4 output on A8B8G8R8
+ *   fetch_moved_words   the U32x2 words again, with a reader that copies the second word over the first (VMOV): the
+ *   fetch_moved_halves  translator writes this one without shaderc (VITASHARP_SHADER_SPIRV_DIRECT=1); also on F16x4
  * plus write_* checks of the writer alone, so a failing fetch is told apart from a failing write.
  *
  * No shader compiler is available to homebrew (README, "Not covered"), so the programs are built here: the header of
@@ -54,10 +56,13 @@ typedef struct FetchCase
     int words;
     uint32_t written[2];
     uint16_t xorValue[2];
+    bool moves; /* the reader copies the second word over the first instead of the XOR */
 } FetchCase;
 
-static FetchProgram g_writers[4];
-static FetchProgram g_readers[4];
+#define FETCH_CASES 6
+
+static FetchProgram g_writers[FETCH_CASES];
+static FetchProgram g_readers[FETCH_CASES];
 
 static uint32_t read32(const uint8_t *bytes, uint32_t offset)
 {
@@ -109,6 +114,25 @@ static uint64_t usse_xor_output(unsigned int reg, uint16_t value, bool end)
     instruction |= (uint64_t)((value >> 7) & 0x7Fu) << 14;  /* immediate bits 7-13 */
     instruction |= (uint64_t)(reg & 0x7Fu) << 7;            /* source 1 */
     instruction |= value & 0x7Fu;                           /* immediate bits 0-6 */
+    return instruction;
+}
+
+/* VMOV.S32: output register "reg" = output register "source"
+ * ("00111pppstrydecbmmaanoooiwwwwkllffgghhhhjjjjjjqqqqqquuuuuuvvvvvv"). */
+static uint64_t usse_move_output(unsigned int reg, unsigned int source, bool end)
+{
+    uint64_t instruction = 7ull << 59;
+    instruction |= 1ull << 55; /* skip when the fragment is not covered */
+    if (end)
+    {
+        instruction |= 1ull << 50;
+    }
+    instruction |= 2ull << 40;                      /* type S32 */
+    instruction |= 1ull << 32;                      /* destination bank: output */
+    instruction |= 1ull << 30;                      /* source bank: output */
+    instruction |= 1ull << 24;                      /* one component */
+    instruction |= (uint64_t)(reg & 0x3Fu) << 18;   /* destination */
+    instruction |= (uint64_t)(source & 0x3Fu) << 6; /* source */
     return instruction;
 }
 
@@ -176,10 +200,16 @@ static bool prepare_programs(int index, const FetchCase *testCase)
         writer[word] = usse_limm_output((unsigned int)word, testCase->written[word], last);
         reader[word] = usse_xor_output((unsigned int)word, testCase->xorValue[word], last);
     }
+    int readerCount = testCase->words;
+    if (testCase->moves)
+    {
+        reader[0] = usse_move_output(0, 1, true);
+        readerCount = 1;
+    }
     uint8_t components = components_of(testCase);
     if (!build_program(&g_writers[index], 0, testCase->outputType, components, writer, testCase->words) ||
         !build_program(&g_readers[index], GXP_FLAG_FRAG_COLOR_USED, testCase->outputType, components, reader,
-                       testCase->words))
+                       readerCount))
     {
         return false;
     }
@@ -242,7 +272,7 @@ static void run_fetch_case(int index, const FetchCase *testCase)
     uint32_t wanted[2];
     for (int word = 0; word < testCase->words; word++)
     {
-        wanted[word] = testCase->written[word] ^ testCase->xorValue[word];
+        wanted[word] = testCase->moves ? testCase->written[1] : testCase->written[word] ^ testCase->xorValue[word];
     }
     check_words(&target, testCase->fetchCheck, testCase->words, wanted);
     gfx_offscreen_destroy(&target);
@@ -264,7 +294,12 @@ void test_graphics_fetch_run(void)
         /* bytes 20 40 FF 80 (A8B8G8R8) */
         {"fetch_uchar4", "write_uchar4", SCE_GXM_COLOR_FORMAT_A8B8G8R8, 4, GXP_PARAM_TYPE_U8, 1, {0x80FF4020u, 0u},
          {0x5A5Au, 0u}},
+        {"fetch_moved_words", "write_moved_words", SCE_GXM_COLOR_FORMAT_F16F16F16F16_ABGR, 8, GXP_PARAM_TYPE_U32, 2,
+         {0xFFA37E15u, 0xFC017C00u}, {0u, 0u}, true},
+        {"fetch_moved_halves", "write_moved_halves", SCE_GXM_COLOR_FORMAT_F16F16F16F16_ABGR, 8, GXP_PARAM_TYPE_F16, 2,
+         {0xC0003C00u, 0x34003800u}, {0u, 0u}, true},
     };
+    _Static_assert(ARRAY_COUNT(CASES) == FETCH_CASES, "one program pair per case");
     for (size_t index = 0; index < ARRAY_COUNT(CASES); index++)
     {
         run_fetch_case((int)index, &CASES[index]);

@@ -51,6 +51,7 @@ public sealed class ShaderGlslSnapshotTests
         ["opcode 30"] = "8A2879724E97ED12",
         ["opcode 31"] = "DA9FE85FE095ED1D",
         ["phone options"] = "6DE4AF372494BBA7",
+        ["pixel reads and colour outputs"] = "585DAE7663612832",
         ["sequences"] = "B42C608BC20D8343",
         ["switch helpers"] = "FDC2EF0F158E25A6",
         ["texture reads"] = "AB5A6D28C45631A3",
@@ -110,6 +111,11 @@ public sealed class ShaderGlslSnapshotTests
             yield return ("texture reads", program, hints);
         }
 
+        foreach (PixelAccessPrograms.PixelCase pixel in PixelAccessPrograms.Cases())
+        {
+            yield return ("pixel reads and colour outputs", new GxpProgram(pixel.Gxp, 0x81000000), pixel.Hints);
+        }
+
         foreach ((string _, GxpProgram program, ShaderHints hints) in ShaderGeneratorVersionTests.Cases())
         {
             yield return ("version cases", program, hints);
@@ -149,10 +155,15 @@ public sealed class ShaderGlslSnapshotTests
         foreach ((string group, GxpProgram program, ShaderHints hints) in Programs())
         {
             Add(group, Translate(program, hints, plain));
-            if (group != "texture reads") // recorded after these two: their hashes stay
+            if (group is not ("texture reads" or "pixel reads and colour outputs")) // recorded after these two: their hashes stay
             {
                 Add("switch helpers", Translate(program, hints, switches));
                 Add("phone options", Translate(program, hints, phone));
+            }
+            else if (group != "texture reads")
+            {
+                Add(group, Translate(program, hints, switches));
+                Add(group, Translate(program, hints, phone));
             }
         }
 
