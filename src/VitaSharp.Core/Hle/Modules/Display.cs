@@ -803,7 +803,7 @@ public sealed partial class Ctrl : HleModule
         }
     }
 
-    int Peek(int port, uint data, uint count, bool negative, Api api)
+    int Peek(int port, uint data, uint count, bool negative, Api api, [System.Runtime.CompilerServices.CallerMemberName] string function = "")
     {
         if (data == 0) return unchecked((int)0x80340001); // SCE_CTRL_ERROR_INVALID_ARG
         if (count == 0) return 0;
@@ -811,6 +811,8 @@ public sealed partial class Ctrl : HleModule
         {
             Input.InputWaitMonitor.CtrlRead();
         }
+
+        Input.InputLatency.ControllerRead(Emu.Pid, Emu.TitleId, function, count);
 
         // every requested sample, all with the current state, and the count as the result (Vita3K's ctrl_get): Need for
         // Speed Most Wanted peeks 2 samples into a 2-entry buffer, whose second entry was left as the game had it
@@ -824,12 +826,12 @@ public sealed partial class Ctrl : HleModule
         return (int)count;
     }
 
-    int Read(int port, uint data, uint count, bool negative, Api api)
+    int Read(int port, uint data, uint count, bool negative, Api api, [System.Runtime.CompilerServices.CallerMemberName] string function = "")
     {
         // reads block until the next sample (one per vblank)
         long target = Math.Max(_lastRead + 1, VBlank.Count);
         _lastRead = VBlank.WaitFor(target);
-        return Peek(port, data, count, negative, api);
+        return Peek(port, data, count, negative, api, function);
     }
 
     /// <summary>The host port a guest port reads: on a handheld ports 0 and 1 are the built-in pad and n the host's n-1;

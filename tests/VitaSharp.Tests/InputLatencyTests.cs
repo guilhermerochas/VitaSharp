@@ -300,6 +300,7 @@ public sealed class InputLatencyTests : IDisposable
         {
             long now = InputLatency.NowUs;
             InputLatency.HostEvent(InputLatency.Source.Controller, now - 3000, now);
+            InputLatency.ControllerRead(1, "TEST00001", "peek", 1);
             InputLatency.GuestRead(now);
             InputLatency.Presented(InputLatency.LastReadUs, now);
             InputLatency.Shown(now, now, now, now);
@@ -346,6 +347,46 @@ public sealed class InputLatencyTests : IDisposable
         Assert.Equal(0, Call(touch, "sceTouchSetSamplingState", 0, 1u));
         Assert.Equal(1, Call(touch, "sceTouchPeek", 0, data, 1u));
         Assert.True(InputLatency.LastReadUs > 0);
+    }
+
+    [Fact]
+    public void TheLineHasEachWayAProcessReadsTheController()
+    {
+        using var harness = new HleHarness(_fixture, "ctrlreads");
+        Ctrl ctrl = harness.Module<Ctrl>();
+        uint data = harness.Alloc(32 * 4);
+        Assert.Contains("; controller reads none", InputLatency.Line(closeWindow: false), StringComparison.Ordinal);
+        Call(ctrl, "sceCtrlPeekBufferPositive", 0, data, 1u);
+        Call(ctrl, "sceCtrlPeekBufferPositive", 0, data, 1u);
+        Call(ctrl, "sceCtrlPeekBufferPositive", 0, data, 3u);
+        Call(ctrl, "sceCtrlPeekBufferNegative", 0, data, 1u);
+        Call(ctrl, "sceCtrlPeekBufferPositiveExt2", 0, data, 1u);
+        harness.OnGuest(_ => Call(ctrl, "sceCtrlReadBufferPositive", 0, data, 2u));
+        string pid = $"(pid 0x{harness.Emu.Pid:X})";
+        string line = InputLatency.Line(closeWindow: true);
+        Assert.Contains($"{pid} sceCtrlPeekBufferPositive n=1 x2 (total 2)", line, StringComparison.Ordinal);
+        Assert.Contains($"{pid} sceCtrlPeekBufferPositive n=3 x1 (total 1)", line, StringComparison.Ordinal);
+        Assert.Contains($"{pid} sceCtrlPeekBufferNegative n=1 x1 (total 1)", line, StringComparison.Ordinal);
+        Assert.Contains($"{pid} sceCtrlPeekBufferPositiveExt2 n=1 x1 (total 1)", line, StringComparison.Ordinal);
+        Assert.Contains($"{pid} sceCtrlReadBufferPositive n=2 x1 (total 1)", line, StringComparison.Ordinal);
+        Call(ctrl, "sceCtrlPeekBufferPositive", 0, data, 1u);
+        Assert.Contains($"{pid} sceCtrlPeekBufferPositive n=1 x1 (total 3)", InputLatency.Line(closeWindow: false), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ProcessesAreCountedApartAndTheTableHasAnEnd()
+    {
+        InputLatency.ControllerRead(1, "", "peek", 1);
+        InputLatency.ControllerRead(2, "TEST00001", "peek", 1);
+        for (uint samples = 1; samples <= 2 * InputLatency.MostControllerReads; samples++)
+        {
+            InputLatency.ControllerRead(3, "", "peek", samples);
+        }
+
+        string line = InputLatency.Line(closeWindow: false);
+        Assert.Contains(" process (pid 0x1) peek n=1 x1 (total 1),", line, StringComparison.Ordinal);
+        Assert.Contains(" TEST00001 (pid 0x2) peek n=1 x1 (total 1),", line, StringComparison.Ordinal);
+        Assert.Equal(InputLatency.MostControllerReads, line.Split("(pid ").Length - 1);
     }
 
     /// <summary>Fails without the fix: a frame keeps the read it was made from, although the game reads again for the

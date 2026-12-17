@@ -395,7 +395,8 @@ The game process places its hot threads itself (`Platforms/Android/Game/GamePerf
   divides: 120 Hz for a 60 fps game; uses more battery, so `1` leaves it out). Every 30 s the log, and the F8 capture's `session.txt`, has
   an `input latency` line (median/p95 in ms): event to the app, age of the newest event when the game reads it, read to
   present, present to the screen, and how much later than possible an image was shown (it waited behind another). The
-  last three need `VK_GOOGLE_display_timing`. With `images` an image can be replaced before it is shown: count the frames
+  last three need `VK_GOOGLE_display_timing`. It ends with how each process reads the controller: function, samples asked
+  for (`n`) and calls since the last line and in all. With `images` an image can be replaced before it is shown: count the frames
   with `dumpsys SurfaceFlinger --latency`, not only with the fps counter.
 - **The turn of a thread that waits for a core** (off by default, `VITASHARP_SCHED_STARVED_PICK=1`): a guest
   thread of several cores that the Vita would be running, in line for one for 2 ms, takes the one of a thread the Vita would

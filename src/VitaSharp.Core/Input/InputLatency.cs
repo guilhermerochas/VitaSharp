@@ -78,6 +78,31 @@ public static class InputLatency
         }
     }
 
+    /// <summary>One way a process reads the controller: the function and the samples it asks for.</summary>
+    private sealed class ControllerReads(int pid, string title, string function, uint samples)
+    {
+        private long _count, _closed;
+
+        public bool Is(int otherPid, string otherFunction, uint otherSamples) =>
+            pid == otherPid && samples == otherSamples && function == otherFunction;
+
+        public void Add() => Interlocked.Increment(ref _count);
+
+        public void Append(StringBuilder text, bool closeWindow)
+        {
+            long count = Interlocked.Read(ref _count);
+            text.Append(CultureInfo.InvariantCulture, $" {title} (pid 0x{pid:X}) {function} n={samples} x{count - _closed} (total {count}),");
+            if (closeWindow)
+            {
+                _closed = count;
+            }
+        }
+    }
+
+    /// <summary>Ways of reading the controller kept apart; the reads of any further one are not listed.</summary>
+    internal const int MostControllerReads = 64;
+
+    private static readonly ControllerReads?[] s_controllerReads = new ControllerReads?[MostControllerReads];
     private static readonly Times s_touchDelivery = new("touch event->app");
     private static readonly Times s_controllerDelivery = new("controller event->app");
     private static readonly Times s_ageAtRead = new("newest event's age at the game's read");
@@ -137,6 +162,49 @@ public static class InputLatency
         }
     }
 
+    /// <summary>The process <paramref name="pid"/> called <paramref name="function"/> for <paramref name="samples"/>
+    /// samples of the controller. Only the first call of each kind allocates.</summary>
+    public static void ControllerRead(int pid, string title, string function, uint samples)
+    {
+        if (FindControllerReads(pid, function, samples) is { } known)
+        {
+            known.Add();
+            return;
+        }
+
+        lock (s_lineLock)
+        {
+            ControllerReads? reads = FindControllerReads(pid, function, samples);
+            int free = Array.IndexOf(s_controllerReads, null);
+            if (reads == null && free >= 0)
+            {
+                reads = new ControllerReads(pid, title.Length > 0 ? title : "process", function, samples);
+                Volatile.Write(ref s_controllerReads[free], reads);
+            }
+
+            reads?.Add();
+        }
+    }
+
+    private static ControllerReads? FindControllerReads(int pid, string function, uint samples)
+    {
+        for (int i = 0; i < MostControllerReads; i++)
+        {
+            ControllerReads? reads = Volatile.Read(ref s_controllerReads[i]);
+            if (reads == null)
+            {
+                return null;
+            }
+
+            if (reads.Is(pid, function, samples))
+            {
+                return reads;
+            }
+        }
+
+        return null;
+    }
+
     /// <summary>A frame goes to the window; <paramref name="readUs"/> is the last read before the game queued it (0:
     /// none). A game that reads for the next frame before it queues this one makes the time look shorter, never longer.</summary>
     public static void Presented(long readUs, long nowUs)
@@ -182,9 +250,20 @@ public static class InputLatency
             {
                 times.Append(text, closeWindow);
             }
+
+            text.Append("; controller reads");
+            if (s_controllerReads[0] == null)
+            {
+                text.Append(" none");
+            }
+
+            foreach (ControllerReads? reads in s_controllerReads)
+            {
+                reads?.Append(text, closeWindow);
+            }
         }
 
-        return text.ToString();
+        return text.ToString().TrimEnd(',');
     }
 
     /// <summary>Back to zero (tests).</summary>
@@ -196,6 +275,8 @@ public static class InputLatency
             {
                 times.Clear();
             }
+
+            Array.Clear(s_controllerReads);
         }
 
         s_newestEventUs = 0;
