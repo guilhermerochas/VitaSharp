@@ -7,13 +7,16 @@ namespace VitaSharp.Mobile.Core.Performance;
 /// <param name="Frames">the frames the game has shown</param>
 /// <param name="TargetFps">the rate the game runs at when nothing holds it back (<see cref="FrameRateEstimator"/>)</param>
 /// <param name="SessionClock">the clock the system allows the fastest cores, as a share of the highest it allowed them in
-/// this session (1 when it does not tell)</param>
+/// this session (null when it is unknown)</param>
 /// <param name="HardwareClock">the same as a share of those cores' own maximum</param>
 /// <param name="ThermalStatus">PowerManager's thermal status, 0 to 6 (0 before API 29)</param>
 /// <param name="PowerSaving">the battery saver or the battery game mode is on; null when the phone does not tell</param>
 /// <param name="Paused">the emulation is paused (pause menu, another app in front)</param>
+/// <param name="ClockObserved">the clocks are what the cores reached (the system does not tell the limit): they are in the
+/// line, and never show the message, because a light scene can look like a limit</param>
 public readonly record struct HeatSample(
-    double Seconds, long Frames, double TargetFps, double SessionClock, double HardwareClock, int ThermalStatus, bool? PowerSaving, bool Paused);
+    double Seconds, long Frames, double TargetFps, double? SessionClock, double? HardwareClock, int ThermalStatus, bool? PowerSaving, bool Paused,
+    bool ClockObserved = false);
 
 /// <summary>
 /// The message during a game when the phone's heat slows it down (docs/android/README.md, "Performance notices"), at most
@@ -180,9 +183,12 @@ public sealed class HeatNotice
                 null => "unknown",
             };
             string speed = double.IsNaN(_speed) ? "n/a" : string.Create(CultureInfo.InvariantCulture, $"{_speed * 100:F0}%");
+            string clocks = _last is { SessionClock: { } ofSession, HardwareClock: { } ofHardware }
+                ? string.Create(CultureInfo.InvariantCulture, $"{(_last.ClockObserved ? "reach" : "allowed")} {ofSession * 100:F0}% of this session's highest and {ofHardware * 100:F0}% of their maximum")
+                : "allowed unknown";
             string paused = _last.Paused ? " (paused)" : "";
             return string.Create(CultureInfo.InvariantCulture,
-                $"PERF limits: {start}power saving {saving}, thermal status {_last.ThermalStatus}, fast cores allowed {_last.SessionClock * 100:F0}% of this session's highest and {_last.HardwareClock * 100:F0}% of their maximum, speed {speed} of {_last.TargetFps:F0} fps{paused}; in force: power saving {_savingSeconds:F0} s, fast cores held {_heldSeconds:F0} s, thermal status 2 or more {_warmSeconds:F0} s, 3 or more {_severeSeconds:F0} s, of {_playedSeconds:F0} s played; heat notice {shown}");
+                $"PERF limits: {start}power saving {saving}, thermal status {_last.ThermalStatus}, fast cores {clocks}, speed {speed} of {_last.TargetFps:F0} fps{paused}; in force: power saving {_savingSeconds:F0} s, fast cores held {_heldSeconds:F0} s, thermal status 2 or more {_warmSeconds:F0} s, 3 or more {_severeSeconds:F0} s, of {_playedSeconds:F0} s played; heat notice {shown}");
         }
     }
 
@@ -226,8 +232,8 @@ public sealed class HeatNotice
     /// phone says the heat slows it a lot (the GPU included, whose clock no file tells).</summary>
     private static bool HeldByHeat(in HeatSample sample)
     {
-        return sample.SessionClock < HeldClock
-            || (sample.HardwareClock < HeldClock && sample.ThermalStatus >= Moderate)
+        return (!sample.ClockObserved && sample.SessionClock < HeldClock)
+            || (!sample.ClockObserved && sample.HardwareClock < HeldClock && sample.ThermalStatus >= Moderate)
             || sample.ThermalStatus >= Severe;
     }
 

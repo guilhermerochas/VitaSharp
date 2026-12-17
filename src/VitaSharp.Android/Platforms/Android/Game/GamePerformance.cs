@@ -81,6 +81,7 @@ public sealed partial class GamePerformance : IDisposable
         _report = ParseReport(System.Environment.GetEnvironmentVariable(EnvVars.AndroidAdpf));
         _gameState = new NativeGameState(context);
         HostClockCaps.Current = _clockCaps;
+        HostClusters.ResetClocks();
         _gameState.SetLoading(true); // the boot, until the first presented frame
         NativeThread.Registered = OnRegistered;
         Display.Presented = OnFrame;
@@ -239,9 +240,16 @@ public sealed partial class GamePerformance : IDisposable
             _gameState.PollLimits();
         }
 
-        (double ofSession, double ofHardware) = _clockCaps.FastestShares();
+        (double? ofSession, double? ofHardware) = _clockCaps.FastestShares();
+        bool observed = ofSession == null;
+        if (observed)
+        {
+            // the system does not let the app read the limits: what the busy cores reach
+            (ofSession, ofHardware) = HostClusters.FastestShares();
+        }
+
         var sample = new HeatSample(Stopwatch.GetTimestamp() / (double)Stopwatch.Frequency, Display.FramesShown, _rate.RefreshRate,
-            ofSession, ofHardware, _gameState.ThermalStatus, _gameState.PowerSaving, VitaSharp.Core.EmulationPause.IsPaused);
+            ofSession, ofHardware, _gameState.ThermalStatus, _gameState.PowerSaving, VitaSharp.Core.EmulationPause.IsPaused, observed);
         bool enabled = AppServices.Prefs.HeatNotice && HeatNotice.Rested(AppServices.Prefs.HeatNoticeShownAt, DateTime.UtcNow);
         if (_heat.Sample(sample, enabled, DateTime.Now))
         {
