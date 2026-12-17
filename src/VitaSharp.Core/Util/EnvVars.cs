@@ -431,7 +431,7 @@ public static class EnvVars
     /// faults, mark the pages of several stores through one base register once, after the last of them, and their fault
     /// exits mark the stores made by then (Arm64Emitter.GroupFaultMarks).</summary>
     public const string JitFaultMarks = "VITASHARP_JIT_FAULTMARKS";
-    /// <summary>1 (default on the phone, PhoneDefaults; 0: off): the blocks a game runs in the 30 s after a save state's
+    /// <summary>1 (A/B; default: off, on the phone too): the blocks a game runs in the 30 s after a save state's
     /// load are recorded (Cpu/StateBlockList.cs) and the next load of the state translates them before the game goes on
     /// (Cpu/StateWarmup.cs). The log's and F8's PERF load state line counts them.</summary>
     public const string StateWarmup = "VITASHARP_STATE_WARMUP";

@@ -32,6 +32,9 @@ public sealed unsafe class StateWarmupTests(GuestMemoryFixture fixture) : IDispo
     public void Dispose()
     {
         StateWarmup.Enabled = _enabled;
+        StateWarmup.Translating = null;
+        StateWarmup.ForgetReport();
+        StateLoadFrames.Reset();
         NativeRuntime.HotCode = _hotCode;
         _switches.Dispose();
         TempFolder.DeleteQuietly(_directory);
@@ -46,7 +49,7 @@ public sealed unsafe class StateWarmupTests(GuestMemoryFixture fixture) : IDispo
         /// <summary>A module's section with one byte too many: found with the game stopped and half of the state in place.</summary>
         WhileRestoring,
 
-        /// <summary>After everything, the translation with the game stopped too, with the rest of it in the background.</summary>
+        /// <summary>After everything, the translation with the game stopped too.</summary>
         AfterTheTranslation,
     }
 
@@ -180,6 +183,7 @@ public sealed unsafe class StateWarmupTests(GuestMemoryFixture fixture) : IDispo
             else
             {
                 Assert.Equal(0, ready);
+                Assert.Null(session.Warmup); // nothing of it exists: no thread, no list, no second of the load counted
                 Assert.True(JitRequests.Shared.Asked > asked);
             }
 
@@ -187,8 +191,10 @@ public sealed unsafe class StateWarmupTests(GuestMemoryFixture fixture) : IDispo
         });
     }
 
+    /// <summary>The game goes on with no thread of the load next to it, whatever is left of the list: every worker is in a
+    /// block when the time is over, ends with it and takes no other.</summary>
     [Fact]
-    public void PastTheLimitTheGameGoesOnAndTheRestFollowsInTheBackground()
+    public void PastTheLimitTheRestIsDroppedAndNoThreadGoesOn()
     {
         WithNative(() =>
         {
@@ -196,9 +202,67 @@ public sealed unsafe class StateWarmupTests(GuestMemoryFixture fixture) : IDispo
             var cache = new BlockCache();
             List<(uint Pc, bool Thumb)> blocks = [.. Enumerable.Range(0, Functions).Select(i => (code + (uint)i * 8, false))];
             using var warmup = new StateWarmup(cache, AddressSpace.Current);
-            warmup.TranslateStopped(blocks, TimeSpan.Zero);
-            Assert.True(warmup.Wait(s_limit));
-            Assert.Equal(Functions, warmup.Translated);
+            var workers = new System.Collections.Concurrent.ConcurrentBag<int>();
+            StateWarmup.Translating = working =>
+            {
+                workers.Add(Environment.CurrentManagedThreadId);
+                SpinWait.SpinUntil(() => working.Stopping, TimeSpan.FromSeconds(5));
+            };
+            int dropped = warmup.TranslateStopped(blocks, TimeSpan.Zero);
+            Assert.True(warmup.Stopping, "the translation goes on after its time");
+            Assert.True(SpinWait.SpinUntil(() => warmup.LiveThreads == 0, s_limit), "threads left next to the game");
+            Assert.Equal(workers.Count, workers.Distinct().Count()); // one block each at most
+            Assert.InRange(warmup.Translated, 0, Environment.ProcessorCount);
+            Assert.InRange(dropped, Math.Max(0, Functions - Environment.ProcessorCount), Functions);
+            StateWarmup.Translating = null;
+
+            // what was dropped is translated when the game asks for it, as before
+            Assert.Equal((uint)Functions, Run(cache, code, times: 3));
+            Assert.True(Jit.WaitIdle(s_limit));
+        });
+    }
+
+    /// <summary>A worker that does not come back from its block holds neither the load nor the end of the process; when it
+    /// does come back it ends, also with a new translation going on in the same object.</summary>
+    [Fact]
+    public void StopReturnsWithAWorkerStuckInItsBlock()
+    {
+        WithNative(() =>
+        {
+            uint code = WriteProgram();
+            var cache = new BlockCache();
+            List<(uint Pc, bool Thumb)> blocks = [.. Enumerable.Range(0, Functions).Select(i => (code + (uint)i * 8, false))];
+            using var warmup = new StateWarmup(cache, AddressSpace.Current);
+            using var stuck = new ManualResetEventSlim();
+            using var comesBack = new ManualResetEventSlim();
+            Thread? worker = null;
+            int calls = 0;
+            StateWarmup.Translating = _ =>
+            {
+                Interlocked.Increment(ref calls);
+                worker = Thread.CurrentThread;
+                stuck.Set();
+                comesBack.Wait();
+            };
+            try
+            {
+                warmup.Start([blocks[0]]);
+                Assert.True(stuck.Wait(s_limit));
+                Assert.True(Task.Run(warmup.Stop).Wait(s_limit), "Stop waits for the stuck worker");
+                Assert.Equal(1, warmup.LiveThreads);
+
+                StateWarmup.Translating = null;
+                Assert.Equal(0, warmup.TranslateStopped(blocks, s_limit)); // the next load is whole
+                Assert.True(worker!.IsAlive);
+            }
+            finally
+            {
+                comesBack.Set();
+            }
+
+            Assert.True(worker!.Join(s_limit));
+            Assert.Equal(1, calls);
+            Assert.Equal((uint)Functions, Run(cache, code));
         });
     }
 
@@ -452,12 +516,46 @@ public sealed unsafe class StateWarmupTests(GuestMemoryFixture fixture) : IDispo
     public void TheLoadsLineIsInTheLogAndInTheCapture()
     {
         using var h = new HleHarness(fixture, "statewarmupline");
-        StateWarmup.Report(70_000, 20_000, 45_000, 612.4, asked: 1200);
-        const string Expected = "PERF load state: 70000 blocks in the list, 20000 translated with the game running and 45000 in 612 ms with it stopped; "
-            + "1200 asked for by the game in the 10 s after";
+        StateLoadFrames.Begin(0);
+        StateLoadFrames.Present(System.Diagnostics.Stopwatch.Frequency / 10);
+        StateLoadFrames.Present(StateLoadFrames.Seconds * System.Diagnostics.Stopwatch.Frequency);
+        StateWarmup.Report(70_000, 20_000, 45_000, 5_000, 812.4, asked: 1200);
+        const string Expected = "PERF load state: 70000 blocks in the list, 20000 translated with the game running and 45000 in 812 ms with it stopped, "
+            + "0 in the background after it, 5000 dropped; 1200 asked for by the game in the 10 s after; "
+            + "longest gap between frames 14900 ms and 2 of 2 frames over 50 ms in the 15 s after";
         Assert.Single(SessionReport.PeriodicLines(h.Emu), static line => line == Expected);
         string[] context = [.. Core.Capture.CaptureContext.Describe(h.Emu, "stop").Split('\n').Select(static line => line.TrimEnd('\r'))];
         Assert.Single(context, static line => line == Expected);
+    }
+
+    /// <summary>With the key at 0 a load translates and records nothing, and its line still has the frames to compare.</summary>
+    [Fact]
+    public void WithTheKeyOffALoadOnlyMeasuresItsFrames()
+    {
+        StateWarmup.Enabled = false;
+        SyntheticTitle.FreeLeftoverBlocks(fixture.Memory);
+        using var h = new HleHarness(fixture, "statewarmupoff", cpuBackend: "native", codeCacheDir: _directory);
+        Emulator emu = h.Emu;
+        string path = Path.Combine(h.Root, "off.vss");
+        StateWarmup.Report(1, 1, 1, 1, 1, asked: null); // of an earlier load
+        try
+        {
+            emu.LoadTitle(SyntheticTitle.Install(h.Root, "VSTS00003"));
+            emu.Start();
+            int Calls() => emu.Kernel.MainThread!.HleSequence;
+            HleHarness.Until(() => Calls() > 30, "the title's first frames");
+            SaveStates.Save(emu, path);
+            SaveStates.Load(emu, path);
+            int calls = Calls();
+            HleHarness.Until(() => Calls() > calls + 30, "frames after the load");
+            Assert.Null(emu.CodeCache!.Warmup);
+            Assert.Empty(Directory.Exists(_directory) ? Directory.GetFiles(_directory, "*.vsjs") : []);
+            Assert.StartsWith("PERF load state: nothing translated during the load; longest gap between frames ", StateWarmup.Line, StringComparison.Ordinal);
+        }
+        finally
+        {
+            emu.Stop();
+        }
     }
 
     /// <summary>A whole load of a running title: the list's blocks, which never ran, have code when the game goes on, and
@@ -503,6 +601,7 @@ public sealed unsafe class StateWarmupTests(GuestMemoryFixture fixture) : IDispo
             SaveStates.Load(emu, path);
             Assert.Equal(starts.Length, ready);
             AssertPlacedWhereTheyRun(placed, placedBefore);
+            Assert.Matches("in the background after it, 0 dropped; .*; longest gap between frames ", StateWarmup.Line);
             uint loaded = SaveStateBootFromStateTests.Read(emu, counter);
             HleHarness.Until(() => SaveStateBootFromStateTests.Read(emu, counter) > loaded + 3, "the counting thread to run on after the load");
             WriteFunctions(emu, 1); // code that runs for the first time: the title may have run all of its own before

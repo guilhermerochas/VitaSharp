@@ -1026,6 +1026,7 @@ public static partial class SaveStates
                 if (input == null)
                 {
                     FinishWarmup(emu);
+                    StateLoadFrames.Begin(EmulationPause.ActiveHostTicks); // paused: it stands still until the game goes on
                 }
 
                 StartRestored(restored);
@@ -1109,6 +1110,7 @@ public static partial class SaveStates
     private static void FinishWarmup(Emulator emu)
     {
         long started = Stopwatch.GetTimestamp();
+        Cpu.StateWarmup.ForgetReport();
         foreach (Emulator process in SystemProcesses(emu))
         {
             TimeSpan left = Cpu.StateWarmup.StoppedLimit - Stopwatch.GetElapsedTime(started);

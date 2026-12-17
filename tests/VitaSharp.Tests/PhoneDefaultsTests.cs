@@ -79,12 +79,24 @@ public sealed class PhoneDefaultsTests
     [InlineData("Gpu/GeometrySnapshot.IndexRange.cs", "IndexRangeCarry")]
     [InlineData("Cpu/Native/NativeRuntime.HotCode.cs", "JitHotCode")]
     [InlineData("Cpu/CodeStore.cs", "JitCodeStore")]
-    [InlineData("Cpu/StateWarmup.cs", "StateWarmup")]
     [InlineData("Kernel/Scheduler.MinHold.cs", "SchedMinHold")]
     public void EverySwitchReadsThePhonesRule(string file, string key)
     {
         string source = File.ReadAllText(Path.Combine(TestRepoRoot.Get(), "src", "VitaSharp.Core", file));
         Assert.Matches($@"PhoneDefaults\.On\((Util\.)?EnvVars\.{key}\)", source);
+    }
+
+    /// <summary>The translation during a save state's load is off on the phone too until it is measured there.</summary>
+    [Theory]
+    [InlineData(null, false)]
+    [InlineData("", false)]
+    [InlineData("0", false)]
+    [InlineData("1", true)]
+    public void TheStatesBlocksAreTranslatedOnlyWhenAsked(string? value, bool expected)
+    {
+        Assert.Equal(expected, VitaSharp.Core.Cpu.StateWarmup.EnabledBy(value));
+        string source = File.ReadAllText(Path.Combine(TestRepoRoot.Get(), "src", "VitaSharp.Core", "Cpu", "StateWarmup.cs"));
+        Assert.Contains("= EnabledBy(Environment.GetEnvironmentVariable(EnvVars.StateWarmup))", source, StringComparison.Ordinal);
     }
 
     [Theory]

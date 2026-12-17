@@ -485,6 +485,7 @@ public static class FrameLedger
     public static void OnPresent(long frame, Kernel.Kernel? kernel = null)
     {
         NoteHitch(frame, kernel);
+        StateLoadFrames.OnPresent();
         long[]? rows = s_rows;
         if (rows == null)
         {

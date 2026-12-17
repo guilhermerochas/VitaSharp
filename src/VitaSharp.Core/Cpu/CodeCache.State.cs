@@ -30,6 +30,7 @@ public sealed partial class CodeCache
         public int PlayedSeconds;
         public int TranslatedBefore;
         public int TranslatedStopped;
+        public int Dropped;
         public double StoppedMs;
 
         /// <summary>The game's requests and the order of first use (<see cref="Jit.NextUse"/>) when it went on.</summary>
@@ -100,12 +101,12 @@ public sealed partial class CodeCache
 
         long started = Stopwatch.GetTimestamp();
         load.TranslatedBefore = load.Warmup.Translated;
-        load.Warmup.TranslateStopped(TargetsOf(load.Listed), limit);
+        load.Dropped = load.Warmup.TranslateStopped(TargetsOf(load.Listed), limit);
         load.TranslatedStopped = load.Warmup.Translated - load.TranslatedBefore;
         load.StoppedMs = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
         load.AskedBefore = JitRequests.Shared.Asked;
         load.UsesBefore = Jit.NextUse();
-        Log.Info($"Load state: {StateWarmup.Report(load.Listed.Count, load.TranslatedBefore, load.TranslatedStopped, load.StoppedMs, asked: null)}");
+        Log.Info($"Load state: {StateWarmup.Report(load.Listed.Count, load.TranslatedBefore, load.TranslatedStopped, load.Dropped, load.StoppedMs, asked: null)}");
         lock (_lock)
         {
             if (!_stopped && _stateLoad == load)
@@ -126,7 +127,7 @@ public sealed partial class CodeCache
         if (seconds == StateAskedSeconds)
         {
             long asked = JitRequests.Shared.Asked - load.AskedBefore;
-            Log.Info($"Load state: {StateWarmup.Report(load.Listed.Count, load.TranslatedBefore, load.TranslatedStopped, load.StoppedMs, asked)}");
+            Log.Info($"Load state: {StateWarmup.Report(load.Listed.Count, load.TranslatedBefore, load.TranslatedStopped, load.Dropped, load.StoppedMs, asked)}");
         }
 
         if (seconds == StateRecordSeconds)
