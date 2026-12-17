@@ -10,6 +10,13 @@ namespace VitaSharp.Tests;
 [Collection("guest")]
 public sealed class SessionReportTests(GuestMemoryFixture fixture)
 {
+    /// <summary>What may stand between the GPU commands and the host process: the audio summary, and the lines of counters
+    /// of the whole process, written only when some earlier session (another test) raised them.</summary>
+    private static readonly string[] s_betweenGpuAndProcess =
+    [
+        "AUDIO summary", "[dbg]", "  frame rate ", "  IMMEDIATE flips held ", "  flips that waited ", "  scene gates opened early ", "PERF ngs: ", "PERF allocators: ",
+    ];
+
     [Fact]
     public void EndOfRunAndPeriodicLines()
     {
@@ -18,8 +25,10 @@ public sealed class SessionReportTests(GuestMemoryFixture fixture)
         bool jitEnabled = VitaSharp.Core.Cpu.Jit.Enabled;
         string jitMode = VitaSharp.Core.Cpu.Jit.Mode;
         var emu = new Emulator(new EmulatorOptions { FsRoot = root, Memory = fixture.Memory, EnableJit = false, CpuBackend = "interp" });
+        long presentWaits = VitaSharp.Core.Hle.Modules.Display.PresentWaits;
         try
         {
+            VitaSharp.Core.Hle.Modules.Display.PresentWaits = presentWaits + 1; // as after a test that presented frames
             var lines = SessionReport.Lines(emu).ToList();
             Assert.StartsWith("Stopping. ", lines[0]);
             Assert.Contains(lines, l => l.StartsWith("  GPU commands: submitted ", StringComparison.Ordinal));
@@ -30,7 +39,7 @@ public sealed class SessionReportTests(GuestMemoryFixture fixture)
             int gpu = lines.FindIndex(l => l.StartsWith("  GPU commands", StringComparison.Ordinal));
             int cpu = lines.FindIndex(l => l.StartsWith("PERF cpu ", StringComparison.Ordinal));
             Assert.True(gpu < cpu);
-            Assert.All(lines.Skip(gpu + 1).Take(cpu - gpu - 1), l => Assert.True(l.StartsWith("AUDIO summary", StringComparison.Ordinal) || l.StartsWith("[dbg]", StringComparison.Ordinal), l));
+            Assert.All(lines.Skip(gpu + 1).Take(cpu - gpu - 1), l => Assert.True(s_betweenGpuAndProcess.Any(start => l.StartsWith(start, StringComparison.Ordinal)), l));
 
             var periodic = SessionReport.PeriodicLines(emu).ToList();
             Assert.StartsWith("PERF periodic summary: frame ", periodic[0]);
@@ -52,6 +61,7 @@ public sealed class SessionReportTests(GuestMemoryFixture fixture)
         }
         finally
         {
+            VitaSharp.Core.Hle.Modules.Display.PresentWaits = presentWaits;
             emu.Dispose();
             VitaSharp.Core.Cpu.Jit.Enabled = jitEnabled;
             VitaSharp.Core.Cpu.Jit.Select(jitMode);
