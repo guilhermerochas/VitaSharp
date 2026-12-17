@@ -10,6 +10,25 @@ public abstract class GxmPatchedProgram
     public readonly uint CreationId = GxmProgramIds.Next();
     public required uint Handle;
     public required GxmProgramInfo Info;
+
+    private static long s_releasedCount;
+    private volatile bool _released;
+
+    /// <summary>The guest released its last reference (or a save state replaced the program): no new draw names it, and
+    /// whoever keeps something per program object may let it go once the draws already submitted ran.</summary>
+    public bool Released => _released;
+
+    /// <summary>Programs released since the host process started: another value means there is something to let go.</summary>
+    public static long ReleasedCount => Interlocked.Read(ref s_releasedCount);
+
+    internal void MarkReleased()
+    {
+        if (!_released)
+        {
+            _released = true;
+            Interlocked.Increment(ref s_releasedCount);
+        }
+    }
 }
 
 /// <summary>
@@ -60,11 +79,17 @@ internal sealed class GxmProgramTable<T> : ConcurrentDictionary<uint, T> where T
         }
 
         Interlocked.CompareExchange(ref Slot(handle), null, program);
+        program.MarkReleased();
         return true;
     }
 
     public new void Clear()
     {
+        foreach (KeyValuePair<uint, T> entry in this)
+        {
+            entry.Value.MarkReleased();
+        }
+
         base.Clear();
         Array.Clear(_recent);
     }

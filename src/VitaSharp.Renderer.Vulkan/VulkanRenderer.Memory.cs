@@ -132,7 +132,8 @@ public sealed unsafe partial class VulkanRenderer
         $"{_evTargets} render targets ({_evTargetBytes >> 20} MB), {_evDepth} depth targets ({_evDepthBytes >> 20} MB); " +
         $"pressure trims {_pressureTrims}, expiry sweeps {_expirySweeps}, out-of-memory reclaims {_reclaims} ({_reclaimsLevel1} at level 1, " +
         $"{_reclaimTicks * 1000.0 / Stopwatch.Frequency:F0} ms); allocation failures {_core.AllocationFailures}: " +
-        $"{_oomDraws} draws and {_oomScenes} scenes dropped, {_oomTextures} textures skipped, {_oomOther} other commands";
+        $"{_oomDraws} draws and {_oomScenes} scenes dropped, {_oomTextures} textures skipped, {_oomOther} other commands; " +
+        $"kept for guest programs {HeldProgramEntries} entries ({_releasedEntriesDropped} dropped with their programs), {_sharedPipelines.Count} pipelines, {_modules.Count} shader modules, {_afterGpu.Count} destroys waiting for the GPU";
 
     // =================================================================== deferred destruction
 
@@ -786,6 +787,10 @@ public sealed unsafe partial class VulkanRenderer
             Evict(ulong.MaxValue, minAge: ExpiryFrames, rtIdle: long.MaxValue, lostIdle: long.MaxValue, now: false);
             TrimWritebackPool(minAge: 600);
             _imagePool.TrimEmptyPages(keepSpare: 1);
+        }
+        if (_presentCount % 256 == 0)
+        {
+            DropReleasedPrograms(); // (VulkanRenderer.ReleasedPrograms.cs)
         }
         if (_presentCount % 4 == 0)
         {

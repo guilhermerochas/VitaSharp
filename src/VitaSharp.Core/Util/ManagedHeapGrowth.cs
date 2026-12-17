@@ -37,13 +37,17 @@ public static class ManagedHeapGrowth
     /// <summary>The size the last full collection left, recorded once per collection (the finalizer, or a report).</summary>
     private static void Record()
     {
-        GCMemoryInfo info = GC.GetGCMemoryInfo(GCKind.Any);
-        if (info.Index == 0 || info.Generation != 2)
+        // not GCKind.Any: a background collection keeps the number it started with, and the young collections that ran
+        // meanwhile have later ones, so "any" was nearly always one of those (a phone's 9 minutes with 12 full
+        // collections: none seen)
+        GCMemoryInfo info = LastFull();
+        if (info.Index == 0)
         {
             return;
         }
 
-        var sample = new Sample(info.Index, Stopwatch.GetTimestamp(), info.HeapSizeBytes);
+        // without the free space between the objects: hundreds of MB after a game's load, filled later
+        var sample = new Sample(info.Index, Stopwatch.GetTimestamp(), Math.Max(0, info.HeapSizeBytes - info.FragmentedBytes));
         lock (s_lock)
         {
             if (s_last is { } last && last.Index >= sample.Index)
@@ -61,13 +65,19 @@ public static class ManagedHeapGrowth
         }
     }
 
+    /// <summary>The last full collection, blocking or background (index 0: none yet).</summary>
+    private static GCMemoryInfo LastFull()
+    {
+        GCMemoryInfo full = GC.GetGCMemoryInfo(GCKind.FullBlocking);
+        GCMemoryInfo background = GC.GetGCMemoryInfo(GCKind.Background);
+        return background.Index > full.Index ? background : full;
+    }
+
     /// <summary>The line now (the log's periodic PERF lines and the F8 capture's context.txt).</summary>
     public static string Line()
     {
         Record();
-        GCMemoryInfo full = GC.GetGCMemoryInfo(GCKind.FullBlocking);
-        GCMemoryInfo background = GC.GetGCMemoryInfo(GCKind.Background);
-        GCMemoryInfo lastFull = background.Index > full.Index ? background : full;
+        GCMemoryInfo lastFull = LastFull();
         lock (s_lock)
         {
             return Format(lastFull.Index, Generations(lastFull), lastFull.TotalCommittedBytes, lastFull.FragmentedBytes, s_first, s_largest, s_last, s_fullCollections);
