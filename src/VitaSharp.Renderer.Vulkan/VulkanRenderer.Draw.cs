@@ -183,7 +183,7 @@ public sealed unsafe partial class VulkanRenderer
     }
 
     /// <summary>A translated shader: its module (default when translation failed) and the metadata the renderer needs.</summary>
-    private sealed record ModuleEntry(ShaderModule Module, GeneratedShader? Gen);
+    private sealed record ModuleEntry(ShaderModule Module, GeneratedShader? Gen, ShaderBuildTimes Built = default);
 
     /// <summary>(program hash, hint key) → module. Shared with the prewarm thread, which loads modules from the
     /// per-title shader pack ahead of the first draws.</summary>
@@ -351,6 +351,7 @@ public sealed unsafe partial class VulkanRenderer
         if (_inflight.TryGetValue(key, out ShaderJob? job))
         {
             ModuleEntry r = job.RunOrWait(this);
+            _shaderPath.WaitedForShader(r.Built, t0, System.Diagnostics.Stopwatch.GetTimestamp());
             FrameLedger.AddSince(FrameLedger.Cat.ShaderWait, t0);
             NoteShaderTime(System.Diagnostics.Stopwatch.GetTimestamp() - t0);
             NoteStallWhat(ShaderName(program, hintKey) + " new (waited for its background translation)", System.Diagnostics.Stopwatch.GetTimestamp() - t0);
@@ -366,6 +367,7 @@ public sealed unsafe partial class VulkanRenderer
         // queued when the game created the program, for hints that translate to the same shader (VulkanRenderer.ProgramLoad.cs)
         if (!_programLoadKeys.IsEmpty && TryProgramLoadModule(program, hintKey, hints(d, colorFormat), wait: true, out ModuleEntry? loaded) && loaded != null)
         {
+            _shaderPath.WaitedForShader(loaded.Built, t0, System.Diagnostics.Stopwatch.GetTimestamp());
             FrameLedger.AddSince(FrameLedger.Cat.ShaderWait, t0);
             NoteShaderTime(System.Diagnostics.Stopwatch.GetTimestamp() - t0);
             NoteStallWhat(ShaderName(program, hintKey) + " (waited for the program-load prefetch)", System.Diagnostics.Stopwatch.GetTimestamp() - t0);
@@ -382,6 +384,7 @@ public sealed unsafe partial class VulkanRenderer
         }
         Interlocked.Increment(ref _statShaderMisses);
         ModuleEntry entry = TranslateAndCompile(program, hintKey, hints(d, colorFormat), background: false);
+        _shaderPath.WaitedForShader(entry.Built, t0, System.Diagnostics.Stopwatch.GetTimestamp());
         NoteShaderTime(System.Diagnostics.Stopwatch.GetTimestamp() - t0);
         NoteStallWhat(ShaderName(program, hintKey) + " new (translated on the GPU thread)", System.Diagnostics.Stopwatch.GetTimestamp() - t0);
         return PublishModule(key, entry);
@@ -392,14 +395,17 @@ public sealed unsafe partial class VulkanRenderer
     {
         GeneratedShader? gen = null;
         ShaderModule shaderModule = default;
+        ShaderBuildTimes built = default;
         try
         {
             long tg = System.Diagnostics.Stopwatch.GetTimestamp();
             gen = ShaderGenerator.Generate(program, hints, _generatorOptions);
             long tc = System.Diagnostics.Stopwatch.GetTimestamp();
-            FrameLedger.Add(background ? FrameLedger.Cat.BgShader : FrameLedger.Cat.ShaderTranslate, tc - tg);
+            FrameLedger.Add(background ? FrameLedger.Cat.BgShaderTranslate : FrameLedger.Cat.ShaderTranslate, tc - tg);
             byte[]? spv = _compiler.Compile(gen.Glsl, gen.IsVertex, out string? err);
-            FrameLedger.AddSince(background ? FrameLedger.Cat.BgShader : FrameLedger.Cat.ShaderCompile, tc);
+            built = new ShaderBuildTimes(tg, tc, System.Diagnostics.Stopwatch.GetTimestamp());
+            FrameLedger.Add(background ? FrameLedger.Cat.BgShaderCompile : FrameLedger.Cat.ShaderCompile, built.CompileEnd - tc);
+            _shaderPath.CountShader();
             if (spv == null)
             {
                 Log.Error($"Shader {program.Hash:X16} failed to compile: {err}");
@@ -431,7 +437,7 @@ public sealed unsafe partial class VulkanRenderer
 
             shaderModule = default;
         }
-        return new ModuleEntry(shaderModule, gen);
+        return new ModuleEntry(shaderModule, gen, built);
     }
 
     // hints are only built when a shader really has to be translated (static: no per-draw closure allocation)
@@ -987,6 +993,7 @@ public sealed unsafe partial class VulkanRenderer
                 long linkTicks = System.Diagnostics.Stopwatch.GetTimestamp() - t0;
                 FrameLedger.Add(FrameLedger.Cat.PipelineCreate, linkTicks);
                 _frameStallTicks += linkTicks;
+                _shaderPath.WaitedForDriver(linkTicks);
                 _pipelines[key] = linked;
                 return linked;
             }
@@ -1016,6 +1023,7 @@ public sealed unsafe partial class VulkanRenderer
         FrameLedger.Add(FrameLedger.Cat.PipelineCreate, dt);
         _statGpuPipelineTicks += dt;
         _frameStallTicks += dt;
+        _shaderPath.WaitedForDriver(dt);
         NoteStallWhat(PipelineName(in key) + " built on the GPU thread", dt);
         if (dt > _statGpuPipelineMaxTicks)
         {

@@ -88,6 +88,13 @@ public sealed unsafe partial class VulkanRenderer
     /// <summary>A stall this long loses more than a whole 30 Hz frame: the hitch a player sees in any game.</summary>
     private const double SevereHitchMs = 50;
 
+    /// <summary>Translation, shaderc and driver time of the session and of the stalled frames (session line, stall lines
+    /// and F8 renderer description).</summary>
+    private readonly ShaderPathTimes _shaderPath = new(LongHitchMs);
+
+    /// <summary>The shader path's times so far (tests, diagnostics).</summary>
+    internal ShaderPathTimes ShaderPath => _shaderPath;
+
     private static double Ms(long ticks) => ticks * 1000.0 / Stopwatch.Frequency;
 
     /// <summary>What the prefetch could not foresee: pipelines the GPU thread had to build (or link) itself, by the first
@@ -162,7 +169,8 @@ public sealed unsafe partial class VulkanRenderer
         {
             _statSevereHitchFrames++;
             Log.Info($"[shadercache] present {_presentCount}: stalled {Ms(_frameStallTicks):F0} ms by shader/pipeline work"
-                + (_frameStallWhat.Count > 0 ? ": " + string.Join(", ", _frameStallWhat) : ""));
+                + (_frameStallWhat.Count > 0 ? ": " + string.Join(", ", _frameStallWhat) : "")
+                + $" [{_shaderPath.DescribeFrame(_frameStallTicks)}]");
         }
 
         if (_frameStallTicks > _statWorstFrameStallTicks)
@@ -170,6 +178,7 @@ public sealed unsafe partial class VulkanRenderer
             _statWorstFrameStallTicks = _frameStallTicks;
         }
 
+        _shaderPath.EndFrame(_frameStallTicks);
         _frameStallTicks = 0;
         _frameStallWhat.Clear();
     }
@@ -1419,7 +1428,7 @@ public sealed unsafe partial class VulkanRenderer
                 + $" built-in pipelines on the GPU thread: {_statBuiltinPipelines} ({Ms(_statBuiltinTicks):F1} ms, worst {Ms(_statBuiltinMaxTicks):F1} ms), MSAA load built by the workers {_statMsLoadPrebuilt} ({_statMsLoadPrebuiltUsed} used);"
                 + $" frames stalled >= {HitchMs} ms by shader/pipeline work: {_statHitchFrames}, >= {LongHitchMs} ms: {_statLongHitchFrames}, >= {SevereHitchMs} ms: {_statSevereHitchFrames} (worst {Ms(_statWorstFrameStallTicks):F1} ms);"
                 + $" shaderc ({_compiler.OptLevel}): {ShaderCompiler.Compiled} compiled in {Ms(ShaderCompiler.CompileTicks):F0} ms, {ShaderCompiler.DiskHits} .spv disk hits; prefetch: {_statAsyncQueued} shaders queued to {(_shaderWorkers == null ? 0 : _workerBudget.Steady)}-{(_shaderWorkers?.Length ?? 0)} workers ({_statJobsInStall} jobs beyond {_workerBudget.Steady} while the GPU thread waited), {_statAsyncWaited} waited for by the GPU thread; {_statPipelinesPrefetched} pipelines prefetched, {_statPipelineWaits} waited for ({Ms(_statPipelineWaitTicks):F0} ms)"
-                + $"; rebuild: {_rebuildSummary ?? (_rebuildActive ? "still running" : "not needed")}" + PipelineLibraryReport() + ProgramLoadReport() + GpuThreadPredictionReport() + $"; {_workerPipelineTimes.Describe()}");
+                + $"; rebuild: {_rebuildSummary ?? (_rebuildActive ? "still running" : "not needed")}" + PipelineLibraryReport() + ProgramLoadReport() + GpuThreadPredictionReport() + $"; {_workerPipelineTimes.Describe()}; {_shaderPath.Describe()}");
         }
 
         if (_titleId != null)
