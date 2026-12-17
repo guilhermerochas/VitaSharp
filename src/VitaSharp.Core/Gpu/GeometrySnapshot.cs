@@ -108,7 +108,13 @@ public sealed partial class GeometrySnapshot
     [ThreadStatic]
     [System.Diagnostics.CodeAnalysis.SuppressMessage("Style", "IDE1006",
         Justification = "[ThreadStatic]: t_camelCase; .editorconfig cannot select the attribute")]
-    private static List<(uint Start, uint End)>? t_ranges, t_merged;
+    private static List<(uint Start, uint End)>? t_merged;
+
+    /// <summary>The ranges as they are found (<see cref="PackRange"/>).</summary>
+    [ThreadStatic]
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Style", "IDE1006",
+        Justification = "[ThreadStatic]: t_camelCase; .editorconfig cannot select the attribute")]
+    private static List<ulong>? t_ranges;
 
     private GeometrySnapshot()
     {
@@ -278,7 +284,7 @@ public sealed partial class GeometrySnapshot
             return null;
         }
 
-        List<(uint Start, uint End)> ranges = t_ranges ??= new List<(uint Start, uint End)>();
+        List<ulong> ranges = t_ranges ??= new List<ulong>();
         List<(uint Start, uint End)> merged = t_merged ??= new List<(uint Start, uint End)>();
         ranges.Clear();
         merged.Clear();
@@ -296,19 +302,7 @@ public sealed partial class GeometrySnapshot
         }
 
         TestAfterIndexSearch?.Invoke();
-        ranges.Sort(static (a, b) => a.Start.CompareTo(b.Start));
-        foreach ((uint start, uint end) in ranges)
-        {
-            if (merged.Count > 0 && start <= merged[^1].End + MergeGap)
-            {
-                merged[^1] = (merged[^1].Start, Math.Max(merged[^1].End, end));
-            }
-            else
-            {
-                merged.Add((start, end));
-            }
-        }
-
+        MergeRanges(ranges, merged);
         long total = 0;
         foreach ((uint start, uint end) in merged)
         {
@@ -348,6 +342,29 @@ public sealed partial class GeometrySnapshot
         return snapshot;
     }
 
+    /// <summary>A range as <see cref="MergeRanges"/> takes it: the start in the high half, the end in the low one.</summary>
+    internal static ulong PackRange(uint start, uint end) => ((ulong)start << 32) | end;
+
+    /// <summary>Sorts <paramref name="ranges"/> (as numbers: by start, without a call per comparison) and adds to
+    /// <paramref name="merged"/> the ranges to copy, the ones closer than <see cref="MergeGap"/> joined.</summary>
+    internal static void MergeRanges(List<ulong> ranges, List<(uint Start, uint End)> merged)
+    {
+        ranges.Sort();
+        foreach (ulong range in ranges)
+        {
+            uint start = (uint)(range >> 32);
+            uint end = (uint)range;
+            if (merged.Count > 0 && start <= merged[^1].End + MergeGap)
+            {
+                merged[^1] = (merged[^1].Start, Math.Max(merged[^1].End, end));
+            }
+            else
+            {
+                merged.Add((start, end));
+            }
+        }
+    }
+
     /// <summary>A snapshot with every range copied whole.</summary>
     private static GeometrySnapshot TakeWhole(List<(uint Start, uint End)> merged, int total)
     {
@@ -370,7 +387,7 @@ public sealed partial class GeometrySnapshot
         return snapshot;
     }
 
-    private static void AddRanges(DrawCommand draw, List<(uint Start, uint End)> ranges, Span<uint> attributeEnds)
+    private static void AddRanges(DrawCommand draw, List<ulong> ranges, Span<uint> attributeEnds)
     {
         if (draw.IndexAddress == 0 || draw.IndexCount == 0)
         {
@@ -379,17 +396,7 @@ public sealed partial class GeometrySnapshot
 
         uint indexBytes = draw.IndexCount * (draw.Index32 ? 4u : 2u);
         AddRange(ranges, draw.IndexAddress, indexBytes);
-        uint minIndex, maxIndex;
-        if (draw.Index32)
-        {
-            (minIndex, maxIndex) = MinMax(GuestMemory.ReadSpan<uint>(draw.IndexAddress, (int)draw.IndexCount));
-        }
-        else
-        {
-            (ushort low, ushort high) = MinMax(GuestMemory.ReadSpan<ushort>(draw.IndexAddress, (int)draw.IndexCount));
-            (minIndex, maxIndex) = (low, high);
-        }
-
+        (uint minIndex, uint maxIndex) = FindIndexRange(draw, indexBytes); // GeometrySnapshot.IndexMemo.cs
         draw.FoundIndexRange(minIndex, maxIndex);
         GxmVertexProgram program = draw.VertexProgram;
         attributeEnds.Clear();
@@ -464,11 +471,11 @@ public sealed partial class GeometrySnapshot
         return (min, max);
     }
 
-    private static void AddRange(List<(uint Start, uint End)> ranges, uint start, uint length)
+    private static void AddRange(List<ulong> ranges, uint start, uint length)
     {
         if (length > 0 && (ulong)start + length <= uint.MaxValue)
         {
-            ranges.Add((start, start + length));
+            ranges.Add(PackRange(start, start + length));
         }
     }
 }

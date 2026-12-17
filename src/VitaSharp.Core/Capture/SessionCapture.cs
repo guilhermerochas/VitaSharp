@@ -1888,6 +1888,7 @@ public sealed class SessionCapture : IPresentTap, IRandomHook, IDisposable
         sb.AppendLine(CrashSafeLine(r, secs));
         // the touch path since the emulator started: raw host events and what the touch driver handed the guest
         sb.AppendLine(Input.TouchDiagnostics.Describe());
+        sb.AppendLine(Input.InputLatency.Line(closeWindow: false));
         sb.AppendLine($"files: {r.FilesSummary ?? "none recorded"}");
         sb.AppendLine($"audio-inputs: {r.AudioInputsSummary ?? "none recorded"}");
         sb.AppendLine($"shaders: {r.ShadersSummary ?? "none written"}");

@@ -9,7 +9,7 @@ namespace VitaSharp.Core.Gpu;
 /// </summary>
 public static class IndexRangeStats
 {
-    private static long s_scannedDraws, s_scannedIndices, s_carriedDraws, s_carriedIndices, s_writtenDraws;
+    private static long s_scannedDraws, s_scannedIndices, s_carriedDraws, s_carriedIndices, s_writtenDraws, s_kickReadBytes, s_kickKnownBytes;
 
     /// <summary>Draws whose indices the worker read to find the range.</summary>
     public static long ScannedDraws => Interlocked.Read(ref s_scannedDraws);
@@ -34,12 +34,25 @@ public static class IndexRangeStats
 
     internal static void Written(int draws) => Interlocked.Add(ref s_writtenDraws, draws);
 
+    /// <summary>Index bytes the kicks of held scenes read to find the range, and the ones they did not have to
+    /// (GeometrySnapshot.IndexMemo.cs).</summary>
+    public static long KickReadBytes => Interlocked.Read(ref s_kickReadBytes);
+
+    /// <inheritdoc cref="KickReadBytes"/>
+    public static long KickKnownBytes => Interlocked.Read(ref s_kickKnownBytes);
+
+    internal static void ReadAtKick(uint bytes) => Interlocked.Add(ref s_kickReadBytes, bytes);
+
+    internal static void Known(uint bytes) => Interlocked.Add(ref s_kickKnownBytes, bytes);
+
     public static string Line(long frames)
     {
         double perFrame = 1.0 / Math.Max(frames, 1);
         return $"PERF index range (lowest and highest index per draw): the GPU worker read {ScannedDraws * perFrame:F1} draws/frame "
             + $"({Interlocked.Read(ref s_scannedIndices) * perFrame / 1000:F1} thousand indices), {CarriedDraws * perFrame:F1} draws/frame brought it from their scene's kick "
             + $"({Interlocked.Read(ref s_carriedIndices) * perFrame / 1000:F1} thousand indices), {WrittenDraws * perFrame:F1} draws/frame of held scenes had index pages written around the kick "
-            + $"({EnvVars.IndexRangeCarry} {(GeometrySnapshot.CarryIndexRanges ? "on" : "off")})";
+            + $"({EnvVars.IndexRangeCarry} {(GeometrySnapshot.CarryIndexRanges ? "on" : "off")}); the kicks of held scenes read "
+            + $"{KickReadBytes * perFrame / 1024:F0} KB/frame of indices and knew the range of {KickKnownBytes * perFrame / 1024:F0} KB/frame from an earlier draw "
+            + $"({EnvVars.IndexRangeMemo} {(GeometrySnapshot.RememberIndexRanges ? "on" : "off")})";
     }
 }
