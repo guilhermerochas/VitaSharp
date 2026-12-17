@@ -19,7 +19,7 @@ internal static unsafe class ThreadSpaces
 {
     /// <summary>On only with <see cref="EnvVars.ThreadSpaces"/>=1: without it, a lookup per access from the second address
     /// space on.</summary>
-    private static bool s_enabled = IdleSavings.AskedFor(Environment.GetEnvironmentVariable(EnvVars.ThreadSpaces));
+    private static bool s_enabled = PhoneDefaults.On(EnvVars.ThreadSpaces);
 
     /// <summary>Whether the lookup is skipped while no thread is away (the "PERF measure keys" line; tests switch it).</summary>
     public static bool Enabled

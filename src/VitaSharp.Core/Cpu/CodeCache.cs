@@ -330,7 +330,7 @@ public sealed class CodeCache
     }
 
     /// <summary>On only with <see cref="Util.EnvVars.JitGameFirst"/>=1 (tests switch it).</summary>
-    internal static bool GameFirst { get; set; } = Util.IdleSavings.AskedFor(Environment.GetEnvironmentVariable(Util.EnvVars.JitGameFirst));
+    internal static bool GameFirst { get; set; } = Util.PhoneDefaults.On(Util.EnvVars.JitGameFirst);
 
     /// <summary>A block's compiled code ran for the first time: its run widens its frontier around it.</summary>
     private void OnFirstUse(Block block)

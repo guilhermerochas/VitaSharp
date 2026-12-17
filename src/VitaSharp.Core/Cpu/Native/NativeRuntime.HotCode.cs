@@ -14,7 +14,7 @@ namespace VitaSharp.Core.Cpu.Native;
 public sealed unsafe partial class NativeRuntime
 {
     /// <summary>On with <see cref="EnvVars.JitHotCode"/>=1 (tests may change it).</summary>
-    public static bool HotCode = Environment.GetEnvironmentVariable(EnvVars.JitHotCode)?.Trim() == "1";
+    public static bool HotCode = PhoneDefaults.On(EnvVars.JitHotCode);
 
     /// <summary>Blocks moved, their executed and cold bytes, and the blocks that stayed in one piece (statistics).</summary>
     private static long s_movedBlocks, s_movedHotBytes, s_movedColdBytes, s_keptBlocks;
