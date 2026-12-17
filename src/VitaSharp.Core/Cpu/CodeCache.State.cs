@@ -80,6 +80,15 @@ public sealed partial class CodeCache
         }
     }
 
+    /// <summary>The load failed or was refused: nothing of it goes on, and nothing is recorded for its state.</summary>
+    internal void StateDropped()
+    {
+        Interlocked.Exchange(ref _stateLoad, null)?.Dispose();
+    }
+
+    /// <summary>The warm-up of the load in course or last done (tests).</summary>
+    internal StateWarmup? Warmup => _stateLoad?.Warmup;
+
     /// <summary>The state's memory is in place and its code checked (<see cref="BlockCache.Revalidate"/>), the game still
     /// stopped: the blocks of the list get code now, for <paramref name="limit"/> at most.</summary>
     internal void StateLoaded(TimeSpan limit)
@@ -99,7 +108,7 @@ public sealed partial class CodeCache
         Log.Info($"Load state: {StateWarmup.Report(load.Listed.Count, load.TranslatedBefore, load.TranslatedStopped, load.StoppedMs, asked: null)}");
         lock (_lock)
         {
-            if (!_stopped)
+            if (!_stopped && _stateLoad == load)
             {
                 load.EachSecond = new Timer(_ => StateSecond(load), null, TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(1));
             }

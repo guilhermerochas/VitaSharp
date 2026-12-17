@@ -34,6 +34,12 @@ internal sealed class StateWarmup(BlockCache code, AddressSpace? space) : IDispo
     private volatile bool _stop;
     private volatile bool _gameStopped;
 
+    /// <summary>Test point: called by a worker before each block, with the warm-up it works for.</summary>
+    internal static Action<StateWarmup>? Translating { get; set; }
+
+    /// <summary>The translation was told to end (tests).</summary>
+    internal bool Stopping => _stop;
+
     /// <summary>Blocks translated so far.</summary>
     public int Translated => Volatile.Read(ref _translated);
 
@@ -148,6 +154,7 @@ internal sealed class StateWarmup(BlockCache code, AddressSpace? space) : IDispo
                 return;
             }
 
+            Translating?.Invoke(this);
             (uint pc, bool thumb) = _blocks[index];
             if (!Translate(pc, thumb))
             {

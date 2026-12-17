@@ -1,6 +1,8 @@
 using VitaSharp.Core;
 using VitaSharp.Core.Cpu;
 using VitaSharp.Core.Cpu.Backends;
+using VitaSharp.Core.Cpu.Native;
+using VitaSharp.Core.Kernel;
 using VitaSharp.Core.Loader;
 using VitaSharp.Core.Memory;
 using VitaSharp.Core.SaveState;
@@ -25,12 +27,27 @@ public sealed unsafe class StateWarmupTests(GuestMemoryFixture fixture) : IDispo
     private readonly string _directory = Path.Combine(Path.GetTempPath(), "vitasharp-statewarmup-" + Guid.NewGuid().ToString("N"));
     private readonly PrecompileSwitches _switches = new(on: true);
     private readonly bool _enabled = StateWarmup.Enabled;
+    private readonly bool _hotCode = NativeRuntime.HotCode;
 
     public void Dispose()
     {
         StateWarmup.Enabled = _enabled;
+        NativeRuntime.HotCode = _hotCode;
         _switches.Dispose();
         TempFolder.DeleteQuietly(_directory);
+    }
+
+    /// <summary>How a load of <see cref="AFailedLoadLeavesNothingOfTheNewState"/> fails.</summary>
+    public enum Failure
+    {
+        /// <summary>A state whose processes are not the running ones: refused while the game still runs, with the translation going on.</summary>
+        Refused,
+
+        /// <summary>A module's section with one byte too many: found with the game stopped and half of the state in place.</summary>
+        WhileRestoring,
+
+        /// <summary>After everything, the translation with the game stopped too, with the rest of it in the background.</summary>
+        AfterTheTranslation,
     }
 
     private static bool NativeHost => NativeX64Compiler.Instance.IsSupported || NativeArm64Compiler.Instance.IsSupported;
@@ -81,6 +98,19 @@ public sealed unsafe class StateWarmupTests(GuestMemoryFixture fixture) : IDispo
 
     private static int WithCode(BlockCache cache) => cache.Blocks.Count(static block => block.HasCode && !block.Invalidated);
 
+    /// <summary>On an ARM64 host the code is where it runs, written once: nothing is left to move when the game reaches the
+    /// block, which is what the switch does to the ones translated ahead.</summary>
+    private static void AssertPlacedWhereTheyRun(IEnumerable<Block> blocks, long writtenAtOnceBefore)
+    {
+        Block[] placed = [.. blocks];
+        Assert.All(placed, static block => Assert.Equal(0, block.NativeInfo!.Value.MoveRecord));
+        Assert.All(placed, static block => Assert.True(block.FromState));
+        if (NativeArm64Compiler.Instance.IsSupported)
+        {
+            Assert.True(NativeRuntime.PlacedInHotCode - writtenAtOnceBefore >= placed.Length, $"{NativeRuntime.PlacedInHotCode - writtenAtOnceBefore} of {placed.Length}");
+        }
+    }
+
     private static void WithNative(Action body)
     {
         if (!NativeHost)
@@ -94,6 +124,7 @@ public sealed unsafe class StateWarmupTests(GuestMemoryFixture fixture) : IDispo
         {
             Assert.True(Jit.Select("native"));
             StateWarmup.Enabled = true;
+            NativeRuntime.HotCode = true;
             body();
         }
         finally
@@ -130,10 +161,12 @@ public sealed unsafe class StateWarmupTests(GuestMemoryFixture fixture) : IDispo
             var cache = new BlockCache();
             CodeCache session = NewSession(cache, code);
             long aheadBefore = Jit.AheadBytes;
+            long placedBefore = NativeRuntime.PlacedInHotCode;
             session.StateLoading(Game, State);
             session.StatePaused();
             session.StateLoaded(s_limit);
             int ready = WithCode(cache);
+            AssertPlacedWhereTheyRun(cache.Blocks.Where(static block => block.HasCode), placedBefore);
             long asked = JitRequests.Shared.Asked;
             Assert.Equal((uint)Functions, Run(cache, code, times: 3));
             Assert.True(Jit.WaitIdle(s_limit));
@@ -257,6 +290,176 @@ public sealed unsafe class StateWarmupTests(GuestMemoryFixture fixture) : IDispo
         Assert.Equal([BlockAt(0x900)], StateBlockList.Read(_directory, Game, State, 7));
     }
 
+    private const uint FunctionsAt = SyntheticTitle.Base + 0x800; // in the title's segment, between its data and its picture
+
+    /// <summary><see cref="Functions"/> functions that add <paramref name="step"/> and go on at the next one; then SVC #2.</summary>
+    private static void WriteFunctions(Emulator emu, uint step)
+    {
+        using (AddressSpace.Use(emu.Space))
+        {
+            for (uint i = 0; i < Functions; i++)
+            {
+                GuestMemory.W32(FunctionsAt + i * 8, 0xE2800000 | step); // add r0, r0, #step
+                GuestMemory.W32(FunctionsAt + i * 8 + 4, 0xEAFFFFFF);
+            }
+
+            GuestMemory.W32(FunctionsAt + Functions * 8, 0xEF000002);
+        }
+
+        emu.Code.Invalidate(FunctionsAt, Functions * 8 + 4);
+    }
+
+    private static uint RunFunctions(Emulator emu)
+    {
+        using (ProcessScope.Enter(emu))
+        {
+            return Run(emu.Code, FunctionsAt);
+        }
+    }
+
+    /// <summary>The state at <paramref name="path"/> written again with its sections as <paramref name="change"/> leaves them.</summary>
+    private static void Rewrite(string path, string changed, Action<List<(string Name, byte[] Data)>> change)
+    {
+        var sections = new List<(string Name, byte[] Data)>();
+        SaveStateHeader header;
+        using (FileStream file = File.OpenRead(path))
+        using (var reader = new SaveStateReader(file))
+        {
+            header = reader.Header;
+            while (reader.Next(out string name, out _))
+            {
+                sections.Add((name, reader.ReadAll()));
+            }
+        }
+
+        change(sections);
+        using FileStream output = File.Create(changed);
+        using var writer = new SaveStateWriter(output, header);
+        foreach ((string name, byte[] data) in sections)
+        {
+            writer.Section(name, data);
+        }
+    }
+
+    /// <summary>
+    /// A load that fails with its translation in the middle (a worker is inside a block until it is told to stop): the game
+    /// from before goes on with its memory, its code and its translations, no thread of the load is left, and nothing is
+    /// recorded for the state that did not load. The state's functions add 1 and the running game's add 2.
+    /// </summary>
+    [Theory]
+    [InlineData(Failure.Refused)]
+    [InlineData(Failure.WhileRestoring)]
+    [InlineData(Failure.AfterTheTranslation)]
+    public void AFailedLoadLeavesNothingOfTheNewState(Failure failure)
+    {
+        if (!NativeHost)
+        {
+            return;
+        }
+
+        StateWarmup.Enabled = true;
+        SyntheticTitle.FreeLeftoverBlocks(fixture.Memory);
+        using var h = new HleHarness(fixture, "statewarmupfail", cpuBackend: "native", codeCacheDir: _directory);
+        Emulator emu = h.Emu;
+        string saved = Path.Combine(h.Root, "saved.vss");
+        string failing = Path.Combine(h.Root, "failing.vss");
+        var seen = new System.Collections.Concurrent.ConcurrentDictionary<StateWarmup, bool>();
+        using var working = new ManualResetEventSlim();
+        void FailAfterTheTranslation(Emulator _)
+        {
+            throw new SnapshotException("the test's failure after the translation");
+        }
+
+        try
+        {
+            emu.LoadTitle(SyntheticTitle.Install(h.Root, "VSTS00003"));
+            emu.Start();
+            int Calls() => emu.Kernel.MainThread!.HleSequence;
+            HleHarness.Until(() => Calls() > 30, "the title's first frames");
+            WriteFunctions(emu, 1);
+            SaveStates.Save(emu, saved, timeoutMs: 60_000);
+            Rewrite(saved, failing, sections =>
+            {
+                int module = sections.FindIndex(static section => section.Name.StartsWith("hle:", StringComparison.Ordinal));
+                switch (failure)
+                {
+                    case Failure.Refused:
+                        // a state of no process: refused with the game still running
+                        sections.RemoveAll(static section => section.Name == "processes");
+                        sections.Add(("processes", [0, 0, 0, 0]));
+                        break;
+                    case Failure.WhileRestoring:
+                        sections[module] = (sections[module].Name, [.. sections[module].Data, 0x5A]);
+                        break;
+                }
+            });
+
+            WriteFunctions(emu, 2);
+            Assert.Equal(2u * Functions, RunFunctions(emu));
+            ulong image = emu.MainModule!.ImageHash;
+            uint first = FunctionsAt - emu.MainModule.Segments[0].Address;
+            // one word into each function: no block of the running game starts there
+            StateBlock[] listed = [.. Enumerable.Range(0, Functions).Select(i => BlockAt(first + (uint)i * 8 + 4, image))];
+            StateBlockList.Write(_directory, StateBlockList.KeyOf(emu.TitleId), 1, CodeCacheFile.ConfigurationKey, listed);
+            if (failure == Failure.AfterTheTranslation)
+            {
+                SaveStates.Restored += FailAfterTheTranslation;
+            }
+
+            StateWarmup.Translating = warmup =>
+            {
+                seen[warmup] = true;
+                working.Set();
+                SpinWait.SpinUntil(() => warmup.Stopping, s_limit);
+            };
+            SaveStates.LoadSectionsRead = () => Assert.True(working.Wait(s_limit), "no worker began while the state was read");
+            Assert.ThrowsAny<SnapshotException>(() => SaveStates.Load(emu, failing));
+            StateWarmup.Translating = null;
+
+            StateWarmup used = Assert.Single(seen.Keys);
+            Assert.True(used.Stopping);
+            Assert.Null(emu.CodeCache!.Warmup);
+            if (failure != Failure.AfterTheTranslation)
+            {
+                Assert.InRange(used.Translated, 0, Jit.WorkerCount); // each worker ended with the block it was in
+            }
+
+            int after = used.Translated;
+            Assert.Equal(2u * Functions, RunFunctions(emu));
+            int calls = Calls();
+            HleHarness.Until(() => Calls() > calls + 30, "frames after the failed load");
+            Assert.Equal(after, used.Translated);
+            emu.CodeCache.RecordStateNow();
+            Assert.Single(Directory.GetFiles(_directory, "*.vsjs")); // only the list written above
+
+            // the same state without the fault still loads over it, with its own code
+            SaveStates.Restored -= FailAfterTheTranslation;
+            SaveStates.LoadSectionsRead = null;
+            SaveStates.Load(emu, saved);
+            Assert.Equal((uint)Functions, RunFunctions(emu));
+        }
+        finally
+        {
+            SaveStates.Restored -= FailAfterTheTranslation;
+            SaveStates.LoadSectionsRead = null;
+            StateWarmup.Translating = null;
+            emu.Stop();
+        }
+    }
+
+    /// <summary>The load's line is in the session report of the log and in the F8 capture's context.txt.</summary>
+    [Fact]
+    public void TheLoadsLineIsInTheLogAndInTheCapture()
+    {
+        using var h = new HleHarness(fixture, "statewarmupline");
+        StateWarmup.Report(70_000, 20_000, 45_000, 612.4, asked: 1200);
+        const string Expected = "PERF load state: 70000 blocks in the list, 20000 translated with the game running and 45000 in 612 ms with it stopped; "
+            + "1200 asked for by the game in the 10 s after";
+        Assert.Single(SessionReport.PeriodicLines(h.Emu), static line => line == Expected);
+        string[] context = [.. Core.Capture.CaptureContext.Describe(h.Emu, "stop").Split('\n').Select(static line => line.TrimEnd('\r'))];
+        Assert.Single(context, static line => line == Expected);
+    }
+
     /// <summary>A whole load of a running title: the list's blocks, which never ran, have code when the game goes on, and
     /// the game does go on.</summary>
     [Fact]
@@ -274,9 +477,12 @@ public sealed unsafe class StateWarmupTests(GuestMemoryFixture fixture) : IDispo
         string path = Path.Combine(h.Root, "warm.vss");
         int ready = -1;
         uint[] starts = [];
+        Block[] placed = [];
+        NativeRuntime.HotCode = true;
         void AtRestored(Emulator restored)
         {
             ready = starts.Count(start => restored.Code.TryGet(start, false, out Block? block) && block!.HasCode);
+            placed = [.. starts.Select(start => restored.Code.Get(start, false))];
         }
 
         try
@@ -293,8 +499,10 @@ public sealed unsafe class StateWarmupTests(GuestMemoryFixture fixture) : IDispo
             starts = [.. offsets.Select(offset => first + offset)];
             StateBlockList.Write(_directory, StateBlockList.KeyOf(emu.TitleId), 1, CodeCacheFile.ConfigurationKey, [.. offsets.Select(offset => BlockAt(offset, main.ImageHash))]);
             SaveStates.Restored += AtRestored;
+            long placedBefore = NativeRuntime.PlacedInHotCode;
             SaveStates.Load(emu, path);
             Assert.Equal(starts.Length, ready);
+            AssertPlacedWhereTheyRun(placed, placedBefore);
             uint loaded = SaveStateBootFromStateTests.Read(emu, counter);
             HleHarness.Until(() => SaveStateBootFromStateTests.Read(emu, counter) > loaded + 3, "the counting thread to run on after the load");
             emu.CodeCache!.RecordStateNow();

@@ -22,6 +22,9 @@ public sealed unsafe partial class NativeRuntime
     /// <summary>Of the blocks moved, those that the guest waited for: written there only.</summary>
     private static long s_placedBlocks;
 
+    /// <summary>Blocks written once, where they run, so far.</summary>
+    internal static long PlacedInHotCode => Interlocked.Read(ref s_placedBlocks);
+
     /// <summary>The words of a move record before its fault sites: the executed bytes, the instruction bytes, the address
     /// of the link slots (two words) and the number of fault sites.</summary>
     private const int MoveRecordWords = 5;

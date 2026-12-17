@@ -917,15 +917,24 @@ public static partial class SaveStates
     {
         lock (s_gate)
         {
+            bool loaded = false;
             try
             {
                 LoadLocked(emu, path, input, backendFactory);
+                loaded = true;
             }
             catch (SnapshotException e)
             {
                 // the log (and so a Gravar tudo capture) says which build, format and schema saved the refused state
                 Log.Warn($"Load state refused: {Path.GetFileName(path)} ({DescribeHeader(path, input)}): {e.Message}");
                 throw;
+            }
+            finally
+            {
+                if (!loaded)
+                {
+                    DropWarmup(emu);
+                }
             }
         }
 
@@ -977,6 +986,7 @@ public static partial class SaveStates
                 sections.Add((name, reader.ReadAll()));
             }
         }
+        LoadSectionsRead?.Invoke();
         long readMs = sw.ElapsedMilliseconds;
         foreach (Emulator process in SystemProcesses(emu))
         {
@@ -1065,6 +1075,9 @@ public static partial class SaveStates
         }
     }
 
+    /// <summary>Test point: a load has read the state's sections, with the game still running.</summary>
+    internal static Action? LoadSectionsRead { get; set; }
+
     /// <summary>Begins to translate what the game ran after the last load of this state (<see cref="Cpu.StateWarmup"/>).</summary>
     private static void WarmUp(Emulator emu, SaveStateHeader header)
     {
@@ -1081,6 +1094,14 @@ public static partial class SaveStates
         foreach (Emulator process in SystemProcesses(emu))
         {
             process.CodeCache?.StatePaused();
+        }
+    }
+
+    private static void DropWarmup(Emulator emu)
+    {
+        foreach (Emulator process in SystemProcesses(emu))
+        {
+            process.CodeCache?.StateDropped();
         }
     }
 
@@ -1287,6 +1308,7 @@ public static partial class SaveStates
     /// <summary>Restores the <see cref="UndoState"/> after a failed load; false when that failed too.</summary>
     private static bool RollBack(Emulator emu, UndoState undo, Func<Gpu.IGpuBackend?>? backendFactory)
     {
+        DropWarmup(emu); // its threads read the memory that is replaced again
         try
         {
             StopThreads(emu, tolerateStuck: true);
