@@ -202,6 +202,11 @@ public static partial class Scheduler
                     // a freed core was handed to this thread (GrantFreeCores): counted as running since then
                     t.CoreGranted = false;
                     t.HasCore = true;
+                    if (MinHold)
+                    {
+                        t.TurnSince = System.Diagnostics.Stopwatch.GetTimestamp(); // the host may have run it late
+                    }
+
                     if (waitStarted != 0)
                     {
                         NoteCoreWait(t, pool, waitStarted);
@@ -348,6 +353,7 @@ public static partial class Scheduler
             next.InLineSince = 0;
             next.StarvedTurn = starved || (byRule && protectNext); // not for one that only found a core free
             next.CoreHandedAt = now;
+            StartTurn(next, now);
             next.WorkMark.Granted();
             if (next != self && next.CoreWake.CurrentCount == 0)
             {
@@ -509,6 +515,7 @@ public static partial class Scheduler
         Span<bool> placed = count <= 256 ? stackalloc bool[256] : new bool[count];
         placed[..count].Clear();
         int preempted = 0;
+        int held = 0; // cores a thread in line is placed on once their runner's hold ends (Scheduler.MinHold.cs)
         int console = -1; // who the console would run: worked out only when the answer may change something
         Span<bool> consoleWaiters = count <= 256 ? stackalloc bool[256] : new bool[count];
         consoleWaiters[..count].Clear();
@@ -521,8 +528,16 @@ public static partial class Scheduler
             {
                 placed[starved] = true;
                 runningPriority[victim] = int.MinValue;
-                preempted |= 1 << victim;
-                byRule |= 1 << victim;
+                if (IsHeld(pool, pool.Owners[victim]!, cores))
+                {
+                    held |= 1 << victim;
+                    NoteHeldBack(pool.Waiting[starved]);
+                }
+                else
+                {
+                    preempted |= 1 << victim;
+                    byRule |= 1 << victim;
+                }
             }
         }
 
@@ -572,7 +587,7 @@ public static partial class Scheduler
             }
 
             int target = PlaceAmong(pool, cores, waiter, candidates, advance: false);
-            bool mayKeep = runnersKeep && ((preempted >> target) & 1) == 0 && KeepsItsCore(pool, cores, target);
+            bool mayKeep = runnersKeep && (((preempted | held) >> target) & 1) == 0 && KeepsItsCore(pool, cores, target);
             if (mayKeep && console < 0)
             {
                 console = ConsoleOwners(pool, cores, out _, out _, consoleWaiters[..count]);
@@ -582,7 +597,7 @@ public static partial class Scheduler
             {
                 // the console runs that thread too: the place is a runner's it would not run, whatever its priority when
                 // it would run the thread in line, by priority when it would run neither
-                target = CoreForStarved(pool, cores, console, preempted);
+                target = CoreForStarved(pool, cores, console, preempted | held);
                 if (target < 0 || (!consoleWaiters[best] && pool.Owners[target]!.Priority <= waiter.Priority))
                 {
                     continue;
@@ -591,9 +606,17 @@ public static partial class Scheduler
                 byRule |= 1 << target;
             }
 
-            if (runningPriority[target] != int.MaxValue)
+            if (pool.Owners[target] is { } runner && ((held >> target) & 1) == 0)
             {
-                preempted |= 1 << target;
+                if (IsHeld(pool, runner, cores))
+                {
+                    held |= 1 << target;
+                    NoteHeldBack(waiter);
+                }
+                else
+                {
+                    preempted |= 1 << target;
+                }
             }
 
             runningPriority[target] = waiter.Priority;
@@ -730,6 +753,7 @@ public static partial class Scheduler
             bool protectNext = starvedTurn;
             if (outranked)
             {
+                CountTurnLost(pool, t, cores);
                 protectNext = ((byRule >> core) & 1) != 0;
                 starvedTurn |= protectNext;
                 pool.Waiting.Insert(0, t);

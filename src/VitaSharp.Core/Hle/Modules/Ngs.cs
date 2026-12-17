@@ -1331,7 +1331,7 @@ public sealed partial class Ngs : HleModule
                     else if (st.RingLaps.Lap(System.IO.Hashing.XxHash32.HashToUInt32(GuestMemory.ReadSpan(buf, bytes))))
                     {
                         Interlocked.Increment(ref s_stuckRings);
-                        Log.Warn($"[ngs] voice 0x{v.Handle:X8} may be stuck on its ring 0x{buf:X8}: a second lap over the same {bytes} bytes, {st.RingLaps.LastBad} of {st.RingLaps.LastGood + st.RingLaps.LastBad} superframes invalid, {GetState(m, 20)} bytes in all. {Kernel.Scheduler.CoreLossLine(seconds: 10)}");
+                        Log.Warn($"[ngs] voice 0x{v.Handle:X8} may be stuck on its ring 0x{buf:X8}: a second lap over the same {bytes} bytes, {st.RingLaps.LastBad} of {st.RingLaps.LastGood + st.RingLaps.LastBad} superframes invalid, {GetState(m, 20)} bytes in all, the first invalid at {st.RingLaps.FirstBad:HH:mm:ss.fff}. {Kernel.Scheduler.CoreLossesAround(st.RingLaps.FirstBad)}");
                     }
                     InvokeCallback(v, m.Callback, m.UserData, 0x5CAA, AT9_LOOPED, st.LoopCount, buf);
                 }
@@ -1378,7 +1378,7 @@ public sealed partial class Ngs : HleModule
                 if (Trace) Log.Info($"[ngs] voice 0x{v.Handle:X8} ATRAC9 decode error at {pos} of 0x{buf:X8}: {e.Message} frame {Convert.ToHexString(st.Staging)}");
                 InvokeCallback(v, m.Callback, m.UserData, 0x5CAA, AT9_DECODE_ERROR, GetState(m, 0), buf);
                 decoded = false;
-                st.RingLaps.Bad++;
+                st.RingLaps.NoteBad(DateTime.Now);
                 if (!At9ErrorSilence)
                 {
                     SetState(m, 12, GetState(m, 12) + sfBytes);

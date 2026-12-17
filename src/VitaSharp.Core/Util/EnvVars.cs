@@ -205,6 +205,10 @@ public static class EnvVars
     /// keeps its core against the threads the console would not run in its place; default off
     /// (Kernel/Scheduler.StarvedPick.cs).</summary>
     public const string SchedStarvedPick = "VITASHARP_SCHED_STARVED_PICK";
+    /// <summary>=1: a thread of priority 0x80 or lower that may run on several cores keeps the core it got until it has run
+    /// 0.5 ms of guest time (2 ms of host time at most) or blocks; the console preempts at once, this makes up for an
+    /// emulated processor slower than it; default off (Kernel/Scheduler.MinHold.cs).</summary>
+    public const string SchedMinHold = "VITASHARP_SCHED_MIN_HOLD";
     /// <summary>=always (A/B): a call on a semaphore or event flag pays the whole scheduler class even when it neither
     /// blocks nor wakes a thread; default: a kernel entry, plus the rest only when it goes through the scheduler
     /// (Kernel/GuestThread.cs ChargeAtEntry).</summary>

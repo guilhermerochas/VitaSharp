@@ -105,6 +105,8 @@ public sealed class NgsStuckRingTests(GuestMemoryFixture fixture) : IDisposable
         Assert.Contains($"voices maybe stuck on a ring {perfCount};", perf);
         string warning = Assert.Single(StuckWarnings(warnings, voice));
         Assert.Contains($"its ring 0x{ring:X8}: a second lap over the same {RingBytes} bytes, 2 of 4 superframes invalid, {2 * RingBytes} bytes in all", warning);
+        Assert.Matches(@" bytes in all, the first invalid at \d\d:\d\d:\d\d\.\d{3}\. PERF core losses: ", warning);
+        Assert.Matches(@"in the last\), the first invalid at \d\d:\d\d:\d\d\.\d{3}", graphAfterFiveLaps);
     }
 
     /// <summary>Case 2: the same ring, but the game writes a new superframe in each place once it played.</summary>
