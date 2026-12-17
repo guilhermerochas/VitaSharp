@@ -312,11 +312,13 @@ run_testgame_twice() {
   cut -f1-3 "${state}/results.txt" | grep -v '^#' >"$4/twice-2.txt"
   # the same checks, and none that fails only with the stored code; OK and SKIP may change places: the checks that
   # measure the host's time are SKIP when it is late, and qemu's always may be
-  diff <(cut -f1-2 "$4/twice-1.txt") <(cut -f1-2 "$4/twice-2.txt") &&
-    awk -F '\t' 'NR == FNR { first[$1, $2] = $3; next }
+  if ! diff <(cut -f1-2 "$4/twice-1.txt") <(cut -f1-2 "$4/twice-2.txt") ||
+    ! awk -F '\t' 'NR == FNR { first[$1, $2] = $3; next }
       $3 == "FAIL" && first[$1, $2] != "FAIL" { print "fails with stored code: " $1 " " $2; bad = 1 }
-      END { exit bad }' "$4/twice-1.txt" "$4/twice-2.txt" ||
-    { echo "qemu-arm64: the results with stored code are others" >&2; return 1; }
+      END { exit bad }' "$4/twice-1.txt" "$4/twice-2.txt"; then
+    echo "qemu-arm64: the results with stored code are others" >&2
+    return 1
+  fi
   installed="$(grep -o '[0-9]* blocks installed' "$4/twice-2.log" | tail -n 1 | cut -d' ' -f1)"
   echo "qemu-arm64: CPU area twice, first run killed: $(wc -l <"$4/twice-2.txt") checks, none worse," \
     "$(grep -c 'FAIL' "$4/twice-2.txt" || true) FAIL, ${installed:-0} blocks installed in the second run"
