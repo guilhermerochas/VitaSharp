@@ -1556,6 +1556,7 @@ void test_threads_run(void)
     check_delay_lateness("delay_late_500us", 500);
     check_delay_lateness("delay_late_1000us", 1000);
     check_delay_round();
+    test_jit_state_store_groups("jit_state_store_groups_no_handler"); /* the waiting runtime below is the first handler */
     app_show_progress("Threads and sync", "a managed runtime taking aborts (Mono) ...");
     check_mono_scenario("mono_preload_never_aborts", mono_copy_thread, (unsigned int)(uintptr_t)vstest_mono_arm_handler,
                         MONO_COPIED, 0);

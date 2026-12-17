@@ -92,6 +92,8 @@ void test_threads_run(void);
 void test_vfp_nan_run(void);
 /* Guest registers kept across blocks, HLE calls and thread switches (test_jit_state.c), run by test_threads_run. */
 void test_jit_state_run(void);
+/* Runs of stores through one base register, before and after the program has a data abort handler (test_jit_state.c). */
+void test_jit_state_store_groups(const char *check);
 /* Code the program writes, runs and rewrites in executable memory (test_vm_code.c), run by test_threads_run. */
 void test_vm_code_run(void);
 /* Functions whose translation may come from an earlier run (test_code_store.c), run by test_threads_run. */
