@@ -328,6 +328,141 @@ public sealed class GxmGuestBindingsTests : IDisposable
         Assert.Equal(GxmTextureDesc.Read(kept), drawn.FragmentTextures[1]);
     }
 
+    /// <summary>A precomputed draw with its own memory for both states, the counts of entries they may have and the streams.</summary>
+    private readonly record struct Precomputed(uint Draw, uint Streams, uint VertexState, uint VertexTables, uint FragmentState, uint FragmentTables);
+
+    private Precomputed MakePrecomputed(Scene s)
+    {
+        var made = new Precomputed(_harness.Alloc(0x20), _harness.Alloc(0x40), _harness.Alloc(0x10), _harness.Alloc(0x200), _harness.Alloc(0x10), _harness.Alloc(0x200));
+        GuestMemory.W32(made.Draw + 8, made.Streams);
+        GuestMemory.W32(made.Draw + 20, s.Indices);
+        GuestMemory.W32(made.Draw + 24, 3);
+        GuestMemory.W32(made.Draw + 28, 1);
+        GuestMemory.W32(made.VertexState, s.Vp);
+        GuestMemory.W32(made.FragmentState, s.Fp);
+        return made;
+    }
+
+    /// <summary>Writes one state: <paramref name="textures"/> descriptors at the start of its memory, the buffers 0x100 after,
+    /// or the other way round (<paramref name="swapped"/>), every word made from <paramref name="seed"/>.</summary>
+    private static void WriteState(uint state, uint tables, uint textures, uint buffers, uint seed, bool swapped)
+    {
+        uint textureTable = tables + (swapped ? 0x100u : 0u), bufferTable = tables + (swapped ? 0u : 0x100u);
+        GuestMemory.W32(state + 4, textureTable);
+        GuestMemory.Write(state + 8, (ushort)textures);
+        GuestMemory.Write(state + 10, (ushort)buffers);
+        GuestMemory.W32(state + 12, bufferTable);
+        for (uint word = 0; word < textures * 4; word++)
+        {
+            GuestMemory.W32(textureTable + word * 4, seed + word);
+        }
+
+        for (uint i = 0; i < buffers; i++)
+        {
+            GuestMemory.W32(bufferTable + i * 4, seed + 0x1000 + i * 16);
+        }
+    }
+
+    /// <summary>The game rewrites the same two states, the draw and its streams before every draw (FIFA 13: one
+    /// SetAllUniformBuffers per state and draw), here or on another thread: entries, counts and where the tables are. Every
+    /// draw has what was there at its call, and the context's bindings past the counts.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void StatesRewrittenBeforeEveryDrawAreReadAtEveryDraw(bool otherThread)
+    {
+        const uint Draws = 12;
+        Scene s = Setup();
+        uint ctx = Context();
+        Precomputed p = MakePrecomputed(s);
+        Assert.Equal(0, Call(Gxm, "sceGxmBeginScene", ctx, 0u, s.Rt, 0u, 0u, s.Sync, s.Color, 0u));
+        for (uint i = 0; i < 14; i++)
+        {
+            Guest("sceGxmSetVertexUniformBuffer", ctx, i, 0x8800_0000 + i * 16);
+            Guest("sceGxmSetFragmentUniformBuffer", ctx, i, 0x8900_0000 + i * 16);
+        }
+
+        Invoke(Gxm, "sceGxmSetPrecomputedVertexState", ctx, p.VertexState);
+        Invoke(Gxm, "sceGxmSetPrecomputedFragmentState", ctx, p.FragmentState);
+        for (uint draw = 0; draw < Draws; draw++)
+        {
+            uint seed = 0x8200_0000 + draw * 0x10000;
+            void Rewrite()
+            {
+                WriteState(p.VertexState, p.VertexTables, draw % 3, draw % 5, seed, swapped: draw % 2 == 1);
+                WriteState(p.FragmentState, p.FragmentTables, draw % 4, 14 - draw, seed + 0x8000, swapped: draw % 2 == 0);
+                GuestMemory.Write(p.Draw + 12, (ushort)(draw % 4));
+                for (uint i = 0; i < 4; i++)
+                {
+                    GuestMemory.W32(p.Streams + i * 4, seed + 0x4000 + i * 16);
+                }
+            }
+
+            if (otherThread)
+            {
+                var writer = new Thread(Rewrite);
+                writer.Start();
+                writer.Join();
+            }
+            else
+            {
+                Rewrite();
+            }
+
+            Assert.Equal(0, Call(Gxm, "sceGxmDrawPrecomputed", ctx, p.Draw));
+        }
+
+        Assert.Equal(0, Call(Gxm, "sceGxmEndScene", ctx, 0u, 0u));
+        Assert.Equal(0, Call(Gxm, "sceGxmFinish", ctx));
+        _harness.Emu.Gpu.WaitIdle();
+        Bindings[] drawn = _rec.Draws.ToArray();
+        Assert.Equal((int)Draws, drawn.Length);
+        for (uint draw = 0; draw < Draws; draw++)
+        {
+            uint seed = 0x8200_0000 + draw * 0x10000;
+            Bindings got = drawn[draw];
+            for (uint i = 0; i < 14; i++)
+            {
+                Assert.Equal(i < draw % 5 ? seed + 0x1000 + i * 16 : 0x8800_0000 + i * 16, got.VertexUbs[i]);
+                Assert.Equal(i < 14 - draw ? seed + 0x9000 + i * 16 : 0x8900_0000 + i * 16, got.FragmentUbs[i]);
+            }
+
+            for (uint i = 0; i < 16; i++)
+            {
+                uint first = seed + 0x8000 + i * 4;
+                Assert.Equal(i < draw % 4 ? new GxmTextureDesc(first, first + 1, first + 2, first + 3) : default, got.FragmentTextures[i]);
+                Assert.Equal(i < draw % 4 ? seed + 0x4000 + i * 16 : 0, got.Streams[i]);
+            }
+        }
+    }
+
+    /// <summary>Fails without the change: the context's bindings were copied to the scratch arrays of the precomputed states
+    /// in every precomputed draw, also when the state replaced them or there was none.</summary>
+    [Fact]
+    public void WithoutAStateAPrecomputedDrawCopiesNoBindings()
+    {
+        Scene s = Setup();
+        uint ctx = Context();
+        Precomputed p = MakePrecomputed(s);
+        GuestMemory.W32(p.Draw, s.Vp);
+        var context = (Core.Gxm.GxmContext)Invoke(Gxm, "Ctx", ctx)!;
+        context.PreVertexUbs[3] = context.PreFragmentUbs[3] = 0xBAD;
+        context.PreVertexTextures[3] = context.PreFragmentTextures[3] = new GxmTextureDesc(0xBAD, 0, 0, 0);
+        Assert.Equal(0, Call(Gxm, "sceGxmBeginScene", ctx, 0u, s.Rt, 0u, 0u, s.Sync, s.Color, 0u));
+        Invoke(Gxm, "sceGxmSetFragmentProgram", ctx, s.Fp);
+        Guest("sceGxmSetVertexUniformBuffer", ctx, 3, 0x8100_6000);
+        Guest("sceGxmSetFragmentUniformBuffer", ctx, 3, 0x8100_6200);
+        Assert.Equal(0, Call(Gxm, "sceGxmDrawPrecomputed", ctx, p.Draw));
+        Assert.Equal(0, Call(Gxm, "sceGxmEndScene", ctx, 0u, 0u));
+        Assert.Equal(0, Call(Gxm, "sceGxmFinish", ctx));
+        _harness.Emu.Gpu.WaitIdle();
+        Bindings drawn = Assert.Single(_rec.Draws);
+        Assert.Equal((0x8100_6000u, 0x8100_6200u), (drawn.VertexUbs[3], drawn.FragmentUbs[3]));
+        Assert.Equal((0xBADu, 0xBADu), (context.PreVertexUbs[3], context.PreFragmentUbs[3]));
+        Assert.Equal(new GxmTextureDesc(0xBAD, 0, 0, 0), context.PreVertexTextures[3]);
+        Assert.Equal(new GxmTextureDesc(0xBAD, 0, 0, 0), context.PreFragmentTextures[3]);
+    }
+
     /// <summary>A call the C# setter refuses goes to it with its arguments untouched and returns its error; the binding
     /// it would have changed is left as it was.</summary>
     [Fact]
