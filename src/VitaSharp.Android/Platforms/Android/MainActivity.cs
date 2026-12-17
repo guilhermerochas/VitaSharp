@@ -144,6 +144,14 @@ public sealed class MainActivity : MauiAppCompatActivity
         // --ei loadSlot N: the game opens already in that save state, as a slot tapped on the game page
         int loadSlot = Mobile.Core.Library.GameStates.LaunchSlot(intent.GetIntExtra(Game.GameActivity.ExtraLoadSlot, 0));
         intent.RemoveExtra(Game.GameActivity.ExtraLoadSlot);
+        if (intent.GetBooleanExtra(Game.GameActivity.ExtraReopened, false))
+        {
+            // the game screen sent it back: the process it reached is ending (GameActivity.ReopenInNewProcess)
+            intent.RemoveExtra(Game.GameActivity.ExtraReopened);
+            Game.GameActivity.Launch(this, titleId, wakeScreen: true, loadSlot: loadSlot, reopened: true);
+            return true;
+        }
+
         Core.Util.Log.Info(loadSlot > 0 ? $"Launch intent: starting {titleId} in save state slot {loadSlot}" : $"Launch intent: starting {titleId}");
         Game.GameActivity.Launch(this, titleId, wakeScreen: true, loadSlot: loadSlot);
         return true;

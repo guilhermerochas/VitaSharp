@@ -87,9 +87,12 @@ public sealed partial class GameActivity : Activity, ISurfaceHolderCallback, Inp
     /// <summary>What the screens told the player before this start, for the log and the F8 capture.</summary>
     public const string ExtraTold = "told";
 
+    /// <summary>The start was already asked for again once (<see cref="ReopenInNewProcess"/>).</summary>
+    public const string ExtraReopened = "reopened";
+
     /// <summary>Starts a game from the UI process; <paramref name="loadSlot"/> 1-6 opens it already in that save state.
     /// The process of a game that was just left ends first (it is still saving).</summary>
-    public static async void Launch(Context context, string titleId, bool wakeScreen = false, int loadSlot = 0, string told = "")
+    public static async void Launch(Context context, string titleId, bool wakeScreen = false, int loadSlot = 0, string told = "", bool reopened = false)
     {
         int launch = ++s_launch;
         GameLaunchWaited waited = await GameLaunchWait.ForLeavingGameAsync(
@@ -132,6 +135,12 @@ public sealed partial class GameActivity : Activity, ISurfaceHolderCallback, Inp
         {
             intent.PutExtra(ExtraTold, told);
         }
+
+        if (reopened)
+        {
+            intent.PutExtra(ExtraReopened, true);
+        }
+
         if (context is not Activity)
             intent.AddFlags(ActivityFlags.NewTask);
         context.StartActivity(intent);
@@ -306,14 +315,22 @@ public sealed partial class GameActivity : Activity, ISurfaceHolderCallback, Inp
     }
 
     /// <summary>A start that reached this process while its game is ending: the screens' process asks for the game again,
-    /// which waits for this process to end.</summary>
+    /// which waits for this process to end. Once: a start refused twice tells the player instead of going round.</summary>
     void ReopenInNewProcess(Intent? start)
     {
         string titleId = start?.GetStringExtra(ExtraTitleId) ?? "";
+        if (start?.GetBooleanExtra(ExtraReopened, false) == true)
+        {
+            Log.Error($"Start of {titleId} reached the process of a game that is ending (pid {Process.MyPid()}) twice: given up");
+            Toast.MakeText(this, Loc.Get("MGamePreviousStuck"), ToastLength.Long)?.Show();
+            return;
+        }
+
         Log.Warn($"Start of {titleId} reached the process of a game that is ending (pid {Process.MyPid()}): asked for again in a new process");
         var intent = new Intent(this, typeof(MainActivity));
         intent.AddFlags(ActivityFlags.ClearTop | ActivityFlags.SingleTop);
         intent.PutExtra(ExtraTitleId, titleId);
+        intent.PutExtra(ExtraReopened, true);
         intent.PutExtra(ExtraLoadSlot, GameStates.LaunchSlot(start?.GetIntExtra(ExtraLoadSlot, 0) ?? 0));
         StartActivity(intent);
     }
