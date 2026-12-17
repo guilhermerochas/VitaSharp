@@ -237,6 +237,44 @@ public sealed class GxpProgram
     // ---- vertex outputs (gxp::get_vertex_outputs)
     public const int OutPosition = 1 << 0, OutFog = 1 << 1, OutColor0 = 1 << 2, OutColor1 = 1 << 3, OutTexcoord0 = 1 << 4, OutPsize = 1 << 14;
 
+    /// <summary>A fragment program with a DEPTHF instruction (it writes its own depth), known without translating it:
+    /// the DEPTHF encoding ("11111011s-11...", the only 11111011 opcode with bits 52-53 set) among its instructions.
+    /// Read from the code, not from <see cref="FlagDepthUsed"/>, as the translation (gl_FragDepth) does.</summary>
+    public bool WritesFragmentDepth
+    {
+        get
+        {
+            // (computed once; two threads at the same time compute the same value)
+            if (_writesFragmentDepth == 0)
+            {
+                _writesFragmentDepth = !IsVertex && (HasDepthf(PrimaryProgramStart, (int)PrimaryInstrCount) || HasDepthf(SecondaryProgramStart, SecondaryInstrCount)) ? (byte)2 : (byte)1;
+            }
+
+            return _writesFragmentDepth == 2;
+        }
+    }
+
+    private byte _writesFragmentDepth;
+
+    private bool HasDepthf(int start, int count)
+    {
+        // a block that is not a real program can claim instructions outside its bytes (ShaderGenerator.ReadCode)
+        if (count <= 0 || start < 0 || (long)start + (long)count * 8 > Data.Length)
+        {
+            return false;
+        }
+
+        for (int i = 0; i < count; i++)
+        {
+            if ((ReadInstruction(start, i) >> 52 & 0xFF3) == 0xFB3)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     /// <summary>A vertex program that writes gl_PointSize (point sprites).</summary>
     public bool WritesPointSize => IsVertex && (VertexOutputs1 & 0x100) != 0;
 

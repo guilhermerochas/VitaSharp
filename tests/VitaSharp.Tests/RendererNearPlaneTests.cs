@@ -117,63 +117,78 @@ public sealed class RendererNearPlaneTests(GuestMemoryFixture fx)
         Assert.DoesNotContain("max(gl_Position.z", vs);
     }
 
-    /// <summary>Mali (depth clamp, no shaderClipDistance): the vertex shader passes w - z and only the program that writes
-    /// its own depth (its pipeline clamps depth, so the hardware no longer clips its far plane) discards beyond the far
-    /// plane; the sampling program keeps the hardware clip and its early depth tests. Without depth clamp (Hardware)
-    /// nothing changes.</summary>
+    /// <summary>Mali (depth clamp, no shaderClipDistance): both shaders of a draw whose program writes its own depth (its
+    /// pipeline clamps depth, so the hardware no longer clips its far plane) carry the far plane: the vertex shader passes
+    /// w - z and the fragment shader discards beyond it. Without the hint nothing changes.</summary>
     [Fact]
     public void OnMaliOnlyTheDepthWritingProgramDiscardsBeyondTheFarPlane()
     {
-        const string Discard = "if (v_FarClip < 0.0) discard;";
-        var hints = new ShaderHints([], [], 0x00000000, false, 0);
-        ShaderGenerator.FarPlaneClip saved = ShaderGenerator.FarPlane;
-        try
-        {
-            ShaderGenerator.FarPlane = ShaderGenerator.FarPlaneClip.DepthDiscard;
-            string vs = ShaderGenerator.Generate(MaliDeviceTests.Program(false), hints).Glsl;
-            GeneratedShader depth = ShaderGenerator.Generate(new GxpProgram(DepthFragmentGxp(), 0x81000000), hints);
-            GeneratedShader sampling = ShaderGenerator.Generate(new GxpProgram(RendererTextureTests.SamplingFragmentGxp(), 0x81000000), hints);
-            Assert.Contains("v_FarClip = gl_Position.w - gl_Position.z;", vs);
-            Assert.DoesNotContain("gl_ClipDistance", vs);
-            Assert.Contains(Discard, depth.Glsl);
-            Assert.DoesNotContain("v_FarClip", sampling.Glsl);
+        const string Discard = "if (clippedFragment()) discard;";
+        var plain = new ShaderHints([], [], 0x00000000, false, 0);
+        ShaderHints clipping = plain with { FragmentClip = ShaderGenerator.FragmentClipFar };
+        ShaderGenerator.DeviceOptions options = ShaderGenerator.CaptureDeviceOptions() with { FarPlane = ShaderGenerator.FarPlaneClip.Hardware };
+        string vertex = ShaderGenerator.Generate(MaliDeviceTests.Program(false), clipping, options).Glsl;
+        string depth = ShaderGenerator.Generate(new GxpProgram(DepthFragmentGxp(), 0x81000000), clipping, options).Glsl;
+        Assert.Contains("layout(location = 14) out float v_FarClip;", vertex);
+        Assert.Contains("v_FarClip = gl_Position.w - gl_Position.z;", vertex);
+        Assert.DoesNotContain("gl_ClipDistance", vertex);
+        Assert.Contains("layout(location = 14) in float v_FarClip;", depth);
+        Assert.Contains("bool clippedFragment() { return v_FarClip < 0.0; }", depth);
+        Assert.Contains(Discard, depth);
 
-            ShaderGenerator.FarPlane = ShaderGenerator.FarPlaneClip.Hardware;
-            Assert.DoesNotContain("v_FarClip", ShaderGenerator.Generate(MaliDeviceTests.Program(false), hints).Glsl);
-            Assert.DoesNotContain(Discard, ShaderGenerator.Generate(new GxpProgram(DepthFragmentGxp(), 0x81000000), hints).Glsl);
-        }
-        finally
-        {
-            ShaderGenerator.FarPlane = saved;
-        }
+        Assert.DoesNotContain("v_FarClip", ShaderGenerator.Generate(MaliDeviceTests.Program(false), plain, options).Glsl);
+        Assert.DoesNotContain("discard", ShaderGenerator.Generate(new GxpProgram(DepthFragmentGxp(), 0x81000000), plain, options).Glsl);
+        Assert.NotEqual(plain.Key(), clipping.Key());
     }
 
-    /// <summary>The renderer of the Mali profile (depth clamp, no shaderClipDistance) picks the far plane of the DEPTHF
-    /// pipelines only: the fragment shader of a program without its own depth has no discard (its early depth/stencil
-    /// tests stay, the reason the profile never got GpuQuirk.FarPlaneDiscard), the DEPTHF one discards past the far
-    /// plane. The desktop profile keeps the clip distance and no discard in either.</summary>
+    /// <summary>The renderer of the Mali profile gives the far plane to the draws of DEPTHF programs only: a program
+    /// without its own depth gets no discard (its early depth/stencil tests stay, the reason the profile never got
+    /// GpuQuirk.FarPlaneDiscard) and keeps the shaders it had in the cache. The desktop profile gives it to none.</summary>
     [SoftwareVulkanTheory]
-    [InlineData("mali", ShaderGenerator.FarPlaneClip.DepthDiscard)]
-    [InlineData(null, ShaderGenerator.FarPlaneClip.ClipDistance)]
-    public void TheMaliRendererDiscardsOnlyInTheDepthWritingPrograms(string? gpuProfile, ShaderGenerator.FarPlaneClip expected)
+    [InlineData("mali", ShaderGenerator.FarPlaneClip.Hardware, ShaderGenerator.FragmentClipFar)]
+    [InlineData(null, ShaderGenerator.FarPlaneClip.ClipDistance, 0u)]
+    public void TheMaliRendererDiscardsOnlyInTheDepthWritingPrograms(string? gpuProfile, ShaderGenerator.FarPlaneClip farPlane, uint expected)
     {
-        const string Discard = "if (v_FarClip < 0.0) discard;";
         using IDisposable driver = SoftwareVulkan.Use();
-        var hints = new ShaderHints([], [], 0x00000000, false, 0);
         var renderer = new VulkanRenderer(new VulkanRendererOptions { VSync = false, AsyncShaders = false, AsyncPipelines = false, GpuProfile = gpuProfile });
         try
         {
-            ShaderGenerator.DeviceOptions options = renderer.GeneratorOptions;
-            Assert.Equal(expected, options.FarPlane);
-            GeneratedShader sampling = ShaderGenerator.Generate(new GxpProgram(RendererTextureTests.SamplingFragmentGxp(), 0x81000000), hints, options);
-            GeneratedShader depth = ShaderGenerator.Generate(new GxpProgram(DepthFragmentGxp(), 0x81000000), hints, options);
-            Assert.DoesNotContain("discard", sampling.Glsl);
-            Assert.Equal(expected == ShaderGenerator.FarPlaneClip.DepthDiscard, depth.Glsl.Contains(Discard));
+            Assert.Equal(farPlane, renderer.GeneratorOptions.FarPlane);
+            GxpProgram vertex = MaliDeviceTests.Program(false);
+            Assert.Equal(0u, renderer.FragmentClip(vertex, new GxpProgram(RendererTextureTests.SamplingFragmentGxp(), 0x81000000)));
+            Assert.Equal(expected, renderer.FragmentClip(vertex, new GxpProgram(DepthFragmentGxp(), 0x81000000)));
         }
         finally
         {
             renderer.Dispose();
         }
+    }
+
+    /// <summary>The DEPTHF scan finds what the translation finds (gl_FragDepth) in every synthetic program of the
+    /// generator's version test (every opcode group, both stages) and in the two programs of these cases.</summary>
+    [Fact]
+    public void TheDepthScanAgreesWithTheTranslation()
+    {
+        Assert.True(new GxpProgram(DepthFragmentGxp(), 0x81000000).WritesFragmentDepth);
+        Assert.False(new GxpProgram(RendererTextureTests.SamplingFragmentGxp(), 0x81000000).WritesFragmentDepth);
+        int translated = 0;
+        foreach ((string name, GxpProgram program, ShaderHints hints) in ShaderGeneratorVersionTests.Cases())
+        {
+            GeneratedShader shader;
+            try
+            {
+                shader = ShaderGenerator.Generate(program, hints);
+            }
+            catch (Exception e) when (e is not OutOfMemoryException)
+            {
+                continue; // a random word the translator refuses: the draw fails with it, whatever the scan says
+            }
+
+            translated++;
+            Assert.True(shader.WritesDepth == program.WritesFragmentDepth, $"{name}: the translation writes depth {shader.WritesDepth}, the scan says {program.WritesFragmentDepth}");
+        }
+
+        Assert.True(translated > 100, $"only {translated} programs translated");
     }
 
     /// <summary>The sampling fragment program with one instruction: DEPTHF pa0.x.</summary>

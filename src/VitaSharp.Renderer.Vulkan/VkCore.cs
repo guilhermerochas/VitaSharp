@@ -958,7 +958,7 @@ public sealed unsafe class VkCore : IDisposable
     /// disappeared and only the subtitles were left. Only those pipelines change: every other program keeps the near
     /// clip of The Amazing Spider-Man fix. The far plane stays clipped by the vertex shader's clip distance (or the
     /// GpuQuirk.FarPlaneDiscard discard); without either (Mali) those fragment programs discard beyond it
-    /// (ShaderGenerator.FarPlaneClip.DepthDiscard). Vita3K clamps z instead of clipping it for every program (spirv_recompiler.cpp,
+    /// (ShaderGenerator.FragmentClipFar). Vita3K clamps z instead of clipping it for every program (spirv_recompiler.cpp,
     /// make_vert_finalize_function: max(z, 0) per vertex).</summary>
     public bool FragmentDepthClamp;
 

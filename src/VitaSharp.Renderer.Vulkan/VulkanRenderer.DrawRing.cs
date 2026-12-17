@@ -172,7 +172,7 @@ public sealed unsafe partial class VulkanRenderer
         Core.Gxm.Shader.ShaderGenerator.ClipDistanceLayout clipLayout = Core.Gxm.Shader.ShaderGenerator.ClipDistances(e.ClipPlanes, _generatorOptions.FarPlane);
         e.ClipWritten = clipLayout.Written;
         e.ClipFilled = clipLayout.Filled;
-        e.FragmentClip = (ushort)FragmentClip(d.VertexProgram);
+        e.FragmentClip = (ushort)FragmentClip(d);
         e.Fs = d.FragmentProgram.Info.Program.Hash;
         e.VsHint = vs.HintKey;
         e.FsHint = fs.HintKey;
@@ -706,7 +706,8 @@ public sealed unsafe partial class VulkanRenderer
 
     /// <summary>F8: the clip distances the draw's fragment shader discards by on a device without shaderClipDistance
     /// (" fclip=", <see cref="Core.Gxm.Shader.ShaderHints.FragmentClip"/> in hex: one bit per user clip plane the
-    /// program writes, packed from bit 0); nothing for every other draw.</summary>
+    /// program writes, packed from bit 0, and 100 the far plane of a program that writes its own
+    /// depth); nothing for every other draw.</summary>
     internal static void AppendFragmentClip(StringBuilder sb, CultureInfo invariant, uint fragmentClip)
     {
         if (fragmentClip != 0)

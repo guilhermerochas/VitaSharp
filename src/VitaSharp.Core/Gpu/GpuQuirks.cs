@@ -63,7 +63,7 @@ public enum GpuFeature : long
     /// <summary>shaderClipDistance: the GXM far plane (z &lt;= w) is a clip distance, because depth clamp (the GXM
     /// near plane) also turns off the hardware's far-plane clip. Without it (Mali Bifrost/Valhall) the hardware clips
     /// the far plane of the pipelines without depth clamp, and the fragment programs that write their own depth (the
-    /// only ones with depth clamp) discard beyond it (ShaderGenerator.FarPlaneClip.DepthDiscard; every fragment shader
+    /// only ones with depth clamp) discard beyond it (ShaderGenerator.FragmentClipFar; every fragment shader
     /// with <see cref="GpuQuirk.FarPlaneDiscard"/> forced on).</summary>
     ShaderClipDistance = 1L << 24,
     /// <summary>VK_EXT_graphics_pipeline_library with graphicsPipelineLibraryFastLinking: a first-use pipeline is linked
@@ -639,12 +639,12 @@ public static class GpuQuirkTable
         // the GXM far plane: a clip distance; without it the hardware's own clip. The renderer enables depth clamp only
         // for the pipelines of programs that write their own depth (VkCore.FragmentDepthClamp), so depthClamp stays
         // available without shaderClipDistance too (Mali-G57): those fragment programs discard beyond the far plane
-        // (ShaderGenerator.FarPlaneClip.DepthDiscard), every other pipeline keeps the hardware's far and near clip and
+        // (ShaderGenerator.FragmentClipFar), every other pipeline keeps the hardware's far and near clip and
         // its early depth/stencil tests. Masking depthClamp here (until 06/12/2026) clipped Zero Time Dilemma's DEPTHF
         // rooms at z < 0 on Mali and left the scenes black.
         if ((features & (GpuFeature.ShaderClipDistance | GpuFeature.DepthClamp)) == GpuFeature.DepthClamp && (quirks & GpuQuirk.FarPlaneDiscard) == 0)
         {
-            reasons.Add($"{GpuFeature.ShaderClipDistance} missing: the hardware clips the far and the near plane; only programs that write their own depth clamp depth and discard past the far plane (DepthDiscard)");
+            reasons.Add($"{GpuFeature.ShaderClipDistance} missing: the hardware clips the far and the near plane; only programs that write their own depth clamp depth and discard past the far plane");
         }
 
         // a quirk forced off must not leave its reason line behind

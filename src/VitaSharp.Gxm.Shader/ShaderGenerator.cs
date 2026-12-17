@@ -43,8 +43,9 @@ namespace VitaSharp.Core.Gxm.Shader;
 /// with vertex stores (<see cref="ShaderGenerator.VertexStores"/>); its own key bit, so every other shader (and its
 /// GLSL) is unchanged</param>
 /// <param name="FragmentClip">both shaders of a draw whose vertex program writes user clip planes, on a device without
-/// shaderClipDistance: the planes as varyings (<see cref="ShaderGenerator.FragmentClipPlanes"/>). The vertex shader passes
-/// each plane's distance, the fragment shader discards where one is negative (Mesa's nir_lower_clip does the same). 0 =
+/// shaderClipDistance: the planes as varyings (<see cref="ShaderGenerator.FragmentClipPlanes"/>), and the far plane
+/// (<see cref="ShaderGenerator.FragmentClipFar"/>) where the pipeline clamps depth. The vertex shader passes each
+/// distance, the fragment shader discards where one is negative (Mesa's nir_lower_clip does the same). 0 =
 /// none: the key and the GLSL of every other shader are unchanged</param>
 public sealed record ShaderHints(uint[] TextureFormats, (uint RegIndex, int ComponentCount, byte Format)[] Attributes, uint ColorFormat,
     bool FetchInputAttachment = false, uint OutputRegisterFormat = 0, bool TileWord1 = false, bool FetchInputSingleSample = false,
@@ -396,6 +397,13 @@ public static class ShaderGenerator
         return (1u << System.Numerics.BitOperations.PopCount(userClipPlanes & 0xFF)) - 1;
     }
 
+    /// <summary>Bit of <see cref="ShaderHints.FragmentClip"/>: the far plane too (w - z at location 14). For the fragment
+    /// programs that write their own depth (<see cref="GxpProgram.WritesFragmentDepth"/>): their pipeline clamps depth,
+    /// so the hardware no longer clips it.</summary>
+    public const uint FragmentClipFar = 0x100;
+
+    private static int ClipPlaneCount(uint fragmentClip) => System.Numerics.BitOperations.PopCount(fragmentClip & 0xFF);
+
     /// <summary>The varying component that carries clip distance <paramref name="index"/> of a
     /// <see cref="ShaderHints.FragmentClip"/> shader.</summary>
     private static string ClipVarying(int index) => $"v_ClipPlanes{index / 4}.{"xyzw"[index % 4]}";
@@ -403,7 +411,7 @@ public static class ShaderGenerator
     /// <summary>Declares the clip distance varyings (whole vec4: both stages declare the same).</summary>
     private static void DeclareClipVaryings(StringBuilder decl, uint fragmentClip, bool vertex)
     {
-        int count = System.Numerics.BitOperations.PopCount(fragmentClip);
+        int count = ClipPlaneCount(fragmentClip);
         for (int i = 0; i * 4 < count; i++)
         {
             decl.AppendLine($"layout(location = {s_clipVaryingLocations[i]}) {(vertex ? "out" : "in")} vec4 v_ClipPlanes{i};");
@@ -615,12 +623,10 @@ public static class ShaderGenerator
         /// <summary>No shaderClipDistance (Mali), depth clamp on: w - z is passed as a varying (location 14) and the
         /// fragment shader discards where it is negative (GpuQuirk.FarPlaneDiscard).</summary>
         Discard,
-        /// <summary>No shaderClipDistance, no depth clamp: the hardware clips the far plane (and the near plane) itself.</summary>
+        /// <summary>No shaderClipDistance: the hardware clips the far plane (and the near plane) itself. The draws whose
+        /// pipeline clamps depth (programs that write their own depth) carry <see cref="FragmentClipFar"/> in their
+        /// <see cref="ShaderHints.FragmentClip"/>.</summary>
         Hardware,
-        /// <summary>No shaderClipDistance, depth clamp only in the pipelines of programs that write their own depth
-        /// (Mali): w - z is passed as a varying (location 14) and only those fragment shaders (DEPTHF, gl_FragDepth)
-        /// discard where it is negative; every other one is clipped by the hardware, as in <see cref="Hardware"/>.</summary>
-        DepthDiscard,
     }
 
     /// <summary>The far-plane clip of the generated shaders. Every mode except <see cref="FarPlaneClip.ClipDistance"/>
@@ -1395,7 +1401,7 @@ float packC10(vec3 c) {
             EmitFragmentFinalize(program, hints, t, decl, result);
         }
 
-        if (!vertex && (FarPlane == FarPlaneClip.Discard || (FarPlane == FarPlaneClip.DepthDiscard && t.UsesFragDepth)))
+        if (!vertex && FarPlane == FarPlaneClip.Discard)
         {
             // the far-plane clip without gl_ClipDistance, after everything else: texture derivatives stay in uniform
             // control flow, the fragment's outputs are dropped with it
@@ -2566,13 +2572,19 @@ float packC10(vec3 c) {
         usseTranslator.Close();
     }
 
-    /// <summary><see cref="ShaderHints.FragmentClip"/>: the fragment is dropped where a user clip plane's distance is
-    /// negative. After the program, so the derivatives of its texture reads stay in uniform control flow, and before
+    /// <summary><see cref="ShaderHints.FragmentClip"/>: the fragment is dropped where a clip distance is negative.
+    /// After the program, so the derivatives of its texture reads stay in uniform control flow, and before
     /// the colour leaves (an interlock shader stores it itself).</summary>
     private static void EmitFragmentClip(uint fragmentClip, UsseTranslator usseTranslator, StringBuilder decl)
     {
         DeclareClipVaryings(decl, fragmentClip, vertex: false);
-        IEnumerable<string> outside = Enumerable.Range(0, System.Numerics.BitOperations.PopCount(fragmentClip)).Select(i => $"{ClipVarying(i)} < 0.0");
+        IEnumerable<string> outside = Enumerable.Range(0, ClipPlaneCount(fragmentClip)).Select(i => $"{ClipVarying(i)} < 0.0");
+        if ((fragmentClip & FragmentClipFar) != 0)
+        {
+            decl.AppendLine("layout(location = 14) in float v_FarClip;");
+            outside = outside.Prepend("v_FarClip < 0.0");
+        }
+
         decl.AppendLine($"bool clippedFragment() {{ return {string.Join(" || ", outside)}; }}");
         usseTranslator.Line("if (clippedFragment()) discard;");
     }
@@ -2675,7 +2687,8 @@ float packC10(vec3 c) {
             };
             decl.AppendLine($"layout(location = {loc}) out vec4 {name};");
         }
-        if (FarPlane is FarPlaneClip.Discard or FarPlaneClip.DepthDiscard)
+        bool passesFarPlane = FarPlane == FarPlaneClip.Discard || (fragmentClip & FragmentClipFar) != 0;
+        if (passesFarPlane)
         {
             decl.AppendLine("layout(location = 14) out float v_FarClip;");
             usseTranslator.Line("v_FarClip = 0.0;");
@@ -2716,7 +2729,7 @@ float packC10(vec3 c) {
                 {
                     usseTranslator.Line("gl_ClipDistance[0] = gl_Position.w - gl_Position.z;");
                 }
-                else if (FarPlane is FarPlaneClip.Discard or FarPlaneClip.DepthDiscard)
+                else if (passesFarPlane)
                 {
                     usseTranslator.Line("v_FarClip = gl_Position.w - gl_Position.z;");
                 }
@@ -2794,7 +2807,7 @@ float packC10(vec3 c) {
         {
             DeclareClipVaryings(decl, fragmentClip, vertex: true);
             int planeCount = System.Numerics.BitOperations.PopCount((uint)(outputs >> 15) & 0xFF);
-            int varyingCount = System.Numerics.BitOperations.PopCount(fragmentClip);
+            int varyingCount = ClipPlaneCount(fragmentClip);
             for (int i = 0; i < (varyingCount + 3) / 4 * 4; i++)
             {
                 var o = Operand.Make(0);

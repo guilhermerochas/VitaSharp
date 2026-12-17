@@ -317,7 +317,7 @@ public sealed unsafe partial class VulkanRenderer
 
                     GxmVertexProgram gxmVertexProgram = d.VertexProgram;
                     uint vmask = VertexVaryingMask(d);
-                    uint fragmentClip = FragmentClip(gxmVertexProgram);
+                    uint fragmentClip = FragmentClip(d);
                     ulong vk = HintKey(d.VertexTextures, gxmVertexProgram.Info.TexturesUsed, gxmVertexProgram.Attributes, gxmVertexProgram.Streams, 0, varyingMask: vmask, scaledPointSize: gxmVertexProgram.Info.Program.WritesPointSize,
                         texcoordRemap: d.FragmentProgram.TexcoordRemap, fragmentClip: fragmentClip);
                     if (NeedsJob(gxmVertexProgram.Info.Program, vk))
@@ -431,7 +431,7 @@ public sealed unsafe partial class VulkanRenderer
         // (or, with pixel interlock, the interlock variant: VulkanRenderer.Interlock.cs)
         byte drawMask = !drawState.Front.FragmentEnabled || d.FragmentProgram.Info.Program.IsOutputUndefined ? (byte)0 : (byte)(blend?.ColorMask ?? 0xF);
         bool interlockPass = fetchPass && InterlockPredicted(scene.Attach, drawMask);
-        uint fragmentClip = FragmentClip(gxmVertexProgram);
+        uint fragmentClip = FragmentClip(d);
         ulong fetchKey = interlockPass
             ? HintKey(d.FragmentTextures, d.FragmentProgram.Info.TexturesUsed, null, null, colorFormat, false, NativeOutputFormat(d.FragmentProgram), interlock: true, fragmentClip: fragmentClip)
             : ms || fetchPass

@@ -149,7 +149,7 @@ public sealed unsafe partial class VulkanRenderer
     {
         GxmVertexProgram gxmVertexProgram = d.VertexProgram;
         uint mask = VertexVaryingMask(d);
-        uint fragmentClip = FragmentClip(gxmVertexProgram);
+        uint fragmentClip = FragmentClip(d);
         ulong hintKey = ShaderHints.Fnv.Mix(HintKey(d.VertexTextures, gxmVertexProgram.Info.TexturesUsed, gxmVertexProgram.Attributes, gxmVertexProgram.Streams, 0,
             varyingMask: mask, scaledPointSize: gxmVertexProgram.Info.Program.WritesPointSize, texcoordRemap: d.FragmentProgram.TexcoordRemap,
             fragmentClip: fragmentClip), ShaderHints.PositionRangeKey);

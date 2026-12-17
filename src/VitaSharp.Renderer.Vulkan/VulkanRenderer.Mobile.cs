@@ -65,7 +65,7 @@ public sealed unsafe partial class VulkanRenderer
         return $"\nPERF mobile ({gpuCapabilities.Profile.ToString().ToLowerInvariant()} profile): {MobilePathsSummary()}; {_statPipelinesStatic} static-state pipelines; {_statFragmentClipDraws} draws clipped by a fragment discard";
     }
 
-    /// <summary>Draws whose fragment shader cuts their user clip planes (<see cref="FragmentClip"/>), since the start.</summary>
+    /// <summary>Draws whose fragment shader cuts their user clip planes or far plane (<see cref="FragmentClip"/>), since the start.</summary>
     private long _statFragmentClipDraws;
 
     /// <summary>The same count (tests).</summary>
@@ -101,8 +101,8 @@ public sealed unsafe partial class VulkanRenderer
         Add(_generatorOptions.FarPlane switch
         {
             ShaderGenerator.FarPlaneClip.Discard => "far plane clipped by a fragment discard (no shaderClipDistance)",
+            ShaderGenerator.FarPlaneClip.Hardware when _core.FragmentDepthClamp => "far plane clipped by the hardware, by a fragment discard for programs that write their own depth (no shaderClipDistance)",
             ShaderGenerator.FarPlaneClip.Hardware => "far plane clipped by the hardware (no shaderClipDistance, no depth clamp)",
-            ShaderGenerator.FarPlaneClip.DepthDiscard => "far plane clipped by the hardware, by a fragment discard for programs that write their own depth (no shaderClipDistance)",
             _ => "far plane clip distance",
         });
         Add(_generatorOptions.FarPlane == ShaderGenerator.FarPlaneClip.ClipDistance ? "user clip planes by clip distances"

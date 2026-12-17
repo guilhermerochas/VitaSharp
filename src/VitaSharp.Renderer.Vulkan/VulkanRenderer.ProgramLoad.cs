@@ -426,9 +426,9 @@ public sealed unsafe partial class VulkanRenderer
         uint varyingMask = s_varyingTrim ? ShaderGenerator.FragmentVaryingMask(fragmentProgram.Info.Program) : 0;
         foreach (GxmVertexProgram vp in vertexPrograms)
         {
-            uint fragmentClip = FragmentClip(vp);
+            uint fragmentClip = FragmentClip(vp.Info.Program, fragmentProgram.Info.Program);
             ulong vertexKey = QueueProgramLoadShader(vp.Info.Program, PredictedVertexHints(vp, varyingMask, fragmentProgram.TexcoordRemap) with { FragmentClip = fragmentClip }, batch);
-            // a vertex program whose clip planes cut in the fragment shader pairs with its own variant of it
+            // programs whose clip distances cut in the fragment shader pair with their own variant of it
             ulong pairedFragmentKey = fragmentClip == 0 ? fragmentKey
                 : QueueProgramLoadShader(fragmentProgram.Info.Program, PredictedFragmentHints(fragmentProgram, colorFormat, fetchInput: false) with { FragmentClip = fragmentClip }, batch);
             ShaderHints pairedFetchHints = fragmentClip == 0 ? fetchHints : fetchHints with { FragmentClip = fragmentClip };
