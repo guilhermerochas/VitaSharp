@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using VitaSharp.Core.Localization;
 using Android.App;
 using Android.Content;
@@ -13,6 +14,7 @@ using VitaSharp.Core.Input;
 using VitaSharp.Core.Util;
 using VitaSharp.Mobile.Core.Input;
 using VitaSharp.Mobile.Core.Library;
+using VitaSharp.Mobile.Core.Performance;
 using VitaSharp.Mobile.Core.Settings;
 using VitaSharp.Mobile.Core.Storage;
 using AView = Android.Views.View;
@@ -60,7 +62,8 @@ public sealed partial class GameActivity : Activity, ISurfaceHolderCallback, Inp
     GameSensors? _sensors;
     InputManager? _inputManager;
     System.Threading.Timer? _fpsTimer;
-    long _lastFrames, _framesAtLog, _fpsTicks;
+    readonly ShownFrameRate _shownRate = new();
+    long _framesAtLog, _fpsTicks, _logTime = Stopwatch.GetTimestamp();
     bool _menuOpen, _isSystem, _endedShown;
 
     /// <summary>
@@ -772,8 +775,8 @@ public sealed partial class GameActivity : Activity, ISurfaceHolderCallback, Inp
             return;
         }
         long frames = _session.Frames;
-        long fps = frames - _lastFrames;
-        _lastFrames = frames;
+        long now = Stopwatch.GetTimestamp();
+        long fps = _shownRate.Update(frames, now, Stopwatch.Frequency);
         _fps.Text = _session.Paused ? Loc.Get("MPaused") : SettingsChoices.FpsText(fps, _session.FrameRateValue);
         bool rec = _session.Capture.IsRecording;
 #if VITASHARP_DEVELOPER
@@ -785,7 +788,8 @@ public sealed partial class GameActivity : Activity, ISurfaceHolderCallback, Inp
         // every 30 s in the log (device runs are read from logcat): frame rate and what the CPU backends compiled
         if (++_fpsTicks % 30 == 0 && !_session.Paused)
         {
-            Log.Info($"[perf] {(frames - _framesAtLog) / 30.0:F1} fps over 30 s, {frames} frames");
+            double seconds = Stopwatch.GetElapsedTime(_logTime, now).TotalSeconds;
+            Log.Info($"[perf] {(frames - _framesAtLog) / seconds:F1} fps over {seconds:F1} s, {frames} frames; the number on screen: up to {_shownRate.TakeLongest() * 1000:F0} ms between two updates");
             if (Core.Cpu.Jit.Enabled)
                 Log.Info($"[perf] {Core.Cpu.Jit.Describe()}");
             Log.Info($"[perf] audio: {_session.AudioSummary}");
@@ -793,6 +797,7 @@ public sealed partial class GameActivity : Activity, ISurfaceHolderCallback, Inp
             Log.Info($"[perf] {Core.Input.TouchDiagnostics.Describe()}");
             Log.Info($"[perf] {InputLatency.Line(closeWindow: true)}");
             _framesAtLog = frames;
+            _logTime = now;
         }
         _fps.Visibility = _session.Settings.ShowFps || _session.Paused ? ViewStates.Visible : ViewStates.Invisible;
     }
