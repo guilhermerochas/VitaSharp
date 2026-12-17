@@ -13,17 +13,19 @@ public sealed record ShaderRecipe(ulong ProgramHash, ulong HintKey, bool Vertex,
     // tag 3 = tag 2 + the output register format (written only when it is set, so other records stay byte-identical)
     // tag 4 = tag 2 + the output register format (0 when unset) + the varying mask (vertex shaders with a mask)
     // tag 5 = tag 4 (both words 0 when unset) + the texture coordinate remap (vertex shaders of ForGles fragment programs)
-    private const byte Tag = 2, TagOutputFormat = 3, TagVaryingMask = 4, TagTexcoordRemap = 5;
+    // tag 6 = tag 5 (its words 0 when unset) + the clip distances passed as varyings (ShaderHints.FragmentClip)
+    private const byte Tag = 2, TagOutputFormat = 3, TagVaryingMask = 4, TagTexcoordRemap = 5, TagFragmentClip = 6;
 
     public byte[] Encode()
     {
         ShaderHints shaderHints = Hints;
-        bool remap = shaderHints.TexcoordRemap != 0;
+        bool clip = shaderHints.FragmentClip != 0;
+        bool remap = shaderHints.TexcoordRemap != 0 || clip;
         bool mask = shaderHints.VaryingMask != 0 || remap, outFmt = shaderHints.OutputRegisterFormat != 0 || mask;
         byte[] buf = new byte[1 + 1 + 16 + 1 + shaderHints.TextureFormats.Length * 4 + 2 + shaderHints.Attributes.Length * 9 + 4 + 1 + (outFmt ? 4 : 0) + (mask ? 4 : 0)
-                              + (remap ? 8 : 0)];
+                              + (remap ? 8 : 0) + (clip ? 4 : 0)];
         Span<byte> s = buf.AsSpan();
-        s[0] = remap ? TagTexcoordRemap : mask ? TagVaryingMask : outFmt ? TagOutputFormat : Tag;
+        s[0] = clip ? TagFragmentClip : remap ? TagTexcoordRemap : mask ? TagVaryingMask : outFmt ? TagOutputFormat : Tag;
         s[1] = Vertex ? (byte)1 : (byte)0;
         BinaryPrimitives.WriteUInt64LittleEndian(s[2..], ProgramHash);
         BinaryPrimitives.WriteUInt64LittleEndian(s[10..], HintKey);
@@ -64,13 +66,18 @@ public sealed record ShaderRecipe(ulong ProgramHash, ulong HintKey, bool Vertex,
             BinaryPrimitives.WriteUInt64LittleEndian(s[(o + 8)..], shaderHints.TexcoordRemap);
         }
 
+        if (clip)
+        {
+            BinaryPrimitives.WriteUInt32LittleEndian(s[(o + 16)..], shaderHints.FragmentClip);
+        }
+
         return buf;
     }
 
     /// <summary>Null when the record is malformed or its hints no longer produce the recorded key.</summary>
     public static ShaderRecipe? Decode(ReadOnlySpan<byte> s)
     {
-        if (s.Length < 19 || s[0] is not (Tag or TagOutputFormat or TagVaryingMask or TagTexcoordRemap) || s[1] > 1)
+        if (s.Length < 19 || s[0] is not (Tag or TagOutputFormat or TagVaryingMask or TagTexcoordRemap or TagFragmentClip) || s[1] > 1)
         {
             return null;
         }
@@ -80,6 +87,7 @@ public sealed record ShaderRecipe(ulong ProgramHash, ulong HintKey, bool Vertex,
             TagOutputFormat => 4,
             TagVaryingMask => 8,
             TagTexcoordRemap => 16,
+            TagFragmentClip => 20,
             _ => 0
         };
         ulong program = BinaryPrimitives.ReadUInt64LittleEndian(s[2..]), hintKey = BinaryPrimitives.ReadUInt64LittleEndian(s[10..]);
@@ -129,14 +137,20 @@ public sealed record ShaderRecipe(ulong ProgramHash, ulong HintKey, bool Vertex,
             return null;
         }
 
-        ulong texcoordRemap = extra == 16 ? BinaryPrimitives.ReadUInt64LittleEndian(s[(o + 9)..]) : 0;
+        ulong texcoordRemap = extra >= 16 ? BinaryPrimitives.ReadUInt64LittleEndian(s[(o + 9)..]) : 0;
         if (extra == 16 && texcoordRemap == 0)
         {
             return null;
         }
 
+        uint fragmentClip = extra == 20 ? BinaryPrimitives.ReadUInt32LittleEndian(s[(o + 17)..]) : 0;
+        if (extra == 20 && fragmentClip == 0)
+        {
+            return null;
+        }
+
         var hints = new ShaderHints(tex, attrs, color, (s[o] & 1) != 0, outputFormat, (s[o] & 2) != 0, (s[o] & 4) != 0, varyingMask, (s[o] & 8) != 0, (s[o] & 16) != 0,
-            texcoordRemap, (s[o] & 32) != 0);
+            texcoordRemap, (s[o] & 32) != 0, FragmentClip: fragmentClip);
         // the key is the identity used by every cache: a record whose hints disagree with it is useless
         return hints.Key() == hintKey ? new ShaderRecipe(program, hintKey, s[1] != 0, hints) : null;
     }

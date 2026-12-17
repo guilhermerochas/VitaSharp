@@ -23,6 +23,8 @@ public sealed class ShaderGeneratorVersionTests
     private const int RecordedVersion = 42;
     /// <summary>The <see cref="TranslationHash"/> of <see cref="RecordedVersion"/>.</summary>
     private const string RecordedHash = "B3FAEE5CF0DE8085";
+    /// <summary>The same programs without clip distances (<see cref="ShaderGenerator.FarPlaneClip.Hardware"/>).</summary>
+    private const string RecordedHardwareHash = "0C56F5B5B6D27EDA";
 
     private static GxpProgram CodeProgram(ulong[] code, bool fragment, uint address)
     {
@@ -156,6 +158,24 @@ public sealed class ShaderGeneratorVersionTests
         Assert.True(hash == RecordedHash,
             $"the GLSL of the synthetic programs changed (hash {hash}, recorded {RecordedHash} for version {RecordedVersion}) without a GeneratorVersion bump: "
             + $"bump ShaderGenerator.GeneratorVersion and record its new value and RecordedHash = \"{hash}\" (if the change is intended)");
+    }
+
+    /// <summary>The same guard for a device without shaderClipDistance (Mali): the shaders of every draw without clip
+    /// distances of its own stay the ones in the phone's cache.</summary>
+    [Fact]
+    public void GlslWithoutClipDistancesChangesOnlyWithAGeneratorVersionBump()
+    {
+        ShaderGenerator.FarPlaneClip saved = ShaderGenerator.FarPlane;
+        ShaderGenerator.FarPlane = ShaderGenerator.FarPlaneClip.Hardware;
+        try
+        {
+            string hash = TranslationHash();
+            Assert.True(hash == RecordedHardwareHash, $"hash {hash}, recorded {RecordedHardwareHash} for version {RecordedVersion}");
+        }
+        finally
+        {
+            ShaderGenerator.FarPlane = saved;
+        }
     }
 
     /// <summary>The translation does not depend on the host's culture (the caches are shared by machines and the

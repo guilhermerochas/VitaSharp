@@ -104,6 +104,7 @@ public sealed class CanonicalHintsTests
         Assert.NotEqual(plain.CanonicalKey(), (plain with { FloatBitsOutput = true }).CanonicalKey());
         Assert.NotEqual(plain.CanonicalKey(), (plain with { VaryingMask = 0x30 }).CanonicalKey());
         Assert.NotEqual(plain.CanonicalKey(), (plain with { TexcoordRemap = 0x12 }).CanonicalKey());
+        Assert.NotEqual(plain.CanonicalKey(), (plain with { FragmentClip = 0x01 }).CanonicalKey());
         Assert.NotEqual(plain.CanonicalKey(), (plain with { Attributes = [(0, 4, 0)] }).CanonicalKey());
         // a render-target reinterpretation is its own shader
         Assert.NotEqual(plain.CanonicalKey(), Hints(0x0C000000 | ShaderGenerator.RtReinterpretHint(2, 2), 0).CanonicalKey());
