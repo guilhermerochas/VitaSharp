@@ -567,6 +567,7 @@ public sealed class CodeCache
     private void ModuleLoaded(LoadedModule module, bool heapRegion)
     {
         _store?.Open(module); // before its blocks are translated
+        _code.AheadModules.Add(module);
         List<CodeCacheEntry> entries = (_directory != null ? CodeCacheFile.Read(_directory, module.ImageHash, _configurationKey) : null) ?? [];
         (List<(uint Pc, bool Thumb)> targets, List<(uint Pc, bool Thumb, uint Mode)> vectors) = Targets(module, entries);
         bool started;

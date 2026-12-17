@@ -112,6 +112,12 @@ public sealed class CodePrecompiler
     private readonly Action<uint, List<(uint Pc, bool Thumb)>>? _pointersOf;
     private readonly ConcurrentDictionary<uint, byte> _expandedFunctions = new();
     private readonly HashSet<uint> _recordedFunctions = [];
+
+    /// <summary>The blocks of the code cache's list (bit 0: Thumb), sorted by the first thread that asks
+    /// (<see cref="IsListed"/>): the thread that starts the run does not wait for it.</summary>
+    private uint[] _listed = [];
+    private volatile bool _listedSorted;
+    private readonly Lock _listedLock = new();
     private readonly Util.ConcurrentULongSet _seen = new(); // every block queued (one key each, no node per key)
     /// <summary>The work of each priority. The cached blocks keep the order they first ran in and the flow is breadth
     /// first (both queues); the work around running code (<see cref="Priority.Running"/>, <see cref="Priority.Frontier"/>)
@@ -668,6 +674,75 @@ public sealed class CodePrecompiler
     /// <summary>Marks demand work apart (<see cref="GameplayPolicy.Demand"/>, <see cref="Add"/>).</summary>
     private const ulong DemandKey = 1ul << 34;
 
+    /// <summary>Marks a block that <see cref="ListedOnly"/> left out, and one of those the game reached: each counts once.</summary>
+    private const ulong CutKey = 1ul << 35;
+    private const ulong CutRanKey = 1ul << 36;
+
+    /// <summary><see cref="Util.EnvVars.PrecompileListedOnly"/>: on demand, after a block of the code cache's list only blocks
+    /// of the list are translated (tests may change it).</summary>
+    public static bool ListedOnly { get; set; } = Util.IdleSavings.AskedFor(Environment.GetEnvironmentVariable(Util.EnvVars.PrecompileListedOnly));
+
+    /// <summary>Leaves out the block at <paramref name="target"/>; it is translated if the game reaches it.</summary>
+    private void Cut((uint Pc, bool Thumb) target)
+    {
+        bool hasCode = _cache.TryGet(target.Pc, target.Thumb, out Block? block) && block is { JitState: not 0 };
+        if (!hasCode && _seen.TryAdd(Key(target.Pc, target.Thumb) | CutKey))
+        {
+            AheadCounts.Cut(_cache.AheadModules.Of(target.Pc));
+        }
+    }
+
+    /// <summary>The game reached <paramref name="block"/>: counted if it had been left out.</summary>
+    private void CountCutThatRan(Block block)
+    {
+        ulong key = Key(block.Start, block.Thumb);
+        if (_seen.Contains(key | CutKey) && _seen.TryAdd(key | CutRanKey))
+        {
+            AheadCounts.CutRan(_cache.AheadModules.Of(block.Start));
+        }
+    }
+
+    /// <summary>Whether an earlier session ran the block at (<paramref name="pc"/>, <paramref name="thumb"/>): the code cache's
+    /// list this run started with has it.</summary>
+    private bool IsListed(uint pc, bool thumb)
+    {
+        if (!_listedSorted)
+        {
+            lock (_listedLock)
+            {
+                if (!_listedSorted)
+                {
+                    Array.Sort(_listed);
+                    _listedSorted = true;
+                }
+            }
+        }
+
+        return Array.BinarySearch(_listed, pc | (thumb ? 1u : 0u)) >= 0;
+    }
+
+    /// <summary>Why the block of <paramref name="target"/> is translated (<see cref="AheadCounts"/>).</summary>
+    private AheadOrigin OriginOf((uint Pc, bool Thumb, int Depth) target, int level)
+    {
+        if (target.Depth == Reached)
+        {
+            return AheadOrigin.Reached;
+        }
+
+        if (target.Depth == NoFollowPastList)
+        {
+            return AheadOrigin.NextPastList;
+        }
+
+        bool start = level is (int)Priority.Cached or (int)Priority.Flow;
+        if (IsListed(target.Pc, target.Thumb))
+        {
+            return start ? AheadOrigin.StartListed : AheadOrigin.NextListed;
+        }
+
+        return start ? AheadOrigin.StartNew : AheadOrigin.NextNew;
+    }
+
     private bool Add((uint Pc, bool Thumb) target, Priority priority, int depth = 0, bool demand = false)
     {
         ulong key = Key(target.Pc, target.Thumb);
@@ -742,13 +817,21 @@ public sealed class CodePrecompiler
         var run = new CodePrecompiler(cache, space, follow, functionStart, pointersOf);
         run._budget = budget ?? BackgroundBudget.Shared;
         run._budget.Register(run);
+        var listed = new List<uint>();
         foreach (((uint Pc, bool Thumb) target, Priority priority) in seeds)
         {
+            if (priority == Priority.Cached)
+            {
+                listed.Add(target.Pc | (target.Thumb ? 1u : 0u));
+            }
+
             if (priority == Priority.Cached && functionStart?.Invoke(target.Pc) is { } function and not 0)
             {
                 run._recordedFunctions.Add(function); // read-only once the threads start
             }
         }
+
+        run._listed = [.. listed];
 
         foreach (((uint Pc, bool Thumb) target, Priority priority) in seeds)
         {
@@ -1099,7 +1182,9 @@ public sealed class CodePrecompiler
 
         exits.Clear();
         Block block = _cache.Get(target.Pc, target.Thumb);
-        bool compiled = Jit.CompileAheadOne(block, (byte)level, speculative);
+        // its counters: only a block that is translated now is looked up
+        ushort group = block.JitState == 0 ? AheadCounts.GroupOf(_cache.AheadModules.Of(target.Pc), OriginOf(target, level)) : (ushort)0;
+        bool compiled = Jit.CompileAheadOne(block, (byte)level, speculative, group);
         if (compiled)
         {
             Interlocked.Increment(ref _translated);
@@ -1113,7 +1198,7 @@ public sealed class CodePrecompiler
             StaticExitsOf(block, exits); // compiled already (an earlier priority, or the game): its exits still count
         }
 
-        if (_follow == null || !speculative || target.Depth == NoFollow || target.Depth == Reached || InRecordedFunction(block, (Priority)level))
+        if (_follow == null || !speculative || target.Depth is NoFollow or NoFollowPastList || target.Depth == Reached || InRecordedFunction(block, (Priority)level))
         {
             // the code cache says which blocks of these functions ran (all of a function's paths are seldom taken: in
             // Assassin's Creed III: Liberation the rest of the recorded functions was 140k blocks, of which 5% ran);
@@ -1284,9 +1369,29 @@ public sealed class CodePrecompiler
             JumpTableTargets(in block.Insts[^1], exits);
         }
 
+        // on demand, what follows a block of the list and is not in it: a way no recorded session took
+        CodePrecompiler owner = RunFor(block.Start) ?? this;
+        bool fromList = OnDemand && owner.IsListed(block.Start, block.Thumb);
+        if (ListedOnly && OnDemand)
+        {
+            owner.CountCutThatRan(block);
+        }
+
         foreach ((uint Pc, bool Thumb) exit in exits)
         {
-            if (RunFor(exit.Pc) is { } run && run.Add(exit, Priority.Running, NoFollow, demand: OnDemand))
+            if (RunFor(exit.Pc) is not { } run)
+            {
+                continue;
+            }
+
+            bool pastList = fromList && !run.IsListed(exit.Pc, exit.Thumb);
+            if (pastList && ListedOnly)
+            {
+                run.Cut(exit);
+                continue;
+            }
+
+            if (run.Add(exit, Priority.Running, pastList ? NoFollowPastList : NoFollow, demand: OnDemand))
             {
                 Interlocked.Increment(ref run._found);
             }
@@ -1327,6 +1432,10 @@ public sealed class CodePrecompiler
     /// <summary>The depth of a block the game reached first (<see cref="TranslateNext"/>): not followed, and not a
     /// guess (it ran), so not evicted either; a block evicted as a guess and then reached is translated once more.</summary>
     private const int Reached = -2;
+
+    /// <summary><see cref="NoFollow"/>, for a block that follows one of the code cache's list and is not in it
+    /// (<see cref="AheadOrigin.NextPastList"/>).</summary>
+    private const int NoFollowPastList = -3;
 
     /// <summary>Queues what <paramref name="block"/> leads to. <paramref name="reached"/>: the game ran it, so an exit into
     /// another run's module goes to that run (<see cref="RunFor"/>).</summary>

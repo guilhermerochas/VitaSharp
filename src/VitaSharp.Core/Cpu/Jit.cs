@@ -322,8 +322,8 @@ public static unsafe class Jit
     /// <summary>Compiles a block that has not been queued yet with the first backend, on the calling thread; false when
     /// it is already queued or compiled, or no backend takes it. <paramref name="priority"/> is recorded in
     /// <see cref="Block.AheadPriority"/>; a <paramref name="speculative"/> block counts in <see cref="SpeculativeBytes"/>
-    /// until it runs.</summary>
-    public static bool CompileAheadOne(Block b, byte priority = 0, bool speculative = false)
+    /// until it runs. <paramref name="group"/>: its counters (<see cref="AheadCounts.GroupOf"/>; 0: none).</summary>
+    public static bool CompileAheadOne(Block b, byte priority = 0, bool speculative = false, ushort group = 0)
     {
         if (!Enabled || b.Tier != 0 || Interlocked.CompareExchange(ref b.JitState, 1, 0) != 0)
         {
@@ -332,6 +332,7 @@ public static unsafe class Jit
 
         b.AheadPriority = priority;
         b.Speculative = speculative;
+        b.AheadGroup = group;
         Interlocked.Increment(ref s_inFlight);
         try
         {
@@ -384,6 +385,7 @@ public static unsafe class Jit
 
         Interlocked.Increment(ref EvictedBlocks);
         Interlocked.Add(ref EvictedBytes, size);
+        AheadCounts.GivenUp(b);
         if (entry != 0 && size > 0)
         {
             Native.NativeRuntime.Instance.Release(entry, size);
@@ -416,6 +418,8 @@ public static unsafe class Jit
         {
             Interlocked.Add(ref SpeculativeBytes, -CodeSize(b)); // it ran: no longer a guess
         }
+
+        AheadCounts.Ran(b, CodeSize(b));
 
         b.FirstUse = Interlocked.Increment(ref s_uses);
         if (b.NativeInfo is { MoveRecord: > 0 } info)
@@ -524,6 +528,7 @@ public static unsafe class Jit
                 }
             }
 
+            AheadCounts.Translated(b, dt, CodeSize(b));
             b.JitState = AheadPending; // last: from here the guest may publish it, or the precompilation evict it
             b.ReleaseInstructions(); // until it runs, its decoded instructions are only GC work (Block.Insts)
             return;

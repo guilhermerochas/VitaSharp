@@ -429,6 +429,11 @@ public static class CaptureContext
         // the keys in effect, who recorded the scenes, the host threads' cores and waits, and the guest threads' waits
         // for an emulated core; at the stop the recorder's and the clusters' windows cover the recording
         sb.AppendLine(MeasureKeys.Line(emu.Gpu.Backend));
+        foreach (string ahead in Cpu.AheadCounts.Lines())
+        {
+            sb.AppendLine(ahead);
+        }
+
         if (s_recorderWindow.Line(System.Diagnostics.Stopwatch.GetTimestamp()) is { } recorder)
         {
             sb.AppendLine(recorder);

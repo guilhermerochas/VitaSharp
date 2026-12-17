@@ -162,6 +162,8 @@ public sealed unsafe class Block
     /// <summary>Translated ahead on a guess of the analysis (not because an earlier session ran it): it may be evicted
     /// while it has not run (<see cref="Jit.EvictAhead"/>).</summary>
     public bool Speculative;
+    /// <summary>The counters of the block's module and origin (<see cref="AheadCounts.GroupOf"/>); 0: not counted.</summary>
+    internal ushort AheadGroup { get; set; }
     /// <summary>When the block's compiled code was first used (a process-wide sequence number; 0: not yet): the code
     /// cache keeps the blocks in this order, so the next boot translates what the game needs first, first.</summary>
     public long FirstUse;
@@ -768,6 +770,9 @@ public sealed unsafe class BlockCache
 
     /// <summary>The translated code kept between sessions, when the process has one.</summary>
     internal CodeStore? Store { get; set; }
+
+    /// <summary>The modules by address, for the counters of what is translated ahead.</summary>
+    internal AheadModules AheadModules { get; } = new();
 
     /// <summary>Test point: called in <see cref="Get"/> between decoding a block and adding it to the cache.</summary>
     internal Action<Block>? AfterDecode { get; set; }

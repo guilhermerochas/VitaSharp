@@ -573,6 +573,11 @@ public static class SessionReport
         }
 
         yield return VitaSharp.Core.Cpu.CodePrecompiler.BackgroundBudget.Shared.Line();
+        foreach (string ahead in VitaSharp.Core.Cpu.AheadCounts.Lines())
+        {
+            yield return ahead;
+        }
+
         yield return VitaSharp.Core.Cpu.Jit.RequestsLine();
 
         foreach (string l in SteadyThreadLines(proc, frames))
