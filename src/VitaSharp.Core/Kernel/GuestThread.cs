@@ -102,9 +102,18 @@ public sealed unsafe partial class GuestThread : KernelObject, IDisposable, Cpu.
     [SnapshotMissing(0)]
     public int CoreLostTo;
 
+    /// <summary>The guest cycles it had run on that core (the same report).</summary>
+    [SnapshotIgnore]
+    public long CoreLostAfterCycles;
+
     /// <summary>How many cores the thread got as a starved one (the F8 report's thread line).</summary>
     [SnapshotMissing(0)]
     public int StarvedTurns;
+
+    /// <summary>When the thread got its core (Stopwatch timestamp) and its <see cref="OwnCycles"/> then, and since when
+    /// another's hold keeps it in line (0: none does; Scheduler.MinHold.cs). A restored thread takes a core anew.</summary>
+    [SnapshotIgnore]
+    public long TurnSince, TurnStartCycles, HeldBackSince;
 
     /// <summary>The longest wait for an emulated core so far: host microseconds, and who held the cores when it ended
     /// (names, uids, priorities); shown in the thread description of the F8 report.</summary>

@@ -91,7 +91,12 @@ public sealed partial class Gxm : HleModule
         _notificationRegion = Emu.Memory.Alloc(1 << 20, "SceGxmNotificationRegion", MemoryRegion.User);
         GuestMemory.Fill(_notificationRegion, 0, 1 << 20);
         _displayMaxInFlight = (int)Math.Clamp(pendingMax, 1u, 3u);
-        CreateDisplayQueue();
+        lock (_displayLock)
+        {
+            _displayThread = null; // a thread of the session before this one that has not ended yet takes no entry of the new queue
+            CreateDisplayQueue();
+        }
+
         var t = K.CreateThread(DisplayQueueThreadName, 0, 64, 0x4000, 0, 0);
         t.HostBody = DisplayQueueThread;
         _displayThread = t;
@@ -122,8 +127,17 @@ public sealed partial class Gxm : HleModule
         while (true)
         {
             (uint data, GpuQueue.Fence done, GxmSyncObject? old, long oldDisplays, long inputReadUs) entry;
-            // a thread a state load let go, or a queue a state load dropped (the state had none): no more entries
-            if (_displayQueue is not { } queue || self.Core.StopRequested)
+            // a thread a state load let go, a queue a state load dropped (the state had none), or a thread that is still here
+            // after sceGxmTerminate and a new sceGxmInitialize (two threads took the new queue's entries): no more entries
+            bool current;
+            BoundedQueue<(uint, GpuQueue.Fence, GxmSyncObject?, long, long)>? queue;
+            lock (_displayLock)
+            {
+                current = ReferenceEquals(_displayThread, self);
+                queue = _displayQueue;
+            }
+
+            if (!current || queue == null || self.Core.StopRequested)
             {
                 break;
             }

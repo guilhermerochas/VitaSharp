@@ -29,7 +29,7 @@ public abstract class TestGameRunScriptTests : IDisposable
     public static TheoryData<string> Cases => new()
     {
         "no-ffmpeg", "ffmpeg", "no-ffmpeg-gfx-fail", "pass", "console-match", "console-diverge",
-        "voice-rule", "voice-rule-red", "voice-rule-not-done", "voice-rule-gfx-fail",
+        "voice-rule", "voice-rule-red", "voice-rule-not-done", "voice-rule-gfx-fail", "hold-rule", "hold-rule-red",
     };
 
     /// <summary>The fake dotnet: writes the scenario's results.txt under --data= and its log at --log=.</summary>
@@ -53,7 +53,7 @@ public abstract class TestGameRunScriptTests : IDisposable
           printf '# firmware 3.74 0x03740011\n'
           printf 'video\tinit\tOK\thandle 0x10\n'
           case "${scenario}" in
-            pass | console-* | voice-*) printf 'video\tpictures\tOK\t120 of 120\n' ;;
+            pass | console-* | voice-* | hold-*) printf 'video\tpictures\tOK\t120 of 120\n' ;;
             *) printf 'video\tpictures\tFAIL\t0 of 120\n' ;;
           esac
           if [[ "${scenario}" == "no-ffmpeg-gfx-fail" ]]; then
@@ -66,6 +66,13 @@ public abstract class TestGameRunScriptTests : IDisposable
             fi
             printf 'audio\tngs_stream_refilled_core0_busy\t%s\tareas=%s\n' "${voice}" "$(cat "$(dirname "${results}")/only_areas" 2>/dev/null)"
             printf 'audio\tngs_stream_splice_header_then_block\t%s\t40 seen\n' "${voice}"
+          fi
+          if [[ "${scenario}" == hold-* ]]; then
+            hold=FAIL
+            if [[ "${VITASHARP_SCHED_MIN_HOLD:-}" == "1" && "${scenario}" != "hold-rule-red" ]]; then
+              hold=OK
+            fi
+            printf 'audio\tngs_stream_splice_nobody_woken\t%s\tareas=%s\n' "${hold}" "$(cat "$(dirname "${results}")/only_areas" 2>/dev/null)"
           fi
           if [[ "${scenario}" == "voice-rule-gfx-fail" ]]; then
             printf 'gfx\ttriangle_fan\tFAIL\tright FF000000 left FF000000\n'
@@ -140,6 +147,16 @@ public abstract class TestGameRunScriptTests : IDisposable
                 Assert.True(result.ExitCode != 0, result.Output);
                 Assert.Contains("audio\tngs_stream_refilled_core0_busy\tSKIP\toff by default", results);
                 Assert.Contains("gfx\ttriangle_fan\tFAIL", results);
+                break;
+            case "hold-rule":
+                Assert.True(result.ExitCode == 0, result.Output);
+                Assert.Contains("audio\tngs_stream_splice_nobody_woken\tSKIP\toff by default; OK with VITASHARP_SCHED_MIN_HOLD=1 (areas=audio): areas=\n", results);
+                Assert.DoesNotContain("VITASHARP_SCHED_STARVED_PICK=1", result.Output);
+                break;
+            case "hold-rule-red":
+                Assert.True(result.ExitCode != 0, result.Output);
+                Assert.Contains("the voice checks fail with the rule on too", result.Output);
+                Assert.Contains("audio\tngs_stream_splice_nobody_woken\tFAIL", results);
                 break;
             default:
                 throw new ArgumentOutOfRangeException(nameof(testCase), testCase, null);
