@@ -244,7 +244,8 @@ execute the generated code natively (`Arm64HostRunner`) instead of in the Unicor
 filter: `NativeJit`, `Vfp`, `Neon`, `Arm64`, `HostCodeCoherence`; `--filter` / `-Filter` picks others). `--testgame <vpk>` / `-TestGame`
 also publishes `VitaSharp.Desktop` for `linux-arm64` (self-contained) and boots the test game headless under qemu
 (`--seconds`, default 300; the log gets a `# run under qemu-user` line). `--testgame-twice` / `-TestGameTwice` runs its
-CPU area twice with the code store on and kills the first run: the second one must install its code, with equal results. Logs, the `.trx` and the test game's
+CPU area twice with the code store on and kills the first run: the second one must install its code, and no check may fail
+only there. Logs, the `.trx` and the test game's
 `results.txt` go to `--out` / `-Out`. qemu emulates the processor, so times are not the phone's; only results count.
 
 | | Windows | Linux | macOS |

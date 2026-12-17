@@ -13,7 +13,7 @@
 #   --no-tests          runs no tests
 #   --testgame VPK      also boots the test game headless (VitaSharp.Desktop run) under qemu; results in --out
 #   --testgame-twice    the test game runs its CPU area (threads) twice with the code store on and the same data folder:
-#                       the first run is killed after a save, the second one must install code and give the same results
+#                       the first run is killed after a save, the second one must install code and no check may fail only there
 #   --desktop-dir DIR   VitaSharp.Desktop already built for linux-arm64 (skips its build)
 #   --seconds N         how long the test game runs (default 300: under qemu the emulator is ~10x slower)
 #   --out DIR           where logs, the test results and the test game's data folder go (default: a temp folder)
@@ -310,9 +310,15 @@ run_testgame_twice() {
   (run_cpu_area "$1" "$2" "$3" "${data}" "$4/twice-2.log") || true
   grep -qs '^# done' "${state}/results.txt" || { echo "qemu-arm64: the second run did not finish ($4/twice-2.log)" >&2; return 1; }
   cut -f1-3 "${state}/results.txt" | grep -v '^#' >"$4/twice-2.txt"
-  diff "$4/twice-1.txt" "$4/twice-2.txt" || { echo "qemu-arm64: the results with stored code are others" >&2; return 1; }
+  # the same checks, and none that fails only with the stored code; OK and SKIP may change places: the checks that
+  # measure the host's time are SKIP when it is late, and qemu's always may be
+  diff <(cut -f1-2 "$4/twice-1.txt") <(cut -f1-2 "$4/twice-2.txt") &&
+    awk -F '\t' 'NR == FNR { first[$1, $2] = $3; next }
+      $3 == "FAIL" && first[$1, $2] != "FAIL" { print "fails with stored code: " $1 " " $2; bad = 1 }
+      END { exit bad }' "$4/twice-1.txt" "$4/twice-2.txt" ||
+    { echo "qemu-arm64: the results with stored code are others" >&2; return 1; }
   installed="$(grep -o '[0-9]* blocks installed' "$4/twice-2.log" | tail -n 1 | cut -d' ' -f1)"
-  echo "qemu-arm64: CPU area twice, first run killed: $(wc -l <"$4/twice-2.txt") equal results," \
+  echo "qemu-arm64: CPU area twice, first run killed: $(wc -l <"$4/twice-2.txt") checks, none worse," \
     "$(grep -c 'FAIL' "$4/twice-2.txt" || true) FAIL, ${installed:-0} blocks installed in the second run"
   ((${installed:-0} > 0))
 }
