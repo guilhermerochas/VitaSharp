@@ -66,7 +66,8 @@ public static class MeasureKeys
     {
         bool running = RuntimeInformation.ProcessArchitecture == Architecture.Arm64 && NativeRuntime.IsCreated;
         return $", {EnvVars.JitHotCode} {(running ? State(NativeRuntime.HotCode) : "no ARM64 code")}"
-            + $", {EnvVars.JitCodeStore} {(running ? State(Cpu.CodeStore.Enabled) : "no ARM64 code")}";
+            + $", {EnvVars.JitCodeStore} {(running ? State(Cpu.CodeStore.Enabled) : "no ARM64 code")}"
+            + $", {EnvVars.JitFaultMarks} {(running ? State(Arm64Emitter.GroupFaultMarks) : "no ARM64 code")}";
     }
 
     /// <summary>The keys of the CPU work that act on every system: the old behaviour next to the new one in a

@@ -15,6 +15,9 @@
  * VLDM, NEON multiplications by a scalar and VSTM on matrices aligned to 4 bytes only, against the same product in C on
  * small integers (exact in single precision), and copies of 32 bytes with VLDM/VSTM at every word offset around a page
  * boundary, with the bytes next to the copy untouched.
+ * Runs of stores through one base register too (on Android they share their dirty-page marks): VSTM, STM and single stores
+ * in one go at every word offset around a page boundary, before and after the program has a data abort handler (the
+ * translated code is another one then), with every word of both pages as the same stores written one by one in C.
  * Code outside every module too (a block of sceKernelAllocMemBlockForVM, what a program's own translator writes): small
  * functions that call each other, written, run, written again with other values and run again.
  */
@@ -276,6 +279,69 @@ static unsigned int copy_across_pages(void)
     return checksum;
 }
 
+#define GROUP_WORDS 28
+
+/* 16 words with VSTM, 8 with STM, then 4 with single stores and loads of what was just written between them. */
+static void __attribute__((noinline)) store_group(unsigned int *to, const unsigned int *from)
+{
+    __asm__ volatile("vldmia %[from]!, {d0-d7}\n\t"
+                     "ldmia %[from]!, {r2-r6, r8, r9, r12}\n\t"
+                     "vstmia %[to]!, {d0-d7}\n\t"
+                     "stmia %[to]!, {r2-r6, r8, r9, r12}\n\t"
+                     "ldmia %[from], {r2-r5}\n\t"
+                     "str r2, [%[to]]\n\t"
+                     "ldr r6, [%[to], #-4]\n\t"
+                     "str r3, [%[to], #4]\n\t"
+                     "ldr r8, [%[to]]\n\t"
+                     "str r4, [%[to], #8]\n\t"
+                     "eor r5, r5, r6\n\t"
+                     "eor r5, r5, r8\n\t"
+                     "str r5, [%[to], #12]\n\t"
+                     : [to] "+r"(to), [from] "+r"(from)
+                     :
+                     : "r2", "r3", "r4", "r5", "r6", "r8", "r9", "r12", "d0", "d1", "d2", "d3", "d4", "d5", "d6", "d7", "memory");
+}
+
+/* The same groups at every word offset across the boundary of the two pages; the first wrong word is in the detail. */
+void test_jit_state_store_groups(const char *check)
+{
+    int wrongRound = -1;
+    int wrongWord = -1;
+    unsigned int from[GROUP_WORDS];
+    for (int round = 0; round < 40 * (GROUP_WORDS + 1) && wrongRound < 0; round++)
+    {
+        int start = COPY_PAGE / 4 - GROUP_WORDS + round % (GROUP_WORDS + 1);
+        for (int i = 0; i < COPY_PAGE / 2; i++)
+        {
+            g_copyMemory[i] = 0x5AFE0000u + (unsigned int)i;
+        }
+
+        for (int i = 0; i < GROUP_WORDS; i++)
+        {
+            from[i] = (unsigned int)(round * 8191 + i + 1) * 0x01000193u;
+        }
+
+        store_group(g_copyMemory + start, from);
+        for (int i = 0; i < COPY_PAGE / 2 && wrongRound < 0; i++)
+        {
+            int word = i - start;
+            unsigned int expected = 0x5AFE0000u + (unsigned int)i;
+            if (word >= 0 && word < GROUP_WORDS)
+            {
+                expected = word < GROUP_WORDS - 1 ? from[word] : from[word] ^ from[23] ^ from[24];
+            }
+
+            if (g_copyMemory[i] != expected)
+            {
+                wrongRound = round;
+                wrongWord = i;
+            }
+        }
+    }
+
+    result_check(AREA, check, wrongRound < 0, "round %d, word %d (-1: none wrong)", wrongRound, wrongWord);
+}
+
 #define WRITTEN_BLOCK (1024 * 1024)
 #define WRITTEN_FUNCTIONS 64
 
@@ -385,5 +451,6 @@ void test_jit_state_run(void)
     int wrongValue = check_matrix_products();
     result_check(AREA, "jit_state_vfp_matrix_word_aligned", wrongValue == 0, "first wrong value %d (0: none)", wrongValue);
     check_mix("jit_state_vfp_copy_across_pages", copy_across_pages(), 0x953029D8u);
+    test_jit_state_store_groups("jit_state_store_groups");
     check_written_code();
 }
