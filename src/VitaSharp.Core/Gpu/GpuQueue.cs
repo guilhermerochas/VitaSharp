@@ -769,10 +769,22 @@ public sealed partial class GpuQueue : IDisposable
         t.Process.OpenSceneThread = cmd is BeginSceneCommand ? t : null;
     }
 
+    /// <summary>Held while a command gets its number and its place in the queue.</summary>
+    private readonly Lock _enqueueLock = new();
+
     private long Enqueue(GpuCommand cmd)
     {
-        cmd.Sequence = Interlocked.Increment(ref _submitted);
-        _queue.Enqueue(cmd);
+        long sequence;
+        // The number and the place are one step: "complete up to N" (Completed) means every command before N ran. Between
+        // the two, a command of another thread (the display queue's flip) got the next number and the place in front: once
+        // it had run, sceGxmFinish returned with its own scene still in the queue, and the game read old memory.
+        lock (_enqueueLock)
+        {
+            sequence = Interlocked.Increment(ref _submitted);
+            cmd.Sequence = sequence;
+            _queue.Enqueue(cmd);
+        }
+
         // wake the worker only when it sleeps: a Release per command took the semaphore's lock on both threads for
         // every draw (the worker also took it back with Wait(0))
         if (!s_lightSignals)
@@ -784,7 +796,7 @@ public sealed partial class GpuQueue : IDisposable
             _available.Release();
         }
 
-        return cmd.Sequence;
+        return sequence; // (a draw may already be back in the pool)
     }
 
     /// <summary>VITASHARP_GPU_QUEUE_LIGHT (default on): the submit/complete handshake signals only a sleeping side
