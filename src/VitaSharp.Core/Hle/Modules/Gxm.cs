@@ -3005,6 +3005,7 @@ public sealed partial class Gxm : HleModule
         byte* memory = GuestMemory.Base; // looked up once: a draw reads ~20 words of guest memory here
         uint vertexState = GuestMemory.ReadAt<uint>(memory, c.Handle + GxmContext.PrecomputedVertexStateOffset);
         uint fragmentState = GuestMemory.ReadAt<uint>(memory, c.Handle + GxmContext.PrecomputedFragmentStateOffset);
+        timer.EndPart(DrawStatePart.Context);
         GxmVertexProgram? vp = c.VertexProgram;
         GxmFragmentProgram? fp = c.FragmentProgram;
         if (vertexState != 0)
@@ -3018,6 +3019,7 @@ public sealed partial class Gxm : HleModule
         }
 
         vp = _vertexPrograms.GetValueOrDefault(GuestMemory.ReadAt<uint>(memory, draw)) ?? vp;
+        timer.EndPart(DrawStatePart.Programs);
         // Draw copies the bindings into the pooled command: no arrays cloned per draw
         uint[] vUbs = c.VertexUniformBuffers, fUbs = c.FragmentUniformBuffers;
         GxmTextureDesc[] vTex = c.VertexTextures, fTex = c.FragmentTextures;
@@ -3039,6 +3041,7 @@ public sealed partial class Gxm : HleModule
         int streamCount = Math.Min((int)GuestMemory.ReadAt<ushort>(memory, draw + 12), streams.Length);
         new ReadOnlySpan<uint>(memory + GuestMemory.ReadAt<uint>(memory, draw + 8), streamCount).CopyTo(streams);
         streams.AsSpan(streamCount).Clear();
+        timer.EndPart(DrawStatePart.Tables);
         return Draw(c, vp, fp, vUbs, fUbs, vTex, fTex, streams, GuestMemory.ReadAt<uint>(memory, draw + 4), GuestMemory.ReadAt<uint>(memory, draw + 16),
             GuestMemory.ReadAt<uint>(memory, draw + 20), GuestMemory.ReadAt<uint>(memory, draw + 24), GuestMemory.ReadAt<uint>(memory, draw + 28), ref timer);
     }

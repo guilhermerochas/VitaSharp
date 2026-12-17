@@ -625,7 +625,7 @@ public static class EnvVars
     /// share one copy (Hle/Modules/Gxm.CopySplit).</summary>
     public const string UbShare = "VITASHARP_UB_SHARE";
     /// <summary>=0: the PERF draw body line (the time of each step of a draw call on the game's thread, one call in 17
-    /// timed; Gpu/DrawStageStats) is not measured. Default: on.</summary>
+    /// timed; Gpu/DrawStageStats; the precomputed draws' state stage in its parts) is not measured. Default: on.</summary>
     public const string DrawStages = "VITASHARP_DRAW_STAGES";
     /// <summary>=0 (A/B): the held scenes' geometry copies (Gpu/GeometrySnapshot) use the old pool: last in first out,
     /// copy arrays above 8 MB dropped when their draws ran. Default: each free snapshot keeps its copy array and a kick

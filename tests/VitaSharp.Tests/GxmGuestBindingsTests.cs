@@ -436,6 +436,40 @@ public sealed class GxmGuestBindingsTests : IDisposable
         }
     }
 
+    /// <summary>PERF draw body: the calls of sceGxmDrawPrecomputed that are timed say what their state stage is made of.</summary>
+    [Fact]
+    public void ThePrecomputedDrawsTimeThePartsOfTheirState()
+    {
+        Scene s = Setup();
+        uint ctx = Context();
+        Precomputed p = MakePrecomputed(s);
+        WriteState(p.VertexState, p.VertexTables, 2, 14, 0x8200_0000, swapped: false);
+        WriteState(p.FragmentState, p.FragmentTables, 8, 14, 0x8300_0000, swapped: false);
+        bool enabled = DrawStageStats.Enabled;
+        DrawStageStats.Enabled = true;
+        try
+        {
+            Assert.Equal(0, Call(Gxm, "sceGxmBeginScene", ctx, 0u, s.Rt, 0u, 0u, s.Sync, s.Color, 0u));
+            Invoke(Gxm, "sceGxmSetPrecomputedVertexState", ctx, p.VertexState);
+            Invoke(Gxm, "sceGxmSetPrecomputedFragmentState", ctx, p.FragmentState);
+            DrawStageStats.Line(0);
+            for (int draw = 0; draw < 40 * DrawStageStats.Sample; draw++)
+            {
+                Assert.Equal(0, Call(Gxm, "sceGxmDrawPrecomputed", ctx, p.Draw));
+            }
+
+            Assert.Matches(@"sceGxmDrawPrecomputed 680 calls/frame.*\(us: state \S+ \[context \S+, programs \S+, tables \S+, checks \S+\], uniforms", DrawStageStats.Line(1));
+            Assert.Equal(0, Call(Gxm, "sceGxmEndScene", ctx, 0u, 0u));
+            Assert.Equal(0, Call(Gxm, "sceGxmFinish", ctx));
+            _harness.Emu.Gpu.WaitIdle();
+        }
+        finally
+        {
+            DrawStageStats.Enabled = enabled;
+            DrawStageStats.Line(0);
+        }
+    }
+
     /// <summary>Fails without the change: the context's bindings were copied to the scratch arrays of the precomputed states
     /// in every precomputed draw, also when the state replaced them or there was none.</summary>
     [Fact]

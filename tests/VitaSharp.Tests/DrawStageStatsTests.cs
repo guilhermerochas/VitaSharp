@@ -120,6 +120,52 @@ public sealed class DrawStageStatsTests : IDisposable
         Assert.Contains($"sceGxmDrawPrecomputed {100 * DrawStageStats.Sample} calls/frame", DrawStageStats.Line(2));
     }
 
+    /// <summary>The state stage of the precomputed draws says what it is made of, for the calls of its own window; the total
+    /// does not count the parts again, and what no part timed is the checks.</summary>
+    [Fact]
+    public void TheStateOfAPrecomputedDrawIsSplit()
+    {
+        Draws(precomputed: true, 2 * DrawStageStats.Sample);
+        DrawStageStats.Add(true, DrawStage.State, Milliseconds(20));
+        DrawStageStats.AddPart(DrawStatePart.Context, Milliseconds(2));
+        DrawStageStats.AddPart(DrawStatePart.Programs, Milliseconds(4));
+        DrawStageStats.AddPart(DrawStatePart.Tables, Milliseconds(6));
+
+        string line = DrawStageStats.Line(1);
+
+        double total = 10000;
+        string split = $"state {total:F2} [context {1000.0:F2}, programs {2000.0:F2}, tables {3000.0:F2}, checks {4000.0:F2}], uniforms";
+        Assert.Contains($"sceGxmDrawPrecomputed {2 * DrawStageStats.Sample} calls/frame, {total:F2} us each", line);
+        Assert.Contains(split, line);
+        Assert.Contains(Kind("sceGxmDraw", 0, 0, 0) + ";", line); // the other kind has no parts
+        Assert.DoesNotContain("[context", DrawStageStats.Line(2));
+    }
+
+    /// <summary>The parts are timed only in the timed calls, leave the stage whole and make no garbage.</summary>
+    [Fact]
+    public void OnlyATimedCallTimesTheParts()
+    {
+        DrawStageTimer untimed = default;
+        var timed = new DrawStageTimer(Stopwatch.GetTimestamp() - Milliseconds(5), precomputed: true);
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        for (int i = 0; i < 1000; i++)
+        {
+            untimed.EndPart(DrawStatePart.Tables);
+        }
+
+        Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
+        Draws(precomputed: true, DrawStageStats.Sample);
+        Assert.DoesNotContain("[context", DrawStageStats.Line(1));
+
+        Draws(precomputed: true, DrawStageStats.Sample);
+        timed.EndPart(DrawStatePart.Context);
+        timed.End(DrawStage.State);
+        string line = DrawStageStats.Line(2);
+        string number = System.Text.RegularExpressions.Regex.Match(line, @"sceGxmDrawPrecomputed .* state (\d+)").Groups[1].Value;
+        Assert.True(int.Parse(number, System.Globalization.CultureInfo.InvariantCulture) >= 5000, line); // the part did not shorten the stage
+        Assert.Contains("[context", line);
+    }
+
     /// <summary>Neighbour: switched off, a call is neither counted nor timed.</summary>
     [Fact]
     public void SwitchedOffNothingIsCounted()
