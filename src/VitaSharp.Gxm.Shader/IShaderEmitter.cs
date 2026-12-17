@@ -1,0 +1,85 @@
+namespace VitaSharp.Core.Gxm.Shader;
+
+/// <summary>
+/// What the translator writes a shader through: typed values and the statements that use them. <see cref="GlslEmitter"/>
+/// writes GLSL; <c>SpirvEmitter</c> also keeps the operations, to write SPIR-V without a GLSL compiler. What has no
+/// method here yet is GLSL text (<see cref="Raw"/>, or a <see cref="Val"/> built from text): only shaderc compiles it.
+/// </summary>
+public interface IShaderEmitter
+{
+    /// <summary>The GLSL statements so far.</summary>
+    string Body { get; }
+
+    /// <summary>Nesting of the current statement (1: the top level of main).</summary>
+    int Depth { get; set; }
+
+    /// <summary>What is being translated, the reason reported when the shader needs GLSL.</summary>
+    string Context { get; set; }
+
+    Val Constant(string glsl, char kind, uint bits);
+
+    /// <summary>One operator of <see cref="ShaderOp"/> (<see cref="ShaderOp.Abs"/> and after).</summary>
+    Val Apply(ShaderOp op, char kind, int count, params ReadOnlySpan<Val> args);
+
+    Val Convert(Val value, char kind);
+
+    Val Splat(Val scalar, int count);
+
+    Val Compose(IReadOnlyList<Val> components, char kind);
+
+    /// <summary>One component of a value (a scalar gives itself, whatever the index).</summary>
+    Val Component(Val value, int index);
+
+    /// <summary>A 32-bit register word, as a float.</summary>
+    Val Word(Bank bank, int word);
+
+    Val Input(string name, int location, char kind, int count, bool centroid);
+
+    Val Output(string name, int location);
+
+    Val BuiltIn(ShaderBuiltIn builtIn);
+
+    Val ClipDistance(int index);
+
+    Val RenderInfo(RenderInfoField field);
+
+    /// <summary>Declares a local variable holding <paramref name="value"/>.</summary>
+    Val Declare(Val value, string name);
+
+    /// <summary>Writes a variable, a register word or a component of either.</summary>
+    void Assign(Val target, Val value);
+
+    void ClearBank(Bank bank);
+
+    void ClearIndexRegisters();
+
+    void If(Val condition);
+
+    void Else();
+
+    void EndIf();
+
+    void Comment(string text);
+
+    /// <summary>A GLSL statement as text.</summary>
+    void Raw(string glsl);
+}
+
+/// <summary>The register banks' names and the text helpers both emitters share.</summary>
+internal static class ShaderEmitterText
+{
+    public const string Components = "xyzw";
+
+    public static string BankName(Bank bank) => bank switch
+    {
+        Bank.Temp => "r",
+        Bank.PrimAttr => "pa",
+        Bank.Output => "o",
+        Bank.SecAttr => "sa",
+        Bank.FpInternal => "fi",
+        _ => "",
+    };
+
+    /// <summary>The same value with the GLSL text the shader always had, where it differs from the operators' own.</summary>
+    public static Val As(this Val value, string glsl) => value with { E = glsl };
+}

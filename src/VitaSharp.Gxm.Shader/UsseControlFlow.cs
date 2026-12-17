@@ -429,6 +429,7 @@ public sealed partial class UsseTranslator
     {
         foreach (CfNode cfNode in cfBlock.Children)
         {
+            _emitter.Context = "control flow";
             switch (cfNode)
             {
                 case CfCode c:
@@ -461,9 +462,9 @@ public sealed partial class UsseTranslator
                     EmitBlock(cd.IfBlock);
                     if (cd.ElseBlock != null)
                     {
-                        _indent--;
+                        _emitter.Depth--;
                         Line("} else {");
-                        _indent++;
+                        _emitter.Depth++;
                         EmitBlock(cd.ElseBlock);
                     }
                     Close();
@@ -487,13 +488,15 @@ public sealed partial class UsseTranslator
         bool cond = cfCode.Condition != 0 && !(cfCode.Size == 1 && (_code[cfCode.Offset] >> 59) == 0b10001);
         if (cond)
         {
+            _emitter.Context = "predicate";
             Open($"if ({Condition(cfCode.Condition)})");
         }
 
         for (uint pc = cfCode.Offset; pc < cfCode.Offset + cfCode.Size && pc < _code.Length; pc++)
         {
             UsseInst usseInst = UsseDecoder.Decode(_code[pc]);
-            Line($"// {pc}: {usseInst.Op} {_code[pc]:X16}");
+            _emitter.Comment($"{pc}: {usseInst.Op} {_code[pc]:X16}");
+            _emitter.Context = $"instruction {usseInst.Op}";
             Translate(usseInst);
         }
         if (cond)

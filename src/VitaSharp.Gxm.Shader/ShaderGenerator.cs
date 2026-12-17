@@ -1179,11 +1179,12 @@ float packC10(vec3 c) {
         if (program.ThreadBufferCount > 0)
         {
             uint n = Math.Max(1, program.ThreadBufferCount / (4 * 4 * 4));
-            t.Line($"// thread buffer ({n} floats)");
+            t.Emitter.Comment($"thread buffer ({n} floats)");
             decl.AppendLine($"float thread_buffer[{n}];");
         }
 
         // ---- copy register-resident uniform blocks into SA
+        t.Emitter.Context = "uniform buffers";
         foreach (UniformBufferDesc uniformBufferDesc in input.UniformBuffers)
         {
             if (uniformBufferDesc.Index >= 15 || uniformBufferDesc.RegBlockSize == 0)
@@ -1240,6 +1241,7 @@ float packC10(vec3 c) {
         }
 
         // ---- program inputs
+        t.Emitter.Context = "program inputs";
         int inAllocated = 0;
         var literals = new List<(uint Offset, float Value)>();
         foreach (ProgramInputItem programInputItem in input.Inputs)
@@ -1282,13 +1284,13 @@ float packC10(vec3 c) {
                         {
                             // a split slot: its own binding, selected by the address flag
                             long baseAddr = SplitFlag(bb.Split) + u.Base;
-                            t.Store(reg, new Val(baseAddr.ToString(), 'i', 1), 1);
+                            t.Store(reg, t.Emitter.Constant(baseAddr.ToString(), 'i', (uint)baseAddr), 1);
                             t.ConstantPointerWords.Add(reg.Num);
                         }
                         else
                         {
                             int baseAddr = (found ? bb.Base : 0) + (int)u.Base;
-                            t.Store(reg, new Val(baseAddr.ToString(), 'i', 1), 1);
+                            t.Store(reg, t.Emitter.Constant(baseAddr.ToString(), 'i', (uint)baseAddr), 1);
                             t.ConstantPointerWords.Add(reg.Num);
                         }
                     }
@@ -1308,7 +1310,7 @@ float packC10(vec3 c) {
                     if (a.Semantic == 15 || a.Semantic == 16)
                     {
                         reg.Type = DataType.UInt32;
-                        t.Store(reg, new Val(a.Semantic == 15 ? "uint(gl_VertexIndex)" : "uint(gl_InstanceIndex)", 'u', 1), 1);
+                        t.Store(reg, t.Emitter.Convert(t.Emitter.BuiltIn(a.Semantic == 15 ? ShaderBuiltIn.VertexIndex : ShaderBuiltIn.InstanceIndex), 'u'), 1);
                         break;
                     }
                     int location = inAllocated / 4;
@@ -1372,7 +1374,7 @@ float packC10(vec3 c) {
             reg.Bank = Bank.SecAttr;
             reg.Num = (int)off;
             reg.Type = DataType.F32;
-            t.Store(reg, new Val(UsseTranslator.F(val), 'f', 1), 1);
+            t.Store(reg, t.Literal(val), 1);
         }
 
         if (!vertex)
@@ -1385,14 +1387,14 @@ float packC10(vec3 c) {
         // hold the word an earlier program of the scene left in the tile (TileWord1), loaded before this point
         if (vertex)
         {
-            t.Line("for (int k = 0; k < o.length(); k++) o[k] = vec4(0.0);");
+            t.Emitter.ClearBank(Bank.Output);
         }
         // Temporaries start at zero: programs write parts of a register (a 16-bit VBW into the low half) and read the
         // whole word back; an uninitialised GLSL local made those upper bits undefined (driver-dependent garbage that
         // changed every frame: Tearaway's skinned meshes indexed bone matrices far out of range).
-        t.Line("for (int k = 0; k < r.length(); k++) r[k] = vec4(0.0);");
-        t.Line("for (int k = 0; k < fi.length(); k++) fi[k] = vec4(0.0);");
-        t.Line("idx[0] = 0; idx[1] = 0;");
+        t.Emitter.ClearBank(Bank.Temp);
+        t.Emitter.ClearBank(Bank.FpInternal);
+        t.Emitter.ClearIndexRegisters();
         if (program.SecondaryInstrCount > 0)
         {
             t.TranslateProgram(ReadCode(program, program.SecondaryProgramStart, program.SecondaryInstrCount), true);
@@ -1403,6 +1405,7 @@ float packC10(vec3 c) {
             t.TranslateProgram(ReadCode(program, program.PrimaryProgramStart, (int)program.PrimaryInstrCount), false);
         }
 
+        t.Emitter.Context = vertex ? "vertex outputs" : "colour output";
         if (vertex)
         {
             result.MeasuresPositionRange = EmitVertexFinalize(program, t, decl, hints.VaryingMask, hints.ScaledPointSize, hints.TexcoordRemap,
@@ -1424,6 +1427,7 @@ float packC10(vec3 c) {
             // the far-plane clip without gl_ClipDistance, after everything else: texture derivatives stay in uniform
             // control flow, the fragment's outputs are dropped with it
             decl.AppendLine("layout(location = 14) in float v_FarClip;");
+            t.Emitter.Context = "far plane discard";
             t.Line("if (v_FarClip < 0.0) discard;");
         }
 
@@ -1820,19 +1824,22 @@ float packC10(vec3 c) {
         {
             n = Math.Max(n, 1);
             decl.AppendLine($"layout(location = {location}) in {(n == 1 ? scalarT : vecT + n)} {name};");
-            string value = name;
+            Val value = usseTranslator.Emitter.Input(name, location, kind, n, centroid: false);
             // 3-component 8/16-bit vertex formats may be fetched as 4 components: the 4th must read as 1
             if (n == 4 && hintCount == 3)
             {
-                value = kind switch
+                IShaderEmitter emitter = usseTranslator.Emitter;
+                Val one = kind switch
                 {
-                    'f' => $"vec4({name}.xyz, 1.0)",
-                    'i' => $"ivec4({name}.xyz, 1)",
-                    _ => $"uvec4({name}.xyz, 1u)"
+                    'f' => emitter.Constant("1.0", 'f', BitConverter.SingleToUInt32Bits(1f)),
+                    'i' => emitter.Constant("1", 'i', 1),
+                    _ => emitter.Constant("1u", 'u', 1)
                 };
+                value = emitter.Compose([emitter.Component(value, 0), emitter.Component(value, 1), emitter.Component(value, 2), one], kind)
+                    .As($"{vecT}4({name}.xyz, {one})");
             }
 
-            usseTranslator.Store(reg, new Val(value, kind, n), (1 << n) - 1);
+            usseTranslator.Store(reg, value, (1 << n) - 1);
             result.VertexInputs.Add(new VertexInputInfo(regIndex, location, kind, n, 1));
         }
         else
@@ -1911,14 +1918,16 @@ float packC10(vec3 c) {
                 }
 
                 int numComp = (int)((gxpAttributeDescriptor.AttributeInfo >> 22) & 3) + 1;
-                string src;
+                IShaderEmitter emitter = usseTranslator.Emitter;
+                Val v;
                 if ((inputId & 0x40000000) != 0)
                 {
-                    src = "vec4(gl_PointCoord, 0.0, 1.0)";
+                    v = new Val("vec4(gl_PointCoord, 0.0, 1.0)", 'f', 4);
                 }
                 else if (inputId == 0xD000)
                 {
-                    src = "(gl_FragCoord / vec4(rinfo.res_multiplier, rinfo.res_multiplier, 1.0, 1.0))";
+                    Val scale = emitter.RenderInfo(RenderInfoField.ResMultiplier), one = usseTranslator.Literal(1f);
+                    v = emitter.Apply(ShaderOp.Divide, 'f', 4, emitter.BuiltIn(ShaderBuiltIn.FragCoord), emitter.Compose([scale, scale, one, one], 'f'));
                 }
                 else
                 {
@@ -1929,7 +1938,7 @@ float packC10(vec3 c) {
                         0xB000 => ("v_Color1", 2),
                         _ => ($"v_TexCoord{inputId / 0x1000}", 4 + (int)(inputId / 0x1000)),
                     };
-                    src = Varying(loc, name);
+                    v = emitter.Input(Varying(loc, name), loc, 'f', 4, centroid: true);
                     if (inputId <= 0x9000)
                     {
                         coords[inputId / 0x1000] = name;
@@ -1939,8 +1948,12 @@ float packC10(vec3 c) {
                 reg.Bank = Bank.PrimAttr;
                 reg.Num = (int)paOffset;
                 reg.Type = dtype;
-                var v = new Val(src, 'f', 4);
-                Val stored = numComp == 4 ? v : new Val(numComp == 1 ? $"{Paren(src)}.x" : $"{Paren(src)}.{"xyzw"[..numComp]}", 'f', numComp);
+                Val stored = v;
+                if (numComp < 4)
+                {
+                    stored = emitter.Compose([.. Enumerable.Range(0, numComp).Select(k => emitter.Component(v, k))], 'f').As($"{Paren(v.E)}.{"xyzw"[..numComp]}");
+                }
+
                 if (GxpProgram.IsInteger(dtype))
                 {
                     stored = usseTranslator.ToInt(stored, dtype, true);
@@ -1983,6 +1996,7 @@ float packC10(vec3 c) {
 
         foreach ((UsseTranslator.SamplerUse S, int CoordIndex, int ProdPos, uint Dest, DataType Store) q in queries)
         {
+            usseTranslator.Emitter.Context = "texture read";
             string coord;
             if (q.CoordIndex == 10)
             {
@@ -2026,6 +2040,7 @@ float packC10(vec3 c) {
             usseTranslator.Store(reg, cc == 4 ? val : new Val($"({val.E}).{"xyzw"[..cc]}", val.K, cc), (1 << cc) - 1);
         }
 
+        usseTranslator.Emitter.Context = "framebuffer fetch";
         if (program.IsFragColorUsed)
         {
             result.UsesFragColor = true;
@@ -2340,7 +2355,7 @@ float packC10(vec3 c) {
                 decl.AppendLine("layout(location = 0) out vec4 out_color;");
             }
 
-            usseTranslator.Line($"out_color = {v.E};");
+            usseTranslator.Emitter.Assign(usseTranslator.Emitter.Output("out_color", 0), v);
             // a one-component surface that stores green or alpha (U8_A, F16_G...): the host's one-channel image keeps
             // red, so the stored component goes there (alpha stays for the blend factors; GxmColorSurface)
             int storedComponent = GxmColorSurface.StoredComponent(hints.ColorFormat);
@@ -2669,6 +2684,7 @@ float packC10(vec3 c) {
     private static bool EmitVertexFinalize(GxpProgram program, UsseTranslator usseTranslator, StringBuilder decl, uint varyingMask, bool scaledPointSize,
         ulong texcoordRemap, bool positionRange, uint fragmentClip)
     {
+        IShaderEmitter emitter = usseTranslator.Emitter;
         // read only for the hint, so every other shader reads the same options as before (and keeps its cache key)
         bool measuresPositionRange = positionRange && VertexStores;
         bool Declared(int loc) => varyingMask == 0 || (varyingMask & (1u << loc)) != 0;
@@ -2728,28 +2744,36 @@ float packC10(vec3 c) {
             {
                 Val pos = usseTranslator.Load(o, 0xF);
                 usseTranslator.PositionSources = pos.Sources;
-                usseTranslator.Line($"vec4 vpos = {pos.E};");
-                usseTranslator.Open("if (rinfo.viewport_flag < 0.5)");
-                usseTranslator.Line("gl_Position = vpos * vec4(2.0 / rinfo.screen_width, 2.0 / rinfo.screen_height, 1.0, 1.0) + vec4(-1.0, -1.0, 0.0, 0.0);");
-                usseTranslator.Line("gl_Position.z = gl_Position.w;");
-                usseTranslator.Close();
-                usseTranslator.Open("else");
+                Val clip = emitter.Declare(pos, "vpos");
+                Val position = emitter.BuiltIn(ShaderBuiltIn.Position);
+                Val positionZ = emitter.Component(position, 2), positionW = emitter.Component(position, 3);
+                Val zero = usseTranslator.Literal(0f), one = usseTranslator.Literal(1f), two = usseTranslator.Literal(2f), minusOne = usseTranslator.Literal(-1f);
+                emitter.If(emitter.Apply(ShaderOp.Less, 'b', 1, emitter.RenderInfo(RenderInfoField.ViewportFlag), usseTranslator.Literal(0.5f)));
+                Val scaleX = emitter.Apply(ShaderOp.Divide, 'f', 1, two, emitter.RenderInfo(RenderInfoField.ScreenWidth));
+                Val scaleY = emitter.Apply(ShaderOp.Divide, 'f', 1, two, emitter.RenderInfo(RenderInfoField.ScreenHeight));
+                Val fromPixels = emitter.Apply(ShaderOp.MultiplyAdd, 'f', 4, clip, emitter.Compose([scaleX, scaleY, one, one], 'f'), emitter.Compose([minusOne, minusOne, zero, zero], 'f'));
+                emitter.Assign(position, fromPixels.As("vpos * vec4(2.0 / rinfo.screen_width, 2.0 / rinfo.screen_height, 1.0, 1.0) + vec4(-1.0, -1.0, 0.0, 0.0)"));
+                emitter.Assign(positionZ, positionW);
+                emitter.Else();
                 // screen z = z / w * z_scale + z_offset, kept affine in clip space (multiplied back by w). GXM does
                 // not clip at the near plane: depth below 0 is clamped, which must happen per fragment (the
                 // renderer enables depth clamp). Clamping per vertex, as before, bent the depth interpolated across
                 // a triangle with a vertex in front of the near plane (a wall next to the camera then lost the depth
                 // test against the geometry behind it). Depth clamp also disables the far-plane clip, so that one
                 // is done with a clip distance (z <= w).
-                usseTranslator.Line("gl_Position = vpos;");
-                usseTranslator.Line("gl_Position.z = vpos.z * rinfo.z_scale + rinfo.z_offset * vpos.w;");
-                usseTranslator.Close();
+                emitter.Assign(position, clip);
+                Val scaled = emitter.Apply(ShaderOp.Multiply, 'f', 1, emitter.Component(clip, 2), emitter.RenderInfo(RenderInfoField.ZScale));
+                Val offset = emitter.Apply(ShaderOp.Multiply, 'f', 1, emitter.RenderInfo(RenderInfoField.ZOffset), emitter.Component(clip, 3));
+                emitter.Assign(positionZ, emitter.Apply(ShaderOp.Add, 'f', 1, scaled, offset).As("vpos.z * rinfo.z_scale + rinfo.z_offset * vpos.w"));
+                emitter.EndIf();
+                Val farDistance = emitter.Apply(ShaderOp.Subtract, 'f', 1, positionW, positionZ).As("gl_Position.w - gl_Position.z");
                 if (FarPlane == FarPlaneClip.ClipDistance)
                 {
-                    usseTranslator.Line("gl_ClipDistance[0] = gl_Position.w - gl_Position.z;");
+                    emitter.Assign(emitter.ClipDistance(0), farDistance);
                 }
                 else if (passesFarPlane)
                 {
-                    usseTranslator.Line("v_FarClip = gl_Position.w - gl_Position.z;");
+                    usseTranslator.Line($"v_FarClip = {farDistance};");
                 }
 
                 if (measuresPositionRange)
@@ -2761,12 +2785,18 @@ float packC10(vec3 c) {
             {
                 // GXM point sizes are in guest pixels: at an internal resolution above (or below) native the sprite
                 // covers res_multiplier times as many attachment pixels (Vita3K scales gl_PointSize the same way)
-                usseTranslator.Line(scaledPointSize ? $"gl_PointSize = {usseTranslator.Load(o, 1).E} * rinfo.res_multiplier;" : $"gl_PointSize = {usseTranslator.Load(o, 1).E};");
+                Val size = usseTranslator.Load(o, 1);
+                if (scaledPointSize)
+                {
+                    size = emitter.Apply(ShaderOp.Multiply, 'f', 1, size, emitter.RenderInfo(RenderInfoField.ResMultiplier)).As($"{size} * rinfo.res_multiplier");
+                }
+
+                emitter.Assign(emitter.BuiltIn(ShaderBuiltIn.PointSize), size);
             }
             else if (texcoordRemap != 0 && loc >= 4)
             {
                 int source = loc - 4;
-                string? value = null;
+                Val? value = null;
                 for (int target = 0; target < GxmTexcoordRemap.Length; target++)
                 {
                     if (GxmTexcoordRemap.Source(texcoordRemap, target) != source || !Declared(4 + target))
@@ -2774,14 +2804,14 @@ float packC10(vec3 c) {
                         continue;
                     }
 
-                    value ??= usseTranslator.Load(o, 0xF).E;
-                    usseTranslator.Line($"v_TexCoord{target} = {value};");
+                    value ??= usseTranslator.Load(o, 0xF);
+                    emitter.Assign(emitter.Output($"v_TexCoord{target}", 4 + target), value.Value);
                     written.Add($"v_TexCoord{target}");
                 }
             }
             else if (Declared(loc))
             {
-                usseTranslator.Line($"{name} = {usseTranslator.Load(o, 0xF).E};");
+                emitter.Assign(emitter.Output(name, loc), usseTranslator.Load(o, 0xF));
                 written.Add(name);
             }
             num += count;
@@ -2803,7 +2833,7 @@ float packC10(vec3 c) {
                 {
                     if ((layout.Filled & (1 << (i + 1))) != 0)
                     {
-                        usseTranslator.Line($"gl_ClipDistance[{i + 1}] = 1.0;");
+                        emitter.Assign(emitter.ClipDistance(i + 1), usseTranslator.Literal(1f));
                     }
 
                     continue;
@@ -2815,7 +2845,7 @@ float packC10(vec3 c) {
                 o.Type = DataType.F32;
                 if (i + 1 < MaxClipDistances)
                 {
-                    usseTranslator.Line($"gl_ClipDistance[{i + 1}] = {usseTranslator.Load(o, 1).E};");
+                    emitter.Assign(emitter.ClipDistance(i + 1), usseTranslator.Load(o, 1));
                 }
 
                 num++;
@@ -2847,7 +2877,7 @@ float packC10(vec3 c) {
             };
             if (Declared(loc) && !written.Contains(name))
             {
-                usseTranslator.Line($"{name} = vec4(0.0);");
+                emitter.Assign(emitter.Output(name, loc), usseTranslator.SplatLiteral(0f, 4));
             }
         }
 

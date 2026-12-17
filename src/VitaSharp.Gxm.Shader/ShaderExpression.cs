@@ -1,0 +1,100 @@
+namespace VitaSharp.Core.Gxm.Shader;
+
+/// <summary>The operations an <see cref="IShaderEmitter"/> builds values from. The GLSL text of the operators is in
+/// <see cref="GlslEmitter"/>, their SPIR-V in <c>SpirvEmitter</c>.</summary>
+public enum ShaderOp : byte
+{
+    // leaves and constructors (built by their own emitter methods)
+    Constant,
+    Word,
+    Temporary,
+    Input,
+    Output,
+    BuiltIn,
+    ClipDistance,
+    RenderInfo,
+    Component,
+    Compose,
+    Splat,
+    Convert,
+    // operators (IShaderEmitter.Apply)
+    Abs,
+    Negate,
+    NegateUnsigned,
+    Add,
+    Subtract,
+    Multiply,
+    Divide,
+    MultiplyAdd,
+    FusedMultiplyAdd,
+    Dot,
+    Min,
+    Max,
+    Fract,
+    SubtractFloor,
+    DerivativeX,
+    DerivativeY,
+    Reciprocal,
+    InverseSqrt,
+    Log2,
+    Exp2,
+    Exp2OrOne,
+    Exp2OrOneByComponent,
+    And,
+    Or,
+    Xor,
+    ShiftLeft,
+    ShiftRight,
+    SignedShiftRight,
+    SignedSubtract,
+    FloatBitsToUint,
+    FloatBitsToInt,
+    UintBitsToFloat,
+    IntBitsToFloat,
+    UnpackHalf,
+    PackHalf,
+    ExtractBits,
+    InsertBits,
+    QuantizeNormalized,
+    Less,
+}
+
+/// <summary>The stage built-ins the direct path knows (the values are SPIR-V's BuiltIn numbers).</summary>
+public enum ShaderBuiltIn
+{
+    Position = 0,
+    PointSize = 1,
+    FragCoord = 15,
+    VertexIndex = 42,
+    InstanceIndex = 43,
+}
+
+/// <summary>The fields of the push-constant block (<c>rinfo</c>), in order: each is one float.</summary>
+public enum RenderInfoField
+{
+    ViewportFlag,
+    ScreenWidth,
+    ScreenHeight,
+    ZOffset,
+    ZScale,
+    ResMultiplier,
+    DrawId,
+    FbSamples,
+    FaceCull,
+}
+
+/// <summary>
+/// The operation behind a <see cref="Val"/>. Evaluated where the statement that uses it stands, as the GLSL text is: a
+/// register named by two statements is read by each of them. Never changed after it is built.
+/// </summary>
+/// <param name="Kind">f/i/u/b, as <see cref="Val.K"/></param>
+/// <param name="Count">components, as <see cref="Val.N"/></param>
+/// <param name="Data">the constant's bits, the register bank, the location or the built-in</param>
+/// <param name="Index">the register word or the component</param>
+internal sealed record ShaderExpression(ShaderOp Op, char Kind, int Count, ShaderExpression[] Args, uint Data = 0, int Index = 0)
+{
+    // a node is itself only: the emitter remembers each node's value within a statement
+    public bool Equals(ShaderExpression? other) => ReferenceEquals(this, other);
+
+    public override int GetHashCode() => System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(this);
+}

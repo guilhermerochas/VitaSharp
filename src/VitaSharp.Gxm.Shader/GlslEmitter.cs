@@ -1,0 +1,154 @@
+using System.Globalization;
+using System.Text;
+
+namespace VitaSharp.Core.Gxm.Shader;
+
+/// <summary>Writes the GLSL text of the translator's values and statements.</summary>
+internal sealed class GlslEmitter : IShaderEmitter
+{
+    private readonly StringBuilder _text = new();
+
+    public string Body => _text.ToString();
+    public int Depth { get; set; } = 1;
+    public string Context { get; set; } = "";
+
+    public Val Constant(string glsl, char kind, uint bits) => new(glsl, kind, 1);
+
+    public Val Apply(ShaderOp op, char kind, int count, params ReadOnlySpan<Val> args)
+    {
+        string a = args[0].E;
+        string b = args.Length > 1 ? args[1].E : "";
+        string c = args.Length > 2 ? args[2].E : "";
+        string d = args.Length > 3 ? args[3].E : "";
+        string text = op switch
+        {
+            ShaderOp.Abs => $"abs({a})",
+            ShaderOp.Negate => $"(-{a})",
+            ShaderOp.NegateUnsigned => $"(0u - {a})",
+            ShaderOp.Add => $"({a} + {b})",
+            ShaderOp.Subtract => $"({a} - {b})",
+            ShaderOp.Multiply => $"({a} * {b})",
+            ShaderOp.Divide => $"({a} / {b})",
+            ShaderOp.MultiplyAdd => $"({a} * {b} + {c})",
+            ShaderOp.FusedMultiplyAdd => $"fma({a}, {b}, {c})",
+            ShaderOp.Dot => $"dot({a}, {b})",
+            ShaderOp.Min => $"min({a}, {b})",
+            ShaderOp.Max => $"max({a}, {b})",
+            ShaderOp.Fract => $"fract({a})",
+            ShaderOp.SubtractFloor => $"({a} - floor({b}))",
+            ShaderOp.DerivativeX => $"dFdx({a})",
+            ShaderOp.DerivativeY => $"dFdy({a})",
+            ShaderOp.Reciprocal => $"(1.0 / {a})",
+            ShaderOp.InverseSqrt => $"inversesqrt({a})",
+            ShaderOp.Log2 => $"log2({a})",
+            ShaderOp.Exp2 => $"exp2({a})",
+            ShaderOp.Exp2OrOne => $"(isnan({a}) ? 1.0 : exp2({a}))",
+            ShaderOp.Exp2OrOneByComponent => $"mix(exp2({a}), {b}, isnan(exp2({a})))",
+            ShaderOp.And => $"({a} & {b})",
+            ShaderOp.Or => $"({a} | {b})",
+            ShaderOp.Xor => $"({a} ^ {b})",
+            ShaderOp.ShiftLeft => $"({a} << {b})",
+            ShaderOp.ShiftRight => $"({a} >> {b})",
+            ShaderOp.SignedShiftRight => $"(int({a}) >> int({b}))",
+            ShaderOp.SignedSubtract => $"(int({a}) - int({b}))",
+            ShaderOp.FloatBitsToUint => $"floatBitsToUint({a})",
+            ShaderOp.FloatBitsToInt => $"floatBitsToInt({a})",
+            ShaderOp.UintBitsToFloat => $"uintBitsToFloat({a})",
+            ShaderOp.IntBitsToFloat => $"intBitsToFloat({a})",
+            ShaderOp.UnpackHalf => $"unpackHalf2x16({a})",
+            ShaderOp.PackHalf => $"packHalf2x16({a})",
+            ShaderOp.ExtractBits => $"bitfieldExtract({a}, {b}, {c})",
+            ShaderOp.InsertBits => $"bitfieldInsert({a}, {b}, {c}, {d})",
+            ShaderOp.QuantizeNormalized => $"round(clamp({a}, {b}, {c}) * {d})",
+            ShaderOp.Less => $"{a} < {b}",
+            _ => throw new ArgumentOutOfRangeException(nameof(op), op, "not an operator"),
+        };
+        return new Val(text, kind, count);
+    }
+
+    public Val Convert(Val value, char kind) => Call(value.E, kind, value.N);
+
+    public Val Splat(Val scalar, int count) => count == 1 ? scalar : Call(scalar.E, scalar.K, count);
+
+    public Val Compose(IReadOnlyList<Val> components, char kind) =>
+        components.Count == 1 ? new Val(components[0].E, kind, 1) : Call(string.Join(", ", components.Select(component => component.E)), kind, components.Count);
+
+    private static Val Call(string arguments, char kind, int count)
+    {
+        var value = new Val("", kind, count);
+        return value with { E = $"{value.GlslType}({arguments})" };
+    }
+
+    public Val Component(Val value, int index) => value.N == 1
+        ? value
+        : new Val($"{(UsseTranslator.IsSimple(value.E) ? value.E : $"({value.E})")}.{ShaderEmitterText.Components[Math.Min(index, value.N - 1)]}", value.K, 1);
+
+    public Val Word(Bank bank, int word) => new($"{ShaderEmitterText.BankName(bank)}[{word >> 2}].{ShaderEmitterText.Components[word & 3]}", 'f', 1);
+
+    public Val Input(string name, int location, char kind, int count, bool centroid) => new(name, kind, count);
+
+    public Val Output(string name, int location) => new(name, 'f', 4);
+
+    public Val BuiltIn(ShaderBuiltIn builtIn) => builtIn switch
+    {
+        ShaderBuiltIn.Position => new Val("gl_Position", 'f', 4),
+        ShaderBuiltIn.PointSize => new Val("gl_PointSize", 'f', 1),
+        ShaderBuiltIn.FragCoord => new Val("gl_FragCoord", 'f', 4),
+        ShaderBuiltIn.VertexIndex => new Val("gl_VertexIndex", 'i', 1),
+        _ => new Val("gl_InstanceIndex", 'i', 1),
+    };
+
+    public Val ClipDistance(int index) => new($"gl_ClipDistance[{index.ToString(CultureInfo.InvariantCulture)}]", 'f', 1);
+
+    public Val RenderInfo(RenderInfoField field) => new(field switch
+    {
+        RenderInfoField.ViewportFlag => "rinfo.viewport_flag",
+        RenderInfoField.ScreenWidth => "rinfo.screen_width",
+        RenderInfoField.ScreenHeight => "rinfo.screen_height",
+        RenderInfoField.ZOffset => "rinfo.z_offset",
+        RenderInfoField.ZScale => "rinfo.z_scale",
+        RenderInfoField.ResMultiplier => "rinfo.res_multiplier",
+        RenderInfoField.DrawId => "rinfo.draw_id",
+        RenderInfoField.FbSamples => "rinfo.fb_samples",
+        _ => "rinfo.face_cull",
+    }, 'f', 1);
+
+    public Val Declare(Val value, string name)
+    {
+        Raw($"{value.GlslType} {name} = {value.E};");
+        return new Val(name, value.K, value.N);
+    }
+
+    public void Assign(Val target, Val value) => Raw($"{target.E} = {value.E};");
+
+    public void ClearBank(Bank bank)
+    {
+        string name = ShaderEmitterText.BankName(bank);
+        Raw($"for (int k = 0; k < {name}.length(); k++) {name}[k] = vec4(0.0);");
+    }
+
+    public void ClearIndexRegisters() => Raw("idx[0] = 0; idx[1] = 0;");
+
+    public void If(Val condition)
+    {
+        Raw($"if ({condition.E}) {{");
+        Depth++;
+    }
+
+    public void Else()
+    {
+        EndIf();
+        Raw("else {");
+        Depth++;
+    }
+
+    public void EndIf()
+    {
+        Depth--;
+        Raw("}");
+    }
+
+    public void Comment(string text) => Raw("// " + text);
+
+    public void Raw(string glsl) => _text.Append(' ', Depth * 4).AppendLine(glsl);
+}

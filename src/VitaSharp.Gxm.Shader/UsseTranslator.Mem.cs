@@ -157,19 +157,19 @@ public sealed partial class UsseTranslator
             }
             else
             {
-                var all = new List<string>();
+                char k = GxpProgram.IsInteger(dest.Type) ? (GxpProgram.IsSigned(dest.Type) ? 'i' : 'u') : 'f';
+                var all = new List<Val>();
                 for (int px = 0; px < 4; px++)
                 {
                     for (int comp = 0; comp < compCount; comp++)
                     {
-                        all.Add($"{gathers[comp]}.{"xyzw"[px]}");
+                        all.Add(new Val($"{gathers[comp]}.{"xyzw"[px]}", k, 1));
                     }
                 }
 
-                char k = GxpProgram.IsInteger(dest.Type) ? (GxpProgram.IsSigned(dest.Type) ? 'i' : 'u') : 'f';
                 for (int idx = 0; idx + 3 < all.Count; idx += 4)
                 {
-                    Store(dest, Compose(all.GetRange(idx, 4), k), 0b1111);
+                    Store(dest, _emitter.Compose(all.GetRange(idx, 4), k), 0b1111);
                     dest.Num += step;
                 }
             }
