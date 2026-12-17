@@ -8,6 +8,8 @@
 # The checks of a voice fed by a low-priority thread need the starved thread's turn, off by default
 # (VITASHARP_SCHED_STARVED_PICK). When they FAIL, the audio area runs again with the rule on (results-voice.txt,
 # testgame-voice.log): OK there makes them SKIP lines that say so, and a FAIL there still fails the run.
+# The same for the splice nobody is woken in, with the least turn of a low-priority thread (VITASHARP_SCHED_MIN_HOLD;
+# results-hold.txt, testgame-hold.log).
 # Usage: build/testgame-run.sh <VitaSharp.Desktop executable or .dll> <VitaSharpTest.vpk> <output folder> [seconds]
 #                               [recordings folder]
 #   output folder: gets the test data folder, testgame.log, testgame.out, results.txt and compare.txt.
@@ -27,6 +29,7 @@ ulimit -c 0
 
 readonly NO_FFMPEG_LINE='FFmpeg libraries not found'
 readonly VOICE_RULE_CHECKS='ngs_stream_refilled_core0_busy|ngs_stream_splice_header_then_block'
+readonly HOLD_RULE_CHECKS='ngs_stream_splice_nobody_woken|ngs_stream_splice_two_loaders'
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 readonly SCRIPT_DIR
 readonly INPUT_STEPS='cross@f120:10,circle@f135:10,square@f150:10,triangle@f165:10,up@f180:10,down@f195:10,left@f210:10,right@f225:10,ltrigger@f240:10,rtrigger@f255:10,start@f270:10,select@f285:10,lstick@f300:1:0:15,rstick@f320:0:-1:15,tap@f340:0.5:0.5:15,btap@f360:0.3:0.6:15,tilt@f380:40:20:60'
@@ -35,7 +38,7 @@ readonly INPUT_STEPS='cross@f120:10,circle@f135:10,square@f150:10,triangle@f165:
 # Prints the usage (the header above).
 #######################################
 usage() {
-  sed -n '3,23p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+  sed -n '3,25p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
 }
 
 #######################################
@@ -55,28 +58,29 @@ skip_video_without_ffmpeg() {
 }
 
 #######################################
-# Runs the audio area again with the starved thread's turn on, and turns the FAIL lines of the checks that need it
-# into SKIP lines when they are OK there.
+# Runs the audio area again with a scheduler rule on that is off by default, and turns the FAIL lines of the checks
+# that need it into SKIP lines when they are OK there.
 # Arguments:
-#   results.txt to rewrite in place, VPK, output folder, seconds, the command that starts VitaSharp.
+#   the rule's environment variable, its checks (a|b), the name of its files, results.txt to rewrite in place, VPK,
+#   output folder, seconds, the command that starts VitaSharp.
 #######################################
 check_voice_with_rule() {
-  local results="$1" vpk="$2" out="$3" seconds="$4"
-  shift 4
+  local key="$1" checks="$2" name="$3" results="$4" vpk="$5" out="$6" seconds="$7"
+  shift 7
   local pattern
-  pattern="^audio$(printf '\t')(${VOICE_RULE_CHECKS})$(printf '\t')"
-  if [[ "${VITASHARP_SCHED_STARVED_PICK:-}" == "1" ]] || ! grep -Eq "${pattern}FAIL" "${results}"; then
+  pattern="^audio$(printf '\t')(${checks})$(printf '\t')"
+  if [[ "${!key:-}" == "1" ]] || ! grep -Eq "${pattern}FAIL" "${results}"; then
     return 0
   fi
-  local data="${out}/testgame-voice-data"
-  local voice="${out}/results-voice.txt"
-  echo "testgame-run: the audio area again with VITASHARP_SCHED_STARVED_PICK=1"
+  local data="${out}/testgame-${name}-data"
+  local voice="${out}/results-${name}.txt"
+  echo "testgame-run: the audio area again with ${key}=1"
   rm -rf "${data:?}" "${voice}"
   mkdir -p "${data}/fs/ux0/data/VSTEST"
   : >"${data}/fs/ux0/data/VSTEST/exit_after_run"
   printf 'audio' >"${data}/fs/ux0/data/VSTEST/only_areas"
-  DOTNET_DbgEnableMiniDump=0 VITASHARP_SCHED_STARVED_PICK=1 "$@" run "${vpk}" --reinstall --data="${data}" --vulkan \
-    --seconds="${seconds}" --dialogs=auto --ime-text=VitaSharp --log="${out}/testgame-voice.log" >"${out}/testgame-voice.out" 2>&1
+  env DOTNET_DbgEnableMiniDump=0 "${key}=1" "$@" run "${vpk}" --reinstall --data="${data}" --vulkan \
+    --seconds="${seconds}" --dialogs=auto --ime-text=VitaSharp --log="${out}/testgame-${name}.log" >"${out}/testgame-${name}.out" 2>&1
   cp "${data}/fs/ux0/data/VSTEST/results.txt" "${voice}" 2>/dev/null || : >"${voice}"
   grep -E "${pattern}" "${voice}"
   if ! grep -q '^# done' "${voice}" || grep -Eq "${pattern}FAIL" "${voice}"; then
@@ -93,9 +97,9 @@ check_voice_with_rule() {
     }
     $1 == "audio" && $3 == "FAIL" && "|" checks "|" ~ "[|]" $2 "[|]" && ($2 in passed) {
       $3 = "SKIP"
-      $4 = "off by default; OK with VITASHARP_SCHED_STARVED_PICK=1 (" passed[$2] "): " $4
+      $4 = "off by default; OK with " key "=1 (" passed[$2] "): " $4
     }
-    { print }' checks="${VOICE_RULE_CHECKS}" "${voice}" "${results}" >"${rewritten}" && mv "${rewritten}" "${results}"
+    { print }' checks="${checks}" key="${key}" "${voice}" "${results}" >"${rewritten}" && mv "${rewritten}" "${results}"
 }
 
 #######################################
@@ -168,7 +172,8 @@ run_testgame() {
     echo "testgame-run: no FFmpeg on this host: the video checks are skipped (README: FFmpeg per system)" >&2
     skip_video_without_ffmpeg "${out}/results.txt"
   fi
-  check_voice_with_rule "${out}/results.txt" "${vpk}" "${out}" "${seconds}" "${launcher[@]}"
+  check_voice_with_rule VITASHARP_SCHED_STARVED_PICK "${VOICE_RULE_CHECKS}" voice "${out}/results.txt" "${vpk}" "${out}" "${seconds}" "${launcher[@]}"
+  check_voice_with_rule VITASHARP_SCHED_MIN_HOLD "${HOLD_RULE_CHECKS}" hold "${out}/results.txt" "${vpk}" "${out}" "${seconds}" "${launcher[@]}"
   local failures
   failures="$(grep -c "$(printf '\tFAIL\t')" "${out}/results.txt" || true)"
   if [[ "${failures}" -gt 0 ]]; then

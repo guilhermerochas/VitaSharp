@@ -1,5 +1,6 @@
 using Microsoft.Win32.SafeHandles;
 using System.Buffers.Text;
+using System.Diagnostics;
 using System.Globalization;
 
 namespace VitaSharp.Core.Util;
@@ -48,6 +49,20 @@ public static class HostClusters
     /// <summary>The same for the F8 capture's context.txt, on a window of its own: at the stop it covers the recording,
     /// and the periodic summary's window is not cut short.</summary>
     internal static string? CaptureLine() => Line(s_sampler.CaptureWindow, ref s_captureStart);
+
+    /// <summary>The line "PERF clocks" (<see cref="CoreClocks"/>) from the samples of "PERF clusters", for the log or the F8
+    /// capture; null on systems without /proc.</summary>
+    internal static string? ClocksLine(bool capture) =>
+        OperatingSystem.IsLinux() || OperatingSystem.IsAndroid() ? s_sampler.Clocks.Line(capture) : null;
+
+    /// <summary>What the fastest cores reach, as shares (<see cref="CoreClocks.FastestShares"/>); null while unknown.</summary>
+    public static (double? OfSession, double? OfHardware) FastestShares() => s_sampler.Clocks.FastestShares();
+
+    /// <summary>A new game starts: its clocks are followed from here.</summary>
+    public static void ResetClocks() => s_sampler.Clocks.Reset();
+
+    /// <summary>The thermal headroom the host just read, for "PERF clocks".</summary>
+    public static void SetThermalHeadroom(double headroom) => s_sampler.Clocks.SetHeadroom(headroom, DateTime.Now);
 
     private static string? Line(ClusterWindow window, ref long windowStart)
     {
@@ -205,10 +220,18 @@ internal sealed class ClusterSampler(string threadsRoot, string coresRoot, bool 
     /// <summary>The same samples, for the F8 capture's window.</summary>
     public ClusterWindow CaptureWindow { get; } = new();
 
+    /// <summary>The clocks of the same samples, for "PERF clocks".</summary>
+    public CoreClocks Clocks { get; } = new();
+
     /// <summary>Reads that failed, each one an exception (tests).</summary>
     public long FailedReads { get; private set; }
 
-    public void Sample(IEnumerable<KeyValuePair<int, string>> threads)
+    public void Sample(IEnumerable<KeyValuePair<int, string>> threads) =>
+        Sample(threads, Stopwatch.GetTimestamp() / (double)Stopwatch.Frequency, DateTime.Now);
+
+    /// <summary>The sample taken at <paramref name="seconds"/> of a clock that only goes forward, <paramref name="at"/> for
+    /// the log.</summary>
+    internal void Sample(IEnumerable<KeyValuePair<int, string>> threads, double seconds, DateTime at)
     {
         long opens = Opens;
         long reads = Reads;
@@ -227,6 +250,7 @@ internal sealed class ClusterSampler(string threadsRoot, string coresRoot, bool 
             }
         }
 
+        Clocks.EndSample(seconds, at);
         Window.AddCost(Opens - opens, Reads - reads);
         CaptureWindow.AddCost(Opens - opens, Reads - reads);
     }
@@ -318,6 +342,7 @@ internal sealed class ClusterSampler(string threadsRoot, string coresRoot, bool 
         // no maximum: the system gives no clocks, and asking at every sample would fail every time
         length = coreEntry.MaxKhz > 0 ? Read(coreEntry.Cur) : 0;
         long curKhz = length > 0 && Utf8Parser.TryParse(_buffer.AsSpan(0, length), out long current, out _) ? current : 0;
+        Clocks.Add(core, coreEntry.MaxKhz, runNs - lastNs, curKhz);
         Window.Add(name, coreEntry.MaxKhz, runNs - lastNs, curKhz);
         CaptureWindow.Add(name, coreEntry.MaxKhz, runNs - lastNs, curKhz);
     }

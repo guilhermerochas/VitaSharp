@@ -83,6 +83,18 @@ public sealed class SchedulerSessionTests : IDisposable
         Assert.DoesNotContain(LostCore, Scheduler.CoreLossLine());
     }
 
+    /// <summary>The stuck voice's line has the losses from 4 s before its first invalid superframe to 1 s after it.</summary>
+    [Fact]
+    public void TheLossesAroundAMomentAreThoseNearIt()
+    {
+        using var harness = new HleHarness(_fixture, "session-around");
+        LoseACore(harness);
+        DateTime now = DateTime.Now;
+        Assert.Contains(LostCore, Scheduler.CoreLossesAround(now));
+        Assert.DoesNotContain(LostCore, Scheduler.CoreLossesAround(now.AddSeconds(3600)));
+        Assert.DoesNotContain(LostCore, Scheduler.CoreLossesAround(now.AddSeconds(-3600)));
+    }
+
     /// <summary>A loader free to run on every core loses the one it has to the job thread pinned there, and waits for
     /// longer than the reported 1 ms.</summary>
     private static void LoseACore(HleHarness harness)

@@ -53,7 +53,7 @@ public sealed class HostClockCapsTests : IDisposable
         Policy("policy6", 2200000, 1100000);
         caps.Poll(s_at);
         Assert.Equal((0.5, 0.5), caps.FastestShares());
-        Assert.Equal((1.0, 1.0), new HostClockCaps(Path.Combine(_root, "none")).FastestShares());
+        Assert.Equal((null, null), new HostClockCaps(Path.Combine(_root, "none")).FastestShares()); // not 100%: no data
     }
 
     [Fact]

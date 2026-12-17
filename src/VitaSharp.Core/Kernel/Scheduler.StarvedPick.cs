@@ -54,6 +54,9 @@ public static partial class Scheduler
             LongestLowPriorityWaitMicroseconds = 0;
             LowPriorityWaitsOver10Ms = 0;
             LowPriorityWaitsOver28Ms = 0;
+            HeldBack = 0;
+            LongestHeldBackMicroseconds = 0;
+            ShortTurnLosses = 0;
         }
 
         ForgetCoreLosses();
@@ -63,7 +66,7 @@ public static partial class Scheduler
     internal static string StarvedLine()
     {
         return string.Create(CultureInfo.InvariantCulture,
-            $"PERF core line: waits over 2 ms {WaitsOver2Ms}, 10 ms {WaitsOver10Ms}, 28 ms {WaitsOver28Ms}; longest of a low-priority thread {LongestLowPriorityWaitMicroseconds / 1000.0:F1} ms; cores given to starved threads {StarvedPicks} ({EnvVars.SchedStarvedPick} {OnOff(StarvedPick)}); low-priority waits over 10 ms {LowPriorityWaitsOver10Ms}, 28 ms {LowPriorityWaitsOver28Ms}");
+            $"PERF core line: waits over 2 ms {WaitsOver2Ms}, 10 ms {WaitsOver10Ms}, 28 ms {WaitsOver28Ms}; longest of a low-priority thread {LongestLowPriorityWaitMicroseconds / 1000.0:F1} ms; cores given to starved threads {StarvedPicks} ({EnvVars.SchedStarvedPick} {OnOff(StarvedPick)}); {HoldText()}; low-priority waits over 10 ms {LowPriorityWaitsOver10Ms}, 28 ms {LowPriorityWaitsOver28Ms}");
     }
 
     /// <summary>Counts a wait for a core that ended. The caller holds the pool's lock.</summary>

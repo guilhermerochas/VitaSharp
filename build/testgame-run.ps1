@@ -6,6 +6,8 @@
 # The checks of a voice fed by a low-priority thread need the starved thread's turn, off by default
 # (VITASHARP_SCHED_STARVED_PICK). When they FAIL, the audio area runs again with the rule on (results-voice.txt,
 # testgame-voice.log): OK there makes them SKIP lines that say so, and a FAIL there still fails the run.
+# The same for the splice nobody is woken in, with the least turn of a low-priority thread (VITASHARP_SCHED_MIN_HOLD;
+# results-hold.txt, testgame-hold.log).
 # Usage: build/testgame-run.ps1 <VitaSharp.Desktop executable or .dll> <VitaSharpTest.vpk> <output folder> [seconds]
 #                                [recordings folder]
 #   output folder: gets the test data folder, testgame.log, testgame.out, results.txt and compare.txt.
@@ -101,60 +103,66 @@ if ((Test-Path $log) -and (Select-String -Path $log -SimpleMatch -Quiet 'FFmpeg 
         })
     Set-Content -Path $outResults -Value $lines -Encoding utf8
 }
-# the checks that need the starved thread's turn: the audio area again with it on
-$voiceChecks = '^audio\t(ngs_stream_refilled_core0_busy|ngs_stream_splice_header_then_block)\t'
-if ($env:VITASHARP_SCHED_STARVED_PICK -ne '1' -and @($lines | Where-Object { $_ -match ($voiceChecks + 'FAIL') }).Count -gt 0) {
-    Write-Host 'testgame-run: the audio area again with VITASHARP_SCHED_STARVED_PICK=1'
-    $voiceData = Join-Path $Out 'testgame-voice-data'
-    if (Test-Path $voiceData) {
-        Remove-Item -Recurse -Force $voiceData
-    }
-    $voiceFolder = Join-Path $voiceData 'fs/ux0/data/VSTEST'
-    New-Item -ItemType Directory -Force $voiceFolder | Out-Null
-    New-Item -ItemType File -Force (Join-Path $voiceFolder 'exit_after_run') | Out-Null
-    [IO.File]::WriteAllText((Join-Path $voiceFolder 'only_areas'), 'audio')
-    $voiceArgs = @('run', $Vpk, '--reinstall', "--data=$voiceData", '--vulkan', "--seconds=$Seconds", '--dialogs=auto',
-        '--ime-text=VitaSharp', "--log=$(Join-Path $Out 'testgame-voice.log')")
-    $voiceConsole = Join-Path $Out 'testgame-voice.out'
-    $ruleBefore = $env:VITASHARP_SCHED_STARVED_PICK
-    $env:VITASHARP_SCHED_STARVED_PICK = '1'
-    if ($Desktop.EndsWith('.dll')) {
-        & dotnet $Desktop @voiceArgs *> $voiceConsole
-    }
-    else {
-        & $Desktop @voiceArgs *> $voiceConsole
-    }
-    $env:VITASHARP_SCHED_STARVED_PICK = $ruleBefore
-    $voiceResults = Join-Path $voiceFolder 'results.txt'
-    $voiceLines = @()
-    if (Test-Path $voiceResults) {
-        Copy-Item $voiceResults (Join-Path $Out 'results-voice.txt') -Force
-        $voiceLines = @(Get-Content $voiceResults)
-    }
-    $voiceRows = @($voiceLines | Where-Object { $_ -match $voiceChecks })
-    $voiceRows | ForEach-Object { Write-Host $_ }
-    $voiceDone = @($voiceLines | Where-Object { $_ -match '^# done' }).Count -gt 0
-    if (-not $voiceDone -or @($voiceRows | Where-Object { $_ -match "`tFAIL`t" }).Count -gt 0) {
-        Write-Host 'testgame-run: the voice checks fail with the rule on too'
-    }
-    else {
-        $passed = @{}
-        foreach ($row in $voiceRows) {
-            $fields = $row -split "`t", 4
-            if ($fields[2] -eq 'OK') {
-                $passed[$fields[1]] = $fields[3]
-            }
+# the checks that need a scheduler rule that is off by default: the audio area again with it on
+$voiceRules = @(
+    @{ Key = 'VITASHARP_SCHED_STARVED_PICK'; Name = 'voice'; Checks = 'ngs_stream_refilled_core0_busy|ngs_stream_splice_header_then_block' },
+    @{ Key = 'VITASHARP_SCHED_MIN_HOLD'; Name = 'hold'; Checks = 'ngs_stream_splice_nobody_woken|ngs_stream_splice_two_loaders' }
+)
+foreach ($rule in $voiceRules) {
+    $voiceChecks = '^audio\t(' + $rule.Checks + ')\t'
+    if ([Environment]::GetEnvironmentVariable($rule.Key) -ne '1' -and @($lines | Where-Object { $_ -match ($voiceChecks + 'FAIL') }).Count -gt 0) {
+        Write-Host "testgame-run: the audio area again with $($rule.Key)=1"
+        $voiceData = Join-Path $Out "testgame-$($rule.Name)-data"
+        if (Test-Path $voiceData) {
+            Remove-Item -Recurse -Force $voiceData
         }
-        $lines = @($lines | ForEach-Object {
-                $fields = $_ -split "`t", 4
-                if ($_ -match ($voiceChecks + 'FAIL') -and $passed.ContainsKey($fields[1])) {
-                    "audio`t$($fields[1])`tSKIP`toff by default; OK with VITASHARP_SCHED_STARVED_PICK=1 ($($passed[$fields[1]])): $($fields[3])"
+        $voiceFolder = Join-Path $voiceData 'fs/ux0/data/VSTEST'
+        New-Item -ItemType Directory -Force $voiceFolder | Out-Null
+        New-Item -ItemType File -Force (Join-Path $voiceFolder 'exit_after_run') | Out-Null
+        [IO.File]::WriteAllText((Join-Path $voiceFolder 'only_areas'), 'audio')
+        $voiceArgs = @('run', $Vpk, '--reinstall', "--data=$voiceData", '--vulkan', "--seconds=$Seconds", '--dialogs=auto',
+            '--ime-text=VitaSharp', ('--log=' + (Join-Path $Out "testgame-$($rule.Name).log")))
+        $voiceConsole = Join-Path $Out "testgame-$($rule.Name).out"
+        $ruleBefore = [Environment]::GetEnvironmentVariable($rule.Key)
+        [Environment]::SetEnvironmentVariable($rule.Key, '1')
+        if ($Desktop.EndsWith('.dll')) {
+            & dotnet $Desktop @voiceArgs *> $voiceConsole
+        }
+        else {
+            & $Desktop @voiceArgs *> $voiceConsole
+        }
+        [Environment]::SetEnvironmentVariable($rule.Key, $ruleBefore)
+        $voiceResults = Join-Path $voiceFolder 'results.txt'
+        $voiceLines = @()
+        if (Test-Path $voiceResults) {
+            Copy-Item $voiceResults (Join-Path $Out "results-$($rule.Name).txt") -Force
+            $voiceLines = @(Get-Content $voiceResults)
+        }
+        $voiceRows = @($voiceLines | Where-Object { $_ -match $voiceChecks })
+        $voiceRows | ForEach-Object { Write-Host $_ }
+        $voiceDone = @($voiceLines | Where-Object { $_ -match '^# done' }).Count -gt 0
+        if (-not $voiceDone -or @($voiceRows | Where-Object { $_ -match "`tFAIL`t" }).Count -gt 0) {
+            Write-Host 'testgame-run: the voice checks fail with the rule on too'
+        }
+        else {
+            $passed = @{}
+            foreach ($row in $voiceRows) {
+                $fields = $row -split "`t", 4
+                if ($fields[2] -eq 'OK') {
+                    $passed[$fields[1]] = $fields[3]
                 }
-                else {
-                    $_
-                }
-            })
-        Set-Content -Path $outResults -Value $lines -Encoding utf8
+            }
+            $lines = @($lines | ForEach-Object {
+                    $fields = $_ -split "`t", 4
+                    if ($_ -match ($voiceChecks + 'FAIL') -and $passed.ContainsKey($fields[1])) {
+                        "audio`t$($fields[1])`tSKIP`toff by default; OK with $($rule.Key)=1 ($($passed[$fields[1]])): $($fields[3])"
+                    }
+                    else {
+                        $_
+                    }
+                })
+            Set-Content -Path $outResults -Value $lines -Encoding utf8
+        }
     }
 }
 $failures = @($lines | Where-Object { $_ -match "`tFAIL`t" })

@@ -55,8 +55,11 @@ public sealed class VertexOffsetRenderTests(GuestMemoryFixture fx)
             uint data = DrawRightHalf(harness, primitiveAndIndexFormat & ~Index32, primitiveAndIndexFormat & Index32);
             Assert.Equal(Black, GuestMemory.R32(data + (H / 2 * W + W / 4) * 4));
             Assert.Equal(Blue, GuestMemory.R32(data + (H / 2 * W + W * 3 / 4) * 4));
-            // the F8 capture's renderer line says how many draws took the path
-            Assert.Contains($"indices rewritten for a zero vertex offset in {(quirk ? 1 : 0)} draws", renderer.Report() ?? "");
+            // the F8 capture's renderer line says how many draws took the path. The paravirtual device of a macOS runner has
+            // the quirk without being asked (OnlyTheAppleParavirtualDeviceAvoidsNegativeVertexOffsets says which ones do)
+            bool rewrites = renderer.CoreForTests.Caps.Has(GpuQuirk.AvoidNegativeVertexOffset);
+            Assert.True(rewrites || !quirk);
+            Assert.Contains($"indices rewritten for a zero vertex offset in {(rewrites ? 1 : 0)} draws", renderer.Report() ?? "");
         }
         finally
         {
