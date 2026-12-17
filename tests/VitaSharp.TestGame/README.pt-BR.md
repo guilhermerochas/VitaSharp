@@ -246,6 +246,8 @@ carregador de plugins só os lê.
   rodada automática roda só essas áreas.
   `TESTGAME_ONLY_AREAS` grava esse arquivo para o `build/testgame-run`, e `TESTGAME_RES_SCALE` dá à rodada uma resolução
   interna: `TESTGAME_ONLY_AREAS=exposure TESTGAME_RES_SCALE=0.75 build/testgame-run.sh ...`, como o CI faz.
+  As verificações cujo valor exato depende dela (`global_*`, `mipmap_levels`) a leem de `ux0:data/VSTEST/res_scale`,
+  gravado pelo mesmo script; sem o arquivo elas cobram os valores do console.
 
 ## Organização da pasta
 

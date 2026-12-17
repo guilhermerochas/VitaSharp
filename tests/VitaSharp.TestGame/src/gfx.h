@@ -115,6 +115,8 @@ bool gfx_offscreen_create_tiled(Offscreen *target, int width, int height);
 bool gfx_offscreen_create_format(Offscreen *target, int width, int height, SceGxmColorFormat format,
                                  int bytesPerPixel);
 uint32_t gfx_offscreen_word(const Offscreen *target, int x, int y, int word);
+/* The internal resolution of the run (VSTEST_RES_SCALE_PATH), 1 without the file (a console). */
+float gfx_res_scale(void);
 
 /* A fragment program from a GXP the caller keeps alive, made for the colour vertex program without blending (NULL on
  * failure; the failure is logged). The GXP is registered with the shader patcher on its first use. */

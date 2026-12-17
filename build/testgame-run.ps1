@@ -15,7 +15,8 @@
 #            build/testgame-compare.ps1 compares the run with each one, and a divergence fails the run too.
 # The input checks get every button, both sticks, both touch panels and a tilt from --input (the README's steps).
 # TESTGAME_ONLY_AREAS (environment): only these areas of the test game, e.g. "exposure" (its only_areas file).
-# TESTGAME_RES_SCALE (environment): the internal resolution of the run, e.g. 0.75 (default native).
+# TESTGAME_RES_SCALE (environment): the internal resolution of the run, e.g. 0.75 (default native); the test game
+# reads it from its res_scale file.
 # Requirements: the VitaSharp.Desktop build (dotnet for a .dll) and a Vulkan device (a software one is enough:
 # Windows SwiftShader or Mesa lavapipe, Linux Mesa lavapipe, macOS MoltenVK).
 param(
@@ -28,7 +29,7 @@ param(
 )
 $ErrorActionPreference = 'Continue'
 if ($Help -or -not $Desktop) {
-    Get-Content $PSCommandPath -TotalCount 20 | ForEach-Object { $_ -replace '^# ?', '' }
+    Get-Content $PSCommandPath -TotalCount 21 | ForEach-Object { $_ -replace '^# ?', '' }
     if ($Help) { exit 0 }
     exit 2
 }
@@ -51,6 +52,9 @@ New-Item -ItemType Directory -Force $vstest | Out-Null
 New-Item -ItemType File -Force (Join-Path $vstest 'exit_after_run') | Out-Null
 if ($env:TESTGAME_ONLY_AREAS) {
     [IO.File]::WriteAllText((Join-Path $vstest 'only_areas'), $env:TESTGAME_ONLY_AREAS)
+}
+if ($env:TESTGAME_RES_SCALE) {
+    [IO.File]::WriteAllText((Join-Path $vstest 'res_scale'), $env:TESTGAME_RES_SCALE)
 }
 $resScale = if ($env:TESTGAME_RES_SCALE) { $env:TESTGAME_RES_SCALE } else { '0' }
 $results = Join-Path $vstest 'results.txt'

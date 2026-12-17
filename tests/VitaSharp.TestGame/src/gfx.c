@@ -7,6 +7,7 @@
 
 #include <psp2/common_dialog.h>
 #include <psp2/display.h>
+#include <psp2/io/fcntl.h>
 #include <psp2/kernel/sysmem.h>
 
 #include "../third_party/font8x8/font8x8_basic.h"
@@ -843,6 +844,27 @@ uint32_t gfx_offscreen_word(const Offscreen *target, int x, int y, int word)
     const volatile uint32_t *words = (const volatile uint32_t *)target->colorData;
     int wordsPerPixel = target->bytesPerPixel / 4;
     return words[(y * target->width + x) * wordsPerPixel + word];
+}
+
+float gfx_res_scale(void)
+{
+    static float scale = 0.0f;
+    if (scale == 0.0f)
+    {
+        char text[16] = "";
+        SceUID file = sceIoOpen(VSTEST_RES_SCALE_PATH, SCE_O_RDONLY, 0);
+        if (file >= 0)
+        {
+            sceIoRead(file, text, sizeof(text) - 1);
+            sceIoClose(file);
+        }
+        scale = strtof(text, NULL);
+        if (scale <= 0.0f)
+        {
+            scale = 1.0f;
+        }
+    }
+    return scale;
 }
 
 void gfx_set_blend(BlendMode mode)

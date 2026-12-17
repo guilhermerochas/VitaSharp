@@ -244,6 +244,8 @@ only reads them.
   run runs only those areas.
   `TESTGAME_ONLY_AREAS` writes that file for `build/testgame-run`, and `TESTGAME_RES_SCALE` gives the run an internal
   resolution: `TESTGAME_ONLY_AREAS=exposure TESTGAME_RES_SCALE=0.75 build/testgame-run.sh ...`, as the CI does.
+  The checks whose exact value depends on it (`global_*`, `mipmap_levels`) read it from `ux0:data/VSTEST/res_scale`,
+  written by the same script; without the file they ask for the console's values.
 
 ## Folder layout
 
