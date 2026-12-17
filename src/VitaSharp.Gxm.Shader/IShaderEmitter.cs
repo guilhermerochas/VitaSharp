@@ -38,7 +38,11 @@ public interface IShaderEmitter
 
     Val Input(string name, int location, char kind, int count, bool centroid);
 
-    Val Output(string name, int location);
+    Val Output(string name, int location, char kind = 'f', int count = 4);
+
+    /// <summary>The one variable declared outside main that is neither input nor output: the colour while it is not (or not
+    /// only) the stage's output.</summary>
+    Val Global(string name, char kind, int count);
 
     Val BuiltIn(ShaderBuiltIn builtIn);
 
@@ -51,6 +55,20 @@ public interface IShaderEmitter
     /// <param name="args">the coordinate and what follows it: the bias, the level or the two gradients; for
     /// <see cref="ShaderOp.QuerySize"/> only the level</param>
     Val Sample(ShaderOp op, UsseTranslator.SamplerUse sampler, int component, params ReadOnlySpan<Val> args);
+
+    /// <summary>The pixel the fragment program shades, as earlier fragments left it.</summary>
+    /// <param name="sample">the sample of a multisampled image, else 0</param>
+    Val ReadPixel(PixelImage image, Val sample);
+
+    /// <summary>GLSL's <c>?:</c> with a scalar condition.</summary>
+    Val Choose(Val condition, Val then, Val otherwise);
+
+    /// <summary>Starts, before every other statement, the critical section of <see cref="PixelImage.Storage"/>.</summary>
+    void BeginPixelInterlock();
+
+    /// <summary>Stores <paramref name="colour"/> to <see cref="PixelImage.Storage"/> and ends the critical section, after every
+    /// other statement.</summary>
+    void EndPixelInterlock(Val colour);
 
     /// <summary>Declares a local variable holding <paramref name="value"/>.</summary>
     Val Declare(Val value, string name);

@@ -230,7 +230,7 @@ public sealed partial class SpirvDirectParityTests
         List<byte[]> whole = Render([Drawing.Of(program)], direct: false, out _, "+FarPlaneDiscard");
         List<byte[]> glsl = Render(cut, direct: false, out _, "+FarPlaneDiscard");
         List<byte[]> spirv = Render(cut, direct: true, out string report, "+FarPlaneDiscard");
-        AssertDirect(report, 1, "3 by GLSL: framebuffer fetch 2, vertex outputs 1"); // the vertex program writes the far plane as text
+        AssertDirect(report, 1, "1 by GLSL: vertex outputs 1"); // the vertex program writes the far plane as text
         Assert.False(whole[0].SequenceEqual(glsl[0]), "nothing was cut");
         Assert.True(glsl[0].SequenceEqual(spirv[0]), "other pixels");
     }

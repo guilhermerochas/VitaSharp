@@ -96,13 +96,16 @@ internal sealed class GlslEmitter : IShaderEmitter
 
     public Val Input(string name, int location, char kind, int count, bool centroid) => new(name, kind, count);
 
-    public Val Output(string name, int location) => new(name, 'f', 4);
+    public Val Output(string name, int location, char kind = 'f', int count = 4) => new(name, kind, count);
+
+    public Val Global(string name, char kind, int count) => new(name, kind, count);
 
     public Val BuiltIn(ShaderBuiltIn builtIn) => builtIn switch
     {
         ShaderBuiltIn.Position => new Val("gl_Position", 'f', 4),
         ShaderBuiltIn.PointSize => new Val("gl_PointSize", 'f', 1),
         ShaderBuiltIn.FragCoord => new Val("gl_FragCoord", 'f', 4),
+        ShaderBuiltIn.SampleId => new Val("gl_SampleID", 'i', 1),
         ShaderBuiltIn.VertexIndex => new Val("gl_VertexIndex", 'i', 1),
         _ => new Val("gl_InstanceIndex", 'i', 1),
     };
@@ -137,6 +140,25 @@ internal sealed class GlslEmitter : IShaderEmitter
         string arguments = string.Join(", ", args.ToArray());
         return new Val($"{function}({sampler.GlslName}, {arguments}{(op == ShaderOp.SampleGather ? $", {component}" : "")})", kind, count);
     }
+
+    public Val ReadPixel(PixelImage image, Val sample)
+    {
+        const string Position = "ivec2(gl_FragCoord.xy)";
+        string text = image.Access switch
+        {
+            PixelImageAccess.Fetch => $"texelFetch({image.Name}, {Position}, {sample})",
+            PixelImageAccess.Subpass => image.Multisampled ? $"subpassLoad({image.Name}, {sample})" : $"subpassLoad({image.Name})",
+            _ => $"imageLoad({image.Name}, {Position})",
+        };
+        return new Val(text, image.Kind, 4);
+    }
+
+    public Val Choose(Val condition, Val then, Val otherwise) => new($"({condition} ? {then} : {otherwise})", then.K, then.N);
+
+    public void BeginPixelInterlock() => _text.AppendLine("beginInvocationInterlockARB();");
+
+    public void EndPixelInterlock(Val colour) =>
+        _text.AppendLine($"imageStore({PixelImage.Storage.Name}, ivec2(gl_FragCoord.xy), {colour});").AppendLine("endInvocationInterlockARB();");
 
     public Val Declare(Val value, string name)
     {

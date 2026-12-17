@@ -198,12 +198,9 @@ public sealed partial class SpirvDirectParityTests(GuestMemoryFixture fx)
         public static Drawing Of(byte[] gxp, float firstW = 1) => new(gxp, TexBase.U8U8U8U8, Cube: false, 0.5f, [firstW, 1, 1], InVertex: false);
     }
 
-    /// <summary>What of the scenes' other shaders needs GLSL: the workload's programmable-blending programs.</summary>
-    private const string OtherShaders = "2 by GLSL: framebuffer fetch 2";
-
     /// <summary>The renderer took at least <paramref name="shaders"/> shaders from the translator's own SPIR-V (the scenes
     /// have others: the workload's own programs), and these needed GLSL.</summary>
-    private static void AssertDirect(string report, int shaders, string byGlsl = OtherShaders)
+    private static void AssertDirect(string report, int shaders, string byGlsl = "0 by GLSL")
     {
         Match path = Regex.Match(report, @"shader path: direct \((\d+) direct, (\d+ by GLSL[^)]*)\)");
         Assert.True(path.Success && int.Parse(path.Groups[1].Value, CultureInfo.InvariantCulture) >= shaders && path.Groups[2].Value == byGlsl, path.Success ? path.Value : report);

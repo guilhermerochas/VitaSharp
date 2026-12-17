@@ -5,6 +5,7 @@ namespace VitaSharp.Core.Gxm.Shader;
 /// <summary>The SPIR-V instructions the emitter writes (numbers of the SPIR-V 1.0 specification).</summary>
 internal enum SpirvOp : ushort
 {
+    Extension = 10,
     ExtInstImport = 11,
     ExtInst = 12,
     MemoryModel = 14,
@@ -41,7 +42,10 @@ internal enum SpirvOp : ushort
     ImageSampleImplicitLod = 87,
     ImageSampleExplicitLod = 88,
     ImageSampleProjImplicitLod = 91,
+    ImageFetch = 95,
     ImageGather = 96,
+    ImageRead = 98,
+    ImageWrite = 99,
     Image = 100,
     ImageQuerySizeLod = 103,
     ImageQueryLod = 105,
@@ -99,6 +103,8 @@ internal enum SpirvOp : ushort
     Kill = 252,
     Return = 253,
     Unreachable = 255,
+    BeginInvocationInterlock = 5364,
+    EndInvocationInterlock = 5365,
 }
 
 /// <summary>The GLSL.std.450 extended instructions the emitter uses.</summary>
@@ -173,6 +179,7 @@ internal sealed partial class SpirvModuleBuilder
     private readonly record struct Declaration(SpirvOp Op, uint Type, uint A = 0, uint B = 0);
 
     private readonly WordBuffer _capabilities = new();
+    private readonly WordBuffer _extensions = new();
     private readonly WordBuffer _header = new(); // extended instructions, memory model, entry point, execution modes
     private readonly WordBuffer _decorations = new();
     private readonly WordBuffer _globals = new();
@@ -181,12 +188,13 @@ internal sealed partial class SpirvModuleBuilder
     private readonly WordBuffer[] _sections;
     private readonly Dictionary<Declaration, uint> _declared = [];
     private readonly List<uint> _interface = [];
+    private readonly List<uint> _executionModes = [];
     private uint _nextId;
     private uint _glslStd450;
 
     public SpirvModuleBuilder()
     {
-        _sections = [_capabilities, _header, _decorations, _globals, _locals, _body];
+        _sections = [_capabilities, _extensions, _header, _decorations, _globals, _locals, _body];
         Reset();
     }
 
@@ -199,6 +207,7 @@ internal sealed partial class SpirvModuleBuilder
 
         _declared.Clear();
         _interface.Clear();
+        _executionModes.Clear();
         _nextId = 1;
         _glslStd450 = NewId();
     }
@@ -206,6 +215,16 @@ internal sealed partial class SpirvModuleBuilder
     public uint NewId() => _nextId++;
 
     public void Capability(uint capability) => _capabilities.Write(SpirvOp.Capability, [capability]);
+
+    public void Extension(ReadOnlySpan<byte> name)
+    {
+        // a string operand is UTF-8, zero-terminated, padded to a whole word
+        uint[] words = new uint[name.Length / sizeof(uint) + 1];
+        name.CopyTo(MemoryMarshal.AsBytes(words.AsSpan()));
+        _extensions.Write(SpirvOp.Extension, words);
+    }
+
+    public void ExecutionMode(uint mode) => _executionModes.Add(mode);
 
     public void Decorate(uint target, params ReadOnlySpan<uint> decoration) => _decorations.Write(SpirvOp.Decorate, [target, .. decoration]);
 
@@ -351,6 +370,11 @@ internal sealed partial class SpirvModuleBuilder
         if (!vertex)
         {
             _header.Write(SpirvOp.ExecutionMode, [main, OriginUpperLeft]);
+        }
+
+        foreach (uint mode in _executionModes)
+        {
+            _header.Write(SpirvOp.ExecutionMode, [main, mode]);
         }
 
         _globals.Write(SpirvOp.Function, [voidType, main, 0, functionType]);

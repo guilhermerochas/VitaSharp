@@ -23,6 +23,8 @@ internal sealed partial class SpirvEmitter : IShaderEmitter
         Break,
         Continue,
         Discard,
+        BeginPixelInterlock,
+        EndPixelInterlock,
     }
 
     private readonly record struct Statement(StatementKind Kind, ShaderExpression? Target = null, ShaderExpression? Value = null, Bank Bank = default, UniformWord Uniform = default);
@@ -146,7 +148,8 @@ internal sealed partial class SpirvEmitter : IShaderEmitter
     public Val Input(string name, int location, char kind, int count, bool centroid) =>
         With(_glsl.Input(name, location, kind, count, centroid), ShaderOp.Input, [], (uint)location, centroid ? 1 : 0);
 
-    public Val Output(string name, int location) => With(_glsl.Output(name, location), ShaderOp.Output, [], (uint)location);
+    public Val Output(string name, int location, char kind = 'f', int count = 4) =>
+        With(_glsl.Output(name, location, kind, count), ShaderOp.Output, [], (uint)location);
 
     public Val BuiltIn(ShaderBuiltIn builtIn) => With(_glsl.BuiltIn(builtIn), ShaderOp.BuiltIn, [], (uint)builtIn);
 
@@ -236,6 +239,7 @@ internal sealed partial class SpirvEmitter : IShaderEmitter
         }
 
         DeclareImageQueries();
+        DeclarePixelAccess();
 
         foreach ((Bank bank, int size) in bankSizes)
         {
@@ -272,6 +276,12 @@ internal sealed partial class SpirvEmitter : IShaderEmitter
                     break;
                 case StatementKind.CopyUniform:
                     CopyUniform(statement.Target!, statement.Uniform);
+                    break;
+                case StatementKind.BeginPixelInterlock:
+                    _module.EmitStatement(SpirvOp.BeginInvocationInterlock);
+                    break;
+                case StatementKind.EndPixelInterlock:
+                    StorePixel(statement.Value!);
                     break;
                 default:
                     throw new InvalidOperationException($"no SPIR-V for {statement.Kind}");
@@ -371,6 +381,7 @@ internal sealed partial class SpirvEmitter : IShaderEmitter
         {
             ShaderOp.Input => SpirvStorage.Input,
             ShaderOp.RenderInfo => SpirvStorage.PushConstant,
+            ShaderOp.Global => SpirvStorage.Private,
             ShaderOp.BuiltIn when (ShaderBuiltIn)leaf.Data is not (ShaderBuiltIn.Position or ShaderBuiltIn.PointSize) => SpirvStorage.Input,
             _ => SpirvStorage.Output,
         };
@@ -425,6 +436,8 @@ internal sealed partial class SpirvEmitter : IShaderEmitter
             ShaderOp.Constant => ConstantValue(expression),
             < ShaderOp.Component => _module.Emit(SpirvOp.Load, _module.Type(expression.Kind, expression.Count), Pointer(expression)),
             >= ShaderOp.Sample => TextureOperation(expression),
+            ShaderOp.ReadPixel => PixelRead(expression),
+            ShaderOp.Choose => Chosen(expression),
             _ => Operation(expression),
         };
         _values.Add(expression, id);

@@ -1189,6 +1189,14 @@ float packC10(vec3 c) {
             SamplerFor(samplerDesc.Index, samplerDesc.IsCube);
         }
 
+        // the critical section spans the whole program (begin/end once each, at the top level of main): from the
+        // colour load to its store, every overlapping fragment of an earlier primitive has finished
+        result.InterlockColor = !vertex && program.IsFragColorUsed && hints.FetchInterlock;
+        if (result.InterlockColor)
+        {
+            t.Emitter.BeginPixelInterlock();
+        }
+
         if (program.ThreadBufferCount > 0)
         {
             uint n = Math.Max(1, program.ThreadBufferCount / (4 * 4 * 4));
@@ -1462,6 +1470,11 @@ float packC10(vec3 c) {
             t.Emitter.Discard(Outside(t, FarClipInput(t.Emitter)));
         }
 
+        if (result.InterlockColor)
+        {
+            t.Emitter.EndPixelInterlock(t.Emitter.Global("out_color", 'f', 4));
+        }
+
         result.WritesDepth = t.UsesFragDepth;
         // a clipped fragment must not have written its depth: the tests stay after the shader, as with the program's own discard
         bool clipsFragments = !vertex && hints.FragmentClip != 0;
@@ -1594,20 +1607,7 @@ float packC10(vec3 c) {
 
         sb.AppendLine(Helpers);
         sb.AppendLine("void main() {");
-        // the critical section spans the whole program (begin/end once each, at the top level of main): from the
-        // colour load to its store, every overlapping fragment of an earlier primitive has finished
-        if (result.InterlockColor)
-        {
-            sb.AppendLine("beginInvocationInterlockARB();");
-        }
-
         sb.Append(t.Body);
-        if (result.InterlockColor)
-        {
-            sb.AppendLine("imageStore(last_frag_img, ivec2(gl_FragCoord.xy), out_color);");
-            sb.AppendLine("endInvocationInterlockARB();");
-        }
-
         sb.AppendLine("}");
         foreach (string w in t.Warnings)
         {
@@ -1629,6 +1629,7 @@ float packC10(vec3 c) {
             direct?.NotCovered("half precision");
         }
 
+        direct?.EarlyTests = result.InterlockEarlyTests || result.TestsEarly;
         long spirvStart = System.Diagnostics.Stopwatch.GetTimestamp();
         byte[]? spirv = direct?.Build(vertex, new Dictionary<Bank, int>
         {
@@ -2099,30 +2100,26 @@ float packC10(vec3 c) {
             target.Bank = Bank.Output;
             target.Num = 0;
             target.Type = FetchType(program, hints);
-            string sample = PerSampleFramebufferFetch ? "gl_SampleID" : "0";
+            IShaderEmitter emitter = usseTranslator.Emitter;
             int rawFetchWords = NativeRawOutputWords(program, hints);
             int halfFetchWords = rawFetchWords == 0 && RawOutputBits(program, hints.ColorFormat) == 16 ? program.OutputCompCount : 0;
             Val src;
-            if (hints.FetchInterlock)
+            if (result.InterlockColor)
             {
                 // one-sample scene on a GPU with pixel interlock: the surface is a storage image read (and, at the
                 // end of main, written) inside the critical section, in primitive order (ShaderHints.FetchInterlock)
-                decl.AppendLine($"layout(set = 3, binding = {InterlockColorBinding}, rgba8) uniform coherent image2D last_frag_img;");
-                src = new Val("imageLoad(last_frag_img, ivec2(gl_FragCoord.xy))", 'f', 4);
-                result.InterlockColor = true;
+                src = ReadPixel(emitter, decl, PixelImage.Storage);
             }
             else if (hints.FetchInputAttachment && hints.FetchInputSingleSample)
             {
                 // one-sample scene, the draw rendered in a render pass: the colour attachment is the input attachment
-                decl.AppendLine("layout(input_attachment_index = 0, set = 3, binding = 2) uniform subpassInput last_frag_in;");
-                src = new Val("subpassLoad(last_frag_in)", 'f', 4);
+                src = ReadPixel(emitter, decl, PixelImage.Input);
             }
             else if (hints.FetchInputAttachment)
             {
                 // multisampled scene rendered in a render pass: the colour attachment itself is the input attachment
                 // (subpass self-dependency), read per sample
-                decl.AppendLine("layout(input_attachment_index = 0, set = 3, binding = 2) uniform subpassInputMS last_frag_in;");
-                src = new Val($"subpassLoad(last_frag_in, {sample})", 'f', 4);
+                src = ReadPixel(emitter, decl, PixelImage.InputSamples);
             }
             else if (rawFetchWords != 0)
             {
@@ -2133,9 +2130,8 @@ float packC10(vec3 c) {
                 // words back where their alpha test kept the pixel, as blue/green noise. Binding 1 (real MSAA,
                 // rinfo.fb_samples > 1) keeps the float multisampled copy
                 result.FetchesRawWords = true;
-                decl.AppendLine("layout(set = 3, binding = 0) uniform usampler2D last_frag_words;");
-                decl.AppendLine("layout(set = 3, binding = 1) uniform sampler2DMS last_frag_ms;");
-                src = new Val($"(rinfo.fb_samples > 1.5 ? texelFetch(last_frag_ms, ivec2(gl_FragCoord.xy), {sample}) : uintBitsToFloat(texelFetch(last_frag_words, ivec2(gl_FragCoord.xy), 0)))", 'f', 4);
+                Val words = emitter.Apply(ShaderOp.UintBitsToFloat, 'f', 4, ReadPixel(emitter, decl, PixelImage.CopyWords));
+                src = emitter.Choose(Multisampled(emitter), ReadPixel(emitter, decl, PixelImage.CopySamples), words);
             }
             else if (halfFetchWords != 0)
             {
@@ -2147,8 +2143,7 @@ float packC10(vec3 c) {
                 // decals (fs 0FB56AA17769C0EA) blend into the F16F16F16F16 G-buffer this way and showed as blue-purple
                 // squares. Binding 1 (real MSAA, rinfo.fb_samples > 1) keeps the float multisampled copy, packed
                 result.FetchesRawWords = true;
-                decl.AppendLine("layout(set = 3, binding = 0) uniform usampler2D last_frag_words;");
-                decl.AppendLine("layout(set = 3, binding = 1) uniform sampler2DMS last_frag_ms;");
+                Val halves = ReadPixel(emitter, decl, PixelImage.CopyWords), samples = ReadPixel(emitter, decl, PixelImage.CopySamples);
                 decl.AppendLine("vec4 lastFragHalfWords(uvec4 halves)");
                 decl.AppendLine("{");
                 decl.AppendLine("    return uintBitsToFloat(uvec4(halves.x | (halves.y << 16), halves.z | (halves.w << 16), 0u, 0u));");
@@ -2157,15 +2152,14 @@ float packC10(vec3 c) {
                 decl.AppendLine("{");
                 decl.AppendLine("    return uintBitsToFloat(uvec4(packHalf2x16(halves.xy), packHalf2x16(halves.zw), 0u, 0u));");
                 decl.AppendLine("}");
-                src = new Val($"(rinfo.fb_samples > 1.5 ? lastFragHalfWordsMs(texelFetch(last_frag_ms, ivec2(gl_FragCoord.xy), {sample})) : lastFragHalfWords(texelFetch(last_frag_words, ivec2(gl_FragCoord.xy), 0)))", 'f', 4);
+                src = emitter.Choose(Multisampled(emitter), HalfWords(emitter, samples).As($"lastFragHalfWordsMs({samples})"), HalfWords(emitter, halves).As($"lastFragHalfWords({halves})"));
             }
             else
             {
                 // binding 0: single-sampled copy of the target; binding 1: multisampled copy (scenes rendered with
                 // real MSAA, rinfo.fb_samples > 1), read per sample
-                decl.AppendLine("layout(set = 3, binding = 0) uniform sampler2D last_frag_tex;");
-                decl.AppendLine("layout(set = 3, binding = 1) uniform sampler2DMS last_frag_ms;");
-                src = new Val($"(rinfo.fb_samples > 1.5 ? texelFetch(last_frag_ms, ivec2(gl_FragCoord.xy), {sample}) : texelFetch(last_frag_tex, ivec2(gl_FragCoord.xy), 0))", 'f', 4);
+                Val copy = ReadPixel(emitter, decl, PixelImage.Copy);
+                src = emitter.Choose(Multisampled(emitter), ReadPixel(emitter, decl, PixelImage.CopySamples), copy);
             }
             // a surface that keeps the register words unconverted (NativeRawOutputWords) gives them back as they are:
             // its 32-bit float channels are the words' bits (Assassin's Creed III Liberation blends its packed G-buffer
@@ -2196,23 +2190,53 @@ float packC10(vec3 c) {
         if (hints.TileWord1)
         {
             // the second word of the pixel's output register, kept by the scene's auxiliary attachment (TileWord1Use)
-            string sample = PerSampleFramebufferFetch ? "gl_SampleID" : "0";
-            string word;
+            IShaderEmitter emitter = usseTranslator.Emitter;
+            Val FirstComponent(Val read) => emitter.Component(read, 0).As($"{read}.x");
+            Val word;
             if (hints.FetchInputAttachment)
             {
-                decl.AppendLine("layout(input_attachment_index = 1, set = 3, binding = 3) uniform usubpassInputMS tile_word1_in;");
-                word = $"subpassLoad(tile_word1_in, {sample}).x";
+                word = FirstComponent(ReadPixel(emitter, decl, PixelImage.TileWordInput));
             }
             else
             {
                 // a copy of the attachment: binding 4 one-sample (also supersampled scenes), binding 5 the samples of
                 // a multisampled scene (VITASHARP_MSAA_FETCH=copy, rinfo.fb_samples > 1), read per sample
-                decl.AppendLine("layout(set = 3, binding = 4) uniform usampler2D tile_word1_tex;");
-                decl.AppendLine("layout(set = 3, binding = 5) uniform usampler2DMS tile_word1_ms;");
-                word = $"(rinfo.fb_samples > 1.5 ? texelFetch(tile_word1_ms, ivec2(gl_FragCoord.xy), {sample}).x : texelFetch(tile_word1_tex, ivec2(gl_FragCoord.xy), 0).x)";
+                Val copy = FirstComponent(ReadPixel(emitter, decl, PixelImage.TileWordCopy));
+                word = emitter.Choose(Multisampled(emitter), FirstComponent(ReadPixel(emitter, decl, PixelImage.TileWordCopySamples)), copy);
             }
-            usseTranslator.Line($"o[0].y = uintBitsToFloat({word});");
+
+            emitter.Assign(emitter.Word(Bank.Output, 1), emitter.Apply(ShaderOp.UintBitsToFloat, 'f', 1, word));
         }
+    }
+
+    /// <summary>Declares an image of the fragment's pixel and reads it, per sample when it is multisampled.</summary>
+    private static Val ReadPixel(IShaderEmitter emitter, StringBuilder decl, PixelImage image)
+    {
+        decl.AppendLine(image.Declaration);
+        bool perSample = PerSampleFramebufferFetch && image.Multisampled;
+        return emitter.ReadPixel(image, perSample ? emitter.BuiltIn(ShaderBuiltIn.SampleId) : emitter.Constant("0", 'i', 0));
+    }
+
+    /// <summary>The scene has real MSAA: its copies are multisampled.</summary>
+    private static Val Multisampled(IShaderEmitter emitter) =>
+        emitter.Apply(ShaderOp.Greater, 'b', 1, emitter.RenderInfo(RenderInfoField.FbSamples), emitter.Constant("1.5", 'f', BitConverter.SingleToUInt32Bits(1.5f)));
+
+    /// <summary>The two words the four halves of a surface fill, as floats: read as floats they are packed again.</summary>
+    private static Val HalfWords(IShaderEmitter emitter, Val halves)
+    {
+        Val Pair(int first)
+        {
+            if (halves.K == 'f')
+            {
+                return emitter.Apply(ShaderOp.PackHalf, 'u', 1, emitter.Swizzle(halves, first == 0 ? "xy" : "zw"));
+            }
+
+            Val high = emitter.Apply(ShaderOp.ShiftLeft, 'u', 1, emitter.Component(halves, first + 1), emitter.Constant("16", 'i', 16));
+            return emitter.Apply(ShaderOp.Or, 'u', 1, emitter.Component(halves, first), high);
+        }
+
+        Val zero = emitter.Constant("0u", 'u', 0);
+        return emitter.Apply(ShaderOp.UintBitsToFloat, 'f', 4, emitter.Compose([Pair(0), Pair(2), zero, zero], 'u'));
     }
 
     private static string Paren(string e) => e.StartsWith('(') || e.All(c => char.IsLetterOrDigit(c) || c == '_') ? e : $"({e})";
@@ -2345,6 +2369,7 @@ float packC10(vec3 c) {
             regOff = program.FragmentOutputStart;
         }
 
+        IShaderEmitter emitter = usseTranslator.Emitter;
         int rawBits = RawOutputBits(program, hints.ColorFormat);
         int rawWords = program.OutputCompCount;
         int nativeWords = NativeRawOutputWords(program, hints);
@@ -2374,14 +2399,11 @@ float packC10(vec3 c) {
             Val w = usseTranslator.Load(words, (1 << count) - 1, regOff);
             decl.AppendLine("layout(location = 0) out uvec4 out_raw;");
             decl.AppendLine("vec4 out_color;"); // debug overrides below assign it (re-packed as halves into out_raw)
-            usseTranslator.Line($"uvec4 raw_words = uvec4({w.E}{string.Concat(Enumerable.Repeat(", 0u", 4 - count))});");
-            usseTranslator.Line(rawBits switch
-            {
-                32 => "out_raw = raw_words;",
-                16 => "out_raw = uvec4(raw_words.x & 0xFFFFu, raw_words.x >> 16, raw_words.y & 0xFFFFu, raw_words.y >> 16);",
-                _ => "out_raw = uvec4(raw_words.x & 0xFFu, (raw_words.x >> 8) & 0xFFu, (raw_words.x >> 16) & 0xFFu, raw_words.x >> 24);",
-            });
-            usseTranslator.Line("out_color = vec4(0.0);");
+            Val zero = emitter.Constant("0u", 'u', 0);
+            Val four = emitter.Compose([.. Enumerable.Range(0, 4).Select(i => i < count ? emitter.Component(w, i) : zero)], 'u');
+            Val raw = emitter.Declare(four.As($"uvec4({w.E}{string.Concat(Enumerable.Repeat(", 0u", 4 - count))})"), "raw_words");
+            emitter.Assign(emitter.Output("out_raw", 0, 'u'), rawBits == 32 ? raw : SplitWords(emitter, raw, rawBits));
+            emitter.Assign(emitter.Global("out_color", 'f', 4), usseTranslator.SplatLiteral(0f, 4));
         }
         else
         {
@@ -2406,14 +2428,16 @@ float packC10(vec3 c) {
                 decl.AppendLine("layout(location = 0) out vec4 out_color;");
             }
 
-            usseTranslator.Emitter.Assign(usseTranslator.Emitter.Output("out_color", 0), v);
+            Val colour = floatBits || result.InterlockColor ? emitter.Global("out_color", 'f', 4) : emitter.Output("out_color", 0);
+            emitter.Assign(colour, v);
             // a one-component surface that stores green or alpha (U8_A, F16_G...): the host's one-channel image keeps
             // red, so the stored component goes there (alpha stays for the blend factors; GxmColorSurface)
             int storedComponent = GxmColorSurface.StoredComponent(hints.ColorFormat);
             if (storedComponent != GxmColorSurface.Red)
             {
                 char c = GxmColorSurface.ComponentLetter(storedComponent);
-                usseTranslator.Line($"out_color = vec4(out_color.{c}{c}{c}, out_color.a);");
+                Val component = emitter.Component(colour, storedComponent);
+                emitter.Assign(colour, emitter.Compose([component, component, component, emitter.Component(colour, 3)], 'f').As($"vec4(out_color.{c}{c}{c}, out_color.a)"));
             }
             // a one-word colour with the second output register word written: scratch the tile keeps (TileWord1Use)
             if (program.IsNativeColor && hints.OutputRegisterFormat != 0 && color.Type is DataType.UInt8 or DataType.Int8 && usseTranslator.WordType(Bank.Output, 1) != null)
@@ -2422,7 +2446,7 @@ float packC10(vec3 c) {
                 if (hints.TileWord1)
                 {
                     decl.AppendLine("layout(location = 1) out uint out_tile_word1;");
-                    usseTranslator.Line("out_tile_word1 = floatBitsToUint(o[0].y);");
+                    emitter.Assign(emitter.Output("out_tile_word1", 1, 'u', 1), emitter.Apply(ShaderOp.FloatBitsToUint, 'u', 1, emitter.Word(Bank.Output, 1)));
                 }
             }
             // U2F10F10F10 surfaces are rendered into a host F16x4 image, which also stores what the guest format
@@ -2433,7 +2457,9 @@ float packC10(vec3 c) {
             // light reconstructs the position from it; clamped to 1, the lights, the flashlight included, lit nothing).
             if ((hints.ColorFormat & 0xF1800000) == 0x41000000)
             {
-                usseTranslator.Line("out_color = vec4(max(out_color.rgb, vec3(0.0)), out_color.a);");
+                Val positive = emitter.Apply(ShaderOp.Max, 'f', 3, emitter.Swizzle(colour, "xyz"), usseTranslator.SplatLiteral(0f, 3));
+                Val clamped = emitter.Compose([.. Enumerable.Range(0, 3).Select(i => emitter.Component(positive, i)), emitter.Component(colour, 3)], 'f');
+                emitter.Assign(colour, clamped.As("vec4(max(out_color.rgb, vec3(0.0)), out_color.a)"));
             }
         }
         int bodyLength = usseTranslator.Body.Length;
@@ -2477,7 +2503,7 @@ float packC10(vec3 c) {
 
         if (floatBits)
         {
-            usseTranslator.Line("out_raw = floatBitsToUint(out_color);");
+            emitter.Assign(emitter.Output("out_raw", 0, 'u'), emitter.Apply(ShaderOp.FloatBitsToUint, 'u', 4, emitter.Global("out_color", 'f', 4)));
         }
 
         if (rawBits != 0 && overridden)
@@ -2489,6 +2515,27 @@ float packC10(vec3 c) {
                 _ => "out_raw = uvec4(round(clamp(out_color, 0.0, 1.0) * 255.0));",
             });
         }
+    }
+
+    /// <summary>The halves (16 bits, of two words) or bytes (of one) of the output register, one in each component.</summary>
+    private static Val SplitWords(IShaderEmitter emitter, Val words, int bits)
+    {
+        string mask = bits == 16 ? "0xFFFFu" : "0xFFu";
+        var parts = new Val[4];
+        for (int i = 0; i < parts.Length; i++)
+        {
+            Val word = emitter.Component(words, i * bits / 32);
+            int shift = i * bits % 32;
+            Val part = shift == 0 ? word : emitter.Apply(ShaderOp.ShiftRight, 'u', 1, word, emitter.Constant(shift.ToString(), 'i', (uint)shift));
+            if (shift + bits < 32)
+            {
+                part = emitter.Apply(ShaderOp.And, 'u', 1, part, emitter.Constant(mask, 'u', (1u << bits) - 1));
+            }
+
+            parts[i] = part.As(part.E[1..^1]); // without the operator's parentheses
+        }
+
+        return emitter.Compose(parts, 'u');
     }
 
     /// <summary>

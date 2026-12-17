@@ -11,6 +11,7 @@ public enum ShaderOp : byte
     Temporary,
     Input,
     Output,
+    Global,
     BuiltIn,
     ClipDistance,
     RenderInfo,
@@ -65,6 +66,9 @@ public enum ShaderOp : byte
     InsertBits,
     QuantizeNormalized,
     Less,
+    Choose,
+    // the images of the fragment's own pixel (IShaderEmitter.ReadPixel)
+    ReadPixel,
     // texture reads and queries (IShaderEmitter.Sample), kept last
     Sample,
     SampleBias,
@@ -82,6 +86,7 @@ public enum ShaderBuiltIn
     Position = 0,
     PointSize = 1,
     FragCoord = 15,
+    SampleId = 18,
     VertexIndex = 42,
     InstanceIndex = 43,
 }
