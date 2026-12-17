@@ -1198,6 +1198,22 @@ float packC10(vec3 c) {
 
         // ---- copy register-resident uniform blocks into SA
         t.Emitter.Context = "uniform buffers";
+        UniformWord[] CopiedWords(int address, int first, int count, bool inRange)
+        {
+            // where fetchMemory(address + 4 * j) reads
+            var words = new UniformWord[count];
+            for (int k = 0; k < count; k++)
+            {
+                int at = address + (first + k) * 4;
+                int split = splitSlots.FindIndex(slot => (at & SplitFlag(slot.Split)) != 0);
+                words[k] = split >= 0 ? new UniformWord(SplitBinding(vertex, splitSlots[split].Split), (at & ((int)SplitFlag(0) - 1)) >> 2, false, (at & ((int)SplitFlag(0) - 1)) >> 2 >= splitSlots[split].ByteSize / 4)
+                    : hasMapped && (at & MappedFlag) != 0 ? new UniformWord(vertex ? 2 : 3, (int)((at & (MappedFlag - 1)) >> 2), true, false)
+                    : new UniformWord(vertex ? 0 : 1, at >> 2, !inRange, false);
+            }
+
+            return words;
+        }
+
         foreach (UniformBufferDesc uniformBufferDesc in input.UniformBuffers)
         {
             if (uniformBufferDesc.Index >= 15 || uniformBufferDesc.RegBlockSize == 0)
@@ -1229,8 +1245,9 @@ float packC10(vec3 c) {
                 bool uncheckedSplit = count * 4 <= bb.Size && UncheckedUniformLoads;
                 for (int k = 0; k < count; k += 4)
                 {
-                    t.Line(string.Join(" ", Enumerable.Range(k, Math.Min(4, count - k)).Select(j => $"sa[{(start + j) >> 2}].{"xyzw"[(start + j) & 3]} = " +
-                        (uncheckedSplit ? $"uintBitsToFloat(us{bb.Split}[{j}]);" : $"fetchMemory({splitBase + j * 4});"))));
+                    string copy = string.Join(" ", Enumerable.Range(k, Math.Min(4, count - k)).Select(j => $"sa[{(start + j) >> 2}].{"xyzw"[(start + j) & 3]} = " +
+                        (uncheckedSplit ? $"uintBitsToFloat(us{bb.Split}[{j}]);" : $"fetchMemory({splitBase + j * 4});")));
+                    t.Emitter.CopyUniforms(copy, start + k, CopiedWords((int)splitBase, k, Math.Min(4, count - k), uncheckedSplit));
                 }
             }
             else if (s_uniformLoop)
@@ -1245,8 +1262,9 @@ float packC10(vec3 c) {
                 bool unchecked_ = !bb.Mapped && bb.Base + count * 4 <= lastBase && UncheckedUniformLoads;
                 for (int k = 0; k < count; k += 4)
                 {
-                    t.Line(string.Join(" ", Enumerable.Range(k, Math.Min(4, count - k)).Select(j => $"sa[{(start + j) >> 2}].{"xyzw"[(start + j) & 3]} = " +
-                        (unchecked_ ? $"uintBitsToFloat(ub[{(bb.Base + j * 4) >> 2}]);" : $"fetchMemory({bb.Base + j * 4});"))));
+                    string copy = string.Join(" ", Enumerable.Range(k, Math.Min(4, count - k)).Select(j => $"sa[{(start + j) >> 2}].{"xyzw"[(start + j) & 3]} = " +
+                        (unchecked_ ? $"uintBitsToFloat(ub[{(bb.Base + j * 4) >> 2}]);" : $"fetchMemory({bb.Base + j * 4});")));
+                    t.Emitter.CopyUniforms(copy, start + k, CopiedWords(bb.Base, k, Math.Min(4, count - k), unchecked_));
                 }
 
                 MarkUniformWords(t, result, vertex && !bb.Mapped, start, count, bb.Base);

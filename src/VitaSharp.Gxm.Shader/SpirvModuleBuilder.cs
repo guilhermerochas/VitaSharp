@@ -17,6 +17,7 @@ internal enum SpirvOp : ushort
     TypeFloat = 22,
     TypeVector = 23,
     TypeArray = 28,
+    TypeRuntimeArray = 29,
     TypeStruct = 30,
     TypePointer = 32,
     TypeFunction = 33,
@@ -28,6 +29,7 @@ internal enum SpirvOp : ushort
     Load = 61,
     Store = 62,
     AccessChain = 65,
+    ArrayLength = 68,
     Decorate = 71,
     MemberDecorate = 72,
     CompositeConstruct = 80,
@@ -49,6 +51,7 @@ internal enum SpirvOp : ushort
     Dot = 148,
     IsNan = 156,
     Select = 169,
+    ULessThan = 176,
     FOrdLessThan = 184,
     ShiftRightLogical = 194,
     ShiftRightArithmetic = 195,
@@ -94,6 +97,7 @@ internal enum GlslStd450 : uint
 internal enum SpirvStorage : uint
 {
     Input = 1,
+    Uniform = 2,
     Output = 3,
     Private = 6,
     Function = 7,
@@ -253,6 +257,29 @@ internal sealed class SpirvModuleBuilder
         }
 
         return id;
+    }
+
+    /// <summary>The storage buffer of uints at <paramref name="binding"/> of set 0, read only (once per binding).</summary>
+    public uint StorageBuffer(int binding)
+    {
+        const uint BufferBlock = 3, ArrayStride = 6, Restrict = 19, NonWritable = 24, Binding = 33, DescriptorSet = 34, Offset = 35;
+        var block = new Declaration(SpirvOp.TypeStruct, 0, (uint)SpirvOp.TypeRuntimeArray);
+        if (!_declared.TryGetValue(block, out uint type))
+        {
+            uint element = Type('u', 1);
+            uint array = Declare(new Declaration(SpirvOp.TypeRuntimeArray, 0, element), element);
+            Decorate(array, ArrayStride, sizeof(uint));
+            type = Declare(block, array);
+            Decorate(type, BufferBlock);
+            _decorations.Write(SpirvOp.MemberDecorate, [type, 0, NonWritable]);
+            _decorations.Write(SpirvOp.MemberDecorate, [type, 0, Offset, 0]);
+        }
+
+        uint variable = GlobalVariable(SpirvStorage.Uniform, type);
+        Decorate(variable, Restrict);
+        Decorate(variable, DescriptorSet, 0);
+        Decorate(variable, Binding, (uint)binding);
+        return variable;
     }
 
     /// <summary>A variable of main.</summary>

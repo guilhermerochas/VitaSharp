@@ -3,6 +3,7 @@ using System.Diagnostics;
 using VitaSharp.Core.Gxm;
 using VitaSharp.Core.Gxm.Shader;
 using VitaSharp.Core.Hle.Modules;
+using VitaSharp.Core.Memory;
 using VitaSharp.Renderer.Vulkan;
 
 namespace VitaSharp.Tests;
@@ -45,6 +46,27 @@ public sealed class SpirvDirectParityTests(GuestMemoryFixture fx)
         BinaryPrimitives.WriteUInt64LittleEndian(gxp.AsSpan(0x180), code);
         return gxp;
     }
+
+    /// <summary>The program of one instruction, pa0-pa3 = pa0-pa3 * sa0-sa3, whose sa0-sa3 are the four words of uniform
+    /// buffer 4.</summary>
+    private static byte[] UniformFragmentGxp()
+    {
+        byte[] gxp = FragmentGxp(UsseEncoding.Encode("00001pppsrrydcbawwwwneeeemmoiittkkllffffffzzzzzzzggghhhhhhjjjjjj",
+            ('s', 1), ('r', 1), ('c', 1), ('i', 1), ('z', 8) /* XYZW */, ('w', 4) /* XYZW */, ('e', 15), ('t', 2), ('k', 2), ('l', 3)));
+        BinaryPrimitives.WriteUInt32LittleEndian(gxp.AsSpan(0x24), 1);
+        BinaryPrimitives.WriteUInt32LittleEndian(gxp.AsSpan(0x28), 0x1A0 - 0x28); // parameters at 0x1A0
+        BinaryPrimitives.WriteUInt32LittleEndian(gxp.AsSpan(0x1A0), 0x1D0 - 0x1A0); // no name
+        gxp[0x1A4] = (byte)ParamCategory.UniformBuffer | ((byte)ParamType.Aggregate << 4);
+        BinaryPrimitives.WriteUInt32LittleEndian(gxp.AsSpan(0x1A8), 16); // bytes
+        BinaryPrimitives.WriteUInt32LittleEndian(gxp.AsSpan(0x1AC), UniformBuffer);
+        BinaryPrimitives.WriteUInt32LittleEndian(gxp.AsSpan(0x90), 1);
+        BinaryPrimitives.WriteUInt32LittleEndian(gxp.AsSpan(0x94), 0x1C0 - 0x94); // containers at 0x1C0
+        BinaryPrimitives.WriteUInt16LittleEndian(gxp.AsSpan(0x1C0), UniformBuffer);
+        BinaryPrimitives.WriteUInt16LittleEndian(gxp.AsSpan(0x1C6), 4); // sa0-sa3
+        return gxp;
+    }
+
+    private const ushort UniformBuffer = 4;
 
     private static List<(ulong Code, GeneratedShader Shader)> CoveredPrograms(out HashSet<string> seen)
     {
@@ -117,6 +139,22 @@ public sealed class SpirvDirectParityTests(GuestMemoryFixture fx)
         }
     }
 
+    /// <summary>Uniform words read with and without the check of the buffer's length.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void UniformWordsAreWrittenAsValidSpirv(bool uncheckedLoads)
+    {
+        GxpProgram program = new(UniformFragmentGxp(), 0x81000000);
+        GeneratedShader shader = ShaderGenerator.Generate(program, new ShaderHints([], [], 0, false, 0), s_options with { UncheckedUniformLoads = uncheckedLoads }, spirvDirect: true);
+        Assert.Contains(uncheckedLoads ? "sa[0].x = uintBitsToFloat(ub[0]);" : "sa[0].x = fetchMemory(0);", shader.Glsl);
+        Assert.True(shader.Spirv != null, shader.GlslReason);
+        if (Validator() is { } validator)
+        {
+            Assert.Equal("", Validate(validator, shader.Spirv!));
+        }
+    }
+
     /// <summary>What is not covered keeps the GLSL and says why; without the option there is neither.</summary>
     [Fact]
     public void AnythingElseStaysGlslWithItsReason()
@@ -138,17 +176,20 @@ public sealed class SpirvDirectParityTests(GuestMemoryFixture fx)
         using IDisposable driver = SoftwareVulkan.Use();
         ulong[] codes = [.. CoveredPrograms(out _).Select(program => program.Code)];
         Assert.NotEmpty(codes);
-        List<byte[]> glsl = Render(codes, direct: false, out string glslReport), spirv = Render(codes, direct: true, out string directReport);
+        byte[][] programs = [.. codes.Select(FragmentGxp), UniformFragmentGxp()];
+        List<byte[]> glsl = Render(programs, direct: false, out string glslReport), spirv = Render(programs, direct: true, out string directReport);
         Assert.Contains("shader path: glsl;", glslReport);
         // the programs and their vertex program; the scenes' other programs sample a texture or read uniforms
-        Assert.Contains($"shader path: direct ({codes.Length + 1} direct, ", directReport);
+        Assert.Contains($"shader path: direct ({programs.Length + 1} direct, ", directReport);
         string[] different = [.. codes.Where((_, i) => !glsl[i].SequenceEqual(spirv[i])).Select(code => $"{UsseDecoder.Decode(code).Op} {code:X16}")];
+        Assert.True(glsl[^1].SequenceEqual(spirv[^1]), "the uniform program draws other pixels");
+        Assert.True(glsl[^1].Distinct().Count() > 2, "the uniform program draws one colour: its uniforms were not read");
         Assert.True(different.Length == 0, $"{different.Length} of {codes.Length} programs draw other pixels: {string.Join(", ", different)}");
         int pictures = glsl.Select(image => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(image))).Distinct().Count();
         Assert.True(pictures > codes.Length / 4, $"only {pictures} different pictures in {codes.Length} programs");
     }
 
-    private List<byte[]> Render(ulong[] codes, bool direct, out string report)
+    private List<byte[]> Render(byte[][] programs, bool direct, out string report)
     {
         string frames = Path.Combine(Path.GetTempPath(), "vitasharp-spirvdirect-" + Guid.NewGuid().ToString("N"));
         try
@@ -171,9 +212,17 @@ public sealed class SpirvDirectParityTests(GuestMemoryFixture fx)
                     Gxm gxm = harness.Module<Gxm>();
                     uint texture = workload.Textures[workload.TextureFormats.IndexOf(TexBase.U8U8U8U8)];
                     uint triangle = RendererNearPlaneTests.Triangle(harness, 0.5f, [1, 1, 1]);
-                    foreach (ulong code in codes)
+                    uint uniforms = harness.Alloc(16);
+                    float[] factors = [0.25f, 0.5f, 1.5f, 1f];
+                    for (uint i = 0; i < factors.Length; i++)
                     {
-                        RendererNearPlaneTests.Scene(harness, workload, gxm, (workload.CreateFragmentProgram(FragmentGxp(code), 0), triangle, texture));
+                        GuestMemory.Write(uniforms + i * 4, factors[i]);
+                    }
+
+                    Assert.Equal(0, HleHarness.Call(gxm, "sceGxmSetFragmentUniformBuffer", workload.Ctx, (uint)UniformBuffer, uniforms));
+                    foreach (byte[] program in programs)
+                    {
+                        RendererNearPlaneTests.Scene(harness, workload, gxm, (workload.CreateFragmentProgram(program, 0), triangle, texture));
                     }
 
                     harness.Emu.Gpu.WaitIdle();
@@ -189,7 +238,7 @@ public sealed class SpirvDirectParityTests(GuestMemoryFixture fx)
             }
 
             string[] files = [.. Directory.GetFiles(frames, "frame_*.png").Order()];
-            Assert.Equal(codes.Length, files.Length);
+            Assert.Equal(programs.Length, files.Length);
             return [.. files.Select(RendererNearPlaneTests.Pixels)];
         }
         finally

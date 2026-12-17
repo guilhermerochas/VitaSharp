@@ -61,6 +61,10 @@ public interface IShaderEmitter
 
     void Comment(string text);
 
+    /// <summary>Copies uniform words to consecutive secondary attribute words from <paramref name="firstWord"/> on;
+    /// <paramref name="glsl"/> is the statement that does it.</summary>
+    void CopyUniforms(string glsl, int firstWord, IReadOnlyList<UniformWord> words);
+
     /// <summary>A GLSL statement as text.</summary>
     void Raw(string glsl);
 }

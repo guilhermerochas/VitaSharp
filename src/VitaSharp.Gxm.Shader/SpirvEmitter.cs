@@ -14,12 +14,13 @@ internal sealed class SpirvEmitter : IShaderEmitter
     {
         Assign,
         ClearBank,
+        CopyUniform,
         If,
         Else,
         EndIf,
     }
 
-    private readonly record struct Statement(StatementKind Kind, ShaderExpression? Target = null, ShaderExpression? Value = null, Bank Bank = default);
+    private readonly record struct Statement(StatementKind Kind, ShaderExpression? Target = null, ShaderExpression? Value = null, Bank Bank = default, UniformWord Uniform = default);
 
     private readonly record struct Variable(uint Id, SpirvStorage Storage);
 
@@ -34,6 +35,7 @@ internal sealed class SpirvEmitter : IShaderEmitter
     // while building
     private readonly Dictionary<(ShaderOp Op, uint Data), Variable> _variables = [];
     private readonly Dictionary<ShaderExpression, uint> _values = []; // of the current statement
+    private readonly Dictionary<int, (uint Variable, uint Length)> _uniformBuffers = []; // by binding; length 0: not asked yet
     private SpirvModuleBuilder _module = null!;
 
     public string Body => _glsl.Body;
@@ -211,6 +213,15 @@ internal sealed class SpirvEmitter : IShaderEmitter
 
     public void Comment(string text) => _glsl.Comment(text);
 
+    public void CopyUniforms(string glsl, int firstWord, IReadOnlyList<UniformWord> words)
+    {
+        _glsl.CopyUniforms(glsl, firstWord, words);
+        for (int i = 0; i < words.Count; i++)
+        {
+            _statements.Add(new Statement(StatementKind.CopyUniform, Word(Bank.SecAttr, firstWord + i).Node, Uniform: words[i]));
+        }
+    }
+
     public void Raw(string glsl)
     {
         _glsl.Raw(glsl);
@@ -265,6 +276,9 @@ internal sealed class SpirvEmitter : IShaderEmitter
                 case StatementKind.ClearBank:
                     Clear(statement.Bank, bankSizes);
                     break;
+                case StatementKind.CopyUniform:
+                    CopyUniform(statement.Target!, statement.Uniform);
+                    break;
                 case StatementKind.If:
                     branches.Push(OpenBranch(Evaluate(statement.Value!)));
                     break;
@@ -281,6 +295,47 @@ internal sealed class SpirvEmitter : IShaderEmitter
         }
 
         return _module.Build(vertex);
+    }
+
+    /// <summary>The copies stand before everything else of main, so a buffer's length is asked once for all of them.</summary>
+    private void CopyUniform(ShaderExpression target, in UniformWord word)
+    {
+        uint pointer = Pointer(target), zero = _module.Constant('f', 0);
+        if (word.Missing)
+        {
+            _module.EmitStatement(SpirvOp.Store, pointer, zero);
+            return;
+        }
+
+        if (!_uniformBuffers.TryGetValue(word.Binding, out (uint Variable, uint Length) buffer))
+        {
+            buffer = (_module.StorageBuffer(word.Binding), 0);
+        }
+
+        if (word.Checked && buffer.Length == 0)
+        {
+            buffer.Length = _module.Emit(SpirvOp.ArrayLength, _module.Type('u', 1), buffer.Variable, 0);
+        }
+
+        _uniformBuffers[word.Binding] = buffer;
+        (uint Else, uint Merge, bool InElse) branch = default;
+        if (word.Checked)
+        {
+            uint inside = _module.Emit(SpirvOp.ULessThan, _module.Type('b', 1), _module.Constant('u', (uint)word.Word), buffer.Length);
+            branch = OpenBranch(inside);
+        }
+
+        uint uintType = _module.Type('u', 1);
+        uint source = _module.Emit(SpirvOp.AccessChain, _module.PointerType(SpirvStorage.Uniform, uintType), buffer.Variable, Index(0), Index(word.Word));
+        uint bits = _module.Emit(SpirvOp.Load, uintType, source);
+        _module.EmitStatement(SpirvOp.Store, pointer, _module.Emit(SpirvOp.Bitcast, _module.Type('f', 1), bits));
+        if (word.Checked)
+        {
+            _module.EmitStatement(SpirvOp.Branch, branch.Merge);
+            _module.EmitStatement(SpirvOp.Label, branch.Else);
+            _module.EmitStatement(SpirvOp.Store, pointer, zero);
+            CloseBranch(branch with { InElse = true });
+        }
     }
 
     private (uint Else, uint Merge, bool InElse) OpenBranch(uint condition)

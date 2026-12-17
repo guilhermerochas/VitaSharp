@@ -148,6 +148,8 @@ internal sealed class GlslEmitter : IShaderEmitter
         Raw("}");
     }
 
+    public void CopyUniforms(string glsl, int firstWord, IReadOnlyList<UniformWord> words) => Raw(glsl);
+
     public void Comment(string text) => Raw("// " + text);
 
     public void Raw(string glsl) => _text.Append(' ', Depth * 4).AppendLine(glsl);

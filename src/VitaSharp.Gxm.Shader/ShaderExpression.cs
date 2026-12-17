@@ -83,6 +83,12 @@ public enum RenderInfoField
     FaceCull,
 }
 
+/// <summary>Where one word of a uniform block is: the <paramref name="Word"/>-th uint of the storage buffer at
+/// <paramref name="Binding"/> of set 0.</summary>
+/// <param name="Checked">outside the bound buffer the word reads 0 (the buffer's length is asked)</param>
+/// <param name="Missing">the word is known to be outside its slot: it is 0</param>
+public readonly record struct UniformWord(int Binding, int Word, bool Checked, bool Missing);
+
 /// <summary>
 /// The operation behind a <see cref="Val"/>. Evaluated where the statement that uses it stands, as the GLSL text is: a
 /// register named by two statements is read by each of them. Never changed after it is built.
