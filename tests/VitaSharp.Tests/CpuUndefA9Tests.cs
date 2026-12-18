@@ -11,9 +11,9 @@ namespace VitaSharp.Tests;
 /// The Vita's CPU is a Cortex-A9: ARMv7-A with VFPv3 and NEON. User code that runs an encoding it leaves undefined takes
 /// the undefined instruction exception. Two kinds, from the encodings cpu-reference-known.txt lists as "undefined on the
 /// Cortex-A9":
-/// - reserved in every version of the architecture (NEON sizes and opcodes, a Q register named by an odd D register; ARM
-///   ARM ARMv7-A/R, DDI 0406C, A7.4, A7.7 and the "UNDEFINED" lines of A8.8): no compiler emits them, and they exit
-///   Undefined at their own address in the interpreter, the IL code, the x64 code and the ARM64 code;
+/// - reserved in every version of the architecture (integer, VFP and NEON opcodes and sizes, a Q register named by an odd
+///   D register; ARM ARM ARMv7-A/R, DDI 0406C, A5 to A7 and the "UNDEFINED" lines of A8.8): no compiler emits them, and
+///   they exit Undefined at their own address in the interpreter, the IL code, the x64 code and the ARM64 code;
 /// - instructions of later CPUs (SDIV/UDIV, VFMA, ARMv8's): code built for another target can have them, and VitaSharp
 ///   keeps running them although the Cortex-A9 does not.
 /// Each case runs one instruction, followed by an SVC, in every backend, from the same state. ARM64 runs natively on
@@ -53,6 +53,45 @@ public sealed unsafe class CpuUndefA9Tests(GuestMemoryFixture fx, ITestOutputHel
         { "thumb", 0xEF300000, "vhadd.s64 d0, d0, d0 (T32)" },
         { "thumb", 0xFFBC0000, "vrev64.64 d0, d0 (T32)" },
         { "thumb", 0xF9200B0F, "vld with type = 1011 (T32)" },
+        { "arm", 0xE0500291, "multiply, op = 0101" },
+        { "arm", 0xE0700291, "multiply, op = 0111" },
+        { "arm", 0xE7000291, "signed multiply, op1 = 000, op2 = 100" },
+        { "arm", 0xE710F231, "signed multiply, op1 = 001, op2 = 001 (next to SDIV)" },
+        { "arm", 0xE7200211, "signed multiply, op1 = 010" },
+        { "arm", 0xE7500251, "signed multiply, op1 = 101, op2 = 010 (next to SMMLA)" },
+        { "thumb", 0xF0A10001, "modified immediate, op = 0101" },
+        { "thumb", 0xF0C10001, "modified immediate, op = 0110 (PKH has registers only)" },
+        { "thumb", 0xF1E10001, "modified immediate, op = 1111" },
+        { "thumb", 0xF2100001, "plain immediate, op = 00001 (ADDW with S)" },
+        { "thumb", 0xF3E00001, "plain immediate, op = 11110" },
+        { "thumb", 0xEAA10002, "shifted register, op = 0101" },
+        { "thumb", 0xEAD10002, "pkhbt with S = 1" },
+        { "thumb", 0xEAC10012, "pkhbt with T = 1" },
+        { "thumb", 0xFA010002, "lsl.w with bits 15:12 = 0000" },
+        { "thumb", 0xFA61F082, "extend, op1 = 0110" },
+        { "thumb", 0xFAB1F002, "parallel, op1 = 011" },
+        { "thumb", 0xFA91F032, "sadd16's group, op2 = 11" },
+        { "thumb", 0xFAA1F092, "miscellaneous, op1 = 10, op2 = 01 (next to SEL)" },
+        { "thumb", 0xFB010022, "multiply, op1 = 000, op2 = 10 (next to MLS)" },
+        { "thumb", 0xFB01F042, "mul with bits 7:6 = 01" },
+        { "thumb", 0xFB810112, "long multiply, op1 = 000, op2 = 0001 (next to SMULL)" },
+        { "thumb", 0xFB91F0E2, "long multiply, op1 = 001, op2 = 1110 (next to SDIV)" },
+        { "thumb", 0xFBF10102, "long multiply, op1 = 111" },
+        { "thumb", 0xF8410840, "str with P = 0 and W = 0" },
+        { "thumb", 0xF8510042, "ldr with bit 6 of the register form" },
+        { "thumb", 0xF8610002, "store of size 11" },
+        { "thumb", 0xF9510002, "load word with the signed bit" },
+        { "arm", 0xEE800A40, "vdiv.f32's opcode with bit 6 set" },
+        { "arm", 0xEEB90A40, "vcvt's group, opc2 = 1001" },
+        { "arm", 0xEC210B02, "vstmia r1!'s bits with P = U = 0 and W = 1" },
+        { "arm", 0xEDB10B02, "vldmdb r1!'s bits with P = U = 1 and W = 1" },
+        { "arm", 0xEC410B50, "vmov d0, r0, r1 with bits 7:6 = 01" },
+        { "arm", 0xEE000B50, "vmov to a scalar, opc1 = 00, opc2 = 10" },
+        { "arm", 0xEE900B10, "vmov.u32 r0, d0[0] (a word has no unsigned form)" },
+        { "arm", 0xEEC00B30, "vdup with B:E = 11" },
+        { "arm", 0xEEA10B10, "vdup.32 q with an odd Vd" },
+        { "thumb", 0xEE800A40, "vdiv.f32's opcode with bit 6 set (T32)" },
+        { "thumb", 0xEEC00B30, "vdup with B:E = 11 (T32)" },
     };
 
     /// <summary>What the Cortex-A9 lacks and a later CPU has: a homebrew built for one can carry it, so VitaSharp runs it.</summary>
@@ -65,6 +104,9 @@ public sealed unsafe class CpuUndefA9Tests(GuestMemoryFixture fx, ITestOutputHel
         { "arm", 0xF3000F10, "vmaxnm.f32 d0, d0, d0 (ARMv8)" },
         { "thumb", 0xFB91F0F2, "sdiv r0, r1, r2 (T32, divide extension)" },
         { "thumb", 0xFBB1F0F2, "udiv r0, r1, r2 (T32, divide extension)" },
+        { "arm", 0xEE900A00, "vfnms.f32 s0, s0, s0 (VFPv4)" },
+        { "arm", 0xEEB60A40, "vrintr.f32 s0, s0 (ARMv8)" },
+        { "arm", 0xEEB70A40, "vrintx.f32 s0, s0 (ARMv8)" },
     };
 
     /// <summary>The defined neighbours: the same decoder groups, which keep running.</summary>
@@ -88,6 +130,31 @@ public sealed unsafe class CpuUndefA9Tests(GuestMemoryFixture fx, ITestOutputHel
         { "arm", 0xF2800E30, "vmov.i64 d0, #0" },
         { "thumb", 0xFB01F002, "mul r0, r1, r2 (T32)" },
         { "thumb", 0xFB820103, "smull r0, r1, r2, r3 (T32)" },
+        { "arm", 0xE0410392, "umaal r0, r1, r2, r3 (next to op = 0101)" },
+        { "arm", 0xE0610392, "mls r1, r2, r3, r0 (next to op = 0111)" },
+        { "arm", 0xE7410312, "smlald r0, r1, r2, r3" },
+        { "arm", 0xE75031D2, "smmls r0, r2, r1, r3" },
+        { "thumb", 0xEAC10002, "pkhbt r0, r1, r2" },
+        { "thumb", 0xEAC10022, "pkhtb r0, r1, r2, asr #32" },
+        { "thumb", 0xF2010001, "addw r0, r1, #1" },
+        { "thumb", 0xF3C10007, "ubfx r0, r1, #0, #8" },
+        { "thumb", 0xFA51F082, "uxtab r0, r1, r2" },
+        { "thumb", 0xFAD1F002, "ssub16 r0, r1, r2" },
+        { "thumb", 0xFAB1F081, "clz r0, r1" },
+        { "thumb", 0xFB113032, "smlatt r0, r1, r2, r3" },
+        { "thumb", 0xFBC201D3, "smlaldx r0, r1, r2, r3" },
+        { "thumb", 0xFBE20163, "umaal r0, r1, r2, r3 (T32)" },
+        { "thumb", 0xF85D0B04, "ldr r0, [sp], #4 (P = 0, W = 1)" },
+        { "thumb", 0xF85D0C04, "ldr r0, [sp, #-4] (P = 1, W = 0)" },
+        { "arm", 0xEE800A00, "vdiv.f32 s0, s0, s0" },
+        { "arm", 0xEEB80A40, "vcvt.f32.u32 s0, s0" },
+        { "arm", 0xED2D0B02, "vpush {d0}" },
+        { "arm", 0xECBD0B02, "vpop {d0}" },
+        { "arm", 0xEC410B10, "vmov d0, r0, r1" },
+        { "arm", 0xEE000B10, "vmov.32 d0[0], r0" },
+        { "arm", 0xEEC00B10, "vdup.8 d0, r0" },
+        { "thumb", 0xEEE01B10, "vdup.8 q0, r1 (an odd core register)" },
+        { "arm", 0xEEA00B10, "vdup.32 q0, r0" },
     };
 
     [Theory]
@@ -168,6 +235,69 @@ public sealed unsafe class CpuUndefA9Tests(GuestMemoryFixture fx, ITestOutputHel
         output.WriteLine($"{refused} refused encodings");
         Assert.True(failures.Count == 0, string.Join("; ", failures.Values));
         Assert.True(refused > 10_000, $"only {refused} encodings refused: the reserved ones are not recognised");
+    }
+
+    /// <summary>The same in the integer and VFP spaces, A32, T32 and T16: every operation bit, random registers, also with the
+    /// fields some encodings need all ones. NEON has its own test, and other coprocessors depend on the system.</summary>
+    [NativeFact(unicorn: true)]
+    public void EveryIntegerAndVfpEncodingTheDecoderRefusesIsUndefinedInTheReference()
+    {
+        using var reference = new CortexA9Reference();
+        var failures = new SortedDictionary<string, string>(StringComparer.Ordinal); // one example per operation
+        var refused = new SortedDictionary<ArmSet, int>();
+        foreach ((ArmSet set, uint word) in IntegerAndVfpEncodings(new Random(8765)))
+        {
+            DecodedInst inst = ArmForms.Decode(set, word, 0);
+            if (inst.Op is not (Op.A32_Udf or Op.T32_Udf or Op.T16_Udf))
+            {
+                continue;
+            }
+
+            refused[set] = refused.GetValueOrDefault(set) + 1;
+            Assert.True(inst.EndsBlock, $"{word:X8}: an undefined instruction ends its block");
+            uint encoding = set == ArmSet.Thumb16 ? word << 16 : word; // the first halfword is the high one
+            CortexA9Reference.Outcome outcome = RunReference(reference, set != ArmSet.Arm, encoding);
+            if (outcome != CortexA9Reference.Outcome.Undefined)
+            {
+                uint operation = set == ArmSet.Thumb16 ? word & 0xFF00 : word & 0xFFF0_0000;
+                failures.TryAdd($"{set} {operation:X8}", $"{set} {word:X8}: reference {outcome}");
+            }
+        }
+
+        output.WriteLine(string.Join(", ", refused.Select(count => $"{count.Value} refused {count.Key}")));
+        foreach (string failure in failures.Values)
+        {
+            output.WriteLine(failure);
+        }
+
+        Assert.True(failures.Count == 0, $"{failures.Count} operations: {string.Join("; ", failures.Values.Take(20))}");
+        Assert.True(refused.GetValueOrDefault(ArmSet.Arm) > 10_000 && refused.GetValueOrDefault(ArmSet.Thumb32) > 10_000, "the reserved encodings are not recognised");
+    }
+
+    private static IEnumerable<(ArmSet Set, uint Word)> IntegerAndVfpEncodings(Random random)
+    {
+        for (uint halfword = 0; halfword < 0xE800; halfword++)
+        {
+            yield return (ArmSet.Thumb16, halfword);
+        }
+
+        // bits 27:16 (ARM) or the first halfword (Thumb) and bits 11:4; 15:12 random and all ones
+        for (uint operation = 0; operation < 0x10_0000 + 0x18_0000; operation++)
+        {
+            bool thumb = operation >= 0x10_0000;
+            uint high = thumb ? 0xE800 + ((operation - 0x10_0000) >> 8) : 0xE000 + (operation >> 8);
+            uint word = (high << 16) | ((operation & 0xFF) << 4) | (uint)random.Next(16);
+            bool coprocessor = (word & 0x0C00_0000) == 0x0C00_0000 && (!thumb || (word >> 28) != 0xF || (word & 0x0F00_0000) >= 0x0C00_0000);
+            bool neon = thumb && ((word & 0xEF00_0000) == 0xEF00_0000 || (word & 0xFF10_0000) == 0xF900_0000);
+            if (neon || (coprocessor && (word & 0x0000_0E00) != 0x0000_0A00))
+            {
+                continue;
+            }
+
+            ArmSet set = thumb ? ArmSet.Thumb32 : ArmSet.Arm;
+            yield return (set, word | ((uint)random.Next(16) << 12));
+            yield return (set, word | 0xF000);
+        }
     }
 
     /// <summary>The ARM form of the NEON space: data processing (bits 24:16 and 11:4) and loads and stores (bits 23, 22,

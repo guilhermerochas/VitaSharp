@@ -134,7 +134,7 @@ public sealed unsafe partial class NativeJitTests
         return report;
     }
 
-    /// <summary>The PC as an operand where the ARM ARM says UNPREDICTABLE, beyond <see cref="CpuFuzzTests.IsUnpredictable"/>.</summary>
+    /// <summary>The PC as an operand, or an index register LDRD loads, where the ARM ARM says UNPREDICTABLE, beyond <see cref="CpuFuzzTests.IsUnpredictable"/>.</summary>
     private static bool ReadsPcUnpredictably(DecodedInst inst)
     {
         uint raw = inst.Raw;
@@ -144,7 +144,8 @@ public sealed unsafe partial class NativeJitTests
         {
             Op.A32_Multiply => field12 == 15,
             Op.A32_LdStExtra => field12 == 15 || (field12 == 14 && (raw & 0x0010_0040) == 0x40) || // LDRD/STRD of R14 and the PC
-                                ((raw & 0x0040_0000) == 0 && field0 == 15),
+                                ((raw & 0x0040_0000) == 0 && field0 == 15) ||
+                                ((raw & 0x0050_00F0) == 0xD0 && (field0 & ~1u) == field12), // LDRD: "m == t || m == t2"
             Op.A32_SignedMultiplyMedia => field12 == 15 && ((raw >> 20) & 7) is 4 or 5,
             Op.A32_Bx or Op.A32_BlxReg => field0 == 15 && (raw & 0xF0) != 0x10, // BX PC is defined, BXJ/BLX PC are not
             Op.T32_LongMul => field12 is 13 or 15,
