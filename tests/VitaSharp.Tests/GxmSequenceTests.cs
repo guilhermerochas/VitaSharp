@@ -431,6 +431,58 @@ public sealed class GxmSequenceTests(GuestMemoryFixture fx, ITestOutputHelper ou
         });
     }
 
+    /// <summary>Where sceGxmTextureInitLinear's mip count puts the chroma of a 48x24 planar YUV420 texture. With a mip
+    /// count of 1 the luma level takes its power-of-two size (64x32) and the chroma starts after it: Resident Evil Code:
+    /// Veronica X's movie, a 320x352 texture with its chroma 512x512 bytes on, was green, as the bytes right after the
+    /// luma rows were read as chroma. With 0 (no mip chain) the chroma follows the luma rows, as the movies of the other
+    /// games have it. The bytes the other layout would read are zero, which shows as green.</summary>
+    [MachineVulkanFact]
+    public void PlanarYuvChromaFollowsThePowerOfTwoLumaLevelOfAMipCount()
+    {
+        const uint Width = 48, Height = 24;
+        WithWorkload("gxmseq-yuvplanes", 0, 0, (harness, gxm, workload) =>
+        {
+            var failures = new List<string>();
+            foreach ((uint mipCount, int chromaOffset, int planeBytes) in new[] { (0u, 48 * 24, 24 * 12), (1u, 64 * 32, 32 * 16) })
+            {
+                foreach (bool threePlanes in new[] { false, true })
+                {
+                    foreach (bool vFirst in new[] { false, true })
+                    {
+                        // BT.601 red: Y 81 Cb 90 Cr 240
+                        byte first = vFirst ? (byte)240 : (byte)90, second = vFirst ? (byte)90 : (byte)240;
+                        byte[] planes = new byte[64 * 32 * 3 / 2];
+                        Array.Fill(planes, (byte)81, 0, (int)(Width * Height));
+                        for (int i = 0; i < 24 * 12; i++)
+                        {
+                            planes[chromaOffset + (threePlanes ? i : i * 2)] = first;
+                            planes[chromaOffset + (threePlanes ? planeBytes + i : i * 2 + 1)] = second;
+                        }
+
+                        uint data = harness.Alloc((uint)planes.Length + 256), texture = harness.Alloc(16);
+                        planes.CopyTo(GuestMemory.Span(data, planes.Length));
+                        uint format = (uint)(threePlanes ? TexBase.YUV420P3 : TexBase.YUV420P2) | (vFirst ? 0x1000u : 0u);
+                        Assert.Equal(0, Call(gxm, "sceGxmTextureInitLinear", texture, data, format, Width, Height, mipCount));
+                        BeginScene(gxm, workload, workload.Rt, workload.Color, 0);
+                        Draw(gxm, workload, workload.Verts, texture);
+                        Assert.Equal(0, Call(gxm, "sceGxmEndScene", workload.Ctx, 0u, 0u));
+                        Assert.Equal(0, Call(gxm, "sceGxmFinish", workload.Ctx));
+                        foreach ((uint x, uint y) in new[] { (34u, 2u), (47u, 16u), (61u, 29u) })
+                        {
+                            uint shown = Pixel(workload.Data, x, y);
+                            if (!Near(Red, shown, 2, 4))
+                            {
+                                failures.Add($"mip count {mipCount} format 0x{format:X8} ({x},{y}): 0x{shown:X8}, the texture holds 0x{Red:X8}");
+                            }
+                        }
+                    }
+                }
+            }
+
+            Assert.True(failures.Count == 0, string.Join("\n", failures));
+        });
+    }
+
     /// <summary>The bit fields of each U4U4U4U4 component order (vita-headers gxm.h: fields named from the top bits down).</summary>
     [Theory]
     [InlineData(0u, 0xF840)] // ABGR

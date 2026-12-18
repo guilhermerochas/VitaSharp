@@ -882,12 +882,60 @@ static void run_yuv_case(Offscreen *target, const YuvCase *testCase)
     }
 }
 
+/*
+ * A 48x24 movie picture, whose sides are not powers of two, through sceGxmTextureInitLinear. With a mip count of 1 the
+ * luma level takes its power-of-two size (64x32) and the chroma starts after it (Resident Evil Code: Veronica X's movie,
+ * green while the chroma was read right after the luma rows); with 0 the chroma follows the luma rows. The samples are
+ * BT.601 red; the rest of the memory is zero, which shows as green.
+ */
+static void run_yuv_planes_case(Offscreen *target, const char *name, bool threePlanes, unsigned int mipCount)
+{
+    const int width = 48;
+    const int height = 24;
+    const int chromaSamples = (width / 2) * (height / 2);
+    const int chromaOffset = mipCount == 0 ? width * height : 64 * 32;
+    const int secondPlane = mipCount == 0 ? chromaSamples : 32 * 16;
+    memset(g_textureMemory, 0, TEXTURE_MEMORY_SIZE);
+    memset(g_textureMemory, 81, width * height);
+    uint8_t *chroma = g_textureMemory + chromaOffset;
+    for (int sample = 0; sample < chromaSamples; sample++)
+    {
+        chroma[threePlanes ? sample : sample * 2] = 90;
+        chroma[threePlanes ? secondPlane + sample : sample * 2 + 1] = 240;
+    }
+
+    SceGxmTexture texture;
+    SceGxmTextureFormat format =
+        threePlanes ? SCE_GXM_TEXTURE_FORMAT_YUV420P3_CSC0 : SCE_GXM_TEXTURE_FORMAT_YUV420P2_CSC0;
+    int initResult = sceGxmTextureInitLinear(&texture, g_textureMemory, format, width, height, mipCount);
+    if (initResult < 0)
+    {
+        result_add(AREA, name, RESULT_FAIL, "texture init 0x%08X", (unsigned int)initResult);
+        return;
+    }
+    sceGxmTextureSetMinFilter(&texture, SCE_GXM_TEXTURE_FILTER_POINT);
+    sceGxmTextureSetMagFilter(&texture, SCE_GXM_TEXTURE_FILTER_POINT);
+    gfx_offscreen_begin(target);
+    gfx_clear(RGBA(1, 2, 3, 4));
+    gfx_set_blend(BLEND_NONE);
+    draw_textured_quad(0, 0, width, height, 0.0f, 0.0f, 1.0f, 1.0f, &texture);
+    gfx_offscreen_end(target);
+    uint32_t top = gfx_offscreen_pixel(target, 2, 2);
+    uint32_t bottom = gfx_offscreen_pixel(target, width - 3, height - 3);
+    result_check(AREA, name, color_near(top, 255, 0, 0, 255, 4) && color_near(bottom, 255, 0, 0, 255, 4),
+                 "top %08X bottom %08X, want FF0000FF", (unsigned int)top, (unsigned int)bottom);
+}
+
 static void check_yuv420(Offscreen *target)
 {
     for (size_t index = 0; index < ARRAY_COUNT(YUV_CASES); index++)
     {
         run_yuv_case(target, &YUV_CASES[index]);
     }
+    run_yuv_planes_case(target, "tex_YUV420P2_npot_mip0", false, 0);
+    run_yuv_planes_case(target, "tex_YUV420P2_npot_mip1", false, 1);
+    run_yuv_planes_case(target, "tex_YUV420P3_npot_mip0", true, 0);
+    run_yuv_planes_case(target, "tex_YUV420P3_npot_mip1", true, 1);
 }
 
 static void check_textures(Offscreen *target)
