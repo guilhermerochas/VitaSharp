@@ -253,6 +253,13 @@ static class UiSnapshot
         });
 
         await Snap("keyboard_idle");
+        // the back of the console (the rear touch pad is the whole panel), then the PS TV model
+        panel.ChooseFace(VitaLayoutSide.Back);
+        await Snap("keyboard_back");
+        panel.ChooseFace(VitaLayoutSide.Front);
+        panel.ChooseModel(true);
+        await Snap("keyboard_pstv");
+        panel.ChooseModel(false);
 
         // hot-plug: a simulated DualSense appears and is selected automatically
         var v = pads.AttachVirtual("DualSense Wireless Controller", ControllerClassifier.VendorSony, 0x0CE6);

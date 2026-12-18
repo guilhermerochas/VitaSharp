@@ -12,8 +12,8 @@ drawn controller layout, automatic recognition and automatic default mapping.
 | `src/VitaSharp.Desktop/Input/SharedSdlGamepads.cs` | The launcher's one `SdlGamepads` per process, shared by the home screen's controller navigation and the Controls page, with a use count (the last view to leave closes it). SDL's joystick subsystem is process wide: two "SDL input" threads polling it aborted the launcher on macOS ("pointer being freed was not allocated" in `SDL_NumJoysticks`). Same code on Windows, Linux and macOS. The game process keeps its own backend (`HostInput`). |
 | `src/VitaSharp.Desktop/Input/HostInput.cs` | Game window input: keyboard + every connected pad through their profiles (defaults when none). Falls back to GLFW gamepads (WindowHost.PollFallbackGamepad) when SDL is unavailable. |
 | `src/VitaSharp.Desktop/Launcher/SettingsDialog.cs` | "Configurações" window with tabs Geral / Controles. |
-| `src/VitaSharp.Desktop/Launcher/ControllerSettingsPanel.cs` | Controles tab: device list, live layout, options, binding rows, save. |
-| `src/VitaSharp.Desktop/Launcher/VitaLayoutView.cs` | Vector drawing of the Vita (no artwork), hit testing. |
+| `src/VitaSharp.Desktop/Launcher/ControllerSettingsPanel.cs` | Controles tab: device list, live layout (PS Vita / PS TV, front / back), options, the mapping list (columns Vita control / Keyboard / Controller, by section), save. |
+| `src/VitaSharp.Desktop/Launcher/VitaLayoutView.cs` | Vector drawing of a black PCH-2000 in millimetres measured on photos (front or back, the top edge above), hit testing for every handheld control. |
 | `src/VitaSharp.Desktop/Launcher/ControlNames.cs` | Portuguese labels (Core labels stay English). |
 | `src/VitaSharp.Desktop/Launcher/UiSnapshot.cs` | `ui-snapshot <dir>`: renders the dialog driven by an SDL virtual DualSense, saves PNGs, checks input.json round trip. |
 | `src/VitaSharp.Desktop/Input/PadTest.cs` | `pad-test [--seconds=N] [--virtual]`: lists pads, `--virtual` checks mapping + HostInput end to end. |
@@ -28,6 +28,14 @@ drawn controller layout, automatic recognition and automatic default mapping.
 - Triggers also press L/R by default (option). Touch pad -> front; L2 held -> rear; R2 held -> both.
 - input.json is only written when the user edits something and presses Salvar.
 - `test` scenarios / `--input=` replace the window input entirely (ScriptedInput), so they are unaffected.
+- The mapping list and the picture choose the same row: a click on a control (every stick quarter is one direction,
+  the stick centre is L3/R3 only with "PS TV" chosen; the rear touch area is the whole rear panel, grips included)
+  or Up/Down in the list, Left/Right for the Keyboard/Controller column, Enter to record, Delete to clear, Esc to
+  cancel; with a controller the D-pad moves, South records and East cancels a keyboard recording. A chip with a
+  warning marks an input used by another control of the same profile. Rows the chosen model lacks are dimmed and do
+  not record. The rear touch point is stored in the front's orientation (the back view's left is the console's right).
+- The F8 capture's context.txt "input:" line lists the keyboard's mapping and each connected controller's (saved or
+  default), control by control (`HostInput.CaptureLine`).
 
 ## Verification commands (scratch data root, never the user's)
 

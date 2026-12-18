@@ -718,7 +718,7 @@
     <value>{0} = {1} (segurados juntos)</value>
   </data>
   <data name="CsHint" xml:space="preserve">
-    <value>Clique num controle (ou numa linha à direita) e aperte um botão, mova um analógico ou aperte uma tecla. Esc cancela. Clicar num analógico mapeia as quatro direções em sequência. Botão direito na tela ou no touchpad traseiro posiciona o ponto de toque.</value>
+    <value>Escolha uma linha (↑ ↓; ← → troca entre Teclado e Controle) ou clique no aparelho. Enter espera a próxima tecla ou botão, Del apaga, Esc cancela. Com um controle: o direcional navega, Sul (A/✕) grava, Leste (B/○) cancela. Botão direito na tela ou no painel traseiro posiciona o ponto de toque.</value>
   </data>
   <data name="CsHoldCombo" xml:space="preserve">
     <value>segure dois ou mais botões juntos e solte</value>
@@ -4173,5 +4173,77 @@ Copiar: a pasta antiga fica como está. Mover: cada arquivo sai da pasta antiga 
   </data>
   <data name="MHeatNoticeDetail" xml:space="preserve">
     <value>No máximo uma vez por dia, quando o calor deixa um jogo lento</value>
+  </data>
+  <data name="CsModelVita" xml:space="preserve">
+    <value>PS Vita</value>
+  </data>
+  <data name="CsModelTv" xml:space="preserve">
+    <value>PS TV</value>
+  </data>
+  <data name="CsSideFront" xml:space="preserve">
+    <value>Frente</value>
+  </data>
+  <data name="CsSideBack" xml:space="preserve">
+    <value>Traseira</value>
+  </data>
+  <data name="CsColumnVita" xml:space="preserve">
+    <value>Controle do Vita</value>
+  </data>
+  <data name="CsColumnKeyboard" xml:space="preserve">
+    <value>Teclado</value>
+  </data>
+  <data name="CsColumnController" xml:space="preserve">
+    <value>Controle</value>
+  </data>
+  <data name="CsClearSelected" xml:space="preserve">
+    <value>Apagar</value>
+  </data>
+  <data name="CsClearSelectedTip" xml:space="preserve">
+    <value>Apaga os mapeamentos da linha escolhida na coluna marcada (Del)</value>
+  </data>
+  <data name="CsNoControllerColumn" xml:space="preserve">
+    <value>Nenhum controle conectado</value>
+  </data>
+  <data name="CsControllerColumnIs" xml:space="preserve">
+    <value>Coluna Controle: {0}</value>
+  </data>
+  <data name="CsSectionButtons" xml:space="preserve">
+    <value>Botões</value>
+  </data>
+  <data name="CsSectionTopEdge" xml:space="preserve">
+    <value>Borda de cima</value>
+  </data>
+  <data name="CsSectionLeftStick" xml:space="preserve">
+    <value>Analógico esquerdo</value>
+  </data>
+  <data name="CsSectionRightStick" xml:space="preserve">
+    <value>Analógico direito</value>
+  </data>
+  <data name="CsSectionTouch" xml:space="preserve">
+    <value>Toque</value>
+  </data>
+  <data name="CsSectionPsTv" xml:space="preserve">
+    <value>Só PS TV (DualShock)</value>
+  </data>
+  <data name="CsTagPsTvOnly" xml:space="preserve">
+    <value>só PS TV</value>
+  </data>
+  <data name="CsTagNotOnPsTv" xml:space="preserve">
+    <value>não existe no PS TV</value>
+  </data>
+  <data name="CsNotOnPsTv" xml:space="preserve">
+    <value>{0}: o PS TV não tem este controle (escolha PS Vita acima do desenho).</value>
+  </data>
+  <data name="CsOnlyOnPsTv" xml:space="preserve">
+    <value>{0}: só o PS TV tem este controle (escolha PS TV acima do desenho).</value>
+  </data>
+  <data name="CsAlsoUsedBy" xml:space="preserve">
+    <value>Também usada em: {0}</value>
+  </data>
+  <data name="CsRemoveOneTip" xml:space="preserve">
+    <value>Remover este mapeamento</value>
+  </data>
+  <data name="CsSelectionStatus" xml:space="preserve">
+    <value>{0} · Teclado: {1} · Controle: {2} — Enter grava uma tecla ou botão novo na coluna marcada.</value>
   </data>
 </root>

@@ -217,6 +217,8 @@ public sealed unsafe class WindowHost : IPresentationSurface, IInputBackend, IMu
     public WindowHost(string title, int scale = 1, bool fullscreen = false, bool startHidden = false, Vector2D<int>? position = null)
     {
         SelectGlfwPlatform();
+        // the F8 capture names the mapping in use (context.txt "input:")
+        VitaSharp.Core.Capture.CaptureContext.HostInputInfo = _hostInput.CaptureLine;
         bool testHidden = Environment.GetEnvironmentVariable(VitaSharp.Core.Util.EnvVars.HiddenWindow) == "1";
         _hiddenUntilReady = startHidden && !testHidden;
         var opts = WindowOptions.DefaultVulkan with
@@ -1346,6 +1348,11 @@ public sealed unsafe class WindowHost : IPresentationSurface, IInputBackend, IMu
 
     public void Dispose()
     {
+        if (VitaSharp.Core.Capture.CaptureContext.HostInputInfo == _hostInput.CaptureLine)
+        {
+            VitaSharp.Core.Capture.CaptureContext.HostInputInfo = null;
+        }
+
         _hostInput.Dispose();
         _input?.Dispose();
         _window.Dispose();
