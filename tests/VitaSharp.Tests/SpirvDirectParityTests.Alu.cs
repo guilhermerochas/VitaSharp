@@ -207,7 +207,7 @@ public sealed partial class SpirvDirectParityTests
         byte[][] programs = [.. tested.Select(program => FlowGxp(program.Code))];
         List<byte[]> glsl = Render(programs, direct: false, out _), spirv = Render(programs, direct: true, out string report);
         // the programs, their vertex program and the four of the workload (texture reads), none by GLSL
-        Assert.Contains($"shader path: direct ({programs.Length + 5} direct, 0 by GLSL)", report);
+        AssertShaderPath($"direct ({programs.Length + 5} direct, 0 by GLSL)", report);
         string[] different = [.. tested.Where((_, i) => !glsl[i].SequenceEqual(spirv[i])).Select(program => program.Name)];
         Assert.True(different.Length == 0, $"{different.Length} of {programs.Length} programs draw other pixels: {string.Join(", ", different)}");
         int pictures = glsl.Select(image => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(image))).Distinct().Count();
