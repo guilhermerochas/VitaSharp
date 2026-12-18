@@ -63,12 +63,13 @@ public interface IShaderEmitter
     /// <summary>GLSL's <c>?:</c> with a scalar condition.</summary>
     Val Choose(Val condition, Val then, Val otherwise);
 
-    /// <summary>Starts, before every other statement, the critical section of <see cref="PixelImage.Storage"/>.</summary>
+    /// <summary>Starts, before every other statement, the critical section of the storage image (<see cref="PixelImage.Storage"/>).</summary>
     void BeginPixelInterlock();
 
-    /// <summary>Stores <paramref name="colour"/> to <see cref="PixelImage.Storage"/> and ends the critical section, after every
-    /// other statement.</summary>
-    void EndPixelInterlock(Val colour);
+    /// <summary>Stores <paramref name="colour"/> to the storage image and ends the critical section, after every other
+    /// statement.</summary>
+    void EndPixelInterlock(PixelImage image, Val colour);
+
     /// <summary>The <paramref name="word"/>-th uint of the storage buffer at <paramref name="binding"/> of set 0, which the GLSL
     /// names <paramref name="glsl"/>.</summary>
     Val BufferWord(string glsl, int binding, int word);

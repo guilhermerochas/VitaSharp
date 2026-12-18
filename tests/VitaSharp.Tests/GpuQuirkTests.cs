@@ -512,8 +512,11 @@ public sealed class GpuQuirkTests
         Assert.Equal(ColourReadPath.Interlock, c.ColourReadPath);
         string line = c.ColourReadPathLine();
         Assert.StartsWith("GPU colour read in the draw: interlock (one-sample scenes", line);
-        Assert.Contains("sample interlock for MSAA possible, not implemented yet", line);
+        // (sample interlock for MSAA: possible on this device, enabled only by the renderer)
+        Assert.Contains("MSAA scenes undefined (sample interlock possible, off)", line);
         Assert.Contains(line, c.Describe());
+        c.SampleInterlockEnabled = true;
+        Assert.Contains("MSAA scenes: the same per sample in a sample-interlock critical section", c.ColourReadPathLine());
     }
 
     [Theory]

@@ -971,6 +971,9 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
         public int CpuReloads, CpuWritesKept;
         /// <summary>The log already says that a texture over the surface reads what the CPU wrote there.</summary>
         public bool CpuTextureNoted;
+        /// <summary>Programmable-blending draws into the surface per colour-read path (indexed by
+        /// <see cref="ColourReadPath"/>; null until the first): F8 targets.txt (VulkanRenderer.ColourReadPath.cs).</summary>
+        public int[]? ColourReads;
         /// <summary>The GPU has written (part of) the surface back into guest memory: its pages are dirtied by the
         /// renderer itself, so they cannot tell CPU writes apart.</summary>
         public bool WrittenBack;
@@ -2138,9 +2141,11 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
     }
 
     /// <summary>Integer view of the render target (or of its supersampled image) for raw-bit outputs.</summary>
-    private ImageView RawAttachmentView(RenderTarget rt)
+    private ImageView RawAttachmentView(RenderTarget rt) => RawAttachmentView(rt, _rawFormat);
+
+    /// <summary>Integer view in <paramref name="format"/> of the render target (or of its supersampled image).</summary>
+    private ImageView RawAttachmentView(RenderTarget rt, Format format)
     {
-        Format format = _rawFormat;
         CheckRawFormat(rt, format);
         if (_supersampled)
         {
@@ -3212,6 +3217,7 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
         }
 
         sb.Append(CpuWriteNote(rt.CpuReloads, rt.CpuWritesKept));
+        sb.Append(ColourReadNote(rt.ColourReads));
         for (int c = 0; c < 4; c++)
         {
             sb.Append($" {"rgba"[c]}[{min[c]:G4}..{max[c]:G4} mean {sum[c] / n:G4}]");
@@ -3373,6 +3379,7 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
         DestroySinglePasses();
         DestroyKeptTexSets();
         DestroyMsaa();
+        DestroySceneStartCopies();
         DestroyTileWord1();
         DestroyGpuTime();
 #if VITASHARP_DEVELOPER

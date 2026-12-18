@@ -52,6 +52,8 @@ void test_graphics_near_run(void);
 void test_graphics_depthload_run(void);
 /* Scenes that sample their own depth surface (test_graphics_owndepth.c), run by test_graphics_run. */
 void test_graphics_owndepth_run(void);
+/* The facing register G16 of fragment programs (test_graphics_face.c), run by test_graphics_run. */
+void test_graphics_face_run(void);
 /* C10 iterated colour and C10 colour-instruction operands (test_graphics_c10.c), run by test_graphics_run. */
 void test_graphics_c10_run(void);
 /* Untextured fragment arithmetic (test_graphics_alu.c), run by test_graphics_run. */

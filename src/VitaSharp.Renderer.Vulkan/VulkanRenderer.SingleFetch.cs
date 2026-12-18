@@ -31,15 +31,19 @@ public sealed unsafe partial class VulkanRenderer
     /// colour image (surface or supersample image) without the tile-word attachment.</summary>
     private bool SingleFetchPossible() => _renderTarget != null && _depth != null && !_multisampled && !_tw1Active;
 
-    /// <summary>The image view the scene renders with: the supersample image or the surface (sRGB with surface gamma).</summary>
-    private ImageView SingleFetchView() => _supersampled ? SupersampleView(_renderTarget!) : _rtGamma ? _renderTarget!.SrgbView : _renderTarget!.View;
+    /// <summary>The image view the scene renders with: the supersample image or the surface (sRGB with surface gamma),
+    /// or their unsigned-integer view when <paramref name="format"/> is one (a program that reads and writes the pixel's
+    /// words unconverted: GeneratedShader.FetchesRawWords).</summary>
+    private ImageView SingleFetchView(Format format) =>
+        IsRawFormatOf(_renderTarget!.Format, format) ? RawAttachmentView(_renderTarget, format)
+        : _supersampled ? SupersampleView(_renderTarget) : _rtGamma ? _renderTarget.SrgbView : _renderTarget.View;
 
     /// <summary>The image the scene renders into (see <see cref="SingleFetchView"/>).</summary>
     private Image SingleFetchImage() => _supersampled ? GetSupersampleImage(_renderTarget!).Image : _renderTarget!.Image;
 
-    private DescriptorSet BuildSingleInputFetchSet()
+    private DescriptorSet BuildSingleInputFetchSet(Format format)
     {
-        ImageView view = SingleFetchView();
+        ImageView view = SingleFetchView(format);
         if (_singleInputSet.Handle != 0 && _singleInputSetView.Handle == view.Handle && _singleInputSetFrame == _frameSerial)
         {
             return _singleInputSet;
@@ -103,7 +107,7 @@ public sealed unsafe partial class VulkanRenderer
             AccessFlags.DepthStencilAttachmentWriteBit, AccessFlags.DepthStencilAttachmentReadBit | AccessFlags.DepthStencilAttachmentWriteBit | (depthReadOnly ? AccessFlags.ShaderReadBit : 0));
         RenderPass pass = MsaaRenderPass(new MsaaPassKey(format, SampleCountFlags.Count1Bit, AttachmentLoadOp.Load, AttachmentStoreOp.Store,
             AttachmentLoadOp.Load, AttachmentStoreOp.Store, false, DepthReadOnly: depthReadOnly));
-        ImageView* views = stackalloc ImageView[2] { SingleFetchView(), depth.View };
+        ImageView* views = stackalloc ImageView[2] { SingleFetchView(format), depth.View };
         var fci = new FramebufferCreateInfo
         {
             SType = StructureType.FramebufferCreateInfo,

@@ -2209,6 +2209,7 @@ void test_graphics_run(void)
     test_graphics_near_run();
     test_graphics_depthload_run();
     test_graphics_owndepth_run();
+    test_graphics_face_run();
     test_graphics_c10_run();
     test_graphics_alu_run();
     test_graphics_global_run();

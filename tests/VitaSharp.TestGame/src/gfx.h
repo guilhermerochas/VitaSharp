@@ -127,6 +127,8 @@ SceGxmFragmentProgram *gfx_custom_fragment_program(const SceGxmProgram *program,
                                                    SceGxmOutputRegisterFormat outputFormat);
 /* A rectangle drawn with the colour vertex program and the given fragment program. */
 void gfx_draw_rect_with(SceGxmFragmentProgram *fragment, float x, float y, float width, float height);
+/* The same rectangle "copies" times in ONE draw (two triangles a copy, all overlapping). */
+void gfx_draw_rect_repeat_with(SceGxmFragmentProgram *fragment, float x, float y, float width, float height, int copies);
 
 /* State of the current scene. */
 void gfx_set_blend(BlendMode mode);

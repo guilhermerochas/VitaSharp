@@ -314,6 +314,10 @@ public sealed class GpuCapabilities
     /// blending (set by the Vulkan device after creation; off with VITASHARP_FETCH_INTERLOCK=0).</summary>
     public bool PixelInterlockEnabled { get; set; }
 
+    /// <summary>Sample interlock with multisampled storage images is enabled too: MSAA scenes' programmable-blending
+    /// draws read and write their samples in order (VulkanRenderer.Interlock.cs).</summary>
+    public bool SampleInterlockEnabled { get; set; }
+
     /// <summary>The startup log / F8 line for <see cref="ColourReadPath"/>: the path in use and, when it is undefined,
     /// the features missing for an ordered path and whether the interlock path could run on this device.</summary>
     public string ColourReadPathLine()
@@ -327,8 +331,10 @@ public sealed class GpuCapabilities
         const GpuFeature InterlockMsaaNeeds = GpuFeature.FragmentShaderSampleInterlock | GpuFeature.ShaderStorageImageMultisample | GpuFeature.FragmentStoresAndAtomics;
         if (ColourReadPath == ColourReadPath.Interlock)
         {
-            return "GPU colour read in the draw: interlock (one-sample scenes: RGBA8 surfaces read and written as a storage image in a pixel-interlock critical section; "
-                + $"other formats and MSAA scenes undefined; sample interlock for MSAA {(Has(InterlockMsaaNeeds) ? "possible" : "not possible")}, not implemented yet)";
+            return "GPU colour read in the draw: interlock (one-sample scenes: RGBA8 (also with gamma) and F16F16F16F16 surfaces read and written as a storage image in a pixel-interlock critical section; "
+                + (SampleInterlockEnabled ? "MSAA scenes: the same per sample in a sample-interlock critical section; "
+                    : $"MSAA scenes undefined (sample interlock {(Has(InterlockMsaaNeeds) ? "possible, off" : "not possible")}); ")
+                + "other formats undefined)";
         }
 
         var missing = new List<string>();

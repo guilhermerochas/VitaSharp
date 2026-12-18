@@ -24,6 +24,7 @@ internal static class PixelAccessPrograms
     {
         ShaderHints bytes = Pixel(Bytes), native = Pixel(Bytes, Uchar4);
         byte[] identity = RendererFetchRoundTripTests.IdentityGxp(), reader = RendererTileWordTests.ReaderGxp();
+        byte[] words = RendererFetchRoundTripTests.IdentityGxp(ParamType.U32, 2);
         return
         [
             new("copy", ": texelFetch(last_frag_tex, ivec2(gl_FragCoord.xy), 0))", s_fetching, bytes),
@@ -42,6 +43,13 @@ internal static class PixelAccessPrograms
             new("tile word of a copy", ": texelFetch(tile_word1_tex, ivec2(gl_FragCoord.xy), 0).x)", reader, native with { TileWord1 = true }),
             new("tile word of an input", "subpassLoad(tile_word1_in, ", reader, native with { TileWord1 = true, FetchInputAttachment = true }),
             new("tile word written", "out_tile_word1 = floatBitsToUint(o[0].y);", RendererTileWordTests.WriterGxp(), native with { TileWord1 = true }),
+            new("words of an input", "uintBitsToFloat(subpassLoad(last_frag_in))", identity, Pixel(TwoFloats, Half4) with { FetchInputAttachment = true, FetchInputSingleSample = true }),
+            new("words of halves of an input", "lastFragHalfWords(subpassLoad(last_frag_in))", words, Pixel(Halves) with { FetchInputAttachment = true, FetchInputSingleSample = true }),
+            new("halves by interlock", "rgba16f) uniform coherent image2D ", s_fetching, Pixel(Halves) with { FetchInterlock = true }),
+            new("words of halves by interlock", "gl_FragCoord.xy), out_raw);", words, Pixel(Halves) with { FetchInterlock = true }),
+            new("bytes by interlock of samples", "gl_SampleID, out_color);", identity, native with { FetchInterlock = true, InterlockSamples = true }),
+            new("halves by interlock of samples", "rgba16f) uniform coherent image2DMS ", s_fetching, Pixel(Halves) with { FetchInterlock = true, InterlockSamples = true }),
+            new("words of halves by interlock of samples", "gl_SampleID, out_raw);", words, Pixel(Halves) with { FetchInterlock = true, InterlockSamples = true }),
             new("raw floats", "out_raw = raw_words;", Output(ParamType.U32, 2), Pixel(TwoFloats)),
             new("raw halves", "raw_words.y >> 16);", Output(ParamType.U32, 2), Pixel(Halves)),
             new("raw bytes", "(raw_words.x >> 16) & 0xFFu, raw_words.x >> 24);", Output(ParamType.U32, 1), Pixel(Bytes)),

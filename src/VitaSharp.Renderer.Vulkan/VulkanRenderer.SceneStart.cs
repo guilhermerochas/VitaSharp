@@ -536,6 +536,16 @@ public sealed unsafe partial class VulkanRenderer
         }, now);
     }
 
+    /// <summary>At dispose: the scene-start copies of the surfaces still alive (a copy is otherwise released only with
+    /// its surface, DestroySceneStartCopyLater).</summary>
+    private void DestroySceneStartCopies()
+    {
+        foreach (RenderTarget rt in _sceneStartCopies.Keys.ToArray())
+        {
+            DestroySceneStartCopyLater(rt, now: true);
+        }
+    }
+
     private void CreateSceneStartCopy(RenderTarget rt)
     {
         (Image img, ImageView view, ImageMemoryPool.Allocation mem) = CreateImage(MemCat.Region, rt.ImgW, rt.ImgH, rt.Format, ImageUsageFlags.SampledBit | ImageUsageFlags.TransferDstBit | ImageUsageFlags.TransferSrcBit,

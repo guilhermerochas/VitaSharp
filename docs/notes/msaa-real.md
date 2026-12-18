@@ -85,13 +85,51 @@ depth/stencil-only render pass (`VulkanRenderer.Interlock.cs`). RGBA8 render tar
 devices; views in formats without storage support (the sRGB twin) are created with the usage restricted
 (`VkImageViewUsageCreateInfo`).
 
-Covered: one-sample scenes at any internal resolution, R8G8B8A8 surfaces without surface gamma, full colour mask, colour
-in the host image's own channels. Everything else keeps the fetch pass. `VITASHARP_FETCH_INTERLOCK=0` turns the path
-off (A/B). The startup log and the F8 report say `GPU colour read in the draw: interlock (...)` when it is on; the PERF
-work line counts `pixel-interlock draws`.
+Covered: one-sample scenes at any internal resolution, full colour mask, colour in the host image's own channels, on
+R8G8B8A8 surfaces and unswizzled F16F16F16F16 surfaces. Everything else keeps the fetch pass. `VITASHARP_FETCH_INTERLOCK=0`
+turns the path off (A/B). The startup log and the F8 report say `GPU colour read in the draw: interlock (...)` when it is
+on; the PERF work line counts `pixel-interlock draws` (and how many of them were multisampled).
 
-Not yet: sRGB surfaces (UNORM storage view, conversion in the shader), other surface formats, supersampled scenes, and
-MSAA scenes (sample interlock with a multisampled storage image, `shaderStorageImageMultisample`).
+### Formats, gamma and MSAA (feat/msaareal, 10/12/2026)
+
+- Surface gamma (sRGB): the storage image is the surface's UNORM view (`rgba8`; sRGB formats have no storage support),
+  and the shader decodes the loaded colour to linear and encodes the stored one with the IEC 61966-2-1 curves, the
+  conversions an sRGB attachment makes (`ShaderHints.InterlockSrgb`, as Vita3K keeps a separate UNORM view).
+- F16F16F16F16: `rgba16f`, or the 16-bit unsigned view `rgba16ui` for a program that reads and writes the halves
+  unconverted (`HalfSurfaceFetchWords`: the halves come back with their NaN/Inf bits). Formats that need
+  `shaderStorageImageExtendedFormats` (`rg16f`, `rg32f`, `r32f`...) are not used: those surfaces keep the fetch pass.
+- MSAA scenes (native multisampling, not render-to-single-sampled): with `fragmentShaderSampleInterlock` and
+  `shaderStorageImageMultisample` the multisampled image gets `STORAGE` usage and the draw renders in a multisampled
+  depth/stencil-only render pass; the shader runs per sample (`gl_SampleID`) with the image as `image2DMS` in a
+  `sample_interlock_ordered` critical section (`ShaderHints.InterlockSamples`). The rendering after the draw (or the
+  scene's end) resolves the samples into the surface. Without those features the scene reads the input attachment
+  (small draws in pieces, large draws without order).
+- A raw-word program (`GeneratedShader.FetchesRawWords`: U32 words, or the halves of an F16 pixel) in a one-sample
+  scene without interlock now renders in the fetch pass through the surface's unsigned view (`usubpassInput`), in
+  pieces: before, it read a copy taken before the draw, so even two overlapping triangles of one draw lost each other's
+  output on every device. Multisampled raw draws keep the copy.
+
+### Which read path each surface took (F8)
+
+`targets.txt` says per render target `(colour read in the draw: interlock | order | undefined (copy before the draw) |
+undefined (input attachment without order))`, with counts when its draws took different paths
+(`VulkanRenderer.ColourReadPath.cs`). "order" is rasterization-order access, or a draw drawn piece by piece with
+barriers (or of a single primitive); "undefined" means overlapping primitives of one draw may read a stale colour.
+
+| Surface | GPU with interlock (NVIDIA, Intel desktop) | GPU without interlock or rasterization order (SwiftShader) |
+|---|---|---|
+| 1x RGBA8, also sRGB | interlock | up to 256 primitives: order; more: copy |
+| 1x F16F16F16F16 | interlock (rgba16f / rgba16ui) | up to 256 primitives: order; more: copy |
+| 1x other formats | up to 256 primitives: order; more: copy | same |
+| MSAA RGBA8 / F16F16F16F16 | sample interlock (with the features above) | input attachment: up to 256 primitives order, more unordered |
+| MSAA raw-word programs | copy | copy |
+
+Tests: `RendererOverlappingFetchTests` (an XOR program drawn 2 and 300 times over the same pixels in one draw, every
+case on SwiftShader and, with `VK_DRIVER_FILES`, on the real GPU; the reported path must match the pixels), and the
+TestGame cases `gfx/fetch_overlap_*` (a rectangle of two triangles drawn 1, 2 and 150 times in one draw: its triangles do
+not overlap each other, so one copy XORs each pixel once and only an even number of copies gives the colour back).
+
+Not yet: other surface formats, supersampled scenes.
 
 ## Possible follow-ups
 

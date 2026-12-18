@@ -21,6 +21,10 @@ public sealed class FetchInterlockTests
     private const uint OpBeginInterlock = 5364, OpEndInterlock = 5365, OpImageRead = 98, OpImageWrite = 99;
     private const uint OpCapability = 17, OpExecutionMode = 16;
 
+    // per-sample variant: OpCapability FragmentShaderSampleInterlockEXT / StorageImageMultisample, OpExecutionMode
+    // SampleInterlockOrderedEXT
+    private const uint CapabilitySampleInterlock = 5363, CapabilityStorageImageMultisample = 27, ModeSampleInterlockOrdered = 5368;
+
     private static GxpProgram FetchProgram() => new(RendererTextureTests.SamplingFragmentGxp(fragColor: true), 0x82000300);
 
     private static ShaderHints Hints(bool interlock) => new(PlainTextures(), [], U8U8U8U8, FetchInterlock: interlock);
@@ -146,6 +150,77 @@ public sealed class FetchInterlockTests
         Assert.True(back!.Hints.FetchInterlock);
         Assert.Equal(interlock.Key(), back.HintKey);
         Assert.Equal(32, new ShaderRecipe(7, interlock.Key(), false, interlock).Encode()[^1]);
+    }
+
+    /// <summary>Surface gamma: the storage image is the UNORM view, so the loaded colour is decoded to linear and the
+    /// stored one encoded (what an sRGB attachment does); multisampled scenes: the multisampled image, per sample. Each
+    /// has its own key and recipe bit; the plain interlock key is unchanged.</summary>
+    [Fact]
+    public void TheSrgbAndPerSampleVariantsConvertAndAddressTheirImage()
+    {
+        ShaderHints interlock = Hints(interlock: true);
+        ShaderHints srgb = interlock with { InterlockSrgb = true };
+        ShaderHints samples = interlock with { InterlockSamples = true };
+
+        string srgbGlsl = ShaderGenerator.Generate(FetchProgram(), srgb).Glsl;
+        Assert.Contains("interlockSrgbToLinear(imageLoad(last_frag_img, ivec2(gl_FragCoord.xy)))", srgbGlsl);
+        Assert.Contains("imageStore(last_frag_img, ivec2(gl_FragCoord.xy), interlockLinearToSrgb(out_color));", srgbGlsl);
+        Assert.Contains("layout(pixel_interlock_ordered) in;", srgbGlsl);
+        string samplesGlsl = ShaderGenerator.Generate(FetchProgram(), samples).Glsl;
+        Assert.Contains("layout(sample_interlock_ordered) in;", samplesGlsl);
+        Assert.Contains("rgba8) uniform coherent image2DMS last_frag_img;", samplesGlsl);
+        Assert.Contains("imageLoad(last_frag_img, ivec2(gl_FragCoord.xy), gl_SampleID)", samplesGlsl);
+        Assert.Contains("imageStore(last_frag_img, ivec2(gl_FragCoord.xy), gl_SampleID, out_color);", samplesGlsl);
+        Assert.DoesNotContain("interlockSrgbToLinear", ShaderGenerator.Generate(FetchProgram(), interlock).Glsl);
+
+        Assert.Equal(ShaderHints.Fnv.Mix(interlock.Key(), ShaderHints.InterlockSrgbKey), srgb.Key());
+        Assert.Equal(ShaderHints.Fnv.Mix(interlock.Key(), ShaderHints.InterlockSamplesKey), samples.Key());
+        Assert.Equal(32 | 64, new ShaderRecipe(7, srgb.Key(), false, srgb).Encode()[^1]);
+        Assert.Equal(32 | 128, new ShaderRecipe(7, samples.Key(), false, samples).Encode()[^1]);
+        ShaderHints both = samples with { InterlockSrgb = true };
+        var back = ShaderRecipe.Decode(new ShaderRecipe(7, both.Key(), false, both).Encode());
+        Assert.True(back!.Hints.InterlockSrgb && back.Hints.InterlockSamples);
+    }
+
+    /// <summary>The storage format follows the surface: RGBA8, F16F16F16F16 as floats or as its 16-bit halves.</summary>
+    [Theory]
+    [InlineData(0x00000000u, false, "rgba8")]
+    [InlineData(0x01000000u, false, "rgba16f")]
+    [InlineData(0x01000000u, true, "rgba16ui")]
+    public void TheStorageImageFormatFollowsTheSurface(uint colorFormat, bool rawHalves, string format)
+    {
+        Assert.Equal(format, ShaderGenerator.InterlockStorageFormat(colorFormat, rawHalves));
+    }
+
+    [ShadercFact]
+    public void ThePerSampleVariantCompilesToSampleInterlockSpirv()
+    {
+        List<(uint Op, uint First)> ops = CompileOps(Hints(interlock: true) with { InterlockSamples = true });
+        Assert.Contains((OpCapability, CapabilitySampleInterlock), ops);
+        Assert.Contains((OpCapability, CapabilityStorageImageMultisample), ops);
+        Assert.Contains((OpExecutionMode, ModeSampleInterlockOrdered), ops);
+        Assert.DoesNotContain((OpExecutionMode, ModePixelInterlockOrdered), ops);
+    }
+
+    private static List<(uint Op, uint First)> CompileOps(ShaderHints hints)
+    {
+        using var compiler = new ShaderCompiler(null);
+        byte[]? spirv = compiler.Compile(ShaderGenerator.Generate(FetchProgram(), hints).Glsl, false, out string? error);
+        Assert.Null(error);
+        Assert.NotNull(spirv);
+        var ops = new List<(uint Op, uint First)>();
+        for (int i = 20; i + 4 <= spirv!.Length;)
+        {
+            uint word = BinaryPrimitives.ReadUInt32LittleEndian(spirv.AsSpan(i));
+            uint count = word >> 16;
+            Assert.True(count > 0, "malformed SPIR-V");
+            uint first = i + 8 <= spirv.Length ? BinaryPrimitives.ReadUInt32LittleEndian(spirv.AsSpan(i + 4)) : 0;
+            uint second = i + 12 <= spirv.Length ? BinaryPrimitives.ReadUInt32LittleEndian(spirv.AsSpan(i + 8)) : 0;
+            ops.Add((word & 0xFFFF, (word & 0xFFFF) == OpExecutionMode ? second : first));
+            i += (int)count * 4;
+        }
+
+        return ops;
     }
 
     [ShadercFact]

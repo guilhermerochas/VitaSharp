@@ -53,14 +53,14 @@ public sealed class ShaderGlslSnapshotTests
         ["memory and index registers"] = "D5FD39CB14C0F1CC",
         ["memory and index registers, phone options"] = "6841684546E7C026",
         ["memory and index registers, switch helpers"] = "9B98A7215F99E762",
-        ["phone options"] = "6DE4AF372494BBA7",
-        ["pixel reads and colour outputs"] = "585DAE7663612832",
+        ["phone options"] = "59BAD624ACC5643C",
+        ["pixel reads and colour outputs"] = "2E8FBE1C73E5D685",
         ["program inputs"] = "6B74200BFA380978",
         ["program inputs options"] = "4F69E1CB5EAB47AC",
         ["sequences"] = "B42C608BC20D8343",
-        ["switch helpers"] = "FDC2EF0F158E25A6",
+        ["switch helpers"] = "3AE058D61145951D",
         ["texture reads"] = "AB5A6D28C45631A3",
-        ["version cases"] = "C5ADB61B1831C07D",
+        ["version cases"] = "4927FCA46B4E0BEF",
     };
 
     internal static GxpProgram CodeProgram(ulong[] code, bool fragment)

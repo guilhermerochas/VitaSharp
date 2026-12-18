@@ -11,7 +11,10 @@
  * the surface back: the words must be exactly (written ^ xor). Cases:
  *   fetch_u32x2_half4   U32x2 words with NaN / Inf / signalling-NaN halves on F16F16F16F16 (the decal)
  *   fetch_u32_half2     one U32 word with NaN halves on F16F16
- *   fetch_half4_float   neighbour: F16x4 output of finite halves on F16F16F16F16 (read through a float view)
+ *   fetch_half4_float   neighbour: F16x4 output of finite halves on F16F16F16F16
+ *   fetch_half4_special a half4 reader over +Inf / -Inf / a NaN with payload / the largest half on F16F16F16F16
+ *                       (written exactly by a U32x2 writer): the reader's registers get the halves unconverted and
+ *                       store them back the same way (the XOR makes one a signalling NaN)
  *   fetch_uchar4        neighbour: U8x4 output on A8B8G8R8
  *   fetch_moved_words   the U32x2 words again, with a reader that copies the second word over the first (VMOV): the
  *   fetch_moved_halves  translator writes this one without shaderc (VITASHARP_SHADER_SPIRV_DIRECT=1); also on F16x4
@@ -57,9 +60,10 @@ typedef struct FetchCase
     uint32_t written[2];
     uint16_t xorValue[2];
     bool moves; /* the reader copies the second word over the first instead of the XOR */
+    uint8_t writerOutputType; /* 0: the writer is declared like the reader */
 } FetchCase;
 
-#define FETCH_CASES 6
+#define FETCH_CASES 7
 
 static FetchProgram g_writers[FETCH_CASES];
 static FetchProgram g_readers[FETCH_CASES];
@@ -181,9 +185,9 @@ static bool build_program(FetchProgram *program, uint32_t extraFlags, uint8_t ou
     return true;
 }
 
-static uint8_t components_of(const FetchCase *testCase)
+static uint8_t components_of(uint8_t outputType, const FetchCase *testCase)
 {
-    return testCase->outputType == GXP_PARAM_TYPE_U32 ? (uint8_t)testCase->words : 4;
+    return outputType == GXP_PARAM_TYPE_U32 ? (uint8_t)testCase->words : 4;
 }
 
 static bool prepare_programs(int index, const FetchCase *testCase)
@@ -206,10 +210,10 @@ static bool prepare_programs(int index, const FetchCase *testCase)
         reader[0] = usse_move_output(0, 1, true);
         readerCount = 1;
     }
-    uint8_t components = components_of(testCase);
-    if (!build_program(&g_writers[index], 0, testCase->outputType, components, writer, testCase->words) ||
-        !build_program(&g_readers[index], GXP_FLAG_FRAG_COLOR_USED, testCase->outputType, components, reader,
-                       readerCount))
+    uint8_t writerType = testCase->writerOutputType != 0 ? testCase->writerOutputType : testCase->outputType;
+    if (!build_program(&g_writers[index], 0, writerType, components_of(writerType, testCase), writer, testCase->words) ||
+        !build_program(&g_readers[index], GXP_FLAG_FRAG_COLOR_USED, testCase->outputType,
+                       components_of(testCase->outputType, testCase), reader, readerCount))
     {
         return false;
     }
@@ -278,6 +282,63 @@ static void run_fetch_case(int index, const FetchCase *testCase)
     gfx_offscreen_destroy(&target);
 }
 
+/* Overlapping primitives of ONE programmable-blending draw: on the Vita every fragment reads what the earlier
+ * primitives of the same draw wrote. The writer stores FF000000; one draw of the same rectangle "copies" times (two
+ * triangles a copy) with the XOR reader (o0 ^= FFFF) runs over it. The two triangles of a copy share the diagonal and do
+ * not overlap: each pixel is XORed once per copy. An even number of copies in primitive order leaves FF000000 (a read of
+ * the colour from before the draw leaves FF00FFFF); one copy leaves FF00FFFF, which shows that the reader draws. Bytes 00 and FF only, so the surface-gamma (sRGB)
+ * cases are exact through the linear conversion. The large draws have more primitives (300) than the renderer splits
+ * into pieces (256): only fragment-shader interlock or rasterization-order access keeps their order. */
+static FetchProgram g_overlapWriter;
+static FetchProgram g_overlapReader;
+
+static bool prepare_overlap_programs(void)
+{
+    if (g_overlapWriter.fragment != NULL && g_overlapReader.fragment != NULL)
+    {
+        return true;
+    }
+    uint64_t writer = usse_limm_output(0, 0xFF000000u, true);
+    uint64_t reader = usse_xor_output(0, 0xFFFFu, true);
+    if (!build_program(&g_overlapWriter, 0, GXP_PARAM_TYPE_U8, 4, &writer, 1) ||
+        !build_program(&g_overlapReader, GXP_FLAG_FRAG_COLOR_USED, GXP_PARAM_TYPE_U8, 4, &reader, 1))
+    {
+        return false;
+    }
+    g_overlapWriter.fragment = gfx_custom_fragment_program((const SceGxmProgram *)g_overlapWriter.bytes, "overlap_writer",
+                                                           SCE_GXM_OUTPUT_REGISTER_FORMAT_DECLARED);
+    g_overlapReader.fragment = gfx_custom_fragment_program((const SceGxmProgram *)g_overlapReader.bytes, "overlap_reader",
+                                                           SCE_GXM_OUTPUT_REGISTER_FORMAT_DECLARED);
+    return g_overlapWriter.fragment != NULL && g_overlapReader.fragment != NULL;
+}
+
+static void run_overlap_case(const char *check, bool gamma, int copies)
+{
+    Offscreen target;
+    bool created = gfx_offscreen_create_format(&target, FETCH_SIZE, FETCH_SIZE, SCE_GXM_COLOR_FORMAT_A8B8G8R8, 4);
+    if (!created || !prepare_overlap_programs())
+    {
+        result_check(AREA, check, false, "target %d programs %d", created,
+                     g_overlapWriter.fragment != NULL && g_overlapReader.fragment != NULL);
+        if (created)
+        {
+            gfx_offscreen_destroy(&target);
+        }
+        return;
+    }
+    if (gamma)
+    {
+        sceGxmColorSurfaceSetGammaMode(&target.colorSurface, SCE_GXM_COLOR_SURFACE_GAMMA_R);
+    }
+    gfx_offscreen_begin(&target);
+    gfx_draw_rect_with(g_overlapWriter.fragment, 0, 0, FETCH_SIZE, FETCH_SIZE);
+    gfx_draw_rect_repeat_with(g_overlapReader.fragment, 0, 0, FETCH_SIZE, FETCH_SIZE, copies);
+    gfx_offscreen_end(&target);
+    uint32_t wanted = copies % 2 == 0 ? 0xFF000000u : 0xFF00FFFFu;
+    check_words(&target, check, 1, &wanted);
+    gfx_offscreen_destroy(&target);
+}
+
 void test_graphics_fetch_run(void)
 {
     static const FetchCase CASES[] = {
@@ -291,6 +352,10 @@ void test_graphics_fetch_run(void)
         /* finite halves 1.0, -2.0, 0.5, 0.25; after the XOR 1.25, -2.0, 0.625, 0.25 */
         {"fetch_half4_float", "write_half4_float", SCE_GXM_COLOR_FORMAT_F16F16F16F16_ABGR, 8, GXP_PARAM_TYPE_F16, 2,
          {0xC0003C00u, 0x34003800u}, {0x0100u, 0x0100u}},
+        /* halves 7C00 (+Inf), FC00 (-Inf), 7E15 (NaN, payload 15), 7BFF (largest half); after the XOR 7D00 (signalling
+         * NaN), FC00, 7F15, 7BFF. Through a float view +Inf came back 7FFF and the NaN signs and payloads were lost */
+        {"fetch_half4_special", "write_half4_special", SCE_GXM_COLOR_FORMAT_F16F16F16F16_ABGR, 8, GXP_PARAM_TYPE_F16, 2,
+         {0xFC007C00u, 0x7BFF7E15u}, {0x0100u, 0x0100u}, false, GXP_PARAM_TYPE_U32},
         /* bytes 20 40 FF 80 (A8B8G8R8) */
         {"fetch_uchar4", "write_uchar4", SCE_GXM_COLOR_FORMAT_A8B8G8R8, 4, GXP_PARAM_TYPE_U8, 1, {0x80FF4020u, 0u},
          {0x5A5Au, 0u}},
@@ -304,4 +369,11 @@ void test_graphics_fetch_run(void)
     {
         run_fetch_case((int)index, &CASES[index]);
     }
+    /* the neighbours: one copy (no overlap), and two copies (four triangles, few enough to be drawn in pieces) */
+    run_overlap_case("fetch_overlap_once", false, 1);
+    run_overlap_case("fetch_overlap_once_srgb", true, 1);
+    run_overlap_case("fetch_overlap_small", false, 2);
+    run_overlap_case("fetch_overlap_small_srgb", true, 2);
+    run_overlap_case("fetch_overlap_large", false, 150);
+    run_overlap_case("fetch_overlap_large_srgb", true, 150);
 }

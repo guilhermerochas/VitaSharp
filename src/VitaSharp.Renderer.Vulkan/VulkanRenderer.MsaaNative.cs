@@ -68,6 +68,8 @@ public sealed unsafe partial class VulkanRenderer
         public ImageMemoryPool.Allocation Mem;
         public SampleCountFlags Samples;
         public uint Width, Height;
+        /// <summary>Created with STORAGE usage: sample-interlock draws read and write it (VulkanRenderer.Interlock.cs).</summary>
+        public bool Storage;
         public readonly Dictionary<Format, ImageView> Views = new();
         /// <summary>Framebuffers per (colour view, depth view, resolve view); they live as long as the image (the
         /// surface views die with it, depth targets are never destroyed before shutdown).</summary>
@@ -318,9 +320,12 @@ public sealed unsafe partial class VulkanRenderer
 
             DestroyMsaaLater(rt);
         }
-        msaaImage = new MsaaImage { Samples = samples, Width = rt.ImgW, Height = rt.ImgH };
+        // storage: programmable-blending draws read and write it in a sample-interlock critical section (VulkanRenderer.Interlock.cs)
+        bool storage = MsaaInterlockFormat(rt.Format, samples);
+        msaaImage = new MsaaImage { Samples = samples, Width = rt.ImgW, Height = rt.ImgH, Storage = storage };
         ImageView view;
-        (msaaImage.Image, view, msaaImage.Mem) = CreateImage(MemCat.Msaa, rt.ImgW, rt.ImgH, rt.Format, MsaaImageUsage, ImageAspectFlags.ColorBit, mutable: true, samples: samples);
+        (msaaImage.Image, view, msaaImage.Mem) = CreateImage(MemCat.Msaa, rt.ImgW, rt.ImgH, rt.Format, MsaaImageUsage | (storage ? ImageUsageFlags.StorageBit : 0), ImageAspectFlags.ColorBit,
+            mutable: true, samples: samples);
         msaaImage.Views[rt.Format] = view;
         _msImages[rt] = msaaImage;
         if (samples == SampleCountFlags.Count2Bit)
@@ -340,7 +345,9 @@ public sealed unsafe partial class VulkanRenderer
             return v;
         }
 
-        return msaaImage.Views[format] = CreateView(msaaImage.Image, format, ImageAspectFlags.ColorBit, 1, 1, false, default);
+        // (a view in a format without storage support leaves the STORAGE usage of the image out)
+        ImageUsageFlags usage = msaaImage.Storage && !StorageFormatSupported(format) ? MsaaImageUsage : 0;
+        return msaaImage.Views[format] = CreateView(msaaImage.Image, format, ImageAspectFlags.ColorBit, 1, 1, false, default, usage);
     }
 
     private void DestroyMsaaLater(RenderTarget rt, bool now = false)
@@ -1047,23 +1054,39 @@ void main() { o = texelFetch(src, ivec2(gl_FragCoord.xy), 0); }
     }
 
     /// <summary>Programmable blending in a multisampled scene: the shaders read a copy of the samples, per sample.</summary>
-    private DescriptorSet BuildMsaaFetchSet()
+    /// <param name="rawWords">the shader reads the pixel's raw words: the copy has the surface's integer format of the
+    /// same texel size (bit-exact copy; through the float copy a signalling NaN came back quiet, NaN halves canonical)</param>
+    private DescriptorSet BuildMsaaFetchSet(bool rawWords = false)
     {
         RenderTarget rt = _renderTarget!;
         // the scene's first rendering loads the samples (draws the scene-start content into them): when the scene
         // starts with a programmable-blending draw that rendering has not happened yet, and the copy read undefined
         // samples (Soul Sacrifice's heat-haze quad, the first draw of a scene, became a triangle of coloured dots)
+        Format copyFormat = rawWords ? FetchWordsFormat(rt) : _rtAttachFormat;
         if (_msNeedsLoad)
         {
+            // a raw-word draw renders through the surface's integer view: its scene-start load copies the pixels'
+            // bits through that view too. Loaded through the float view first, NaN halves and signalling NaNs reached
+            // the samples canonicalised before the draw read them (RendererFetchRoundTripTests, 4X)
+            if (rawWords && copyFormat != _rtAttachFormat && _core.SupportsUnblendedColorAttachment(copyFormat)
+                && (_core.ImageSampleCounts(copyFormat, ImageUsageFlags.ColorAttachmentBit) & _msSamples) != 0)
+            {
+                _renderRaw = true;
+                _rawFormat = copyFormat;
+            }
+
             BeginRendering();
         }
 
         EndRendering(resolve: false); // stores the samples (the scene goes on); the next rendering resolves
         MsaaImage msaaImage = GetMsaaImage(rt, _msSamples);
-        (uint ImgW, uint ImgH, Format _rtAttachFormat, SampleCountFlags _msSamples) key = (rt.ImgW, rt.ImgH, _rtAttachFormat, _msSamples);
+        // the shader's one-sample binding is unsigned too in a raw-word shader: its dummy is an unsigned image
+        ImageView singleDummy = rawWords ? TileWord1DummyView(multisampled: false) : _dummyView;
+        ImageLayout singleDummyLayout = rawWords ? ImageLayout.General : ImageLayout.ShaderReadOnlyOptimal;
+        (uint ImgW, uint ImgH, Format CopyFormat, SampleCountFlags _msSamples) key = (rt.ImgW, rt.ImgH, copyFormat, _msSamples);
         if (!_msFetchCopies.TryGetValue(key, out (Image Image, ImageView View, ImageMemoryPool.Allocation Mem) copy))
         {
-            copy = CreateImage(MemCat.Region, rt.ImgW, rt.ImgH, _rtAttachFormat, ImageUsageFlags.SampledBit | ImageUsageFlags.TransferDstBit, ImageAspectFlags.ColorBit, samples: _msSamples);
+            copy = CreateImage(MemCat.Region, rt.ImgW, rt.ImgH, copyFormat, ImageUsageFlags.SampledBit | ImageUsageFlags.TransferDstBit, ImageAspectFlags.ColorBit, samples: _msSamples);
             _msFetchCopies[key] = copy;
             Barrier(copy.Image, ImageLayout.Undefined, ImageLayout.General, ImageAspectFlags.ColorBit, PipelineStageFlags.TopOfPipeBit, PipelineStageFlags.TransferBit, 0, AccessFlags.TransferWriteBit);
             Log.Info($"[gpu] programmable blending in multisampled scene 0x{rt.Address:X8}: shaders read the {_msSamples} samples{(_core.SampleRateShading ? " per sample" : " (sample 0: no sampleRateShading)")}");
@@ -1071,7 +1094,7 @@ void main() { o = texelFetch(src, ivec2(gl_FragCoord.xy), 0); }
         _statMsFetchCopies++;
         if (FetchRegion(RtScale, rt.ImgW, rt.ImgH) is not (var offset, var extent))
         {
-            return BuildFetchSet(_dummyView, ImageLayout.ShaderReadOnlyOptimal, copy.View, ImageLayout.General);
+            return BuildFetchSet(singleDummy, singleDummyLayout, copy.View, ImageLayout.General);
         }
 
         Barrier(msaaImage.Image, ImageLayout.General, ImageLayout.General, ImageAspectFlags.ColorBit,
@@ -1093,7 +1116,7 @@ void main() { o = texelFetch(src, ivec2(gl_FragCoord.xy), 0); }
         // the copy must finish before the scene renders into the samples again
         Barrier(msaaImage.Image, ImageLayout.General, ImageLayout.General, ImageAspectFlags.ColorBit, PipelineStageFlags.TransferBit, PipelineStageFlags.ColorAttachmentOutputBit,
             AccessFlags.TransferReadBit, AccessFlags.ColorAttachmentReadBit | AccessFlags.ColorAttachmentWriteBit);
-        return BuildFetchSet(_dummyView, ImageLayout.ShaderReadOnlyOptimal, copy.View, ImageLayout.General);
+        return BuildFetchSet(singleDummy, singleDummyLayout, copy.View, ImageLayout.General);
     }
 
     private long _statFetchPixels, _statFetchFullPixels;

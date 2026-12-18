@@ -7,6 +7,7 @@ internal sealed partial class SpirvEmitter
     private readonly List<PixelImage> _pixelImages = [];
     private bool _readsSampleId;
     private bool _pixelInterlock;
+    private int _interlockImage;
     private bool _sampleIdFlat;
 
     /// <summary>The depth and stencil tests run before the program.</summary>
@@ -51,10 +52,16 @@ internal sealed partial class SpirvEmitter
         _statements.Add(new Statement(StatementKind.BeginPixelInterlock));
     }
 
-    public void EndPixelInterlock(Val colour)
+    public void EndPixelInterlock(PixelImage image, Val colour)
     {
-        _glsl.EndPixelInterlock(colour);
-        IndexOf(PixelImage.Storage);
+        _glsl.EndPixelInterlock(image, colour);
+        if (colour.Node == null)
+        {
+            NotCovered(colour);
+        }
+
+        _readsSampleId |= image.Multisampled;
+        _interlockImage = IndexOf(image);
         _statements.Add(new Statement(StatementKind.EndPixelInterlock, Value: colour.Node));
     }
 
@@ -62,8 +69,9 @@ internal sealed partial class SpirvEmitter
 
     private void DeclarePixelAccess()
     {
-        const uint SampleRateShading = 35, InputAttachment = 40, FragmentShaderPixelInterlock = 5378;
-        const uint EarlyFragmentTests = 9, PixelInterlockOrdered = 5366;
+        const uint StorageImageMultisample = 27, SampleRateShading = 35, InputAttachment = 40;
+        const uint FragmentShaderSampleInterlock = 5363, FragmentShaderPixelInterlock = 5378;
+        const uint EarlyFragmentTests = 9, PixelInterlockOrdered = 5366, SampleInterlockOrdered = 5368;
         if (_readsSampleId)
         {
             _module.Capability(SampleRateShading);
@@ -76,9 +84,15 @@ internal sealed partial class SpirvEmitter
 
         if (_pixelInterlock)
         {
-            _module.Capability(FragmentShaderPixelInterlock);
+            bool samples = _pixelImages[_interlockImage].Multisampled;
+            if (samples)
+            {
+                _module.Capability(StorageImageMultisample);
+            }
+
+            _module.Capability(samples ? FragmentShaderSampleInterlock : FragmentShaderPixelInterlock);
             _module.Extension("SPV_EXT_fragment_shader_interlock"u8);
-            _module.ExecutionMode(PixelInterlockOrdered);
+            _module.ExecutionMode(samples ? SampleInterlockOrdered : PixelInterlockOrdered);
         }
 
         if (EarlyTests)
@@ -89,14 +103,23 @@ internal sealed partial class SpirvEmitter
 
     private uint PixelImageType(PixelImage image)
     {
-        const uint TwoDimensional = 1, SubpassData = 6, ReadWithSampler = 1, ReadWithoutSampler = 2, UnknownFormat = 0, Rgba8 = 4;
+        const uint TwoDimensional = 1, SubpassData = 6, ReadWithSampler = 1, ReadWithoutSampler = 2, UnknownFormat = 0;
         return image.Access switch
         {
             PixelImageAccess.Fetch => _module.ImageType(image.Kind, TwoDimensional, image.Multisampled, ReadWithSampler, UnknownFormat),
             PixelImageAccess.Subpass => _module.ImageType(image.Kind, SubpassData, image.Multisampled, ReadWithoutSampler, UnknownFormat),
-            _ => _module.ImageType(image.Kind, TwoDimensional, image.Multisampled, ReadWithoutSampler, Rgba8),
+            _ => _module.ImageType(image.Kind, TwoDimensional, image.Multisampled, ReadWithoutSampler, StorageFormat(image.Format)),
         };
     }
+
+    /// <summary>The number SPIR-V gives a GLSL storage image format.</summary>
+    private static uint StorageFormat(string format) => format switch
+    {
+        "rgba16f" => 2,
+        "rgba8" => 4,
+        "rgba16ui" => 31,
+        _ => throw new ArgumentOutOfRangeException(nameof(format), format, "not a format of the pixel interlock"),
+    };
 
     /// <summary>Loads the image, declared the first time.</summary>
     private uint LoadPixelImage(int index)
@@ -134,9 +157,11 @@ internal sealed partial class SpirvEmitter
         return _module.Emit(SpirvOp.ConvertFToS, _module.Type('i', 2), _module.Emit(SpirvOp.CompositeConstruct, _module.Type('f', 2), x, y));
     }
 
+    private const uint SampleOperand = 0x40; // image operand
+
     private uint PixelRead(ShaderExpression read)
     {
-        const uint Lod = 2, Sample = 0x40; // image operands
+        const uint Lod = 2; // image operand
         PixelImage image = _pixelImages[(int)read.Data];
         uint type = _module.Type(read.Kind, read.Count);
         uint loaded = LoadPixelImage((int)read.Data);
@@ -145,14 +170,17 @@ internal sealed partial class SpirvEmitter
             case PixelImageAccess.Fetch:
                 uint coordinate = PixelCoordinate(), sampleOrLevel = SampleIndex(read.Args[0]);
                 uint texels = _module.Emit(SpirvOp.Image, PixelImageType(image), loaded);
-                return _module.Emit(SpirvOp.ImageFetch, type, texels, coordinate, image.Multisampled ? Sample : Lod, sampleOrLevel);
+                return _module.Emit(SpirvOp.ImageFetch, type, texels, coordinate, image.Multisampled ? SampleOperand : Lod, sampleOrLevel);
             case PixelImageAccess.Subpass:
                 uint here = _module.RepeatedConstant(_module.Type('i', 2), Index(0), 2);
                 return image.Multisampled
-                    ? _module.Emit(SpirvOp.ImageRead, type, loaded, here, Sample, SampleIndex(read.Args[0]))
+                    ? _module.Emit(SpirvOp.ImageRead, type, loaded, here, SampleOperand, SampleIndex(read.Args[0]))
                     : _module.Emit(SpirvOp.ImageRead, type, loaded, here);
             default:
-                return _module.Emit(SpirvOp.ImageRead, type, loaded, PixelCoordinate());
+                uint position = PixelCoordinate();
+                return image.Multisampled
+                    ? _module.Emit(SpirvOp.ImageRead, type, loaded, position, SampleOperand, SampleIndex(read.Args[0]))
+                    : _module.Emit(SpirvOp.ImageRead, type, loaded, position);
         }
     }
 
@@ -198,8 +226,18 @@ internal sealed partial class SpirvEmitter
     /// <summary>The colour stored to the pixel ends the critical section; a fragment that ended before has stored nothing.</summary>
     private void StorePixel(ShaderExpression colour)
     {
-        uint image = LoadPixelImage(IndexOf(PixelImage.Storage)), coordinate = PixelCoordinate();
-        _module.EmitStatement(SpirvOp.ImageWrite, image, coordinate, Evaluate(colour));
+        uint image = LoadPixelImage(_interlockImage), coordinate = PixelCoordinate();
+        uint value = Evaluate(colour);
+        if (_pixelImages[_interlockImage].Multisampled)
+        {
+            var sample = new ShaderExpression(ShaderOp.BuiltIn, 'i', 1, [], (uint)ShaderBuiltIn.SampleId);
+            _module.EmitStatement(SpirvOp.ImageWrite, image, coordinate, value, SampleOperand, SampleIndex(sample));
+        }
+        else
+        {
+            _module.EmitStatement(SpirvOp.ImageWrite, image, coordinate, value);
+        }
+
         _module.EmitStatement(SpirvOp.EndInvocationInterlock);
     }
 }
