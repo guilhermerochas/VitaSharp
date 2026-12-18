@@ -53,6 +53,7 @@ internal enum SpirvOp : ushort
     Dot = 148,
     IsNan = 156,
     LogicalOr = 166,
+    LogicalAnd = 167,
     LogicalNot = 168,
     Select = 169,
     IEqual = 170,
@@ -77,6 +78,7 @@ internal enum SpirvOp : ushort
     BitwiseOr = 197,
     BitwiseXor = 198,
     BitwiseAnd = 199,
+    Not = 200,
     BitFieldInsert = 201,
     BitFieldSExtract = 202,
     BitFieldUExtract = 203,
@@ -328,9 +330,10 @@ internal sealed partial class SpirvModuleBuilder
 
     /// <summary>The finished module, with main as its only function.</summary>
     /// <param name="returns">the end of main is reached (false: its last block already ended)</param>
-    public byte[] Build(bool vertex, bool returns = true)
+    /// <param name="writesDepth">a fragment program that writes its depth</param>
+    public byte[] Build(bool vertex, bool returns = true, bool writesDepth = false)
     {
-        const uint LogicalAddressing = 0, Glsl450 = 1, Vertex = 0, Fragment = 4, OriginUpperLeft = 7;
+        const uint LogicalAddressing = 0, Glsl450 = 1, Vertex = 0, Fragment = 4, OriginUpperLeft = 7, DepthReplacing = 12;
         uint voidType = Declare(new Declaration(SpirvOp.TypeVoid, 0));
         uint functionType = Declare(new Declaration(SpirvOp.TypeFunction, 0, voidType), voidType);
         uint main = NewId(), entry = NewId();
@@ -341,6 +344,11 @@ internal sealed partial class SpirvModuleBuilder
         if (!vertex)
         {
             _header.Write(SpirvOp.ExecutionMode, [main, OriginUpperLeft]);
+        }
+
+        if (writesDepth)
+        {
+            _header.Write(SpirvOp.ExecutionMode, [main, DepthReplacing]);
         }
 
         _globals.Write(SpirvOp.Function, [voidType, main, 0, functionType]);

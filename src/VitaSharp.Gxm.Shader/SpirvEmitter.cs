@@ -4,7 +4,7 @@ namespace VitaSharp.Core.Gxm.Shader;
 /// Keeps the operations behind the GLSL text and writes them as SPIR-V, the way glslang's unoptimised output has them
 /// (register banks as private arrays, a load and a store per statement), so the pixels are the same. The register banks'
 /// sizes are known only at the end of the translation: the statements are recorded and written by <see cref="Build"/>.
-/// The first thing that is only GLSL text gives <see cref="Unsupported"/>, the reason the shader needs shaderc.
+/// What is only GLSL text is noted in <see cref="Unsupported"/>, the reasons the shader needs shaderc.
 /// </summary>
 internal sealed partial class SpirvEmitter : IShaderEmitter
 {
@@ -35,6 +35,8 @@ internal sealed partial class SpirvEmitter : IShaderEmitter
     private readonly GlslEmitter _glsl = new();
     private readonly List<Statement> _statements = [];
     private readonly List<ShaderExpression> _temporaries = [];
+    private readonly SortedSet<string> _notCovered = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, string> _textReasons = new(StringComparer.Ordinal); // GLSL of Text values, their reasons
     private int _clipDistances;
 
     // while building
@@ -53,11 +55,32 @@ internal sealed partial class SpirvEmitter : IShaderEmitter
 
     public string Context { get; set; } = "";
 
-    /// <summary>Why this shader needs the GLSL compiler, or null while everything in it has an operation.</summary>
-    public string? Unsupported { get; private set; }
+    /// <summary>Everything in this shader that needs the GLSL compiler, in alphabetical order, or null while all of it has an
+    /// operation.</summary>
+    public string? Unsupported => _notCovered.Count == 0 ? null : string.Join(" + ", _notCovered);
 
-    /// <summary>Notes why the shader needs the GLSL compiler (the first reason is kept).</summary>
-    public void NotCovered(string reason) => Unsupported ??= reason;
+    /// <summary>Notes why the shader needs the GLSL compiler (each reason once).</summary>
+    public void NotCovered(string reason) => _notCovered.Add(reason);
+
+    /// <summary>Notes why <paramref name="value"/> has no operation: the reasons of the <see cref="Text"/> values in it, or the
+    /// <see cref="Context"/>.</summary>
+    private void NotCovered(Val value)
+    {
+        bool found = false;
+        foreach ((string glsl, string reason) in _textReasons)
+        {
+            if (value.E.Contains(glsl, StringComparison.Ordinal))
+            {
+                NotCovered(reason);
+                found = true;
+            }
+        }
+
+        if (!found)
+        {
+            NotCovered(Context);
+        }
+    }
 
     private static Val With(Val text, ShaderOp op, ShaderExpression[] args, uint data = 0, int index = 0) =>
         text with { Node = new ShaderExpression(op, text.K, text.N, args, data, index) };
@@ -99,6 +122,11 @@ internal sealed partial class SpirvEmitter : IShaderEmitter
         if (op is ShaderOp.ExtractBits or ShaderOp.InsertBits)
         {
             return false; // the offset and the count are always int scalars
+        }
+
+        if (op == ShaderOp.Select)
+        {
+            return args[1].N != args[0].N || MixesTypes(ShaderOp.Equal, args[1..]);
         }
 
         foreach (Val arg in args)
@@ -146,7 +174,7 @@ internal sealed partial class SpirvEmitter : IShaderEmitter
     public Val Input(string name, int location, char kind, int count, bool centroid) =>
         With(_glsl.Input(name, location, kind, count, centroid), ShaderOp.Input, [], (uint)location, centroid ? 1 : 0);
 
-    public Val Output(string name, int location) => With(_glsl.Output(name, location), ShaderOp.Output, [], (uint)location);
+    public Val Output(string name, int location, char kind = 'f') => With(_glsl.Output(name, location, kind), ShaderOp.Output, [], (uint)location);
 
     public Val BuiltIn(ShaderBuiltIn builtIn) => With(_glsl.BuiltIn(builtIn), ShaderOp.BuiltIn, [], (uint)builtIn);
 
@@ -180,7 +208,7 @@ internal sealed partial class SpirvEmitter : IShaderEmitter
         }
         else
         {
-            NotCovered(Context);
+            NotCovered(value.Node == null ? value : target);
         }
     }
 
@@ -204,10 +232,19 @@ internal sealed partial class SpirvEmitter : IShaderEmitter
         }
     }
 
-    public void Raw(string glsl)
+    public void GlslOnly(string glsl) => _glsl.Raw(glsl);
+
+    public void Raw(string glsl, string? reason = null)
     {
         _glsl.Raw(glsl);
-        NotCovered(Context);
+        NotCovered(reason ?? Context);
+    }
+
+    // a value without an operation: the reason counts once something written uses it (a value read and dropped does not)
+    public Val Text(string glsl, char kind, int count, string reason)
+    {
+        _textReasons.TryAdd(glsl, reason);
+        return _glsl.Text(glsl, kind, count, reason);
     }
 
     // ------------------------------------------------------------------ SPIR-V
@@ -222,7 +259,7 @@ internal sealed partial class SpirvEmitter : IShaderEmitter
             NotCovered("discard in a vertex program");
         }
 
-        if (Unsupported != null)
+        if (_notCovered.Count > 0)
         {
             return null;
         }
@@ -276,7 +313,7 @@ internal sealed partial class SpirvEmitter : IShaderEmitter
             }
         }
 
-        return _module.Build(vertex, returns: !_ended);
+        return _module.Build(vertex, returns: !_ended, writesDepth: _variables.ContainsKey((ShaderOp.BuiltIn, (uint)ShaderBuiltIn.FragDepth)));
     }
 
     /// <summary>The copies stand before everything else of main, so a buffer's length is asked once for all of them.</summary>
@@ -289,11 +326,7 @@ internal sealed partial class SpirvEmitter : IShaderEmitter
             return;
         }
 
-        if (!_uniformBuffers.TryGetValue(word.Binding, out (uint Variable, uint Length) buffer))
-        {
-            buffer = (_module.StorageBuffer(word.Binding), 0);
-        }
-
+        (uint Variable, uint Length) buffer = BufferAt(word.Binding);
         if (word.Checked && buffer.Length == 0)
         {
             buffer.Length = _module.Emit(SpirvOp.ArrayLength, _module.Type('u', 1), buffer.Variable, 0);
@@ -307,9 +340,7 @@ internal sealed partial class SpirvEmitter : IShaderEmitter
             branch = OpenBranch(inside);
         }
 
-        uint uintType = _module.Type('u', 1);
-        uint source = _module.Emit(SpirvOp.AccessChain, _module.PointerType(SpirvStorage.Uniform, uintType), buffer.Variable, Index(0), Index(word.Word));
-        uint bits = _module.Emit(SpirvOp.Load, uintType, source);
+        uint bits = LoadBufferWord(buffer.Variable, word.Word);
         _module.EmitStatement(SpirvOp.Store, pointer, _module.Emit(SpirvOp.Bitcast, _module.Type('f', 1), bits));
         if (word.Checked)
         {
@@ -369,7 +400,7 @@ internal sealed partial class SpirvEmitter : IShaderEmitter
         {
             ShaderOp.Input => SpirvStorage.Input,
             ShaderOp.RenderInfo => SpirvStorage.PushConstant,
-            ShaderOp.BuiltIn when (ShaderBuiltIn)leaf.Data is not (ShaderBuiltIn.Position or ShaderBuiltIn.PointSize) => SpirvStorage.Input,
+            ShaderOp.BuiltIn when (ShaderBuiltIn)leaf.Data is not (ShaderBuiltIn.Position or ShaderBuiltIn.PointSize or ShaderBuiltIn.FragDepth) => SpirvStorage.Input,
             _ => SpirvStorage.Output,
         };
         variable = new Variable(_module.GlobalVariable(storage, type), storage);
@@ -421,6 +452,7 @@ internal sealed partial class SpirvEmitter : IShaderEmitter
         id = expression.Op switch
         {
             ShaderOp.Constant => ConstantValue(expression),
+            ShaderOp.BufferWord => LoadBufferWord(BufferAt((int)expression.Data).Variable, expression.Index),
             < ShaderOp.Component => _module.Emit(SpirvOp.Load, _module.Type(expression.Kind, expression.Count), Pointer(expression)),
             _ => Operation(expression),
         };
@@ -510,7 +542,7 @@ internal sealed partial class SpirvEmitter : IShaderEmitter
                 uint power = _module.EmitExtended(GlslStd450.Exp2, type, a[0]);
                 return _module.Emit(SpirvOp.Select, type, _module.Emit(SpirvOp.IsNan, _module.Type('b', count), power), a[1], power);
             case ShaderOp.And:
-                return _module.Emit(SpirvOp.BitwiseAnd, type, a[0], a[1]);
+                return _module.Emit(kind == 'b' ? SpirvOp.LogicalAnd : SpirvOp.BitwiseAnd, type, a[0], a[1]);
             case ShaderOp.Or:
                 return _module.Emit(kind == 'b' ? SpirvOp.LogicalOr : SpirvOp.BitwiseOr, type, a[0], a[1]);
             case ShaderOp.Xor:
@@ -549,6 +581,10 @@ internal sealed partial class SpirvEmitter : IShaderEmitter
                 return _module.Emit(Comparison(expression.Op, from), type, a[0], a[1]);
             case ShaderOp.Not:
                 return _module.Emit(SpirvOp.LogicalNot, type, a[0]);
+            case ShaderOp.Complement:
+                return _module.Emit(SpirvOp.Not, type, a[0]);
+            case ShaderOp.Select:
+                return _module.Emit(SpirvOp.Select, type, a[0], a[1], a[2]);
             default:
                 throw new InvalidOperationException($"no SPIR-V for {expression.Op}");
         }

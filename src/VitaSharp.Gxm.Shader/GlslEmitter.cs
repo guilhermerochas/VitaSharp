@@ -60,13 +60,15 @@ internal sealed class GlslEmitter : IShaderEmitter
             ShaderOp.ExtractBits => $"bitfieldExtract({a}, {b}, {c})",
             ShaderOp.InsertBits => $"bitfieldInsert({a}, {b}, {c}, {d})",
             ShaderOp.QuantizeNormalized => $"round(clamp({a}, {b}, {c}) * {d})",
-            ShaderOp.Less => $"{a} < {b}",
-            ShaderOp.Equal => $"{a} == {b}",
-            ShaderOp.NotEqual => $"{a} != {b}",
-            ShaderOp.LessOrEqual => $"{a} <= {b}",
-            ShaderOp.Greater => $"{a} > {b}",
-            ShaderOp.GreaterOrEqual => $"{a} >= {b}",
+            ShaderOp.Less => count == 1 ? $"{a} < {b}" : $"lessThan({a}, {b})",
+            ShaderOp.Equal => count == 1 ? $"{a} == {b}" : $"equal({a}, {b})",
+            ShaderOp.NotEqual => count == 1 ? $"{a} != {b}" : $"notEqual({a}, {b})",
+            ShaderOp.LessOrEqual => count == 1 ? $"{a} <= {b}" : $"lessThanEqual({a}, {b})",
+            ShaderOp.Greater => count == 1 ? $"{a} > {b}" : $"greaterThan({a}, {b})",
+            ShaderOp.GreaterOrEqual => count == 1 ? $"{a} >= {b}" : $"greaterThanEqual({a}, {b})",
             ShaderOp.Not => $"!{a}",
+            ShaderOp.Complement => $"~{a}",
+            ShaderOp.Select => count == 1 ? $"({a} ? {b} : {c})" : $"mix({c}, {b}, {a})",
             _ => throw new ArgumentOutOfRangeException(nameof(op), op, "not an operator"),
         };
         return new Val(text, kind, count);
@@ -95,13 +97,16 @@ internal sealed class GlslEmitter : IShaderEmitter
 
     public Val Input(string name, int location, char kind, int count, bool centroid) => new(name, kind, count);
 
-    public Val Output(string name, int location) => new(name, 'f', 4);
+    public Val Output(string name, int location, char kind = 'f') => new(name, kind, 4);
 
     public Val BuiltIn(ShaderBuiltIn builtIn) => builtIn switch
     {
         ShaderBuiltIn.Position => new Val("gl_Position", 'f', 4),
         ShaderBuiltIn.PointSize => new Val("gl_PointSize", 'f', 1),
         ShaderBuiltIn.FragCoord => new Val("gl_FragCoord", 'f', 4),
+        ShaderBuiltIn.PointCoord => new Val("gl_PointCoord", 'f', 2),
+        ShaderBuiltIn.FrontFacing => new Val("gl_FrontFacing", 'b', 1),
+        ShaderBuiltIn.FragDepth => new Val("gl_FragDepth", 'f', 1),
         ShaderBuiltIn.VertexIndex => new Val("gl_VertexIndex", 'i', 1),
         _ => new Val("gl_InstanceIndex", 'i', 1),
     };
@@ -120,6 +125,8 @@ internal sealed class GlslEmitter : IShaderEmitter
         RenderInfoField.FbSamples => "rinfo.fb_samples",
         _ => "rinfo.face_cull",
     }, 'f', 1);
+
+    public Val BufferWord(string glsl, int binding, int word) => new(glsl, 'u', 1);
 
     public Val Declare(Val value, string name)
     {
@@ -185,5 +192,9 @@ internal sealed class GlslEmitter : IShaderEmitter
 
     public void Comment(string text) => Raw("// " + text);
 
-    public void Raw(string glsl) => _text.Append(' ', Depth * 4).AppendLine(glsl);
+    public Val Text(string glsl, char kind, int count, string reason) => new(glsl, kind, count);
+
+    public void GlslOnly(string glsl) => Raw(glsl);
+
+    public void Raw(string glsl, string? reason = null) => _text.Append(' ', Depth * 4).AppendLine(glsl);
 }

@@ -36,6 +36,12 @@ loading frames that are present warm too (boot, menu transitions, level load: gp
 - `VITASHARP_SHADER_SPIRV_DIRECT=1` (default 0): the translator writes the SPIR-V of the shaders it fully covers,
   without shaderc; the rest goes through GLSL, and the log and the F8 report count both and say why. The path is part
   of the shader pack key.
+  The `shader path` line names, for each shader left to GLSL, everything that keeps it there ("instruction VLDST +
+  texture read 3"), and counts the shaders under that set. Covered: the float and integer arithmetic, bitwise
+  instructions, integer multiply-adds, tests, masks and conditional moves, control flow, the fragment depth, every
+  vertex attribute form, the mapped uniform buffer pointer, the point coordinate, the facing register and the raw
+  colour outputs. Still GLSL: textures (SMP), memory (VLDST), framebuffer fetch, index registers, C10 and the pixel
+  position registers.
 - Per-thread shaderc compilers (the old global lock serialised all compiles).
 - Prefetch (`VulkanRenderer.AsyncShaders.cs`): `IGpuBackend.Prefetch` runs on the submitting thread for every
   command. Draws with unknown modules queue translation+compile jobs to 4 workers; each new draw signature queues a

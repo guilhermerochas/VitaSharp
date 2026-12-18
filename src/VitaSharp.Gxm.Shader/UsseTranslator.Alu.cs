@@ -6,8 +6,6 @@ public sealed partial class UsseTranslator
 {
     private enum VOp { VMul, VAdd, VFrc, VDsx, VDsy, VMin, VMax, VDp, VRcp, VRsq, VLog, VExp, VSub, And, Or, Xor, Shl, Shr, Asr, Rol, ISub, Invalid }
 
-    private static string Splat(float f, int n) => n == 1 ? F(f) : $"vec{n}({F(f)})";
-
     /// <summary>A scalar in each of <paramref name="count"/> components (0: the program writes none of them).</summary>
     private Val Spread(Val scalar, int count) => count == 0 ? new Val($"vec0({scalar})", 'f', 0) : _emitter.Splat(scalar, count);
 
@@ -294,7 +292,7 @@ public sealed partial class UsseTranslator
                 return _emitter.Apply(ShaderOp.SignedSubtract, 'i', a.N, a, b);
             default:
                 Unsupported($"alu op {op} not supported");
-                return new Val(Splat(0f, a.N), 'f', a.N);
+                return SplatLiteral(0f, a.N);
         }
     }
 
@@ -770,25 +768,9 @@ public sealed partial class UsseTranslator
             {
                 Val c = Bind(Load(src0, mask, RepeatOffset(src0, r, RepeatMode.Slmsi)));
                 Val s2 = Load(src2, mask, RepeatOffset(src2, r, RepeatMode.Slmsi));
-                string zero = c.K switch { 'f' => c.N == 1 ? "0.0" : $"vec{c.N}(0.0)", 'i' => c.N == 1 ? "0" : $"ivec{c.N}(0)", _ => c.N == 1 ? "0u" : $"uvec{c.N}(0u)" };
-                string cond;
-                if (c.N == 1)
-                {
-                    cond = cmp switch { 0 => $"({c} == {zero})", 1 => $"({c} != {zero})", 2 => $"({c} < {zero})", _ => $"({c} <= {zero})" };
-                }
-                else
-                {
-                    cond = cmp switch { 0 => $"equal({c}, {zero})", 1 => $"notEqual({c}, {zero})", 2 => $"lessThan({c}, {zero})", _ => $"lessThanEqual({c}, {zero})" };
-                }
-                // select(cond ? src1 : src2) — component-wise via mix for vectors
-                if (s1.N == 1)
-                {
-                    result = new Val($"({cond} ? {s1} : {s2})", s1.K, 1);
-                }
-                else
-                {
-                    result = new Val($"mix({s2}, {s1}, {(c.N == s1.N ? cond : $"bvec{s1.N}({cond})")})", s1.K, s1.N);
-                }
+                ShaderOp comparison = cmp switch { 0 => ShaderOp.Equal, 1 => ShaderOp.NotEqual, 2 => ShaderOp.Less, _ => ShaderOp.LessOrEqual };
+                Val condition = Compare(comparison, c, _emitter.Splat(Zero(c.K), c.N));
+                result = _emitter.Apply(ShaderOp.Select, s1.K, s1.N, c.N == s1.N ? condition : _emitter.Splat(condition, s1.N), s1, s2);
             }
             else
             {
