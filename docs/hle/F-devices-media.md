@@ -619,14 +619,14 @@ Nenhum dos 7 jogos chama as 53 funções desta lista (F1 usa só as 9 já implem
 | [ ] | Função | NID | Protótipo (inferido) | Implementação proposta |
 | --- | --- | --- | --- | --- |
 | [ ] | sceVideodecSetConfig | 0x9B871779 | `int (SceVideodecType codec, const void *config)` (a confirmar) | Validar `codec`; ignorar config; 0. |
-| [ ] | sceAvcdecSetDecodeMode | 0x75803C83 | `int (SceAvcdecCtrl *ctrl, int mode)` (a confirmar) | Guardar em `Decoder`; 0. |
+| [ ] | sceAvcdecSetDecodeMode | 0x75803C83 | `int (SceVideodecType codec, int mode)` (SceAvcodec 3.74) | Modo da biblioteca, antes de existir decodificador: `codec` 0x1001 e só o bit 7; o resto 0x80620002. |
 | [ ] | sceAvcdecSetInterlacedStreamMode | 0x2DD70FC8 | `int (SceVideodecType codec, int mode)` (a confirmar) | 0 (o FFmpeg lida com entrelaçado). |
 | [ ] | sceAvcdecSetRecoveryPointSEIMode | 0x58C620EC | `int (SceVideodecType codec, int mode)` (a confirmar) | 0. |
 | [ ] | sceAvcdecCsc | 0xB2A428DB | `int (const SceAvcdecCtrl*, const SceAvcdecFrame *src, SceAvcdecFrame *dst)` (a confirmar) | Converter `src` YUV para o `pixelType` de `dst` com `ToRgb`. |
 | [ ] | sceAvcdecDecodeNalAu | 0x6C68A38F | `int (const SceAvcdecCtrl*, const SceAvcdecAu*, SceAvcdecArrayPicture*)` (a confirmar) | Igual a `sceAvcdecDecode`. Se o AU vier com prefixo de tamanho NAL em vez de start code, converter para Annex B antes do `Send`. |
-| [ ] | sceAvcdecDecodeWithWorkPicture | 0xBA5A009B | `int (ctrl, au, SceAvcdecArrayPicture *work, SceAvcdecArrayPicture *out)` (a confirmar) | `sceAvcdecDecode` gravando em `out`; `work` ignorado. |
+| [ ] | sceAvcdecDecodeWithWorkPicture | 0xBA5A009B | `int (ctrl, au, SceAvcdecArrayPicture *out, SceAvcdecArrayPicture *work)` (SceAvcodec 3.74) | `sceAvcdecDecode` gravando em `out`; `work` ignorado. |
 | [ ] | sceAvcdecDecodeNalAuWithWorkPicture | 0xDDF41798 | idem | Combinação das duas anteriores. |
-| [ ] | sceAvcdecDecodeStopWithWorkPicture | 0x67AD42C3 | `int (ctrl, SceAvcdecArrayPicture *work, SceAvcdecArrayPicture *out)` (a confirmar) | `sceAvcdecDecodeStop(ctrl, out)`. |
+| [ ] | sceAvcdecDecodeStopWithWorkPicture | 0x67AD42C3 | `int (ctrl, SceAvcdecArrayPicture *out, SceAvcdecArrayPicture *work)` (SceAvcodec 3.74) | `sceAvcdecDecodeStop(ctrl, out)`. |
 | [ ] | sceM4vdecQueryDecoderMemSize | 0xC67C1A80 | `int (SceVideodecType codec, const SceM4vdecQueryDecoderInfo*, SceM4vdecDecoderInfo*)` (a confirmar) | Mesmo cálculo de `sceAvcdecQueryDecoderMemSize`. |
 | [ ] | sceM4vdecCreateDecoder | 0x17C6AC9E | `int (SceVideodecType codec, SceM4vdecCtrl*, const SceM4vdecQueryDecoderInfo*)` (a confirmar) | Como `sceAvcdecCreateDecoder` com MPEG-4. |
 | [ ] | sceM4vdecDecode | 0x624664DB | `int (const SceM4vdecCtrl*, const SceM4vdecAu*, SceM4vdecArrayPicture*)` (a confirmar) | Como `sceAvcdecDecode`. |
@@ -678,7 +678,7 @@ para a função pública indicada.
 | [ ] | sceAvcdecUnregisterCallbackNongameapp | 0xE07A91B5 | — |
 | [ ] | sceAvcdecUnregisterCallbackWithCbidInternal | 0x001069FB | — |
 | [ ] | sceAvcdecUnregisterCallbackWithCbidNongameapp | 0x7761522A | — |
-| [ ] | sceAvcdecSetDecodeModeInternal | 0xF57CC2BC | sceAvcdecSetDecodeMode |
+| [ ] | sceAvcdecSetDecodeModeInternal | 0xF57CC2BC | sceAvcdecSetDecodeMode (0x1001: todos os bits menos 0x71; 0x1002: 0 a 2) |
 | [ ] | sceAvcdecSetLowDelayModeNongameapp | 0xD57F82C1 | — |
 | [ ] | sceM4vdecCreateDecoderInternal | 0x4D4CA34E | sceM4vdecCreateDecoder |
 | [ ] | sceM4vdecQueryDecoderMemSizeInternal | 0x84DC8101 | sceM4vdecQueryDecoderMemSize |

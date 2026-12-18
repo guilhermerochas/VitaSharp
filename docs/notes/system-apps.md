@@ -112,6 +112,14 @@ asks for the service, which the shell cancels while the first-time setup is in f
 firmware's code only): the row, the list and the playback. F8: the `video library:`, `video import:` and `video decoder:`
 lines (extension, size, codecs, result codes, time of the last unit and picture; no file names).
 
+**Opening a video: C2-12005-8 (0x80104C07).** The app maps any unknown decoder error to this code. Read in the 3.74 code
+(study only): before it creates the H.264 decoder the player calls `sceAvcdecSetDecodeMode(0x1001, 0x80)`, a mode of the
+whole library named by codec type. VitaSharp read 0x1001 as a decoder's address and answered 0x80620002, so the open
+stopped there. The set-up calls now follow SceAvcodec, the calls with a work picture take the output array first, and
+`sceAvcdecDecodeGetPictureWithWorkPictureInternal` marks the picture complete (+0x59, the player drops it otherwise).
+Covered by `VideodecSystemPlayerTests`; **playback in the app itself is not confirmed yet**. F8: a refused set-up call is
+on a `video decoder:` line with its arguments and code.
+
 ## Processes
 
 Each process is its own `Emulator` (kernel state, HLE modules, linker, mounts, code cache) and all share one

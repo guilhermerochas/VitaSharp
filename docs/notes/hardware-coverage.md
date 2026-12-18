@@ -101,7 +101,7 @@ codecs, USB device port) stay in the hardware table above.
 | Content Manager over Wi-Fi (PC) | new item | `libmtp` is also the MTP device the PC reaches over Wi-Fi (`Hle/Modules/Mtp.cs` header); no host: `MtpHttp.cs` fails like an unreachable server |
 | Camera: front/back, photo and video (Photos app) | works | host webcam; photo saved to `ux0:picture/CAMERA` and video MP4 recorded, both open in Photos (work plan, "Corrigido" camera entry); `CameraUdcdHleTests` |
 | AR cards (virtual AR environment) | works | PC done (`docs/ar-cards.md`, work plan "Cartas VR/AR no PC", waiting for the user's test); the Android half has its item "Cartas VR/AR no Android" |
-| Videos app (NPXS10010) | new item | draws its menu (`system-apps.md`); no sweep or test plays a file |
+| Videos app (NPXS10010) | new item | draws its menu (`system-apps.md`); the decoder calls of its player are covered by `VideodecSystemPlayerTests`; playback in the app not confirmed |
 | Music app (NPXS10009) | new item | menu and empty library work; hand-copied files are not listed; no playback proof (`system-apps.md`) |
 | Browser (NPXS10003, WebKit process NPXS10083) | works | starts its own web engine process, bookmarks and the "Cannot display the page" offline error (fix/system-apps-7); HTTPS with network is in "Corrigido, falta testar" (`sslca1`) |
 | PlayStation Store (NPXS10002, `SceNpCommerce2`) | new item | app opens to NW-2288-0 (no network); the games' Commerce2 fails like a server that is down (`online-features.md`) |
