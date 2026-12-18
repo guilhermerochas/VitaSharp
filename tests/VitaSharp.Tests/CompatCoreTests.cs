@@ -280,6 +280,7 @@ public sealed class CompatCoreTests(GuestMemoryFixture fixture) : IDisposable
             Assert.Equal(0, Call(Compat, "sceCompatAllocCdramWithHole", bases));
             byte[] pcff = new byte[0x10];
             File.WriteAllBytes(HostPath("vs0:app/NPXS10028/pcff.bin"), pcff);
+            _harness.Emu.PspKernelSetting = VitaSharp.Core.Compat.Psp.PspKernelSetting.Firmware;
             Assert.Equal(Unavailable, Call(Compat, "sceCompatInitEx", 1));
             Assert.Equal(NotStarted, Call(Compat, "sceCompatWriteSharedCtrl", _harness.Alloc(12)));
             Assert.Equal(NoCore, Call(Compat, "sceCompatInterrupt", 9));

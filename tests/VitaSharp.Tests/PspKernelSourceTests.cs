@@ -22,6 +22,7 @@ namespace VitaSharp.Tests;
 public sealed partial class PspKernelSourceTests(GuestMemoryFixture fixture) : IDisposable
 {
     private const int Unavailable = unchecked((int)0x80020004);
+    private const int BadLicense = unchecked((int)0x8001000D);
     private const uint PcbcMagic = 0x43425350; // "PSBC"
 
     /// <summary>A synthetic tag key (not any console's): 16 bytes counting up.</summary>
@@ -124,7 +125,7 @@ public sealed partial class PspKernelSourceTests(GuestMemoryFixture fixture) : I
     }
 
     /// <summary>Automatic without any user file: the reimplementation (the open boot stops at the encrypted btcnf,
-    /// the real state today) and InitEx answers 0x80020004 as before.</summary>
+    /// the real state today) takes the core and InitEx answers 0.</summary>
     [Fact]
     public void AutoWithoutAFileUsesTheReimplementation()
     {
@@ -133,11 +134,60 @@ public sealed partial class PspKernelSourceTests(GuestMemoryFixture fixture) : I
         {
             (int result, uint window) = InitEx(PspKernelSetting.Auto);
 
-            Assert.Equal(Unavailable, result);
+            Assert.Equal(0, result);
             Assert.Equal(0u, GuestMemory.R32(window + 0x600000));
             Assert.Equal("psp kernel: source=reimplementation (setting=auto) reason=no user pcbc.bin (keys/pcbc.bin or os0:kd/pcbc.bin) or key tag.4C94A1F0 (keys/pspemu.txt)", KernelLine());
             Assert.Contains("psp kernel decrypt: not run (no user key of tag 0x4C94A1F0)", Compat.DiagnosticLines());
             Assert.Contains(Compat.DiagnosticLines(), line => line.StartsWith("boot: open stage=btcnf module=/kd/pspbtcnf.bin tag=0x4C94A1F0 result=encrypted-no-key", StringComparison.Ordinal));
+        });
+    }
+
+    /// <summary>Automatic without the user's pcbc.bin or tag key takes the core with the reimplemented kernel as if it
+    /// had been chosen: InitEx answers 0, the core is the kernel's (not the bare one), the boot handshake passes and a
+    /// title runs to its end. The F8 says how far the boot went.</summary>
+    [Fact]
+    public void AutomaticWithoutPcbcTakesTheReimplementedKernelAndInitExReturnsZero()
+    {
+        CompatPrxBuilder program = new("title");
+        byte[] file = program.Call("LoadExecForUser", "sceKernelExitGame").Build();
+        _harness.OnGuest(_ =>
+        {
+            Compat.CoreFactory = _ => throw new InvalidOperationException("the firmware's core was asked for");
+            (int result, uint window) = InitEx(PspKernelSetting.Auto);
+            Assert.Equal(0, result);
+            Assert.Contains("psp boot: kernel reimplementation, InitEx ok, Start not called, handshake not called", Compat.DiagnosticLines());
+
+            GuestMemory.WriteCString(window + 0x1FF0008, "ms0:/EBOOT.PBP", 0x40);
+            Assert.Equal(0, Compat.ReleaseCoreForTests());
+            Assert.Equal(0, Call(Compat, "sceCompatWaitSpecialRequest", 1));
+            Assert.Contains("psp boot: kernel reimplementation, InitEx ok, Start not called, handshake ok", Compat.DiagnosticLines());
+            ServeTitle(_harness, window, file);
+
+            CompatKernel kernel = Compat.ReimplementedKernel!;
+            bool ended = Compat.Runner!.WaitUntil(() => kernel.State == CompatKernelState.Exited, 5_000_000, () => false);
+            Assert.True(ended, $"{kernel.State} {kernel.Failure}");
+            Assert.Equal(0, Call(Compat, "sceCompatStop"));
+        });
+    }
+
+    /// <summary>A title whose license does not pass does not run on the reimplemented kernel, chosen or come to by
+    /// Automatic: Start answers 0x8001000D, no core thread, state 1, and the F8 says where the boot stopped.</summary>
+    [Theory]
+    [InlineData(PspKernelSetting.Auto)]
+    [InlineData(PspKernelSetting.Reimplementation)]
+    public void ATitleWithoutALicenseStopsAtStart(PspKernelSetting setting)
+    {
+        _harness.OnGuest(_ =>
+        {
+            byte[] activation = new byte[0x1038];
+            BinaryPrimitives.WriteUInt16BigEndian(activation, 1);
+            File.WriteAllBytes(HostPath("tm0:npdrm/act.dat"), activation);
+            Assert.Equal(0, InitEx(setting).Result);
+
+            Assert.Equal(BadLicense, Call(Compat, "sceCompatStart"));
+            Assert.Equal(1, Call(Compat, "sceCompatGetStatus"));
+            Assert.Null(Compat.Runner);
+            Assert.Contains("psp boot: kernel reimplementation, InitEx ok, Start 0x8001000D, handshake not called", Compat.DiagnosticLines());
         });
     }
 
@@ -155,6 +205,7 @@ public sealed partial class PspKernelSourceTests(GuestMemoryFixture fixture) : I
             Assert.Equal(0u, GuestMemory.R32(window + 0x600000));
             Assert.Equal("psp kernel: source=none (setting=firmware) reason=setting firmware but no user pcbc.bin (keys/pcbc.bin or os0:kd/pcbc.bin) or key tag.4C94A1F0 (keys/pspemu.txt)", KernelLine());
             Assert.Null(Compat.Runner);
+            Assert.Contains("psp boot: kernel none, InitEx 0x80020004, Start not called, handshake not called", Compat.DiagnosticLines());
         });
     }
 
@@ -179,7 +230,7 @@ public sealed partial class PspKernelSourceTests(GuestMemoryFixture fixture) : I
             WriteKeysFile("pcbc.bin", image);
             (int result, uint window) = InitEx(setting);
 
-            Assert.Equal(Unavailable, result);
+            Assert.Equal(setting == PspKernelSetting.Auto ? 0 : Unavailable, result);
             Assert.Equal(0u, GuestMemory.R32(window + 0x600000));
             Assert.StartsWith(expected, KernelLine());
         });

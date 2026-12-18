@@ -151,6 +151,15 @@ public sealed partial class Compat : HleModule, IDisposable, Hle.IFirmwareIntern
     [SaveState.SnapshotIgnore] // diagnostics (F8): the decryption of the kernel modules with the user's key
     string _kernelDecrypt = KernelDecryptNotRun;
 
+    [SaveState.SnapshotIgnore] // diagnostics (log and F8) only: the last boot's answers, null while a step was not called
+    int? _initResult;
+
+    [SaveState.SnapshotIgnore]
+    int? _startResult;
+
+    [SaveState.SnapshotIgnore]
+    int? _handshakeResult;
+
     [SaveState.SnapshotIgnore] // saved with the core it is on (Compat.Snapshot.cs)
     CompatKernel? _reimplementedKernel;
 
@@ -525,6 +534,17 @@ public sealed partial class Compat : HleModule, IDisposable, Hle.IFirmwareIntern
             return ERR_NOT_OWNER;
         }
 
+        _startResult = null;
+        _handshakeResult = null;
+        int result = TakeCore(bootParam);
+        _initResult = result;
+        LogBootProgress();
+        return result;
+    }
+
+    /// <summary>sceCompatInitEx after its caller checks: the core taken, or the first failed step's error.</summary>
+    int TakeCore(int bootParam)
+    {
         StopRunner();
         lock (_ringLock)
         {
@@ -667,8 +687,7 @@ public sealed partial class Compat : HleModule, IDisposable, Hle.IFirmwareIntern
 
     /// <summary>The boot code at PSP 0x88600000 for the chosen source: the firmware's through SceSblFwLoader, given
     /// the user's pcbc.bin when there is one. The reimplemented kernel has no boot code on the core: it is made over the
-    /// window. It takes the core only when the user chose it: while few titles run on it, Automatic without the user's
-    /// files keeps the console's answer without a decrypted pcbc, 0x80020004, and ScePspemu says so.</summary>
+    /// window, and it takes the core whether the user chose it or Automatic came to it (no valid file of the user's).</summary>
     int LoadBootCode()
     {
         switch (_kernelChoice.Source)
@@ -685,12 +704,6 @@ public sealed partial class Compat : HleModule, IDisposable, Hle.IFirmwareIntern
                 // docs/notes/psp-compat.md "Reimplemented kernel"
                 AllegrexCore allegrex = new(_bus);
                 _reimplementedKernel = new CompatKernel(allegrex, CompatClockMhz, _hardware);
-                if (_kernelChoice.Setting != PspKernelSetting.Reimplementation)
-                {
-                    Log.Info("SceCompat: the reimplemented kernel runs titles only when it is chosen in the settings: the core is not taken");
-                    return ERR_UNSUP;
-                }
-
                 _bootCore = allegrex;
                 return 0;
             default:
@@ -833,6 +846,8 @@ public sealed partial class Compat : HleModule, IDisposable, Hle.IFirmwareIntern
         }
 
         int result = StartCore();
+        _startResult = result;
+        LogBootProgress();
         if (result < 0)
         {
             StopCore();
@@ -1313,18 +1328,21 @@ public sealed partial class Compat : HleModule, IDisposable, Hle.IFirmwareIntern
 
         ulong limit = which == 1 ? HandshakeTimeoutUs : SuspendTimeoutUs;
         int reached = WaitHandshake(HandshakeReady, limit);
-        if (reached < 0)
-        {
-            return reached;
-        }
-
         if (which != 1)
         {
+            if (reached < 0)
+            {
+                return reached;
+            }
+
             WriteHandshake(HandshakeIdle);
             return 0;
         }
 
-        return BootHandshake();
+        int result = reached < 0 ? reached : BootHandshake();
+        _handshakeResult = result;
+        LogBootProgress();
+        return result;
     }
 
     /// <summary>The boot handshake after the core wrote state 1 (WaitSpecialRequest(1) and the resume): the secure
