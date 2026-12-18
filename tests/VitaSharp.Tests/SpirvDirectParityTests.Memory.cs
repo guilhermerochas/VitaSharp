@@ -263,22 +263,40 @@ public sealed partial class SpirvDirectParityTests
         Assert.True(pictures >= programs.Length / 3, $"only {pictures} different pictures in {programs.Length} programs");
     }
 
+    /// <summary>The shader path line counts the shaders queued when the workload created its programs although the
+    /// workers ran only after every frame was drawn (the macOS and Windows CI read it before they were done).</summary>
+    [SoftwareVulkanFact]
+    public void TheShaderPathCountsTheProgramLoadShadersOfASlowMachine()
+    {
+        using IDisposable driver = SoftwareVulkan.Use();
+        byte[][] programs = StorePrograms();
+        using var workersHeld = new ManualResetEventSlim(false);
+        Render(programs, direct: true, out string report, draw: StoreScene, workersHeld: workersHeld);
+        AssertShaderPath($"direct ({programs.Length + 5} direct, 0 by GLSL)", report); // with the vertex program and the workload's four
+    }
+
     /// <summary>Each storing program, then a program that reads the word it stored (a 16- and an 8-bit store share the
     /// second word with the bytes the CPU wrote).</summary>
     [SoftwareVulkanFact]
     public void StoredMemoryIsReadBackAsWithTheGlsl()
     {
         using IDisposable driver = SoftwareVulkan.Use();
-        byte[][] programs =
-        [
-            s_memoryPrograms["stores of every size"], s_memoryPrograms["mapped store"], s_memoryPrograms["copied store"],
-            BufferGxp([LoadWords(0), ShowBytes(Result)], MappedBytes), BufferGxp([LoadWords(4), ShowBytes(Result)], MappedBytes),
-        ];
+        byte[][] programs = StorePrograms();
         List<byte[]> glsl = Render(programs, direct: false, out _, draw: StoreScene), spirv = Render(programs, direct: true, out string report, draw: StoreScene);
         AssertShaderPath($"direct ({programs.Length + 5} direct, 0 by GLSL)", report); // with the vertex program and the workload's four
         string[] different = [.. Enumerable.Range(0, programs.Length).Where(i => !glsl[i].SequenceEqual(spirv[i])).Select(i => i.ToString(System.Globalization.CultureInfo.InvariantCulture))];
         Assert.True(different.Length == 0, "frames with other pixels: " + string.Join(", ", different));
         Assert.False(glsl[0].SequenceEqual(glsl[4]), "the stored bytes were not read back");
+    }
+
+    /// <summary>The programs of <see cref="StoreScene"/>: three that store, then the two readers.</summary>
+    private static byte[][] StorePrograms()
+    {
+        return
+        [
+            s_memoryPrograms["stores of every size"], s_memoryPrograms["mapped store"], s_memoryPrograms["copied store"],
+            BufferGxp([LoadWords(0), ShowBytes(Result)], MappedBytes), BufferGxp([LoadWords(4), ShowBytes(Result)], MappedBytes),
+        ];
     }
 
     private (HleHarness? Harness, uint Address) _memoryBuffer;

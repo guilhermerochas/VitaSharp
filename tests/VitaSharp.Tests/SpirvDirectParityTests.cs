@@ -1,6 +1,7 @@
 using System.Buffers.Binary;
 using System.Diagnostics;
 using System.Globalization;
+using System.Reflection;
 using System.Text.RegularExpressions;
 using VitaSharp.Core.Gxm;
 using VitaSharp.Core.Gxm.Shader;
@@ -273,7 +274,7 @@ public sealed partial class SpirvDirectParityTests(GuestMemoryFixture fx)
     /// <param name="draw">the frame of each program (null: a triangle with it)</param>
     /// <param name="adjust">changes the generator options of the device</param>
     private List<byte[]> Render(byte[][] programs, bool direct, out string report, string gpuQuirks = "", float firstW = 1, DrawFrame? draw = null,
-        Func<ShaderGenerator.DeviceOptions, ShaderGenerator.DeviceOptions>? adjust = null) =>
+        Func<ShaderGenerator.DeviceOptions, ShaderGenerator.DeviceOptions>? adjust = null, ManualResetEventSlim? workersHeld = null) =>
         RenderFrames(direct, out report, gpuQuirks, programs.Length, (harness, workload, gxm) =>
         {
             uint texture = workload.Textures[workload.TextureFormats.IndexOf(TexBase.U8U8U8U8)];
@@ -290,13 +291,14 @@ public sealed partial class SpirvDirectParityTests(GuestMemoryFixture fx)
                     RendererNearPlaneTests.Scene(harness, workload, gxm, (created[i], triangle, texture));
                 }
             }
-        }, adjust);
+        }, adjust, workersHeld);
 
     /// <summary>The pixels of the <paramref name="frames"/> frames that <paramref name="drawAll"/> presents, the fragment
     /// uniform buffer holding four factors.</summary>
     /// <param name="adjust">changes the generator options of the device</param>
+    /// <param name="workersHeld">holds the shader workers until the frames are drawn (a slow machine)</param>
     private List<byte[]> RenderFrames(bool direct, out string report, string gpuQuirks, int frames, Action<HleHarness, RendererTextureTests.Workload, Gxm> drawAll,
-        Func<ShaderGenerator.DeviceOptions, ShaderGenerator.DeviceOptions>? adjust = null)
+        Func<ShaderGenerator.DeviceOptions, ShaderGenerator.DeviceOptions>? adjust = null, ManualResetEventSlim? workersHeld = null)
     {
         string folder = Path.Combine(Path.GetTempPath(), "vitasharp-spirvdirect-" + Guid.NewGuid().ToString("N"));
         try
@@ -312,6 +314,11 @@ public sealed partial class SpirvDirectParityTests(GuestMemoryFixture fx)
                 DumpEvery = 1,
                 AdjustGeneratorOptions = adjust,
             });
+            if (workersHeld != null)
+            {
+                typeof(VulkanRenderer).GetProperty("TestWorkerGate", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(renderer, workersHeld);
+            }
+
             using (HleHarness harness = new(fx, "spirvdirect"))
             {
                 try
@@ -329,11 +336,16 @@ public sealed partial class SpirvDirectParityTests(GuestMemoryFixture fx)
                     Assert.Equal(0, HleHarness.Call(gxm, "sceGxmSetFragmentUniformBuffer", workload.Ctx, (uint)UniformBuffer, uniforms));
                     drawAll(harness, workload, gxm);
                     harness.Emu.Gpu.WaitIdle();
+                    workersHeld?.Set();
+                    // the shaders queued when the workload created its programs are counted once a worker translated them;
+                    // on a busy machine some were still queued here (CI: "N+1" to "N+4 direct")
+                    Assert.True(renderer.WaitForBackgroundCompiles(CancellationToken.None));
                     report = renderer.DescribeForDiagnostics();
                     workload.Terminate();
                 }
                 finally
                 {
+                    workersHeld?.Set(); // Dispose waits for the workers: a failed frame must not hang the run
                     harness.Emu.Gpu.WaitIdle();
                     harness.Emu.Gpu.Backend = null;
                     renderer.Dispose();
