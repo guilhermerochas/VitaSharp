@@ -183,8 +183,63 @@ static void check_vmsr_same_mode(void)
                  firstSum, firstConverted, wrong, VMSR_LOOPS);
 }
 
+/* NEON encodings next to the reserved ones (64-bit sizes, polynomial sizes, "to all lanes" with size 3), which the
+ * emulator's decoder refuses as the Cortex-A9 does: these are valid and must keep running, hot, in every CPU backend.
+ * Each reserved neighbour ends the process (undefined instruction: the kernel gives it to no user handler), so the
+ * suite runs those (CpuUndefA9Tests), not the test game. */
+#define NEON_LOOPS 60000
+
+static void check_neon_valid_sizes(void)
+{
+    static const unsigned int source[4] __attribute__((aligned(16))) = {0x11111111u, 0x22222222u, 0x33333333u, 0x44444444u};
+    static const unsigned int expected[8] = {
+        0xFFFFFFFFu, 0xFFFFFFFFu, /* vqadd.u64: -1 + 1 saturates (64-bit elements are valid there) */
+        0x00550055u, 0x00550055u, /* vmull.p8 of 0x0F by 0x0F, low half: 0x0055 per lane */
+        0x11111111u, 0x11111111u, /* vld4.32 to all lanes, aligned to 128 bits: the size field is 3 */
+        0x11111111u, 0x33333333u, /* vuzp.32 of Q registers (of D registers it is reserved) */
+    };
+    int wrong = 0;
+    unsigned int firstWrong = 0;
+    for (int i = 0; i < NEON_LOOPS; i++)
+    {
+        unsigned int result[8] __attribute__((aligned(16)));
+        __asm__ volatile("vmov.i8 d0, #0xFF\n\t"
+                         "vmov.i64 d1, #0\n\t"
+                         "vsub.i64 d1, d1, d0\n\t"
+                         "vqadd.u64 d2, d0, d1\n\t"
+                         "vmov.i8 d3, #0x0F\n\t"
+                         "vmull.p8 q8, d3, d3\n\t"
+                         "vld4.32 {d20[], d21[], d22[], d23[]}, [%[source]:128]\n\t"
+                         "vld1.32 {d24, d25}, [%[source]:128]\n\t"
+                         "vmov q13, q12\n\t"
+                         "vuzp.32 q12, q13\n\t"
+                         "vmov d3, d16\n\t"
+                         "vmov d4, d20\n\t"
+                         "vmov d5, d24\n\t"
+                         "vst1.32 {d2, d3, d4, d5}, [%[result]]\n\t"
+                         :
+                         : [source] "r"(source), [result] "r"(result)
+                         : "d0", "d1", "d2", "d3", "d4", "d5", "d16", "d17", "d20", "d21", "d22", "d23", "d24", "d25",
+                           "d26", "d27", "memory");
+        for (int word = 0; word < 8; word++)
+        {
+            if (result[word] != expected[word])
+            {
+                if (wrong == 0)
+                {
+                    firstWrong = result[word];
+                }
+                wrong++;
+            }
+        }
+    }
+    result_check(AREA, "neon_valid_sizes_next_to_reserved", wrong == 0, "first wrong word 0x%08X (%d of %d wrong)", firstWrong,
+                 wrong, NEON_LOOPS * 8);
+}
+
 void test_vfp_nan_run(void)
 {
+    check_neon_valid_sizes();
     check_fpscr_mask();
     check_vmsr_same_mode();
     /* the reference test's case: vnmls s31, s29, s27, d a negative quiet NaN, IEEE mode */

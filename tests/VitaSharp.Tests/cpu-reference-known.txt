@@ -10,14 +10,11 @@ not compared, undefined on the Cortex-A9: Arm A32_MsrReg x16
 not compared, undefined on the Cortex-A9: Arm A32_Multiply x2
 not compared, undefined on the Cortex-A9: Arm A32_SignedMultiplyMedia x52
 not compared, undefined on the Cortex-A9: Arm A32_Yield x1
-not compared, undefined on the Cortex-A9: Arm Neon_Imm x2
-not compared, undefined on the Cortex-A9: Arm Neon_LoadStore x58
-not compared, undefined on the Cortex-A9: Arm Neon_Misc x341
-not compared, undefined on the Cortex-A9: Arm Neon_Scalar x52
-not compared, undefined on the Cortex-A9: Arm Neon_Shift x438
-not compared, undefined on the Cortex-A9: Arm Neon_ThreeDiff x14
-not compared, undefined on the Cortex-A9: Arm Neon_ThreeSame x187
-not compared, undefined on the Cortex-A9: Arm Neon_VdupScalar x4
+not compared, undefined on the Cortex-A9: Arm Neon_Misc x89
+not compared, undefined on the Cortex-A9: Arm Neon_Scalar x14
+not compared, undefined on the Cortex-A9: Arm Neon_Shift x16
+not compared, undefined on the Cortex-A9: Arm Neon_ThreeDiff x1
+not compared, undefined on the Cortex-A9: Arm Neon_ThreeSame x64
 not compared, undefined on the Cortex-A9: Arm Vfp_Arith x10
 not compared, undefined on the Cortex-A9: Arm Vfp_LdmStm x9
 not compared, undefined on the Cortex-A9: Arm Vfp_MovCoreScalar x2
@@ -29,18 +26,15 @@ not compared, undefined on the Cortex-A9: Arm Vfp_Vmsr x15
 not compared, undefined on the Cortex-A9: Thumb16 T16_Rev x1
 not compared, undefined on the Cortex-A9: Thumb16InIt T16_BCond x14
 not compared, undefined on the Cortex-A9: Thumb16InIt T16_Rev x1
-not compared, undefined on the Cortex-A9: Thumb32 Neon_Imm x2
-not compared, undefined on the Cortex-A9: Thumb32 Neon_LoadStore x58
-not compared, undefined on the Cortex-A9: Thumb32 Neon_Misc x341
-not compared, undefined on the Cortex-A9: Thumb32 Neon_Scalar x52
-not compared, undefined on the Cortex-A9: Thumb32 Neon_Shift x438
-not compared, undefined on the Cortex-A9: Thumb32 Neon_ThreeDiff x11
-not compared, undefined on the Cortex-A9: Thumb32 Neon_ThreeSame x187
-not compared, undefined on the Cortex-A9: Thumb32 Neon_VdupScalar x4
+not compared, undefined on the Cortex-A9: Thumb32 Neon_Misc x89
+not compared, undefined on the Cortex-A9: Thumb32 Neon_Scalar x14
+not compared, undefined on the Cortex-A9: Thumb32 Neon_Shift x16
+not compared, undefined on the Cortex-A9: Thumb32 Neon_ThreeDiff x1
+not compared, undefined on the Cortex-A9: Thumb32 Neon_ThreeSame x64
 not compared, undefined on the Cortex-A9: Thumb32 T32_Barrier x1
 not compared, undefined on the Cortex-A9: Thumb32 T32_BxjOrSubsPcLr x2
 not compared, undefined on the Cortex-A9: Thumb32 T32_DPModImm x12
-not compared, undefined on the Cortex-A9: Thumb32 T32_DPPlainImm x22
+not compared, undefined on the Cortex-A9: Thumb32 T32_DPPlainImm x21
 not compared, undefined on the Cortex-A9: Thumb32 T32_DPShiftReg x46
 not compared, undefined on the Cortex-A9: Thumb32 T32_Extend x2
 not compared, undefined on the Cortex-A9: Thumb32 T32_LdSt x38
@@ -68,8 +62,8 @@ not compared, unpredictable: Arm A32_LdmStmUser x16
 not compared, unpredictable: Arm A32_Rfe x8
 not compared, unpredictable: Arm A32_Srs x8
 not compared, unpredictable: Arm A32_Swp x2
-not compared, unpredictable: Arm Neon_ThreeDiff x9
-not compared, unpredictable: Thumb32 Neon_ThreeDiff x18
+not compared, unpredictable: Arm Neon_ThreeDiff x2
+not compared, unpredictable: Thumb32 Neon_ThreeDiff x8
 not compared, unpredictable: Thumb32 T32_ExclusiveOther x30
 not compared, unpredictable: Thumb32 T32_ExclusiveWord x2
 not compared, unpredictable: Thumb32 T32_Rfe x4

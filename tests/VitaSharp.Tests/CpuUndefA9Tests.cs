@@ -35,6 +35,7 @@ public sealed unsafe class CpuUndefA9Tests(GuestMemoryFixture fx, ITestOutputHel
         { "arm", 0xF2300000, "vhadd.s64 d0, d0, d0 (no 64-bit elements)" },
         { "arm", 0xF3100910, "vmul.p16 d0, d0, d0 (polynomials have 8 bits)" },
         { "arm", 0xF2000B00, "vqdmulh.s8 d0, d0, d0 (16 and 32 bits only)" },
+        { "arm", 0xF3300D10, "vmul.f32 with bits 21 and 20 set" },
         { "arm", 0xF2200E10, "three registers, A = 1110, B = 1, U = 0" },
         { "arm", 0xF2801F00, "three registers of different lengths, A = 1111" },
         { "arm", 0xF2800040, "vmla.i8 d0, d0, d0[0] (no 8-bit scalars)" },
@@ -188,9 +189,9 @@ public sealed unsafe class CpuUndefA9Tests(GuestMemoryFixture fx, ITestOutputHel
 
     private static CortexA9Reference.Outcome RunReference(CortexA9Reference reference, bool thumb, uint encoding)
     {
-        const uint at = CortexA9Reference.CodeBase + 0x4000;
+        const uint CodeAddress = CortexA9Reference.CodeBase + 0x4000;
         byte[] code = thumb ? BitConverter.GetBytes((encoding << 16) | (encoding >> 16)) : BitConverter.GetBytes(encoding);
-        reference.WriteCode(at, code);
+        reference.WriteCode(CodeAddress, code);
         for (int r = 0; r < 15; r++)
         {
             reference.Core[r] = CortexA9Reference.DataBase + 0x100;
@@ -198,7 +199,7 @@ public sealed unsafe class CpuUndefA9Tests(GuestMemoryFixture fx, ITestOutputHel
 
         reference.Cpsr = 0x10 | (thumb ? 0x20u : 0);
         reference.Fpscr = 0x0300_0000;
-        return reference.Run(at, thumb, 1);
+        return reference.Run(CodeAddress, thumb, 1);
     }
 
     private void MapCode(bool thumb, uint encoding)

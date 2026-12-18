@@ -407,12 +407,16 @@ public static class Decoder
         }
         if ((ins & 0x0E00_0000) == 0x0200_0000)
         {
-            return SimdDecoder.DecodeNeonData(ins, false);
+            Op data = SimdDecoder.DecodeNeonData(ins, false);
+            writesPc = data == Op.A32_Udf;
+            return data;
         }
 
         if ((ins & 0x0F10_0000) == 0x0400_0000)
         {
-            return SimdDecoder.DecodeNeonLoadStore(ins);
+            Op loadStore = SimdDecoder.DecodeNeonLoadStore(ins);
+            writesPc = loadStore == Op.A32_Udf;
+            return loadStore;
         }
 
         if ((ins & 0x0FFF_FFF0) == 0x057F_F010)
@@ -753,7 +757,9 @@ public static class Decoder
                 if ((op2 & 0x71) == 0x10)
                 {
                     raw = ThumbNeonLsToArm(ins);
-                    return SimdDecoder.DecodeNeonLoadStore(raw);
+                    Op loadStore = SimdDecoder.DecodeNeonLoadStore(raw);
+                    writesPc = loadStore == Op.A32_Udf;
+                    return loadStore;
                 }
                 if ((op2 & 0x70) == 0x20)
                 {

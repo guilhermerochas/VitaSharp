@@ -69,8 +69,14 @@ public static class SimdDecoder
         return Op.A32_Udf;
     }
 
-    /// <summary>ARM-encoded Advanced SIMD data processing (1111 001U ...).</summary>
+    /// <summary>ARM-encoded Advanced SIMD data processing (1111 001U ...). A reserved encoding is Op.A32_Udf.</summary>
     public static Op DecodeNeonData(uint ins, bool thumb)
+    {
+        Op op = DecodeNeonDataGroup(ins);
+        return NeonUndefined.IsUndefined(op, ins) ? Op.A32_Udf : op;
+    }
+
+    private static Op DecodeNeonDataGroup(uint ins)
     {
         uint a = Bs(ins, 23, 19), b = Bs(ins, 11, 8), c = Bs(ins, 7, 4);
         bool u = B(ins, 24) != 0;
@@ -121,7 +127,8 @@ public static class SimdDecoder
         return Op.Neon_Scalar;
     }
 
-    public static Op DecodeNeonLoadStore(uint ins) => Op.Neon_LoadStore;
+    /// <summary>ARM-encoded element and structure loads and stores. A reserved encoding is Op.A32_Udf.</summary>
+    public static Op DecodeNeonLoadStore(uint ins) => NeonUndefined.IsUndefined(Op.Neon_LoadStore, ins) ? Op.A32_Udf : Op.Neon_LoadStore;
 
     /// <summary>Thumb coprocessor / Advanced SIMD space. Rewrites NEON data processing into ARM form.</summary>
     public static Op DecodeThumbCoproc(ref uint ins, out bool writesPc)
@@ -131,7 +138,9 @@ public static class SimdDecoder
         if ((hw1 & 0xEF00) == 0xEF00)
         {
             ins = 0xF200_0000 | (B(hw1, 12) << 24) | (ins & 0x00FF_FFFF);
-            return DecodeNeonData(ins, true);
+            Op data = DecodeNeonData(ins, true);
+            writesPc = data == Op.A32_Udf;
+            return data;
         }
         uint coproc = Bs(ins, 11, 8);
         if ((hw1 >> 12) == 0xE)
