@@ -1,5 +1,6 @@
 using VitaSharp.Core.Media;
 using VitaSharp.Core.Memory;
+using VitaSharp.Core.SaveState;
 
 namespace VitaSharp.Core.Hle.Modules;
 
@@ -90,11 +91,30 @@ public sealed partial class Videodec
         return r;
     }
 
-    /// <summary>(ctrl, array, workPicture, more): the same with a work picture the hardware writes the reference
-    /// frame into (not needed by the software decoder).</summary>
+    /// <summary>(ctrl, array, workArray, timeout): the same with a work picture the hardware writes the reference
+    /// frame into (not needed by the software decoder). SceAvcodec 3.74 also fills the byte at +0x59 of each picture
+    /// (the complement of the picture's error byte); the system's player drops a picture whose bit 0 is clear.</summary>
     [Hle("sceAvcdecDecodeGetPictureWithWorkPictureInternal")]
     [Hle("_sceAvcdecDecodeGetPictureWithWorkPictureInternal")]
-    int DecodeGetPictureWithWork(uint ctrl, uint array, uint work, uint more) => DecodeGetPictureThroughEntry(ctrl, array, more);
+    int DecodeGetPictureWithWork(uint ctrl, uint array, uint work, uint more)
+    {
+        int result = DecodeGetPictureThroughEntry(ctrl, array, more);
+        if (result != 0)
+        {
+            return result;
+        }
+
+        uint count = GuestMemory.R32(array), list = GuestMemory.R32(array + 8);
+        for (uint index = 0; index < count; index++)
+        {
+            GuestMemory.Write(GuestMemory.R32(list + index * 4) + PictureCompleteOffset, (byte)0xFF);
+        }
+
+        return 0;
+    }
+
+    /// <summary>SceAvcdecPicture's byte that tells a complete picture (bit 0), filled by the Internal form only.</summary>
+    const uint PictureCompleteOffset = 0x59;
 
     /// <summary>(ctrl, const SceAvcdecNalAu *au 0x30, ...): an access unit given as NAL units (Remote Play / PS4
     /// Link streams). The block starts like SceAvcdecAu (pts, dts, es pointer and size): the NAL units of the unit,
@@ -118,7 +138,7 @@ public sealed partial class Videodec
     }
 
     [Hle("_sceAvcdecDecodeNalAuWithWorkPicture")]
-    int DecodeNalAuWithWork(uint ctrl, uint au, uint work, uint array) => DecodeNalAuThroughEntry(ctrl, au, array);
+    int DecodeNalAuWithWork(uint ctrl, uint au, uint array, uint work) => DecodeNalAuThroughEntry(ctrl, au, array);
 
     [Hle("sceAvcdecDecodeAuNalAuInternal")]
     [Hle("_sceAvcdecDecodeAuNalAuInternal")]
@@ -187,16 +207,17 @@ public sealed partial class Videodec
         return outp.Count > 0 ? outp.ToArray() : data.ToArray();
     }
 
-    /// <summary>(ctrl, const SceAvcdecAu *au, workPicture, array): sceAvcdecDecode with a work picture.</summary>
+    /// <summary>(ctrl, const SceAvcdecAu *au, array, workArray): sceAvcdecDecode with a work picture. SceAvcodec 3.74
+    /// takes the output array (one picture) before the work array in every such call.</summary>
     [Hle("_sceAvcdecDecodeWithWorkPicture")]
-    int DecodeWithWork(uint ctrl, uint au, uint work, uint array) => sceAvcdecDecodeThroughEntry(ctrl, au, array);
+    int DecodeWithWork(uint ctrl, uint au, uint array, uint work) => sceAvcdecDecodeThroughEntry(ctrl, au, array);
 
-    /// <summary>(ctrl, workPicture, array): sceAvcdecDecodeStop with a work picture.</summary>
+    /// <summary>(ctrl, array, workArray): sceAvcdecDecodeStop with a work picture.</summary>
     [Hle("sceAvcdecDecodeStopWithWorkPicture")]
     [Hle("_sceAvcdecDecodeStopWithWorkPicture")]
-    int DecodeStopWithWork(uint ctrl, uint work, uint array) => sceAvcdecDecodeStopThroughEntry(ctrl, array);
+    int DecodeStopWithWork(uint ctrl, uint array, uint work) => sceAvcdecDecodeStopThroughEntry(ctrl, array);
 
-    // ---- AVC decoder modes: kept per decoder (the software decoder needs none of them)
+    // ---- AVC modes, kept only: the software decoder needs none of them
     readonly Dictionary<uint, int> _modes = new();
 
     int SetMode(uint ctrl, int kind, int mode)
@@ -215,25 +236,82 @@ public sealed partial class Videodec
         return 0;
     }
 
-    /// <summary>(ctrl, int mode): decode only I/IP frames (fast forward) and similar modes.</summary>
+    /// <summary>
+    /// A mode of the whole decoder library, set before any decoder exists: the first argument is the codec type (0x1001),
+    /// not a control block, and a bit outside <paramref name="allowed"/> is refused (SceAvcodec 3.74, read in the module,
+    /// study only: SceAvcodecForDriver 73401748, 866B49BF, C8366BB8, 20C83C00 and 3CB7661A).
+    /// </summary>
+    int SetLibraryMode(string function, uint codecType, int kind, int mode, uint allowed)
+    {
+        if (codecType != TYPE_HW_AVCDEC || ((uint)mode & ~allowed) != 0)
+        {
+            return RefuseSetup(function, codecType, mode);
+        }
+
+        KeepLibraryMode(codecType, kind, mode);
+        return 0;
+    }
+
+    /// <summary>Kept beside the per-decoder modes: decoder handles are small numbers, so a key above them never meets
+    /// one, and the save state format stays the same.</summary>
+    void KeepLibraryMode(uint codecType, int kind, int mode)
+    {
+        lock (_modes)
+        {
+            _modes[(codecType << 16) + (uint)kind] = mode;
+        }
+    }
+
+    /// <summary>The last refused set-up call: a player that gives up there has no decoder for the capture to show.</summary>
+    [SnapshotMissing]
+    string? _lastRefusedSetup;
+
+    int RefuseSetup(string function, uint codecType, int mode)
+    {
+        _lastRefusedSetup = $"{function}(0x{codecType:X}, 0x{mode:X}) refused: 0x{ERR_INVALID_PARAM:X8}";
+        return ERR_INVALID_PARAM;
+    }
+
+    /// <summary>(SceVideodecType type, int mode): bit 7 (interlaced streams) only.</summary>
     [Hle("sceAvcdecSetDecodeMode")]
     [Hle("_sceAvcdecSetDecodeMode")]
+    int SetDecodeMode(uint codecType, int mode) => SetLibraryMode("sceAvcdecSetDecodeMode", codecType, 0, mode, 0x80);
+
+    /// <summary>(SceVideodecType type, int mode): the system programs' form, more bits for H.264 and 0 to 2 for MPEG-4.</summary>
     [Hle("sceAvcdecSetDecodeModeInternal")]
     [Hle("_sceAvcdecSetDecodeModeInternal")]
-    int SetDecodeMode(uint ctrl, int mode) => SetMode(ctrl, 0, mode);
+    int SetDecodeModeInternal(uint codecType, int mode)
+    {
+        const string Function = "sceAvcdecSetDecodeModeInternal";
+        if (codecType != TYPE_M4V_LIBRARY)
+        {
+            return SetLibraryMode(Function, codecType, 0, mode, ~0x71u);
+        }
 
-    /// <summary>(ctrl, int mode): an interlaced (field) stream.</summary>
+        if ((uint)mode > 2)
+        {
+            return RefuseSetup(Function, codecType, mode);
+        }
+
+        KeepLibraryMode(codecType, 0, mode);
+        return 0;
+    }
+
+    /// <summary>SceAvcodec's library type of MPEG-4 part 2.</summary>
+    const uint TYPE_M4V_LIBRARY = 0x1002;
+
+    /// <summary>(SceVideodecType type, int mode 0 or 1): an interlaced (field) stream.</summary>
     [Hle("sceAvcdecSetInterlacedStreamMode")]
     [Hle("_sceAvcdecSetInterlacedStreamMode")]
-    int SetInterlacedStreamMode(uint ctrl, int mode) => SetMode(ctrl, 1, mode);
+    int SetInterlacedStreamMode(uint codecType, int mode) => SetLibraryMode("sceAvcdecSetInterlacedStreamMode", codecType, 1, mode, 1);
 
-    /// <summary>(ctrl, int mode): start decoding at recovery point SEIs (streams without IDR frames).</summary>
+    /// <summary>(SceVideodecType type, int mode 0 or 1): start decoding at recovery point SEIs (streams without IDR frames).</summary>
     [Hle("_sceAvcdecSetRecoveryPointSEIMode")]
-    int SetRecoveryPointSeiMode(uint ctrl, int mode) => SetMode(ctrl, 2, mode);
+    int SetRecoveryPointSeiMode(uint codecType, int mode) => SetLibraryMode("sceAvcdecSetRecoveryPointSEIMode", codecType, 2, mode, 1);
 
-    /// <summary>(ctrl, int mode): output each picture as soon as it is decoded (no reordering delay).</summary>
+    /// <summary>(SceVideodecType type, int mode, bits 1 and 2): output each picture as soon as it is decoded (no reordering delay).</summary>
     [Hle("_sceAvcdecSetLowDelayModeNongameapp")]
-    int SetLowDelayMode(uint ctrl, int mode) => SetMode(ctrl, 3, mode);
+    int SetLowDelayMode(uint codecType, int mode) => SetLibraryMode("sceAvcdecSetLowDelayModeNongameapp", codecType, 3, mode, 6);
 
     /// <summary>(ctrl, int mode): trick play (skip non-reference frames) for the video player.</summary>
     [Hle("sceAvcdecDecodeSetTrickModeNongameapp")]
@@ -501,14 +579,14 @@ public sealed partial class Videodec
 
     [Hle("sceM4vdecDecodeWithWorkPicture")]
     [Hle("_sceM4vdecDecodeWithWorkPicture")]
-    int M4vDecodeWithWork(uint ctrl, uint au, uint work, uint array) => sceAvcdecDecodeThroughEntry(ctrl, au, array);
+    int M4vDecodeWithWork(uint ctrl, uint au, uint array, uint work) => sceAvcdecDecodeThroughEntry(ctrl, au, array);
 
     [Hle("_sceM4vdecDecodeStop")]
     int M4vDecodeStop(uint ctrl, uint array) => sceAvcdecDecodeStopThroughEntry(ctrl, array);
 
     [Hle("sceM4vdecDecodeStopWithWorkPicture")]
     [Hle("_sceM4vdecDecodeStopWithWorkPicture")]
-    int M4vDecodeStopWithWork(uint ctrl, uint work, uint array) => sceAvcdecDecodeStopThroughEntry(ctrl, array);
+    int M4vDecodeStopWithWork(uint ctrl, uint array, uint work) => sceAvcdecDecodeStopThroughEntry(ctrl, array);
 
     [Hle("sceM4vdecDecodeFlush")]
     [Hle("_sceM4vdecDecodeFlush")]

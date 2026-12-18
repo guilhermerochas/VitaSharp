@@ -131,5 +131,5 @@ public sealed partial class Videodec
     // the user forms of the system applications' entries (avcodec_us: the arguments go through unchanged)
     [Hle("sceAvcdecDecodeAuNongameapp")] int DecodeAuNongameapp(uint ctrl, uint au, uint ready) => DecodeAu(ctrl, au, ready);
     [Hle("sceAvcdecDecodeGetPictureNongameapp")] int DecodeGetPictureNongameapp(uint ctrl, uint array, uint more) => DecodeGetPicture(ctrl, array, more);
-    [Hle("sceAvcdecSetLowDelayModeNongameapp")] int SetLowDelayModeNongameapp(uint ctrl, int mode) => SetLowDelayMode(ctrl, mode);
+    [Hle("sceAvcdecSetLowDelayModeNongameapp")] int SetLowDelayModeNongameapp(uint codecType, int mode) => SetLowDelayMode(codecType, mode);
 }

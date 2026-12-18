@@ -23,6 +23,7 @@
 #include <psp2/kernel/threadmgr.h>
 #include <psp2/io/stat.h>
 #include <psp2/sysmodule.h>
+#include <psp2/videodec.h>
 
 #include "app.h"
 
@@ -542,9 +543,33 @@ static void export_from_file(void)
                  (long long)after);
 }
 
+/*
+ * The decoder library's modes are set by codec type before any decoder exists (FW 3.74 SceAvcodec: H.264 takes bit 7
+ * only, any other type or bit is refused). The system's movie player opens every H.264 movie this way. VitaSDK has the
+ * stub but no declaration.
+ */
+int sceAvcdecSetDecodeMode(SceVideodecType codec, int mode);
+
+#define DECODE_MODE_INTERLACED 0x80
+#define DECODE_MODE_UNKNOWN_BIT 0x01
+
+static void library_decode_mode(void)
+{
+    int setResult = sceAvcdecSetDecodeMode(SCE_VIDEODEC_TYPE_HW_AVCDEC, DECODE_MODE_INTERLACED);
+    int unknownBitResult = sceAvcdecSetDecodeMode(SCE_VIDEODEC_TYPE_HW_AVCDEC, DECODE_MODE_UNKNOWN_BIT);
+    int unknownTypeResult = sceAvcdecSetDecodeMode((SceVideodecType)0, DECODE_MODE_INTERLACED);
+    int resetResult = sceAvcdecSetDecodeMode(SCE_VIDEODEC_TYPE_HW_AVCDEC, 0);
+    result_check(AREA, "decode_mode_by_codec_type",
+                 setResult == 0 && resetResult == 0 && unknownBitResult == (int)SCE_AVCDEC_ERROR_INVALID_PARAM &&
+                     unknownTypeResult == (int)SCE_AVCDEC_ERROR_INVALID_PARAM,
+                 "set 0x%08X, unknown bit 0x%08X, unknown type 0x%08X, reset 0x%08X", (unsigned int)setResult,
+                 (unsigned int)unknownBitResult, (unsigned int)unknownTypeResult, (unsigned int)resetResult);
+}
+
 void test_video_run(void)
 {
     results_clear_area(AREA);
+    library_decode_mode();
     app_show_progress("Video", "sceAvPlayer: movie to its end, then skipped");
     int moduleResult = sceSysmoduleLoadModule(SCE_SYSMODULE_AVPLAYER);
     int loaded = sceSysmoduleIsLoaded(SCE_SYSMODULE_AVPLAYER);

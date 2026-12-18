@@ -137,6 +137,11 @@ public sealed partial class Videodec : HleModule
                 {
                     yield return $"video decoder: {process.TitleId} {line}";
                 }
+
+                if (module._lastRefusedSetup is { } refused)
+                {
+                    yield return $"video decoder: {process.TitleId} {refused}";
+                }
             }
         }
     }

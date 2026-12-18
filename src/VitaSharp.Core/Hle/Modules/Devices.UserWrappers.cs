@@ -12,13 +12,13 @@ public sealed partial class Videodec
     [Hle("sceAvcdecCsc")] int CscUser(uint dst, uint src) => CscThroughEntry(dst, src);
     [Hle("sceM4vdecCsc")] int M4vCscUser(uint dst, uint src) => CscThroughEntry(dst, src);
     [Hle("sceAvcdecDecodeNalAu")] int DecodeNalAuUser(uint ctrl, uint au, uint array) => DecodeNalAuThroughEntry(ctrl, au, array);
-    [Hle("sceAvcdecDecodeNalAuWithWorkPicture")] int DecodeNalAuWithWorkUser(uint ctrl, uint au, uint work, uint array) => DecodeNalAuThroughEntry(ctrl, au, array);
+    [Hle("sceAvcdecDecodeNalAuWithWorkPicture")] int DecodeNalAuWithWorkUser(uint ctrl, uint au, uint array, uint work) => DecodeNalAuThroughEntry(ctrl, au, array);
     [Hle("sceAvcdecDecodeAuNalAuNongameapp")] int DecodeAuNalAuUser(uint ctrl, uint au, uint ready) => DecodeAuNalAuThroughEntry(ctrl, au, ready);
-    [Hle("sceAvcdecDecodeWithWorkPicture")] int DecodeWithWorkUser(uint ctrl, uint au, uint work, uint array) => sceAvcdecDecodeThroughEntry(ctrl, au, array);
+    [Hle("sceAvcdecDecodeWithWorkPicture")] int DecodeWithWorkUser(uint ctrl, uint au, uint array, uint work) => sceAvcdecDecodeThroughEntry(ctrl, au, array);
     [Hle("sceAvcdecDecodeSetUserDataSei1FieldMemSizeNongameapp")] int SetUserDataSeiMemSizeUser(uint ctrl, int size) => SetMode(ctrl, 5, size);
     [Hle("sceAvcdecGetSeiUserDataNongameapp")] int GetSeiUserDataUser(uint ctrl, uint data, uint info) => GetSeiUserDataThroughEntry(ctrl, data, info);
     [Hle("sceAvcdecRegisterCallbackNongameapp")] int RegisterCallbackUser(uint ctrl, uint cb, uint arg) => RegisterCallbackThroughEntry(ctrl, cb, arg);
-    [Hle("sceAvcdecSetRecoveryPointSEIMode")] int SetRecoveryPointSeiModeUser(uint ctrl, int mode) => SetMode(ctrl, 2, mode);
+    [Hle("sceAvcdecSetRecoveryPointSEIMode")] int SetRecoveryPointSeiModeUser(uint codecType, int mode) => SetLibraryMode("sceAvcdecSetRecoveryPointSEIMode", codecType, 2, mode, 1);
     [Hle("sceAvcdecUnregisterCallbackNongameapp")]
     [Hle("sceAvcdecUnregisterCallbackWithCbidInternal")]
     [Hle("sceAvcdecUnregisterCallbackWithCbidNongameapp")]
