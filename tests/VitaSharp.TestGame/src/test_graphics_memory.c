@@ -9,9 +9,16 @@
  *   mem_load_mapped      the same of a 256 KB buffer (read in place)
  *   mem_load_quad        the third of four words loaded at once from +16 (16-byte aligned): 58 59 5A 5B
  *   mem_store_load       a program stores the float 7 (00 00 E0 40) at +8 of the 256 KB buffer; a later scene reads it
- *   idx_write_read       idx1 = 0x10001 (its low 16 bits: 1), 0x12345678 written to the temporary word idx1 * 2 + 1 and
+ *   idx_write_read       idx1 = 0x10001 (its low 16 bits: 1), 0x12345678 written to the temporary word idx1 + 1 and
  *                        read back from there
- *   idx_read             the temporary word idx1 * 2 + 0 (r0.z) holds 0xA1B2C3D4, read through the index register
+ *   idx_write_word       the same write, read back as r0.z, the word idx1 + 1, without the index register
+ *   idx_read             the temporary word idx1 + 0 (r0.y) holds 0xA1B2C3D4, read through the index register; the word
+ *                        idx1 * 2 + 0 (r0.z) holds another value
+ *
+ * A 32-bit operand steps one word per index, a 64-bit one a pair (alu_index_word and alu_index_pair of
+ * test_graphics_alu.c). The reads follow a game's: Jak and Daxter's alpha test picks one of three words in a row, and its
+ * picture is the Vita's only with one word per index. No game program with a 32-bit indexed write was found: that the
+ * write steps as the read does is assumed, not known.
  *
  * The programs are built here, as in test_graphics_stencilmem.c; the codes are the encodings of the instructions named
  * next to them. These results were not confirmed on a Vita yet.
@@ -33,7 +40,7 @@
 #define GXP_FLAG_FRAGMENT 1u
 #define GXP_PARAM_TYPE_F32 0u
 #define GXP_CATEGORY_UNIFORM_BUFFER 4u
-#define CHECK_COUNT 6
+#define CHECK_COUNT 7
 
 typedef struct MemoryProgram
 {
@@ -120,19 +127,23 @@ static void run_checks(Offscreen *target, uint8_t *copied, uint8_t *mapped, cons
     static const uint64_t QUAD_CODE[] = {0xE8273004A1000200ull, 0x400001BE001D8500ull};
     /* VLDST [sa0 + 8] = 0x40E00000 (the float 7) */
     static const uint64_t STORE_CODE[] = {0xF0270004A0000107ull};
-    /* LIMM idx1 = 0x10001; LIMM r[idx1 * 2 + 1] = 0x12345678; VBW r8 = r[idx1 * 2 + 1] | 0; the bytes of r8 */
+    /* LIMM idx1 = 0x10001; LIMM r[idx1 + 1] = 0x12345678; VBW r8 = r[idx1 + 1] | 0; the bytes of r8 */
     static const uint64_t INDEX_CODE[] = {0xFC28000200210001ull, 0xFC20411300345678ull, 0x5003000821000080ull,
                                           0x400001BE001D8400ull};
-    /* LIMM r0.z = 0xA1B2C3D4; LIMM idx1 = 0x10001; VBW r8 = r[idx1 * 2 + 0] | 0; the bytes of r8 */
-    static const uint64_t INDEX_READ_CODE[] = {0xFC2280D00052C3D4ull, 0xFC28000200210001ull, 0x5003000821000000ull,
-                                               0x400001BE001D8400ull};
+    /* the same two LIMM; VBW r8 = r0.z | 0; the bytes of r8 */
+    static const uint64_t INDEX_WRITE_CODE[] = {0xFC28000200210001ull, 0xFC20411300345678ull, 0x5001000821000100ull,
+                                                0x400001BE001D8400ull};
+    /* LIMM r0.y = 0xA1B2C3D4; LIMM r0.z = 0x12345678; LIMM idx1 = 0x10001; VBW r8 = r[idx1 + 0] | 0; the bytes of r8 */
+    static const uint64_t INDEX_READ_CODE[] = {0xFC2280D00032C3D4ull, 0xFC20411000545678ull, 0xFC28000200210001ull,
+                                               0x5003000821000000ull, 0x400001BE001D8400ull};
     MemoryProgram *programs = g_programs;
     if (!build_program(&programs[0], checks[0], 0, COPIED_BYTES, LOAD_CODE, 2) ||
         !build_program(&programs[1], checks[1], 1, MAPPED_BYTES, LOAD_CODE, 2) ||
         !build_program(&programs[2], checks[2], 2, MAPPED_BYTES, QUAD_CODE, 2) ||
         !build_program(&programs[3], checks[3], 3, MAPPED_BYTES, STORE_CODE, 1) ||
         !build_program(&programs[4], checks[4], 4, COPIED_BYTES, INDEX_CODE, 4) ||
-        !build_program(&programs[5], checks[5], 5, COPIED_BYTES, INDEX_READ_CODE, 4))
+        !build_program(&programs[5], checks[5], 5, COPIED_BYTES, INDEX_WRITE_CODE, 4) ||
+        !build_program(&programs[6], checks[6], 6, COPIED_BYTES, INDEX_READ_CODE, 5))
     {
         for (int index = 0; index < CHECK_COUNT; index++)
         {
@@ -148,13 +159,15 @@ static void run_checks(Offscreen *target, uint8_t *copied, uint8_t *mapped, cons
     draw(target, &programs[3], mapped);
     check(checks[3], draw(target, &programs[1], mapped), 0x40E00000u);
     check(checks[4], draw(target, &programs[4], copied), 0x12345678u);
-    check(checks[5], draw(target, &programs[5], copied), 0xA1B2C3D4u);
+    check(checks[5], draw(target, &programs[5], copied), 0x12345678u);
+    check(checks[6], draw(target, &programs[6], copied), 0xA1B2C3D4u);
 }
 
 void test_graphics_memory_run(void)
 {
     static const char *const CHECKS[CHECK_COUNT] = {"mem_load_copied", "mem_load_mapped", "mem_load_quad",
-                                                    "mem_store_load",  "idx_write_read",  "idx_read"};
+                                                    "mem_store_load",  "idx_write_read",  "idx_write_word",
+                                                    "idx_read"};
     Offscreen target;
     SceUID copiedUid = -1;
     /* The 256 KB buffer is allocated once and never freed. VitaSharp keeps reading the old contents of memory a
