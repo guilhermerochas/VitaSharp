@@ -166,6 +166,13 @@ static void run_all(void)
         test_input_run_frames(20, 600);
         results_write_file(false);
     }
+    if (area_in_run("gfx"))
+    {
+        /* after the input window: its 300 presents would push the window past the automatic run's input steps,
+         * which are timed in presented frames (build/testgame-run.sh) */
+        test_graphics_programs_run();
+        results_write_file(false);
+    }
     if (area_in_run("perf"))
     {
         test_perf_run(5, false);
@@ -190,6 +197,7 @@ static void run_menu_action(MenuAction action)
     if (action == MENU_GRAPHICS)
     {
         test_graphics_run();
+        test_graphics_programs_run();
     }
     else if (action == MENU_INPUT_LIVE)
     {
