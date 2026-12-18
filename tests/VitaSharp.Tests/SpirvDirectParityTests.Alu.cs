@@ -31,6 +31,44 @@ public sealed partial class SpirvDirectParityTests
         0x80FF7F01, 0x7FC00000, 0xFFC12345, 0x7F800000, 0xFF800000, 0x00000400, 0x3C00BC00, 0x7E00FC00, 0x80000001, 0x3F800000, 0xBF800000,
     ];
 
+    /// <summary>
+    /// The edge value a program loads. The float mask tests draw only ordinary floats (zero, or normal and far
+    /// from both ends): without float controls Vulkan leaves NaN, infinities and denormals undefined, and
+    /// MoltenVK's fast maths compares them differently in two pipelines of the same instructions (macOS CI).
+    /// Which comparison treats NaN as true stays checked against shaderc's instructions (ordered or unordered).
+    /// </summary>
+    private static uint Edge(Tested instruction, int index)
+    {
+        uint edge = s_edges[index];
+        if (!instruction.Name.StartsWith("VTSTMSK of floats", StringComparison.Ordinal) || IsOrdinaryFloat(edge))
+        {
+            return edge;
+        }
+
+        uint[] ordinary = [.. s_edges.Where(IsOrdinaryFloat)];
+        return ordinary[index % ordinary.Length];
+    }
+
+    private static bool IsOrdinaryFloat(uint bits)
+    {
+        uint exponent = (bits >> 23) & 0xFF;
+        // far from the denormal and infinite ends, so a sum, a product or a dot product of them stays normal too
+        return (bits & 0x7FFFFFFF) == 0 || (exponent >= 0x40 && exponent <= 0xBF);
+    }
+
+    [Fact]
+    public void TheFloatMaskProgramsLoadOnlyOrdinaryFloats()
+    {
+        var floatMask = new Tested("VTSTMSK of floats 0", VtstmskPattern, [], "", []);
+        var integerMask = new Tested("VTSTMSK of integers 0", VtstmskPattern, [], "", []);
+        Assert.Contains(s_edges, edge => !IsOrdinaryFloat(edge));
+        for (int index = 0; index < s_edges.Length; index++)
+        {
+            Assert.True(IsOrdinaryFloat(Edge(floatMask, index)), $"edge {index}: {Edge(floatMask, index):X8}");
+            Assert.Equal(s_edges[index], Edge(integerMask, index));
+        }
+    }
+
     /// <summary>An instruction to test.</summary>
     /// <param name="Free">the fields that get random values</param>
     /// <param name="Sources">bank and number field of each source that names its bank as 0 (temporary) or 2 (primary attribute)</param>
@@ -101,7 +139,7 @@ public sealed partial class SpirvDirectParityTests
             int plain = 4;
             for (int n = 0; n < 200; n++)
             {
-                ulong[] code = [.. Enumerable.Range(0, 4).Select(register => Load((uint)register, s_edges[random.Next(s_edges.Length)])), instruction.Encode(random), ShowBytes(Result)];
+                ulong[] code = [.. Enumerable.Range(0, 4).Select(register => Load((uint)register, Edge(instruction, random.Next(s_edges.Length)))), instruction.Encode(random), ShowBytes(Result)];
                 GeneratedShader shader = Direct(FlowGxp(code), new ShaderHints([], [], 0, false, 0), s_options);
                 string body = shader.Glsl[shader.Glsl.IndexOf("// 4: ", StringComparison.Ordinal)..shader.Glsl.IndexOf("// 5: ", StringComparison.Ordinal)];
                 if (shader.Spirv == null || !body.Contains("r[2].x = ", StringComparison.Ordinal))
