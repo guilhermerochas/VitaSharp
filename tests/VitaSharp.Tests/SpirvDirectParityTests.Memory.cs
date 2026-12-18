@@ -198,7 +198,7 @@ public sealed partial class SpirvDirectParityTests
         byte[][] programs = [.. names.Select(name => s_memoryPrograms[name])];
         List<byte[]> glsl = Render(programs, direct: false, out _, draw: MemoryScene, adjust: options => options with { VectorLoads = vectorLoads });
         List<byte[]> spirv = Render(programs, direct: true, out string report, draw: MemoryScene, adjust: options => options with { VectorLoads = vectorLoads });
-        Assert.Contains($"shader path: direct ({programs.Length + 1} direct, ", report);
+        Assert.Contains($"shader path: direct ({programs.Length + 5} direct, 0 by GLSL)", report); // with the vertex program and the workload's four
         string[] different = [.. names.Where((_, i) => !glsl[i].SequenceEqual(spirv[i]))];
         Assert.True(different.Length == 0, $"{different.Length} of {programs.Length} programs draw other pixels: {string.Join(", ", different)}");
         int pictures = glsl.Select(image => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(image))).Distinct().Count();
@@ -217,7 +217,7 @@ public sealed partial class SpirvDirectParityTests
             BufferGxp([LoadWords(0), ShowBytes(Result)], MappedBytes), BufferGxp([LoadWords(4), ShowBytes(Result)], MappedBytes),
         ];
         List<byte[]> glsl = Render(programs, direct: false, out _, draw: StoreScene), spirv = Render(programs, direct: true, out string report, draw: StoreScene);
-        Assert.Contains($"shader path: direct ({programs.Length + 1} direct, ", report);
+        Assert.Contains($"shader path: direct ({programs.Length + 5} direct, 0 by GLSL)", report); // with the vertex program and the workload's four
         string[] different = [.. Enumerable.Range(0, programs.Length).Where(i => !glsl[i].SequenceEqual(spirv[i])).Select(i => i.ToString(System.Globalization.CultureInfo.InvariantCulture))];
         Assert.True(different.Length == 0, "frames with other pixels: " + string.Join(", ", different));
         Assert.False(glsl[0].SequenceEqual(glsl[4]), "the stored bytes were not read back");
