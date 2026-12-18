@@ -137,13 +137,13 @@ public sealed partial class SpirvDirectParityTests
     private static GeneratedShader Direct(byte[] gxp, ShaderHints hints, in ShaderGenerator.DeviceOptions options) =>
         ShaderGenerator.Generate(new GxpProgram(gxp, 0x81000000), hints, options, spirvDirect: true);
 
-    private static void AssertValid(GeneratedShader shader)
+    private static void AssertValid(GeneratedShader shader, string name = "")
     {
-        Assert.True(shader.Spirv != null, $"by GLSL: {shader.GlslReason}\n{shader.Glsl}");
+        Assert.True(shader.Spirv != null, $"{name} by GLSL: {shader.GlslReason}\n{shader.Glsl}");
         if (Validator() is { } validator)
         {
             string error = Validate(validator, shader.Spirv!);
-            Assert.True(error.Length == 0, $"{error}\n{shader.Glsl}");
+            Assert.True(error.Length == 0, $"{name} {error}\n{shader.Glsl}");
         }
     }
 

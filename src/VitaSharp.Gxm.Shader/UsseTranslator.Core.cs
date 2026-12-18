@@ -523,6 +523,9 @@ public sealed partial class UsseTranslator
         return Word(b, w);
     }
 
+    /// <summary>Why a shader that names an index register needs GLSL.</summary>
+    private const string IndexRegister = "index register";
+
     /// <summary>Expression for a raw word at a dynamic index.</summary>
     private Val WordDyn(Bank b, string idx)
     {
@@ -531,9 +534,9 @@ public sealed partial class UsseTranslator
         {
             // Adreno quirk: no dynamic vector component index, a switch helper instead (ShaderGenerator.DynHelpers)
             DynBanks.Add(BankName(b));
-            return new Val($"dynR_{BankName(b)}({idx})", 'f', 1);
+            return _emitter.Text($"dynR_{BankName(b)}({idx})", 'f', 1, IndexRegister);
         }
-        return new Val($"{BankName(b)}[({idx}) >> 2][({idx}) & 3]", 'f', 1);
+        return _emitter.Text($"{BankName(b)}[({idx}) >> 2][({idx}) & 3]", 'f', 1, IndexRegister);
     }
 
     /// <summary>Statement writing <paramref name="value"/> to a word: an assignment, or with
@@ -584,7 +587,7 @@ public sealed partial class UsseTranslator
         {
             Track(b, 255);
             DynBanks.Add(BankName(b));
-            Line($"dynW_{BankName(b)}({dynBase} + {rel}, {value});");
+            _emitter.Raw($"dynW_{BankName(b)}({dynBase} + {rel}, {value});", IndexRegister);
             return;
         }
         _emitter.Assign(dynBase == null ? Word(b, baseWord + rel) : WordDyn(b, $"{dynBase} + {rel}"), value);
@@ -761,7 +764,7 @@ public sealed partial class UsseTranslator
             if (op.Num is not (1 or 2))
             {
                 Warnings.Add($"read of index register {op.Num} (0)");
-                return kind == 'u' ? new Val("0u", 'u', 1) : new Val("0", 'i', 1);
+                return Zero(kind == 'u' ? 'u' : 'i');
             }
             string e = $"idx[{op.Num - 1}]";
             int sz = GxpProgram.TypeSize(op.Type);
@@ -770,7 +773,7 @@ public sealed partial class UsseTranslator
                 e = $"({e} & {(sz == 1 ? 0xFF : 0xFFFF)})";
             }
 
-            return kind == 'u' ? new Val($"uint({e})", 'u', 1) : new Val(e, 'i', 1);
+            return kind == 'u' ? _emitter.Text($"uint({e})", 'u', 1, IndexRegister) : _emitter.Text(e, 'i', 1, IndexRegister);
         }
 
         int count = BitOperations.PopCount((uint)destMask);
@@ -782,19 +785,21 @@ public sealed partial class UsseTranslator
             // HemiRimBump/toon materials tests its low 16 bits (VTST G16 != 0) and negates the normal when it is zero,
             // which points at non-zero on front faces (checked against a real Vita, with culling on). In draws without
             // culling it reads 0: Tearaway's two-sided paper matches the Vita that way (ShaderGenerator.FaceRegister).
-            string face = ShaderGenerator.FaceRegister switch
+            Val front = _emitter.BuiltIn(ShaderBuiltIn.FrontFacing);
+            Val face = ShaderGenerator.FaceRegister switch
             {
-                ShaderGenerator.FaceRegisterMode.Back => "!gl_FrontFacing",
-                ShaderGenerator.FaceRegisterMode.FrontAlways => "gl_FrontFacing",
-                _ => "(gl_FrontFacing && rinfo.face_cull > 0.5)",
+                ShaderGenerator.FaceRegisterMode.Back => _emitter.Apply(ShaderOp.Not, 'b', 1, front),
+                ShaderGenerator.FaceRegisterMode.FrontAlways => front,
+                _ => _emitter.Apply(ShaderOp.And, 'b', 1, front, _emitter.Apply(ShaderOp.Greater, 'b', 1, _emitter.RenderInfo(RenderInfoField.FaceCull), Literal(0.5f)))
+                    .As("(gl_FrontFacing && rinfo.face_cull > 0.5)"),
             };
-            string facing = kind switch
+            (Val one, Val zero) = kind switch
             {
-                'f' => $"({face} ? uintBitsToFloat(0x3C003C00u) : 0.0)", // half 1.0 in both halves, a normal float32
-                'i' => $"({face} ? 1 : 0)",
-                _ => $"({face} ? 1u : 0u)",
+                'f' => (_emitter.Constant("uintBitsToFloat(0x3C003C00u)", 'f', 0x3C003C00), Literal(0f)), // half 1.0 in both halves, a normal float32
+                'i' => (Literal(1), Literal(0)),
+                _ => (Literal(1u), Literal(0u)),
             };
-            var c = new Val(facing, kind, 1);
+            Val c = _emitter.Apply(ShaderOp.Select, kind, 1, face, one, zero);
             var cs = new List<Val>();
             for (int i = 0; i < 4; i++)
             {
@@ -823,7 +828,7 @@ public sealed partial class UsseTranslator
             {
                 if ((destMask & (1 << i)) != 0)
                 {
-                    pixelComponents.Add(op.Swizzle[i] >= Sw.Zero ? ConstOf(op.Swizzle[i], kind) : new Val(PixelRegisterComponent(op, pixelValue, (int)op.Swizzle[i]), kind, 1));
+                    pixelComponents.Add(op.Swizzle[i] >= Sw.Zero ? ConstOf(op.Swizzle[i], kind) : _emitter.Text(PixelRegisterComponent(op, pixelValue, (int)op.Swizzle[i]), kind, 1, "pixel position register"));
                 }
             }
 
@@ -924,7 +929,7 @@ public sealed partial class UsseTranslator
                     comps.Add(Field('i', 8, s));
                     break;
                 case DataType.C10:
-                    comps.Add(new Val($"unpackC10({W(s / 3)}).{Comps[s % 3]}", 'f', 1));
+                    comps.Add(_emitter.Text($"unpackC10({W(s / 3)}).{Comps[s % 3]}", 'f', 1, "C10"));
                     break;
                 default:
                     comps.Add(W(s));
@@ -981,7 +986,7 @@ public sealed partial class UsseTranslator
                 Warnings.Add($"write to index register {dest.Num} (dropped)");
                 return;
             }
-            Line($"idx[{dest.Num - 1}] = {e};");
+            _emitter.Raw($"idx[{dest.Num - 1}] = {e};", IndexRegister);
             return;
         }
         bool indexed = dest.Bank is Bank.Indexed1 or Bank.Indexed2;

@@ -52,6 +52,8 @@ public sealed class ShaderGlslSnapshotTests
         ["opcode 31"] = "DA9FE85FE095ED1D",
         ["phone options"] = "6DE4AF372494BBA7",
         ["pixel reads and colour outputs"] = "585DAE7663612832",
+        ["program inputs"] = "6B74200BFA380978",
+        ["program inputs options"] = "4F69E1CB5EAB47AC",
         ["sequences"] = "B42C608BC20D8343",
         ["switch helpers"] = "FDC2EF0F158E25A6",
         ["texture reads"] = "AB5A6D28C45631A3",
@@ -120,6 +122,16 @@ public sealed class ShaderGlslSnapshotTests
         {
             yield return ("version cases", program, hints);
         }
+
+        foreach (SpirvDirectParityTests.VertexAttribute attribute in SpirvDirectParityTests.s_drawnAttributes.Concat(SpirvDirectParityTests.AllAttributes()))
+        {
+            yield return ("program inputs", new GxpProgram(attribute.Program(), 0x81000000), attribute.Hints());
+        }
+
+        foreach (byte[] fragment in new[] { SpirvDirectParityTests.PointerFragmentGxp(), SpirvDirectParityTests.PointCoordinateGxp() })
+        {
+            yield return ("program inputs", new GxpProgram(fragment, 0x81000000), new ShaderHints([], [], 0, false, 0));
+        }
     }
 
     private static string Translate(GxpProgram program, ShaderHints hints, in ShaderGenerator.DeviceOptions options)
@@ -155,10 +167,15 @@ public sealed class ShaderGlslSnapshotTests
         foreach ((string group, GxpProgram program, ShaderHints hints) in Programs())
         {
             Add(group, Translate(program, hints, plain));
-            if (group is not ("texture reads" or "pixel reads and colour outputs")) // recorded after these two: their hashes stay
+            if (group is not ("texture reads" or "pixel reads and colour outputs" or "program inputs")) // recorded after these: their hashes stay
             {
                 Add("switch helpers", Translate(program, hints, switches));
                 Add("phone options", Translate(program, hints, phone));
+            }
+            else if (group == "program inputs")
+            {
+                Add("program inputs options", Translate(program, hints, switches));
+                Add("program inputs options", Translate(program, hints, phone));
             }
             else if (group != "texture reads")
             {

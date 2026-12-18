@@ -69,6 +69,9 @@ public interface IShaderEmitter
     /// <summary>Stores <paramref name="colour"/> to <see cref="PixelImage.Storage"/> and ends the critical section, after every
     /// other statement.</summary>
     void EndPixelInterlock(Val colour);
+    /// <summary>The <paramref name="word"/>-th uint of the storage buffer at <paramref name="binding"/> of set 0, which the GLSL
+    /// names <paramref name="glsl"/>.</summary>
+    Val BufferWord(string glsl, int binding, int word);
 
     /// <summary>Declares a local variable holding <paramref name="value"/>.</summary>
     Val Declare(Val value, string name);
@@ -108,8 +111,15 @@ public interface IShaderEmitter
     /// <paramref name="glsl"/> is the statement that does it.</summary>
     void CopyUniforms(string glsl, int firstWord, IReadOnlyList<UniformWord> words);
 
+    /// <summary>A GLSL statement the module does without: what it does is in the values that follow.</summary>
+    void GlslOnly(string glsl);
+
     /// <summary>A GLSL statement as text.</summary>
-    void Raw(string glsl);
+    /// <param name="reason">what it is, when that is not the <see cref="Context"/></param>
+    void Raw(string glsl, string? reason = null);
+
+    /// <summary>A value as GLSL text: <paramref name="reason"/> is why the shader needs GLSL.</summary>
+    Val Text(string glsl, char kind, int count, string reason);
 }
 
 /// <summary>The register banks' names and the text helpers both emitters share.</summary>

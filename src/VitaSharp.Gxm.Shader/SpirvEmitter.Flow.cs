@@ -50,7 +50,7 @@ internal sealed partial class SpirvEmitter
     {
         if (condition.Node == null)
         {
-            NotCovered(Context);
+            NotCovered(condition);
         }
 
         _statements.Add(new Statement(StatementKind.If, Value: condition.Node));
