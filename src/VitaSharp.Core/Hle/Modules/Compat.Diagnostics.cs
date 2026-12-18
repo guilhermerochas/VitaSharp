@@ -1,6 +1,7 @@
 using System.Globalization;
 using VitaSharp.Core.Compat;
 using VitaSharp.Core.Compat.Psp;
+using VitaSharp.Core.Util;
 
 namespace VitaSharp.Core.Hle.Modules;
 
@@ -11,7 +12,7 @@ public sealed partial class Compat
     /// <summary>The file the capture writes.</summary>
     public const string DiagnosticsFileName = "compat_core.txt";
 
-    /// <summary>The state lines: SceCompat's status, the reimplemented kernel when it is the one in use (its modules and the calls nothing answers), the pcff table, the open boot's pcff and btcnf stages (and the chosen mode), the Allegrex (PC, Status, Cause, halted, instructions, IL
+    /// <summary>The state lines: SceCompat's status, the PSP kernel chosen and how far its boot went, the reimplemented kernel when it is the one in use (its modules and the calls nothing answers), the pcff table, the open boot's pcff and btcnf stages (and the chosen mode), the Allegrex (PC, Status, Cause, halted, instructions, IL
     /// regions), the runner's cycles and time, the PSP interrupt lines, the mailbox, the GE, the LCD DMA, the last
     /// suspend and KIRK.</summary>
     public IReadOnlyList<string> DiagnosticLines()
@@ -22,6 +23,7 @@ public sealed partial class Compat
             string.Create(inv, $"SceCompat status {_status} (0 after InitEx, 2 running, 1 stopped); window 0x{_window:X8}"),
         ];
         lines.Add(_kernelChoice.DiagnosticLine());
+        lines.Add(BootProgressLine());
         if (_reimplementedKernel is { } kernel)
         {
             lines.AddRange(kernel.DiagnosticLines());
@@ -79,5 +81,26 @@ public sealed partial class Compat
         }
 
         return lines;
+    }
+
+    /// <summary>How far ScePspemu's boot of the core went: the kernel source and what each call answered.</summary>
+    string BootProgressLine()
+    {
+        return $"psp boot: kernel {PspKernelChoice.SourceName(_kernelChoice.Source)}, InitEx {BootStep(_initResult)}, Start {BootStep(_startResult)}, handshake {BootStep(_handshakeResult)}";
+    }
+
+    static string BootStep(int? result)
+    {
+        return result switch
+        {
+            null => "not called",
+            0 => "ok",
+            _ => string.Create(CultureInfo.InvariantCulture, $"0x{result.Value:X8}"),
+        };
+    }
+
+    void LogBootProgress()
+    {
+        Log.Info($"SceCompat: {BootProgressLine()}");
     }
 }

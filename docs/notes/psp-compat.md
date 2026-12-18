@@ -1,4 +1,4 @@
-<!-- pair: psp-compat.pt-BR.md sha256=c5ebe327f6ba57ccacbd9e1eb682114558150c86e68c8aab086c5232852313b8 -->
+<!-- pair: psp-compat.pt-BR.md sha256=28de1ac987e20c5f5a78db0a2eafd8f289fd64baf71f53d314867baed324e961 -->
 # PSP compatibility core (SceCompat, ScePspemu, Allegrex)
 
 *Português: [psp-compat.pt-BR.md](psp-compat.pt-BR.md).*
@@ -526,8 +526,8 @@ from the open PSPSDK (headers, error codes) and PPSSPP's `Core/HLE` and `Core/EL
   `sceCompatStart` gives it to `CompatCoreRunner` in place of the bare core, and the kernel does what the Allegrex side does
   towards the ARM side: the handshake word, the requests through the shared SRAM and the answers' doorbells (files and
   sound today; ME and power with their slices). A thread whose call needs a request waits while the others run. After the
-  handshake the kernel reads the program ScePspemu named at PSP `0x89FF0008` and starts it. Only with "PSP kernel" set to
-  "Reimplementation": on Automatic `sceCompatInitEx` keeps answering `0x80020004`.
+  handshake the kernel reads the program ScePspemu named at PSP `0x89FF0008` and starts it. With "PSP kernel" set to
+  "Reimplementation", and on Automatic without a valid file of yours.
 - **Files** (`FileLibrary`, `CompatKernel.Files`): `IoFileMgrForUser` open, close, read, write, seek, remove, rename,
   directories, status and the current directory, on `ms0:`/`fatms0:`, and `flash0:` from the installed firmware. What the kernel checks itself answers as pspautotests'
   `io/file` recorded on a PSP; the rest is ScePspemu's answer.
@@ -623,7 +623,9 @@ window, PSP `0x88600000`) into `pcbc.bin`. Copy the file to the PC with a file m
 `os0:kd/pcbc.bin`, `keys/pspemu.txt`, never a host path) with its size and the first 4 bytes of its SHA-256, or what
 is missing or invalid (`missing`, `empty`, `too-large`, `not-word-aligned`, `container`, `encrypted`, `no-tag-key`,
 `bad-key`). Before InitEx: `source=none ... reason=InitEx has not run`. The log has the same line as
-`SceCompat: psp kernel: ...` (an error when the firmware is asked for and missing).
+`SceCompat: psp kernel: ...` (an error when the firmware is asked for and missing). The next line says how far the boot
+went, in the log after each step too: `psp boot: kernel <source>, InitEx <ok|0xNNNNNNNN|not called>, Start <...>,
+handshake <...>` (`Start 0x8001000D`: the title's license did not pass).
 
 ### What needs keys and what does not
 
