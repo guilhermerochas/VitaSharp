@@ -81,9 +81,24 @@ public static unsafe class HostFaultLedger
 
     private static uint Write(byte* memory, CpuState* state, uint pc, uint address, uint status, bool wentOn)
     {
+        uint number = Claim(memory);
+        Fill(memory, number, state, pc, address, status, wentOn);
+        return number;
+    }
+
+    /// <summary>Counts a change and takes its entry for writing (the first half of <see cref="Write"/>).</summary>
+    internal static uint Claim(byte* memory)
+    {
         uint number = (uint)Interlocked.Increment(ref *(long*)memory);
         byte* entry = EntryOf(memory, number);
         Volatile.Write(ref *(uint*)(entry + OffNumber), 0);
+        return number;
+    }
+
+    /// <summary>Writes the entry of change <paramref name="number"/> (the second half of <see cref="Write"/>).</summary>
+    internal static void Fill(byte* memory, uint number, CpuState* state, uint pc, uint address, uint status, bool wentOn)
+    {
+        byte* entry = EntryOf(memory, number);
         *(uint*)(entry + OffAddress) = address;
         *(uint*)(entry + OffStatus) = status;
         *(uint*)(entry + OffPc) = pc;
@@ -95,7 +110,6 @@ public static unsafe class HostFaultLedger
         }
 
         Volatile.Write(ref *(uint*)(entry + OffNumber), number);
-        return number;
     }
 
     private static byte* EntryOf(byte* memory, uint number)
@@ -118,14 +132,9 @@ public static unsafe class HostFaultLedger
         {
             number = Write(s_memory, state, state->SvcPc, state->AbortAddr, state->AbortStatus, wentOn: true);
         }
-        else
+        else if (Reopen(s_memory, number))
         {
-            byte* entry = EntryOf(s_memory, number);
-            if (Volatile.Read(ref *(uint*)(entry + OffNumber)) == number)
-            {
-                *(uint*)(entry + OffPc) = state->SvcPc;
-                *(uint*)(entry + OffWentOn) = 1;
-            }
+            Complete(s_memory, number, state->SvcPc);
         }
 
         if (IsMilestone(number))
@@ -133,6 +142,23 @@ public static unsafe class HostFaultLedger
             string last = Describe(state->SvcPc, state->AbortAddr, state->AbortStatus, NameOf(new ReadOnlySpan<byte>(state->ThreadName, CpuState.ThreadNameBytes)), state->HostThreadId);
             Log.Info($"Data aborts through host faults: {number} in this session; this one: {last}");
         }
+    }
+
+    /// <summary>Whether the entry of change <paramref name="number"/> is still its own (the first half of completing it in
+    /// <see cref="Taken"/>).</summary>
+    internal static bool Reopen(byte* memory, uint number)
+    {
+        byte* entry = EntryOf(memory, number);
+        return Volatile.Read(ref *(uint*)(entry + OffNumber)) == number;
+    }
+
+    /// <summary>The thread of change <paramref name="number"/> went on at guest pc <paramref name="pc"/> (the second half
+    /// of completing it in <see cref="Taken"/>).</summary>
+    internal static void Complete(byte* memory, uint number, uint pc)
+    {
+        byte* entry = EntryOf(memory, number);
+        *(uint*)(entry + OffPc) = pc;
+        *(uint*)(entry + OffWentOn) = 1;
     }
 
     /// <summary>1, 10, 100, ...</summary>

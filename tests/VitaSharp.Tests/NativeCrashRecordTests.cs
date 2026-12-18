@@ -382,6 +382,79 @@ public sealed unsafe class NativeCrashRecordTests : IDisposable
         }
     }
 
+    /// <summary>
+    /// A thread stalled between counting its change and writing it while 16 others wrote theirs (the ring went round):
+    /// its late write must not replace the newer entry of the same slot, or the F8 lines lose the newest change and the
+    /// next start reads the wrong "last change never went on" (the CI Coverage run saw 16 lines instead of 17).
+    /// </summary>
+    [Fact]
+    public void AStalledWriterNeverOverwritesANewerEntry()
+    {
+        byte* memory = (byte*)NativeMemory.AllocZeroed(HostFaultLedger.Bytes);
+        CpuState* state = CpuState.Allocate();
+        try
+        {
+            CpuState.SetThread(state, "stalled", 1);
+            uint stalled = HostFaultLedger.Claim(memory);
+            for (int i = 0; i < HostFaultLedger.EntryCount; i++)
+            {
+                HostFaultLedger.Enter(memory, state, 0, 0x1000u + (uint)i, 0);
+            }
+
+            HostFaultLedger.Fill(memory, stalled, state, 0xBAD0, 0xBAD4, 0, wentOn: true);
+
+            ReadOnlySpan<byte> ledger = new(memory, HostFaultLedger.Bytes);
+            List<string> lines = HostFaultLedger.Lines(ledger);
+            Assert.Equal(1 + HostFaultLedger.EntryCount, lines.Count);
+            Assert.StartsWith($"  #{1 + HostFaultLedger.EntryCount} ", lines[^1]);
+            Assert.Contains("0x0000100F", lines[^1]);
+            Assert.DoesNotContain(lines, line => line.Contains("0x0000BAD4"));
+            Assert.True(HostFaultLedger.LastNeverWentOn(ledger));
+        }
+        finally
+        {
+            CpuState.Free(state);
+            NativeMemory.Free(memory);
+        }
+    }
+
+    /// <summary>
+    /// The same stall when the thread completes its entry once it went on (<see cref="HostFaultLedger.Taken"/>): the
+    /// guest pc and "went on" of an older change must not land on the newer entry that took the slot.
+    /// </summary>
+    [Fact]
+    public void AStalledCompletionNeverChangesANewerEntry()
+    {
+        byte* memory = (byte*)NativeMemory.AllocZeroed(HostFaultLedger.Bytes);
+        CpuState* state = CpuState.Allocate();
+        try
+        {
+            CpuState.SetThread(state, "stalled", 1);
+            HostFaultLedger.Enter(memory, state, 0, 0xBAD4, 0);
+            uint stalled = state->AbortFault;
+            Assert.True(HostFaultLedger.Reopen(memory, stalled));
+            for (int i = 0; i < HostFaultLedger.EntryCount; i++)
+            {
+                HostFaultLedger.Enter(memory, state, 0, 0x1000u + (uint)i, 0);
+            }
+
+            HostFaultLedger.Complete(memory, stalled, 0xBAD0);
+
+            ReadOnlySpan<byte> ledger = new(memory, HostFaultLedger.Bytes);
+            List<string> lines = HostFaultLedger.Lines(ledger);
+            Assert.Equal(1 + HostFaultLedger.EntryCount, lines.Count);
+            Assert.StartsWith($"  #{1 + HostFaultLedger.EntryCount} ", lines[^1]);
+            Assert.DoesNotContain("0x0000BAD0", lines[^1]);
+            Assert.EndsWith("(the block's pc: the thread had NOT gone on yet)", lines[^1]);
+            Assert.True(HostFaultLedger.LastNeverWentOn(ledger));
+        }
+        finally
+        {
+            CpuState.Free(state);
+            NativeMemory.Free(memory);
+        }
+    }
+
     [Fact]
     public void TheLedgerLogsTheFirstTheTenthTheHundredth()
     {
