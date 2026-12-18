@@ -215,8 +215,15 @@ public sealed partial class AvPlayer : HleModule
             p.StopSent = false;
             var m = p.Media;
             AudioDiagnostics.StreamOpened(DiagKey(p), $"AvPlayer {Path.GetFileName(p.SourcePath)}: " + (m.HasAudio ? $"audio {m.Channels} ch {m.SampleRate} Hz" : "no audio") +
-                (m.HasVideo ? $", video {m.Width}x{m.Height} {m.FrameRate:F2} fps" : "") + $", {m.DurationUs / 1e6:F1} s");
+                (m.HasVideo ? $", video {m.Width}x{m.Height} {m.FrameRate:F2} fps, {PictureLayout(m.Width, m.Height)}" : "") + $", {m.DurationUs / 1e6:F1} s");
         }
+    }
+
+    /// <summary>The picture GetVideoData hands out, for a capture: what the game then copies or binds as a texture.</summary>
+    internal static string PictureLayout(int width, int height)
+    {
+        int pitch = width & ~1, rows = height & ~1;
+        return $"pictures NV21 pitch {pitch}, chroma at +0x{pitch * rows:X}, {pitch * rows * 3 / 2} bytes";
     }
 
     static string DiagKey(Player p) => $"avplayer:{System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(p):X8}";

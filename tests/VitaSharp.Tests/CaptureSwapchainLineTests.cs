@@ -38,12 +38,21 @@ public sealed class CaptureSwapchainLineTests : IDisposable
         Assert.Contains("  " + Caps + "\n", Report("", Caps));
     }
 
+    /// <summary>Where a movie's chroma is read and with which matrix: a green movie is explained from the report.</summary>
+    [Fact]
+    public void TheReportHasTheMovieTexturesLayout()
+    {
+        const string Line = "YVU420P2 320x352 fmt 0x90001000 type 0x60000000 raw mip count 0x0, luma pitch 320, chroma at +0x40000 and +0x40001 pitch 320, 318464 bytes, CSC0 profile 0";
+        Assert.Contains("  movie texture: " + Line + "\n", Report("", "gpu: movie texture " + Line));
+    }
+
     /// <summary>Neighbour: a capture without the lines (a desktop, an older build) says nothing of them.</summary>
     [Fact]
     public void WithoutTheLinesTheReportSaysNothing()
     {
         string report = Report("", "");
         Assert.DoesNotContain("  swapchain: ", report);
+        Assert.DoesNotContain("  movie texture: ", report);
         Assert.DoesNotContain("PERF clock caps", report);
     }
 }

@@ -2248,6 +2248,12 @@ public static class CaptureAnalyzer
             o.Add("  swapchain: " + swapchain[CaptureContext.SwapchainPrefix.Length..]);
         }
 
+        if ((stop.FirstOrDefault(l => l.StartsWith(CaptureContext.MovieTexturePrefix, StringComparison.Ordinal))
+                ?? start.FirstOrDefault(l => l.StartsWith(CaptureContext.MovieTexturePrefix, StringComparison.Ordinal))) is { } movieTexture)
+        {
+            o.Add("  movie texture: " + movieTexture[CaptureContext.MovieTexturePrefix.Length..]);
+        }
+
         // what the capture's save state (state_start.vss) was saved with: a state that does not load on another
         // computer is explained from the report alone
         if (start.FirstOrDefault(l => l.StartsWith(CaptureContext.StateSetupPrefix, StringComparison.Ordinal)) is { } setup)

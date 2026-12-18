@@ -74,6 +74,84 @@ public sealed class YuvTextureTests
         Assert.Equal((luma, lumaOffset, rFromV, gFromU, gFromV, bFromU), GxmYuv.Coefficients(profile));
     }
 
+    private static GxmTextureDesc Planar(uint type, uint rawMips, uint width, uint height, bool threePlanes, uint swizzle = 0)
+    {
+        return new GxmTextureDesc(0x80000000 | (rawMips << 17), type | ((threePlanes ? 0x11u : 0x10u) << 24) | ((width - 1) << 12) | (height - 1), Base, swizzle << 28);
+    }
+
+    /// <summary>The movies that do not name a mip count of 1: the chroma stays right after the luma rows, whatever the
+    /// size. A strided texture keeps its stride in the mip count's bits, so a 0 there says nothing.</summary>
+    [Theory]
+    [InlineData(GxmTextureDesc.TypeLinear, 0xFu, 960u, 544u, 960u, 522240u)]
+    [InlineData(GxmTextureDesc.TypeLinear, 0xFu, 1280u, 720u, 1280u, 921600u)]
+    [InlineData(GxmTextureDesc.TypeLinear, 0xFu, 320u, 352u, 320u, 112640u)]
+    [InlineData(GxmTextureDesc.TypeLinear, 0xFu, 480u, 272u, 480u, 130560u)]
+    [InlineData(GxmTextureDesc.TypeLinearStrided, 0u, 960u, 544u, 1024u, 557056u)]
+    [InlineData(GxmTextureDesc.TypeLinearStrided, 0xFu, 1280u, 720u, 1280u, 921600u)]
+    [InlineData(GxmTextureDesc.TypeTiled, 0u, 960u, 544u, 960u, 522240u)]
+    [InlineData(GxmTextureDesc.TypeLinear, 1u, 960u, 544u, 960u, 522240u)]
+    public void ChromaStaysAfterTheLumaRowsWithoutAMipCountOfOne(uint type, uint rawMips, uint width, uint height, uint pitch, uint chroma)
+    {
+        Assert.Equal(new Yuv420Planes(pitch, chroma, chroma + 1, pitch, chroma * 3 / 2),
+            Yuv420Planes.Of(Planar(type, rawMips, width, height, false), width, height, pitch, false));
+        Assert.Equal(new Yuv420Planes(pitch, chroma, chroma + chroma / 4, pitch / 2, chroma * 3 / 2),
+            Yuv420Planes.Of(Planar(type, rawMips, width, height, true), width, height, pitch, true));
+    }
+
+    /// <summary>A linear texture with a mip count of 1: the chroma after the luma level's power-of-two size, rounded in
+    /// both directions, in both plane layouts (Resident Evil Code: Veronica X: 320x352, chroma at 0x40000).</summary>
+    [Theory]
+    [InlineData(320u, 352u, 320u, 0x40000u, 0x10000u, 160u)]
+    [InlineData(960u, 544u, 960u, 0x100000u, 0x40000u, 480u)]
+    [InlineData(512u, 272u, 512u, 0x40000u, 0x10000u, 256u)]
+    [InlineData(480u, 256u, 480u, 0x20000u, 0x8000u, 240u)]
+    public void ChromaFollowsThePowerOfTwoLevelWithAMipCountOfOne(uint width, uint height, uint pitch, uint chroma, uint plane, uint chromaPitch)
+    {
+        Assert.Equal(new Yuv420Planes(pitch, chroma, chroma + 1, chromaPitch * 2, chroma + chromaPitch * 2 * (height / 2)),
+            Yuv420Planes.Of(Planar(GxmTextureDesc.TypeLinear, 0, width, height, false), width, height, pitch, false));
+        Assert.Equal(new Yuv420Planes(pitch, chroma, chroma + plane, chromaPitch, chroma + plane + chromaPitch * (height / 2)),
+            Yuv420Planes.Of(Planar(GxmTextureDesc.TypeLinear, 0, width, height, true), width, height, pitch, true));
+    }
+
+    /// <summary>A power-of-two texture is the same with either mip count.</summary>
+    [Theory]
+    [InlineData(512u, 256u, false)]
+    [InlineData(1024u, 512u, true)]
+    [InlineData(64u, 64u, true)]
+    public void PowerOfTwoSizesHaveOneLayout(uint width, uint height, bool threePlanes)
+    {
+        Assert.Equal(Yuv420Planes.Packed(width, height, threePlanes), Yuv420Planes.Of(Planar(GxmTextureDesc.TypeLinear, 0, width, height, threePlanes), width, height, width, threePlanes));
+    }
+
+    /// <summary>Odd sizes with a mip count of 1: the row conversion and the per-texel one read the same samples, and none
+    /// past the bytes the texture is said to have.</summary>
+    [Theory]
+    [InlineData(33u, 17u, false, false)]
+    [InlineData(33u, 17u, true, true)]
+    [InlineData(41u, 25u, true, false)]
+    [InlineData(1u, 1u, true, true)]
+    public void OddSizesStayInsideTheTexturesBytes(uint width, uint height, bool threePlanes, bool yvu)
+    {
+        var planes = Yuv420Planes.Of(Planar(GxmTextureDesc.TypeLinear, 0, width, height, threePlanes), width, height, (width + 7) & ~7u, threePlanes);
+        byte[] memory = new byte[planes.TotalBytes];
+        new Random(7).NextBytes(memory);
+        using (TextureDecoder.UseSource(Base, memory))
+        {
+            using Texels rows = TextureDecoder.Yuv420(Base, width, height, planes, threePlanes, yvu, 0);
+            using Texels texels = TextureDecoder.Yuv420Texel(Base, width, height, planes, threePlanes, yvu, 0);
+            Assert.Equal(texels.Span.ToArray(), rows.Span.ToArray());
+        }
+    }
+
+    /// <summary>The line a capture has of a movie's texture.</summary>
+    [Fact]
+    public void ACaptureSaysWhereTheChromaIs()
+    {
+        GxmTextureDesc texture = Planar(GxmTextureDesc.TypeLinear, 0, 320, 352, false, 1);
+        Assert.Equal("YVU420P2 320x352 fmt 0x90001000 type 0x60000000 raw mip count 0x0, luma pitch 320, chroma at +0x40000 and +0x40001 pitch 320, 318464 bytes, CSC0 profile 0",
+            Yuv420Planes.Of(texture, 320, 352, 320, false).Describe(texture, 320, 352, false, 0));
+    }
+
     /// <summary>The converter each YUV format names: YUV420 swizzle bit 1, YUV422 swizzle bit 2.</summary>
     [Theory]
     [InlineData(0x90000000u, 0)]

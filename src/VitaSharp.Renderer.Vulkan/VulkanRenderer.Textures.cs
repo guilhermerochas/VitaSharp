@@ -1013,6 +1013,30 @@ public sealed unsafe partial class VulkanRenderer
         return true;
     }
 
+    /// <summary>The kinds of planar YUV texture sampled so far (control words without the addresses, and the colour
+    /// space profile) and their line: a movie draws with one or two kinds, so a line is made once.</summary>
+    private readonly Dictionary<(uint Word0, uint Word1, uint Swizzle, int Profile), string> _movieTextures = new();
+    private string? _movieTextureLine;
+
+    /// <summary>For context.txt and report.txt of a capture: a movie in wrong colours is a question of where its chroma
+    /// is read and with which matrix.</summary>
+    public string? MovieTextureLine => Volatile.Read(ref _movieTextureLine);
+
+    private void NoteMovieTexture(GxmTextureDesc gxmTextureDesc, TexFormatInfo info, uint w, uint h, uint pitch)
+    {
+        int profile = SceneYuvProfiles.ProfileOf(gxmTextureDesc.Format);
+        (uint, uint, uint, int) kind = (gxmTextureDesc.W0, gxmTextureDesc.W1, gxmTextureDesc.Swizzle, profile);
+        if (!_movieTextures.TryGetValue(kind, out string? line))
+        {
+            bool threePlanes = info.Convert == TexConvert.Yuv420P3;
+            line = Yuv420Planes.Of(gxmTextureDesc, w, h, pitch, threePlanes).Describe(gxmTextureDesc, w, h, threePlanes, profile);
+            _movieTextures.Add(kind, line);
+            Log.Info("[gpu] movie texture " + line);
+        }
+
+        Volatile.Write(ref _movieTextureLine, line);
+    }
+
     /// <summary>Bytes of a texture's base level (enough to tell which surface memory it reads).</summary>
     private static ulong TextureBytes(GxmTextureDesc gxmTextureDesc, uint w, uint h)
     {
@@ -1074,7 +1098,10 @@ public sealed unsafe partial class VulkanRenderer
     /// a 2D texture uploaded into all six faces of a cube image.</summary>
     private (ImageView, ImageLayout) ResolveMemoryTexture(GxmTextureDesc gxmTextureDesc, uint addr, uint w, uint h, bool gamma, bool asCube)
     {
-        var key = new TexKey(addr, gxmTextureDesc.Format, w, h, gxmTextureDesc.TextureType | (asCube ? 1u : 0u), gxmTextureDesc.MipCount | (gxmTextureDesc.LodMin << 8), gxmTextureDesc.TextureType == GxmTextureDesc.TypeLinearStrided ? gxmTextureDesc.StrideBytes : 0, gxmTextureDesc.PaletteAddress, gamma,
+        // the raw mip counts 0 and 0xF both mean one level, but put a planar YUV texture's chroma in different places
+        bool reservedLevel = gxmTextureDesc.TextureType == GxmTextureDesc.TypeLinear && gxmTextureDesc.MipCountRaw == 0
+            && GxmFormats.BaseOf(gxmTextureDesc.Format) is TexBase.YUV420P2 or TexBase.YUV420P3;
+        var key = new TexKey(addr, gxmTextureDesc.Format, w, h, gxmTextureDesc.TextureType | (asCube ? 1u : 0u) | (reservedLevel ? 2u : 0u), gxmTextureDesc.MipCount | (gxmTextureDesc.LodMin << 8), gxmTextureDesc.TextureType == GxmTextureDesc.TypeLinearStrided ? gxmTextureDesc.StrideBytes : 0, gxmTextureDesc.PaletteAddress, gamma,
             (byte)SceneYuvProfiles.ProfileOf(gxmTextureDesc.Format));
         if (_xferPendingDst.Count > 0)
         {
@@ -1135,6 +1162,11 @@ public sealed unsafe partial class VulkanRenderer
         if (asCube)
         {
             Log.WarnOnce($"tex2dcube{addr:X8}", $"[gpu] 2D texture 0x{addr:X8} {w}x{h} fmt 0x{gxmTextureDesc.Format:X8} is sampled as a cube map: its image is used for all six faces");
+        }
+
+        if (info.Convert is TexConvert.Yuv420P2 or TexConvert.Yuv420P3)
+        {
+            NoteMovieTexture(gxmTextureDesc, info, w, h, layout.Levels[0].RowPitch);
         }
 
         uint total = layout.TotalBytes;
@@ -1907,9 +1939,9 @@ public sealed unsafe partial class VulkanRenderer
             bool yuv420 = info.Convert is TexConvert.Yuv420P2 or TexConvert.Yuv420P3;
             if (yuv420 && !swizzled && type != GxmTextureDesc.TypeTiled)
             {
-                // planar YUV: rowPitch is the luma pitch; the chroma planes follow the luma plane
+                // planar YUV: rowPitch is the luma pitch; where the chroma planes are depends on the mip count
                 rowPitch = type == GxmTextureDesc.TypeLinearStrided ? gxmTextureDesc.StrideBytes : Align(mw, 8);
-                bytes = rowPitch * mh * 3 / 2;
+                bytes = Yuv420Planes.Of(gxmTextureDesc, mw, mh, rowPitch, info.Convert == TexConvert.Yuv420P3).TotalBytes;
             }
             else if (info.Compressed)
             {

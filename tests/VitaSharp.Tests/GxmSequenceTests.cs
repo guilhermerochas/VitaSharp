@@ -483,6 +483,70 @@ public sealed class GxmSequenceTests(GuestMemoryFixture fx, ITestOutputHelper ou
         });
     }
 
+    /// <summary>Two textures over the same memory that differ only in the mip count (0 and 1) read their own chroma.</summary>
+    [MachineVulkanFact]
+    public void TheMipCountTellsTwoPlanarTexturesOfTheSameMemoryApart()
+    {
+        const uint Width = 48, Height = 24;
+        WithWorkload("gxmseq-yuvalias", 0, 0, (harness, gxm, workload) =>
+        {
+            uint data = harness.Alloc(16384), texture = harness.Alloc(32);
+            GuestMemory.Span(data, (int)(Width * Height)).Fill(81);
+            GuestMemory.Span(data + Width * Height, (int)(Width * Height / 2)).Fill(128);
+            Span<byte> reserved = GuestMemory.Span(data + 64 * 32, (int)(Width * Height / 2));
+            for (int i = 0; i < reserved.Length; i += 2)
+            {
+                reserved[i] = 90;
+                reserved[i + 1] = 240;
+            }
+
+            foreach ((uint mipCount, uint expected) in new[] { (0u, 0xFF4C4C4Cu), (1u, Red), (0u, 0xFF4C4C4Cu) })
+            {
+                Assert.Equal(0, Call(gxm, "sceGxmTextureInitLinear", texture, data, (uint)TexBase.YUV420P2, Width, Height, mipCount));
+                BeginScene(gxm, workload, workload.Rt, workload.Color, 0);
+                Draw(gxm, workload, workload.Verts, texture);
+                Assert.Equal(0, Call(gxm, "sceGxmEndScene", workload.Ctx, 0u, 0u));
+                Assert.Equal(0, Call(gxm, "sceGxmFinish", workload.Ctx));
+                uint shown = Pixel(workload.Data, 34, 2);
+                Assert.True(Near(expected, shown, 2, 4), $"mip count {mipCount}: 0x{shown:X8}, not 0x{expected:X8}");
+            }
+        });
+    }
+
+    /// <summary>The bytes a planar YUV texture is checked over reach its chroma, also after the power-of-two luma level:
+    /// a picture whose chroma alone was rewritten is uploaded again.</summary>
+    [MachineVulkanFact]
+    public void ARewrittenChromaPlaneIsUploadedAgain()
+    {
+        const uint Width = 48, Height = 24;
+        WithWorkload("gxmseq-yuvdirty", 0, 0, (harness, gxm, workload) =>
+        {
+            foreach ((uint mipCount, int chromaOffset) in new[] { (0u, 48 * 24), (1u, 64 * 32) })
+            {
+                uint data = harness.Alloc(16384), texture = harness.Alloc(16);
+                GuestMemory.Span(data, (int)(Width * Height)).Fill(81);
+                Assert.Equal(0, Call(gxm, "sceGxmTextureInitLinear", texture, data, (uint)TexBase.YUV420P2, Width, Height, mipCount));
+                // BT.601 with Y 81: neutral chroma is a grey of 76, Cb 90 Cr 240 is red
+                foreach ((byte blue, byte red, uint expected) in new[] { ((byte)128, (byte)128, 0xFF4C4C4Cu), ((byte)90, (byte)240, Red) })
+                {
+                    Span<byte> chroma = GuestMemory.Span(data + (uint)chromaOffset, (int)(Width * Height / 2));
+                    for (int i = 0; i < chroma.Length; i += 2)
+                    {
+                        chroma[i] = blue;
+                        chroma[i + 1] = red;
+                    }
+
+                    BeginScene(gxm, workload, workload.Rt, workload.Color, 0);
+                    Draw(gxm, workload, workload.Verts, texture);
+                    Assert.Equal(0, Call(gxm, "sceGxmEndScene", workload.Ctx, 0u, 0u));
+                    Assert.Equal(0, Call(gxm, "sceGxmFinish", workload.Ctx));
+                    uint shown = Pixel(workload.Data, 61, 29);
+                    Assert.True(Near(expected, shown, 2, 4), $"mip count {mipCount} chroma {blue}/{red}: 0x{shown:X8}, not 0x{expected:X8}");
+                }
+            }
+        });
+    }
+
     /// <summary>The bit fields of each U4U4U4U4 component order (vita-headers gxm.h: fields named from the top bits down).</summary>
     [Theory]
     [InlineData(0u, 0xF840)] // ABGR

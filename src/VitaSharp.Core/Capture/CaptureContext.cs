@@ -117,6 +117,9 @@ public static class CaptureContext
     /// <summary>Prefix of context.txt's line of the swapchains made (<see cref="Gpu.IGpuBackend.SwapchainLine"/>).</summary>
     internal const string SwapchainPrefix = "gpu: swapchain ";
 
+    /// <summary>Prefix of context.txt's line of the last movie texture (<see cref="Gpu.IGpuBackend.MovieTextureLine"/>).</summary>
+    internal const string MovieTexturePrefix = "gpu: movie texture ";
+
     /// <summary>context.txt's lines of this session's host fault data aborts (<see cref="Cpu.Native.HostFaultLedger"/>).</summary>
     internal const string HostFaultPrefix = "host-faults: ";
 
@@ -357,6 +360,11 @@ public static class CaptureContext
         if (emu.Gpu.Backend?.SwapchainLine is { } swapchain)
         {
             sb.AppendLine(SwapchainPrefix + swapchain);
+        }
+
+        if (emu.Gpu.Backend?.MovieTextureLine is { } movieTexture)
+        {
+            sb.AppendLine(MovieTexturePrefix + movieTexture);
         }
 
         // how the previous session died, if it did (Util/NativeCrashRecord.cs): report.txt's "Previous session"

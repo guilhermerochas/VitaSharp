@@ -1,3 +1,6 @@
+using System.Numerics;
+using VitaSharp.Core.Gpu;
+
 namespace VitaSharp.Core.Gxm;
 
 /// <summary>
@@ -54,6 +57,56 @@ public static class GxmYuv
     }
 
     private static int Fixed(double value) => (int)Math.Round(value * 256, MidpointRounding.AwayFromZero);
+}
+
+/// <summary>
+/// Where the chroma of a planar YUV 4:2:0 texture lies, in bytes from its luma plane. In the two-plane formats the second
+/// chroma component is the odd byte of each pair (<see cref="SecondOffset"/> = <see cref="ChromaOffset"/> + 1); in the
+/// three-plane ones it has a plane of its own.
+/// </summary>
+public readonly record struct Yuv420Planes(uint LumaPitch, uint ChromaOffset, uint SecondOffset, uint ChromaPitch, uint TotalBytes)
+{
+    /// <summary>The chroma right after the luma rows: textures without a mip chain (raw mip count 0xF) and strided ones.</summary>
+    public static Yuv420Planes Packed(uint pitch, uint height, bool threePlanes)
+    {
+        uint lumaBytes = pitch * height;
+        return new(pitch, lumaBytes, threePlanes ? lumaBytes + pitch / 2 * (height / 2) : lumaBytes + 1,
+            threePlanes ? pitch / 2 : pitch, lumaBytes * 3 / 2);
+    }
+
+    /// <summary>The line a capture has of a movie's texture.</summary>
+    public string Describe(GxmTextureDesc texture, uint width, uint height, bool threePlanes, int profile)
+    {
+        string order = (texture.Swizzle & 1) != 0 ? "YVU" : "YUV";
+        string mips = texture.TextureType == GxmTextureDesc.TypeLinearStrided ? "strided" : $"raw mip count 0x{texture.MipCountRaw:X}";
+        return $"{order}420P{(threePlanes ? 3 : 2)} {width}x{height} fmt 0x{texture.Format:X8} type 0x{texture.TextureType:X8} {mips}, luma pitch {LumaPitch}, "
+            + $"chroma at +0x{ChromaOffset:X} and +0x{SecondOffset:X} pitch {ChromaPitch}, {TotalBytes} bytes, CSC{GxmYuv.CscOf(texture.Format)} profile {profile}";
+    }
+
+    /// <summary>
+    /// The planes of <paramref name="texture"/>'s only level. A linear texture initialised with a mip count of 1 (raw
+    /// count 0) reserves its level at the power-of-two size, as mipmapped linear textures do, and the chroma starts after
+    /// it; the rows keep their own pitch, aligned to 8 samples. vitaGL, which runs on the console, writes its planar
+    /// textures this way, and Vita3K reads them so; libgxm 3.74 asks for a width that is a multiple of 16 in a three-plane
+    /// texture only when the mip count is 0, the one case where the chroma rows take their pitch from the luma's. Resident Evil Code: Veronica X's 320x352 movie has its chroma 512x512
+    /// bytes after the luma.
+    /// </summary>
+    public static Yuv420Planes Of(GxmTextureDesc texture, uint width, uint height, uint pitch, bool threePlanes)
+    {
+        if (texture.TextureType != GxmTextureDesc.TypeLinear || texture.MipCountRaw != 0)
+        {
+            return Packed(pitch, height, threePlanes);
+        }
+
+        uint lumaBytes = Math.Max(BitOperations.RoundUpToPowerOf2(width), pitch) * BitOperations.RoundUpToPowerOf2(height);
+        uint chromaWidth = (width + 1) / 2, chromaHeight = (height + 1) / 2;
+        uint planeBytes = Math.Max(BitOperations.RoundUpToPowerOf2(chromaWidth), 8) * Math.Max(BitOperations.RoundUpToPowerOf2(chromaHeight), 8);
+        uint rowSamples = (chromaWidth + 7) & ~7u;
+        // the bytes end at the last chroma row: the rest of its power-of-two plane is never read
+        return threePlanes
+            ? new(pitch, lumaBytes, lumaBytes + planeBytes, rowSamples, lumaBytes + planeBytes + rowSamples * chromaHeight)
+            : new(pitch, lumaBytes, lumaBytes + 1, rowSamples * 2, lumaBytes + rowSamples * 2 * chromaHeight);
+    }
 }
 
 /// <summary>The SceGxmYuvProfile of each colour space converter (CSC0, CSC1) for a scene.</summary>

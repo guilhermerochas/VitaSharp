@@ -41,6 +41,9 @@ public interface IGpuBackend : IDisposable
     /// <summary>How many swapchains this backend made and why the last one; null before the first.</summary>
     string? SwapchainLine => null;
 
+    /// <summary>The layout and colour conversion of the planar YUV texture sampled last (a movie's); null before one.</summary>
+    string? MovieTextureLine => null;
+
     /// <summary>The turn the backend gives the presented picture (VITASHARP_PRESENT_PREROTATE), as it is and not as it
     /// was asked for; null without a window.</summary>
     string? PresentTurn => null;
