@@ -50,6 +50,9 @@ public sealed class ShaderGlslSnapshotTests
         ["opcode 29"] = "F9404B48CFF2B85F",
         ["opcode 30"] = "8A2879724E97ED12",
         ["opcode 31"] = "DA9FE85FE095ED1D",
+        ["memory and index registers"] = "D5FD39CB14C0F1CC",
+        ["memory and index registers, phone options"] = "B89A4C53CA91211F",
+        ["memory and index registers, switch helpers"] = "9B98A7215F99E762",
         ["phone options"] = "52B21374C798AEBA",
         ["program inputs"] = "6B74200BFA380978",
         ["sequences"] = "B42C608BC20D8343",
@@ -156,6 +159,16 @@ public sealed class ShaderGlslSnapshotTests
             Add(group, Translate(program, hints, plain));
             Add("switch helpers", Translate(program, hints, switches));
             Add("phone options", Translate(program, hints, phone));
+        }
+
+        // the programs of SpirvDirectParityTests' memory loads, stores and index registers, in groups of their own
+        foreach (byte[] gxp in SpirvDirectParityTests.s_memoryPrograms.Values)
+        {
+            GxpProgram program = new(gxp, 0x81000000);
+            ShaderHints hints = new([], [], 0, false, 0);
+            Add("memory and index registers", Translate(program, hints, plain));
+            Add("memory and index registers, switch helpers", Translate(program, hints, switches));
+            Add("memory and index registers, phone options", Translate(program, hints, phone));
         }
 
         return hashes.ToDictionary(e => e.Key, e => e.Value.GetCurrentHashAsUInt64().ToString("X16"));

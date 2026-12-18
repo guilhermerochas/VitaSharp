@@ -193,7 +193,9 @@ public sealed partial class SpirvDirectParityTests(GuestMemoryFixture fx)
     private delegate void DrawFrame(HleHarness harness, RendererTextureTests.Workload workload, Gxm gxm, uint[] programs, int index, uint triangle, uint texture);
 
     /// <param name="draw">the frame of each program (null: a triangle with it)</param>
-    private List<byte[]> Render(byte[][] programs, bool direct, out string report, string gpuQuirks = "", float firstW = 1, DrawFrame? draw = null)
+    /// <param name="adjust">changes the generator options of the device</param>
+    private List<byte[]> Render(byte[][] programs, bool direct, out string report, string gpuQuirks = "", float firstW = 1, DrawFrame? draw = null,
+        Func<ShaderGenerator.DeviceOptions, ShaderGenerator.DeviceOptions>? adjust = null)
     {
         string frames = Path.Combine(Path.GetTempPath(), "vitasharp-spirvdirect-" + Guid.NewGuid().ToString("N"));
         try
@@ -207,6 +209,7 @@ public sealed partial class SpirvDirectParityTests(GuestMemoryFixture fx)
                 GpuQuirks = gpuQuirks,
                 DumpFramesDir = frames,
                 DumpEvery = 1,
+                AdjustGeneratorOptions = adjust,
             });
             using (HleHarness harness = new(fx, "spirvdirect"))
             {
