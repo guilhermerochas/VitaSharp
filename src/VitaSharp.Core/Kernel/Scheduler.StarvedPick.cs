@@ -57,6 +57,7 @@ public static partial class Scheduler
             HeldBack = 0;
             LongestHeldBackMicroseconds = 0;
             ShortTurnLosses = 0;
+            s_longestWait = default;
         }
 
         ForgetCoreLosses();
@@ -131,7 +132,7 @@ public static partial class Scheduler
             }
         }
 
-        long now = Stopwatch.GetTimestamp();
+        long now = GuestClock.HostNow();
         foreach (GuestThread waiter in pool.Waiting)
         {
             if (IsStarved(waiter, now, cores))
@@ -230,7 +231,7 @@ public static partial class Scheduler
         int placements = 1; // the sets of cores the threads taken so far can fill, one bit per set; now only the empty one
         int taken = 0;
         int runs = 0;
-        long now = Stopwatch.GetTimestamp();
+        long now = GuestClock.HostNow();
         while (taken < cores)
         {
             GuestThread? next = null;

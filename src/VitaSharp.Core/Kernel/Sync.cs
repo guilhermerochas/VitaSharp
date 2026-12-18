@@ -69,6 +69,10 @@ public static class Wait
     /// before it looks at the object and blocks, so a test holds it at the point where the host can preempt it.</summary>
     internal static Action<GuestThread>? ArmedForTest { get; set; }
 
+    /// <summary>Tests: runs on a guest thread whose wait is over, before it asks for a core (it stands for the host
+    /// running that thread late after its signal). The caller does not hold the object's lock.</summary>
+    internal static Action<GuestThread>? BeforeCoreForTest { get; set; }
+
     private static void Latency()
     {
         if (SyscallLatencyUs <= 0 || GuestClock.Turbo)
@@ -178,6 +182,7 @@ public static class Wait
                     if (waited && self != null && !self.HasCore && sync is KernelObject resumedBy && resumedBy.SignalTicks > start)
                     {
                         self.Core.SignalledAt(resumedBy.SignalTicks);
+                        self.ReadySince = resumedBy.SignalHostTicks;
                     }
 
                     if (TakeCoreBack(sync, self))
@@ -368,6 +373,7 @@ public static class Wait
         Monitor.Exit(sync);
         try
         {
+            BeforeCoreForTest?.Invoke(self);
             Scheduler.Acquire(self);
         }
         finally
