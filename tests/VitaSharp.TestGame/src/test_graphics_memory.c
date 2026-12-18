@@ -157,18 +157,13 @@ void test_graphics_memory_run(void)
                                                     "mem_store_load",  "idx_write_read",  "idx_read"};
     Offscreen target;
     SceUID copiedUid = -1;
-    /* The 256 KB buffer is allocated once and never freed. VitaSharp keeps reading the old contents of memory a
-     * program read or wrote in place after it is freed and allocated again: in video memory reused from the stencil
-     * plane of test_graphics_stencilmem.c the loads read its stores (01010101), and the vertex buffers of the held
-     * scenes later in main memory reused from this buffer were drawn black. */
-    static SceUID mappedUid = -1;
-    static uint8_t *mapped = NULL;
+    /* The 256 KB buffer, which a program stores into, is freed at the end on purpose: the vertex buffers of the held
+     * scenes (test_graphics_held.c) reuse its memory, and the GPU must read what was written there since, not what the
+     * program stored before the free (VitaSharp once drew them black). */
+    SceUID mappedUid = -1;
     bool created = gfx_offscreen_create_format(&target, MEMORY_SIZE, MEMORY_SIZE, SCE_GXM_COLOR_FORMAT_A8B8G8R8, 4);
     uint8_t *copied = (uint8_t *)gfx_alloc_gpu(4096, false, &copiedUid);
-    if (mapped == NULL)
-    {
-        mapped = (uint8_t *)gfx_alloc_gpu(MAPPED_BYTES, false, &mappedUid);
-    }
+    uint8_t *mapped = (uint8_t *)gfx_alloc_gpu(MAPPED_BYTES, false, &mappedUid);
     if (created && copied != NULL && mapped != NULL)
     {
         run_checks(&target, copied, mapped, CHECKS);
@@ -183,6 +178,10 @@ void test_graphics_memory_run(void)
     if (copied != NULL)
     {
         gfx_free_gpu(copiedUid, copied);
+    }
+    if (mapped != NULL)
+    {
+        gfx_free_gpu(mappedUid, mapped);
     }
     if (created)
     {

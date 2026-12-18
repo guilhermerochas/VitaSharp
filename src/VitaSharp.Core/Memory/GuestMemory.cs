@@ -801,6 +801,9 @@ public sealed unsafe partial class GuestMemory : IDisposable
         }
     }
 
+    /// <summary>Where the freed blocks are told to the GPU's backend (null: no GPU uses this memory).</summary>
+    public Gpu.ReleasedMemory? Released { get; internal set; }
+
     /// <summary>Frees the block at <paramref name="addr"/> of the calling thread's space (or a CDRAM / kernel block).</summary>
     public void Free(uint addr)
     {
@@ -864,6 +867,7 @@ public sealed unsafe partial class GuestMemory : IDisposable
             }
 
             DirtyPages.MarkRange(space.Base, b.Address, b.Size);
+            Released?.Add(b.Address, b.Size, b.Space);
             if (b.Region == MemoryRegion.Fixed)
             {
                 return;

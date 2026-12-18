@@ -875,9 +875,11 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
                 DropEndedProcess(pe);
                 break;
             case BeginSceneCommand b:
+                DropFreedMemory(b); // VulkanRenderer.ReleasedMemory.cs
                 BeginScene(b);
                 break;
             case DrawCommand d:
+                DropFreedMemory(d);
                 Draw(d);
                 break;
             case EndSceneCommand e:
@@ -949,6 +951,8 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
         public readonly (long V, int X0, int Y0, int X1, int Y1)[] DrawLog = new (long, int, int, int, int)[32];
         public int DrawLogNext;
         public long LastScene;        // serial of the last scene that rendered into it
+        /// <summary>Its memory was freed since (<see cref="DropFreedSurfaces"/>): programs read guest memory there.</summary>
+        public bool Freed;
         /// <summary>Present count when a scene last began on the surface, the draws recorded into it in all and the
         /// fragment program of the last one: the GPU dump's target summary (<see cref="TargetContentSummary"/>) says who
         /// rendered a surface that holds a single value, without the frames that rendered it.</summary>
@@ -1002,6 +1006,8 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
         public uint Address, Width, Height;
         public uint StrideBytes;
         public uint StencilAddress, StencilStrideBytes; // separate S8 stencil plane (formats S8, DF32_S8, DF32M_S8)
+        /// <summary>The plane's memory was freed since the last scene that used it (<see cref="DropFreedSurfaces"/>).</summary>
+        public bool DepthFreed, StencilFreed;
         public long LastScene;
         /// <summary>The last scene with a colour surface that used it (0: none): its scale is the one scenes without a
         /// colour surface take (<see cref="ColorlessSceneScale"/>).</summary>
@@ -1715,6 +1721,7 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
         if (_renderTarget != null)
         {
             _renderTarget.LastScene = _sceneSerial;
+            _renderTarget.Freed = false;
             _renderTarget.LastScenePresent = _presentCount;
             // writes found by the sweeps after the next one: the sweep window this scene falls into may still hold
             // stores made before it (a CPU fill of the surface before rendering into it)
@@ -1785,6 +1792,8 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
         _depth.TexelsPerSampleX = texelsPerSampleX;
         _depth.TexelsPerSampleY = texelsPerSampleY;
         _depth.LastScene = _sceneSerial;
+        _depth.DepthFreed = false;
+        _depth.StencilFreed = false;
         if (_renderTarget != null)
         {
             _depth.LastColorScene = _sceneSerial;
@@ -1871,7 +1880,7 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
 
     /// <summary>"depth seeds: ..." for the PERF gpu line.</summary>
     private string DepthSeedReport() =>
-        $"depth seeds {_statSeedInPass} cleared in the pass, {_statSeedTransferClears} cleared by a transfer, {_statSeedCopied} copied, {_statSeedPacked} packed, {_statSeedResampled} resampled; {DepthMemoryReport()}; {StencilStoreReport()}";
+        $"depth seeds {_statSeedInPass} cleared in the pass, {_statSeedTransferClears} cleared by a transfer, {_statSeedCopied} copied, {_statSeedPacked} packed, {_statSeedResampled} resampled; {DepthMemoryReport()}; {StencilStoreReport()}; {FreedMemoryReport()}";
 
     /// <summary>
     /// Image texels per sample of the guest's depth surface for a one-sample depth image of a scene. The depth surface

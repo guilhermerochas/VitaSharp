@@ -407,6 +407,43 @@ public sealed class RendererStencilMemoryTests(GuestMemoryFixture fx)
         Assert.Equal("0000E040112A1500", Convert.ToHexString(memory));
     }
 
+    /// <summary>A plane programs stored to, freed and allocated again: the memory is its new owner's, and a program reads
+    /// what the CPU wrote there, also when the GPU worker is behind and the CPU writes the memory once more after the
+    /// scene's end (a page remembers its last write only). The scene over the new memory has no stencil surface.</summary>
+    [SoftwareVulkanTheory]
+    [InlineData(1f, false)]
+    [InlineData(1f, true)]
+    [InlineData(2f, false)]
+    [InlineData(2f, true)]
+    public void AFreedPlanesMemoryIsItsNewOwners(float scale, bool workerBehind)
+    {
+        List<Picture> pictures = RunOverPlane($"stencilmemfree{scale}{workerBehind}", scale, 0, setup =>
+        {
+            DrawClasses(setup);
+            StoreBands(setup, 1);
+            EndAndPresentEmpty(setup);
+            using ManualResetEventSlim released = new(!workerBehind);
+            setup.Harness.Emu.Gpu.Submit(new CallbackCommand { Action = released.Wait });
+            fx.Memory.Free(setup.Plane);
+            Assert.Equal(setup.Plane, fx.Memory.Alloc(BufferBytes, "stencilplane", MemoryRegion.Cdram));
+            GuestMemory.Fill(setup.Plane, 0x44, BufferBytes);
+            BeginScene(setup.Gxm, setup.Workload, 0);
+            SetStencil(setup.Gxm, setup.Workload, StencilAlways, 0);
+            Draw(setup.Gxm, setup.Workload, setup.Workload.Verts, setup.Reading, setup.Plane);
+            Assert.Equal(0, Call(setup.Gxm, "sceGxmEndScene", setup.Workload.Ctx, 0u, 0u));
+            setup.Harness.Emu.Gpu.Submit(new PresentCommand { Frame = new DisplayFrame(setup.Workload.Data, W, W, H, DisplayPixelFormat.A8B8G8R8) });
+            GuestMemory.Fill(setup.Plane, 0x44, BufferBytes);
+            BeginScene(setup.Gxm, setup.Workload, 0); // its end sweeps the second write
+            Assert.Equal(0, Call(setup.Gxm, "sceGxmEndScene", setup.Workload.Ctx, 0u, 0u));
+            released.Set();
+            setup.Harness.Emu.Gpu.WaitIdle();
+        });
+
+        Assert.Equal(3, pictures.Count);
+        int wrong = pictures[2].Rgb.Count(value => value != 0x44);
+        Assert.True(wrong == 0, $"scale {scale}, worker behind {workerBehind}: {wrong} of {pictures[2].Rgb.Length} bytes are not the new owner's; first pixel {pictures[2].Rgb[0]:X2} {pictures[2].Rgb[1]:X2} {pictures[2].Rgb[2]:X2}");
+    }
+
     /// <summary>More surfaces than the renderer remembers: the stores of one not loaded yet stay.</summary>
     [SoftwareVulkanFact]
     public void ManySurfacesDoNotDropStoresNotLoadedYet()

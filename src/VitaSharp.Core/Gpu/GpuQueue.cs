@@ -282,8 +282,12 @@ public sealed partial class GpuQueue : IDisposable
         }
     }
 
+    /// <summary>The memory the guest freed, in command order (the guest memory records into it: <see cref="GuestMemory.Released"/>).</summary>
+    public ReleasedMemory Released { get; }
+
     public GpuQueue()
     {
+        Released = new ReleasedMemory(this);
         _worker = new Thread(Run) { Name = "GPU worker", IsBackground = true };
         _worker.Start();
     }
