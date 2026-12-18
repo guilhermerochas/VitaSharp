@@ -69,6 +69,10 @@ public static unsafe class HostFaultLedger
         new Span<byte>(scratch, Bytes).Clear();
         CpuState state = default;
         Enter(scratch, &state, hostPc: 0, address: 0, status: 0);
+        // the next change takes the same slot: one that held an older change goes another way than an empty one. No loop
+        // here: the JIT would optimise this method at once, with the methods inlined and not compiled on their own
+        *(long*)scratch = EntryCount;
+        Enter(scratch, &state, hostPc: 0, address: 0, status: 0);
     }
 
     /// <summary>The fault handler is about to resume the thread of <paramref name="state"/> at another address.</summary>

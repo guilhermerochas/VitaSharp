@@ -1,4 +1,7 @@
+using System.Reflection;
+using System.Runtime;
 using System.Runtime.InteropServices;
+using System.Runtime.Loader;
 using VitaSharp.Core.Capture;
 using VitaSharp.Core.Cpu;
 using VitaSharp.Core.Cpu.Native;
@@ -447,6 +450,42 @@ public sealed unsafe class NativeCrashRecordTests : IDisposable
             Assert.DoesNotContain("0x0000BAD0", lines[^1]);
             Assert.EndsWith("(the block's pc: the thread had NOT gone on yet)", lines[^1]);
             Assert.True(HostFaultLedger.LastNeverWentOn(ledger));
+        }
+        finally
+        {
+            CpuState.Free(state);
+            NativeMemory.Free(memory);
+        }
+    }
+
+    /// <summary>
+    /// The handler writes the ledger inside the exception, where nothing may be compiled: after
+    /// <see cref="HostFaultLedger.Prepare"/> no change compiles a method, not even the first one that takes a slot used
+    /// before (the 17th). A copy of the assembly of its own, as another test may have run the code already.
+    /// </summary>
+    [Fact]
+    public void PrepareCompilesEverythingTheHandlerRunsWhenTheRingGoesRound()
+    {
+        const BindingFlags Any = BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public;
+        var context = new AssemblyLoadContext("ledger", isCollectible: false);
+        Type ledger = context.LoadFromAssemblyPath(typeof(HostFaultLedger).Assembly.Location).GetType(typeof(HostFaultLedger).FullName!)!;
+        Assert.NotEqual(typeof(HostFaultLedger), ledger);
+        MethodInfo enterMethod = ledger.GetMethods(Any).Single(method => method.Name == "Enter" && method.GetParameters().Length == 5);
+        var enter = (delegate*<byte*, CpuState*, ulong, uint, uint, void>)enterMethod.MethodHandle.GetFunctionPointer();
+        byte* memory = (byte*)NativeMemory.AllocZeroed(HostFaultLedger.Bytes);
+        CpuState* state = CpuState.Allocate();
+        try
+        {
+            ledger.GetMethod("Prepare", Any)!.Invoke(null, null);
+            long before = JitInfo.GetCompiledMethodCount(currentThread: true);
+            before = JitInfo.GetCompiledMethodCount(currentThread: true);
+            for (int i = 0; i < 2 * HostFaultLedger.EntryCount; i++)
+            {
+                enter(memory, state, 0, 0x1000u + (uint)i, 0);
+            }
+
+            Assert.Equal(before, JitInfo.GetCompiledMethodCount(currentThread: true));
+            Assert.Equal(2u * HostFaultLedger.EntryCount, state->AbortFault);
         }
         finally
         {
