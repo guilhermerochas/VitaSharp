@@ -8,6 +8,9 @@ public sealed partial class UsseTranslator
 
     private static string Splat(float f, int n) => n == 1 ? F(f) : $"vec{n}({F(f)})";
 
+    /// <summary>A scalar in each of <paramref name="count"/> components (0: the program writes none of them).</summary>
+    private Val Spread(Val scalar, int count) => count == 0 ? new Val($"vec0({scalar})", 'f', 0) : _emitter.Splat(scalar, count);
+
     public bool Translate(UsseInst usseInst)
     {
         switch (usseInst.Op)
@@ -78,7 +81,7 @@ public sealed partial class UsseTranslator
                 return true;
             case UsseOp.KILL:
                 UsesDiscard = true;
-                Line("discard;");
+                _emitter.Discard();
                 return true;
             case UsseOp.DEPTHF:
                 Depthf(usseInst);
@@ -166,7 +169,7 @@ public sealed partial class UsseTranslator
             Val a = Load(src0, mask, RepeatOffset(src0, r, mode));
             Val b = Load(src1, mask, RepeatOffset(src1, r, mode));
             Val c = Load(src2, mask, RepeatOffset(src2, r, mode));
-            Store(dest, new Val($"fma({a}, {b}, {c})", 'f', a.N) { Sources = CombineSources(a.Sources, b.Sources, c.Sources, true) }, mask, RepeatOffset(dest, r, mode));
+            Store(dest, _emitter.Apply(ShaderOp.FusedMultiplyAdd, 'f', a.N, a, b, c) with { Sources = CombineSources(a.Sources, b.Sources, c.Sources, true) }, mask, RepeatOffset(dest, r, mode));
         }
         ResetRepeatMultiplier();
     }
@@ -199,7 +202,7 @@ public sealed partial class UsseTranslator
         Val a = Load(src0, mask);
         Val b = Load(src1, mask);
         Val c = Load(src2, mask);
-        Store(dest, new Val($"fma({a}, {b}, {c})", 'f', a.N) { Sources = CombineSources(a.Sources, b.Sources, c.Sources, true) }, mask);
+        Store(dest, _emitter.Apply(ShaderOp.FusedMultiplyAdd, 'f', a.N, a, b, c) with { Sources = CombineSources(a.Sources, b.Sources, c.Sources, true) }, mask);
     }
 
     private void Vdp(UsseInst i)
@@ -239,8 +242,7 @@ public sealed partial class UsseTranslator
             Val lhs = Load(src1, lm, RepeatOffset(src1, r, mode));
             Val rhs = Load(src2, lm, RepeatOffset(src2, r, mode));
             int n = BitOperations.PopCount((uint)writeMask);
-            string dot = $"dot({lhs}, {rhs})";
-            Store(dest, new Val(n == 1 ? dot : $"vec{n}({dot})", 'f', n), writeMask);
+            Store(dest, Spread(_emitter.Apply(ShaderOp.Dot, 'f', 1, lhs, rhs), n), writeMask);
             writeMask = ((writeMask << 1) | (writeMask >> 3)) & 0xF;
         }
     }
@@ -252,45 +254,44 @@ public sealed partial class UsseTranslator
         switch (op)
         {
             case VOp.And:
-                return new Val($"({a} & {b})", a.K, a.N);
+                return _emitter.Apply(ShaderOp.And, a.K, a.N, a, b);
             case VOp.Or:
-                return new Val($"({a} | {b})", a.K, a.N);
+                return _emitter.Apply(ShaderOp.Or, a.K, a.N, a, b);
             case VOp.Xor:
-                return new Val($"({a} ^ {b})", a.K, a.N);
+                return _emitter.Apply(ShaderOp.Xor, a.K, a.N, a, b);
             case VOp.Shl:
-                return new Val($"({a} << {b})", a.K, a.N);
+                return _emitter.Apply(ShaderOp.ShiftLeft, a.K, a.N, a, b);
             case VOp.Shr:
-                return new Val($"({a} >> {b})", a.K, a.N);
+                return _emitter.Apply(ShaderOp.ShiftRight, a.K, a.N, a, b);
             case VOp.Asr:
-                return new Val($"(int({a}) >> int({b}))", 'i', a.N);
+                return _emitter.Apply(ShaderOp.SignedShiftRight, 'i', a.N, a, b);
             // the USSE takes derivatives across the 2x2 pixel quad; a vertex program has no quad (the shader compiler
             // never emits them there) and the GLSL built-ins exist only in fragment shaders: no change across it, 0
             case VOp.VDsx or VOp.VDsy when _program.IsVertex:
-                return new Val(a.N == 1 ? "0.0" : $"vec{a.N}(0.0)", 'f', a.N);
+                return SplatLiteral(0f, a.N);
             case VOp.VDsx:
-                return new Val($"dFdx({a})", 'f', a.N);
+                return _emitter.Apply(ShaderOp.DerivativeX, 'f', a.N, a);
             case VOp.VDsy:
-                return new Val($"dFdy({a})", 'f', a.N);
+                return _emitter.Apply(ShaderOp.DerivativeY, 'f', a.N, a);
             case VOp.VAdd:
-                return new Val($"({a} + {b})", a.K, a.N);
+                return _emitter.Apply(ShaderOp.Add, a.K, a.N, a, b);
             case VOp.VSub:
-                return new Val($"({a} - {b})", a.K, a.N);
+                return _emitter.Apply(ShaderOp.Subtract, a.K, a.N, a, b);
             case VOp.VMul:
-                return new Val($"({a} * {b})", a.K, a.N);
+                return _emitter.Apply(ShaderOp.Multiply, a.K, a.N, a, b);
             case VOp.VMin:
-                return new Val($"min({a}, {b})", a.K, a.N);
+                return _emitter.Apply(ShaderOp.Min, a.K, a.N, a, b);
             case VOp.VMax:
-                return new Val($"max({a}, {b})", a.K, a.N);
+                return _emitter.Apply(ShaderOp.Max, a.K, a.N, a, b);
             case VOp.VFrc:
-                return s1.IsSame(s2, srcMask) ? new Val($"fract({a})", 'f', a.N) : new Val($"({a} - floor({b}))", 'f', a.N);
+                return s1.IsSame(s2, srcMask) ? _emitter.Apply(ShaderOp.Fract, 'f', a.N, a) : _emitter.Apply(ShaderOp.SubtractFloor, 'f', a.N, a, b);
             case VOp.VDp:
             {
-                string d = a.N > 1 ? $"dot({a}, {b})" : $"({a} * {b})";
-                int n = BitOperations.PopCount((uint)possibleDestMask);
-                return new Val(n == 1 ? d : $"vec{n}({d})", 'f', n);
+                Val product = _emitter.Apply(a.N > 1 ? ShaderOp.Dot : ShaderOp.Multiply, 'f', 1, a, b);
+                return Spread(product, BitOperations.PopCount((uint)possibleDestMask));
             }
             case VOp.ISub:
-                return new Val($"(int({a}) - int({b}))", 'i', a.N);
+                return _emitter.Apply(ShaderOp.SignedSubtract, 'i', a.N, a, b);
             default:
                 Unsupported($"alu op {op} not supported");
                 return new Val(Splat(0f, a.N), 'f', a.N);
@@ -404,14 +405,14 @@ public sealed partial class UsseTranslator
         for (int r = 0; r < repeats; r++)
         {
             Val v = Load(src1, srcMask, RepeatOffset(src1, r, RepeatMode.Slmsi));
-            string e = op switch
+            ShaderOp function = op switch
             {
-                VOp.VRcp => $"(1.0 / {v})",
-                VOp.VRsq => $"inversesqrt({v})",
-                VOp.VLog => $"log2({v})",
-                _ => $"(isnan({v}) ? 1.0 : exp2({v}))",
+                VOp.VRcp => ShaderOp.Reciprocal,
+                VOp.VRsq => ShaderOp.InverseSqrt,
+                VOp.VLog => ShaderOp.Log2,
+                _ => ShaderOp.Exp2OrOne,
             };
-            var res = new Val(nb > 1 ? $"vec{nb}({e})" : e, 'f', Math.Max(nb, 1));
+            Val res = _emitter.Splat(_emitter.Apply(function, 'f', 1, v), Math.Max(nb, 1));
             Store(dest, res, writeMask, RepeatOffset(dest, r, RepeatMode.Slmsi));
         }
     }
@@ -591,45 +592,45 @@ public sealed partial class UsseTranslator
                 {
                     Val a = Load(operands[0], srcMask);
                     Val b = Load(operands[1], srcMask);
-                    return new Val($"({a} + {b})", 'f', a.N) { Sources = CombineSources(a.Sources, b.Sources, null, false) };
+                    return _emitter.Apply(ShaderOp.Add, 'f', a.N, a, b) with { Sources = CombineSources(a.Sources, b.Sources, null, false) };
                 }
                 case DOp.FMul:
                 case DOp.VMul:
                 {
                     Val a = Load(operands[0], srcMask);
                     Val b = Load(operands[1], srcMask);
-                    return new Val($"({a} * {b})", 'f', a.N) { Sources = CombineSources(a.Sources, b.Sources, null, true) };
+                    return _emitter.Apply(ShaderOp.Multiply, 'f', a.N, a, b) with { Sources = CombineSources(a.Sources, b.Sources, null, true) };
                 }
                 case DOp.FRcp:
                 {
                     Val a = Load(operands[0], srcMask);
-                    return new Val($"(1.0 / {a})", 'f', a.N);
+                    return _emitter.Apply(ShaderOp.Reciprocal, 'f', a.N, a);
                 }
                 case DOp.FRsq:
                 {
                     Val a = Load(operands[0], srcMask);
-                    return new Val($"inversesqrt({a})", 'f', a.N);
+                    return _emitter.Apply(ShaderOp.InverseSqrt, 'f', a.N, a);
                 }
                 case DOp.VDp:
                 {
                     Val a = Load(operands[0], srcMask);
                     Val b = Load(operands[1], srcMask);
-                    return new Val(a.N > 1 ? $"dot({a}, {b})" : $"({a} * {b})", 'f', 1);
+                    return _emitter.Apply(a.N > 1 ? ShaderOp.Dot : ShaderOp.Multiply, 'f', 1, a, b);
                 }
                 case DOp.FExp:
                 {
                     Val a = Bind(Load(operands[0], srcMask));
-                    return new Val($"mix(exp2({a}), {Splat(1f, a.N)}, isnan(exp2({a})))", 'f', a.N);
+                    return _emitter.Apply(ShaderOp.Exp2OrOneByComponent, 'f', a.N, a, SplatLiteral(1f, a.N));
                 }
                 case DOp.FLog:
                 {
                     Val a = Load(operands[0], srcMask);
-                    return new Val($"log2({a})", 'f', a.N);
+                    return _emitter.Apply(ShaderOp.Log2, 'f', a.N, a);
                 }
                 case DOp.VSsq:
                 {
                     Val a = Bind(Load(operands[0], srcMask));
-                    return new Val(a.N > 1 ? $"dot({a}, {a})" : $"({a} * {a})", 'f', 1);
+                    return _emitter.Apply(a.N > 1 ? ShaderOp.Dot : ShaderOp.Multiply, 'f', 1, a, a);
                 }
                 case DOp.FMad:
                 case DOp.VMad:
@@ -637,18 +638,18 @@ public sealed partial class UsseTranslator
                     Val a = Load(operands[0], srcMask);
                     Val b = Load(operands[1], srcMask);
                     Val c = Load(operands[2], srcMask);
-                    return new Val($"({a} * {b} + {c})", 'f', a.N) { Sources = CombineSources(a.Sources, b.Sources, c.Sources, true) };
+                    return _emitter.Apply(ShaderOp.MultiplyAdd, 'f', a.N, a, b, c) with { Sources = CombineSources(a.Sources, b.Sources, c.Sources, true) };
                 }
                 case DOp.FSubFlr:
                 {
                     Val a = Load(operands[0], srcMask);
                     if (operands[0].IsSame(operands[1], srcMask))
                     {
-                        return new Val($"fract({a})", 'f', a.N);
+                        return _emitter.Apply(ShaderOp.Fract, 'f', a.N, a);
                     }
 
                     Val b = Load(operands[1], srcMask);
-                    return new Val($"({a} - floor({b}))", 'f', a.N);
+                    return _emitter.Apply(ShaderOp.SubtractFloor, 'f', a.N, a, b);
                 }
             }
             return new Val("0.0", 'f', 1);
@@ -890,7 +891,7 @@ public sealed partial class UsseTranslator
                 b.Swizzle = (Sw[])s_default4.Clone();
                 Val s1 = Bind(Load(a, 0b11, o1));
                 Val s2 = Bind(Load(b, 0b11, RepeatOffset(src2, r, RepeatMode.Slmsi)));
-                var comps = new List<string>();
+                var comps = new List<Val>();
                 // an F32 to F32 pack only moves words: their known values follow (a uniform row copied to a register)
                 List<ValueSource?>? known = destType == DataType.F32 && s1.Sources is { Length: 2 } && s2.Sources is { Length: 2 } ? [] : null;
                 for (int k = 0; k < 4; k++)
@@ -901,7 +902,7 @@ public sealed partial class UsseTranslator
                     }
 
                     Sw sw = src1.Swizzle[k];
-                    comps.Add(sw switch { Sw.X => $"{s1}.x", Sw.Y => $"{s1}.y", Sw.Z => $"{s2}.x", Sw.W => $"{s2}.y", _ => ConstOf(sw, 'f') });
+                    comps.Add(sw < Sw.Zero ? Comp(sw < Sw.Z ? s1 : s2, (int)sw & 1) : ConstOf(sw, 'f'));
                     known?.Add(sw switch
                     {
                         Sw.X => s1.Sources![0],
@@ -911,7 +912,7 @@ public sealed partial class UsseTranslator
                         _ => ValueSource.Const(SwizzleConstant(sw)),
                     });
                 }
-                source = Compose(comps, 'f');
+                source = _emitter.Compose(comps, 'f');
                 if (known != null)
                 {
                     source = source with { Sources = known.ToArray() };
@@ -946,6 +947,6 @@ public sealed partial class UsseTranslator
         uint imm = i['v'] | (i['m'] << 21) | (i['i'] << 26);
         Operand dest = DecodeDest(3, i['u'], i['t'], i.Bit('d'), false, 7);
         dest.Type = DataType.UInt32;
-        Store(dest, new Val($"{imm}u", 'u', 1), 1);
+        Store(dest, Literal(imm), 1);
     }
 }

@@ -1,6 +1,5 @@
 ﻿using System.Globalization;
 using System.Numerics;
-using System.Text;
 
 namespace VitaSharp.Core.Gxm.Shader;
 
@@ -47,6 +46,9 @@ public readonly record struct Val(string E, char K, int N)
     /// <summary>Per component (in order), where the F32 value comes from when it is statically known: an unmodified primary
     /// attribute word or a constant (<see cref="UsseTranslator.PositionSources"/>); null when not known.</summary>
     public ValueSource?[]? Sources { get; init; }
+
+    /// <summary>The operation behind the text, or null when the value is only GLSL.</summary>
+    internal ShaderExpression? Node { get; init; }
 
     public string GlslType => K switch
     {
@@ -212,8 +214,7 @@ public readonly struct ValueSource : IEquatable<ValueSource>
 public sealed partial class UsseTranslator
 {
     private readonly GxpProgram _program;
-    private readonly StringBuilder _sb = new();
-    private int _indent = 1;
+    private readonly IShaderEmitter _emitter;
     private int _tmp;
     public bool SecondProgram { get; set; }
     public int TextureBufferSaOffset { get; set; } = -1;
@@ -364,9 +365,11 @@ public sealed partial class UsseTranslator
     /// the helper that reads them (<see cref="ShaderGenerator.RtFetchHelper"/>), else null</param>
     public sealed record SamplerUse(string GlslName, uint Index, bool IsCube, DataType ComponentType, int ComponentCount, string? RtFetch = null);
 
-    public UsseTranslator(GxpProgram program)
+    /// <param name="emitter">what the shader is written through (null: GLSL only)</param>
+    public UsseTranslator(GxpProgram program, IShaderEmitter? emitter = null)
     {
         _program = program;
+        _emitter = emitter ?? new GlslEmitter();
         ResetRepeat();
     }
 
@@ -398,16 +401,17 @@ public sealed partial class UsseTranslator
         _repeatMultiplier[3] = d;
     }
 
-    public string Body => _sb.ToString();
-    public void Line(string s) => _sb.Append(' ', _indent * 4).AppendLine(s);
+    public IShaderEmitter Emitter => _emitter;
+    public string Body => _emitter.Body;
+    public void Line(string s) => _emitter.Raw(s);
     public void Open(string s)
     {
         Line(s + " {");
-        _indent++;
+        _emitter.Depth++;
     }
     public void Close()
     {
-        _indent--;
+        _emitter.Depth--;
         Line("}");
     }
     private string Tmp() => "t" + (_tmp++).ToString(CultureInfo.InvariantCulture);
@@ -444,31 +448,29 @@ public sealed partial class UsseTranslator
         return s;
     }
 
-    private Val Bind(Val v)
+    public Val Literal(float value) => _emitter.Constant(F(value), 'f', BitConverter.SingleToUInt32Bits(value));
+
+    private Val Literal(int value) => _emitter.Constant(value.ToString(CultureInfo.InvariantCulture), 'i', (uint)value);
+
+    private Val Literal(uint value) => _emitter.Constant(value.ToString(CultureInfo.InvariantCulture) + "u", 'u', value);
+
+    private Val Zero(char kind) => kind switch
     {
-        if (IsSimple(v.E))
-        {
-            return v;
-        }
+        'i' => Literal(0),
+        'u' => Literal(0u),
+        _ => Literal(0f),
+    };
 
-        string t = Tmp();
-        Line($"{v.GlslType} {t} = {v.E};");
-        return v with { E = t };
-    }
+    /// <summary><paramref name="value"/> in each of <paramref name="count"/> float components.</summary>
+    public Val SplatLiteral(float value, int count) => _emitter.Splat(Literal(value), count);
 
-    private static bool IsSimple(string e) => e.Length < 24 && e.All(c => char.IsLetterOrDigit(c) || c is '_' or '.' or '[' or ']');
+    private Val Bind(Val v) => IsSimple(v.E) ? v : _emitter.Declare(v, Tmp()) with { Sources = v.Sources };
+
+    internal static bool IsSimple(string e) => e.Length < 24 && e.All(c => char.IsLetterOrDigit(c) || c is '_' or '.' or '[' or ']');
 
     // ------------------------------------------------------------------ register banks
 
-    private static string BankName(Bank b) => b switch
-    {
-        Bank.Temp => "r",
-        Bank.PrimAttr => "pa",
-        Bank.Output => "o",
-        Bank.SecAttr => "sa",
-        Bank.FpInternal => "fi",
-        _ => "",
-    };
+    private static string BankName(Bank b) => ShaderEmitterText.BankName(b);
 
     private void Track(Bank b, int word)
     {
@@ -493,13 +495,13 @@ public sealed partial class UsseTranslator
         }
     }
 
-    private const string Comps = "xyzw";
+    private const string Comps = ShaderEmitterText.Components;
 
     /// <summary>Expression for raw 32-bit word (as float) at constant word index.</summary>
-    private string Word(Bank b, int w)
+    private Val Word(Bank b, int w)
     {
         Track(b, w);
-        return $"{BankName(b)}[{w >> 2}].{Comps[w & 3]}";
+        return _emitter.Word(b, w);
     }
 
     // primary attribute registers (groups of four words) written so far: by the program inputs, which the generator
@@ -511,7 +513,7 @@ public sealed partial class UsseTranslator
     /// shader table of an F8 capture flags the program) a primary attribute register nothing wrote: no input fills it
     /// and no instruction before wrote it. Front Wars' SOP2M operands numbered 64 and 66 read pa64/pa66 so, before the
     /// C10 format bit was decoded: the sprites came out with alpha 0.</summary>
-    private string ReadWord(Bank b, int w)
+    private Val ReadWord(Bank b, int w)
     {
         if (b == Bank.PrimAttr && !_paWrittenDynamically && !_paWrittenRegisters.Contains(w >> 2))
         {
@@ -522,21 +524,21 @@ public sealed partial class UsseTranslator
     }
 
     /// <summary>Expression for a raw word at a dynamic index.</summary>
-    private string WordDyn(Bank b, string idx)
+    private Val WordDyn(Bank b, string idx)
     {
         Track(b, 255);
         if (ShaderGenerator.LowerDynamicIndexing)
         {
             // Adreno quirk: no dynamic vector component index, a switch helper instead (ShaderGenerator.DynHelpers)
             DynBanks.Add(BankName(b));
-            return $"dynR_{BankName(b)}({idx})";
+            return new Val($"dynR_{BankName(b)}({idx})", 'f', 1);
         }
-        return $"{BankName(b)}[({idx}) >> 2][({idx}) & 3]";
+        return new Val($"{BankName(b)}[({idx}) >> 2][({idx}) & 3]", 'f', 1);
     }
 
     /// <summary>Statement writing <paramref name="value"/> to a word: an assignment, or with
     /// <see cref="ShaderGenerator.LowerDynamicIndexing"/> a dynamically indexed word goes through its switch helper.</summary>
-    private void AssignWord(Bank b, string? dynBase, int baseWord, int rel, string value)
+    private void AssignWord(Bank b, string? dynBase, int baseWord, int rel, Val value)
     {
         if (_valueSource.Count > 0)
         {
@@ -585,21 +587,21 @@ public sealed partial class UsseTranslator
             Line($"dynW_{BankName(b)}({dynBase} + {rel}, {value});");
             return;
         }
-        Line($"{(dynBase == null ? Word(b, baseWord + rel) : WordDyn(b, $"{dynBase} + {rel}"))} = {value};");
+        _emitter.Assign(dynBase == null ? Word(b, baseWord + rel) : WordDyn(b, $"{dynBase} + {rel}"), value);
     }
 
     private static int PackedCount(DataType dataType) => dataType == DataType.C10 ? 3 : 4 / GxpProgram.TypeSize(dataType);
 
     private static char KindOf(DataType dataType) => GxpProgram.IsSigned(dataType) ? 'i' : GxpProgram.IsUnsigned(dataType) ? 'u' : 'f';
 
-    private static string ConstOf(Sw sw, char kind)
+    private Val ConstOf(Sw sw, char kind)
     {
-        float v = sw switch { Sw.Zero => 0, Sw.One => 1, Sw.Two => 2, Sw.Half => 0.5f, _ => 0 };
+        float v = SwizzleConstant(sw);
         return kind switch
         {
-            'f' => F(v),
-            'i' => ((int)v).ToString(CultureInfo.InvariantCulture),
-            _ => ((uint)v).ToString(CultureInfo.InvariantCulture) + "u",
+            'f' => Literal(v),
+            'i' => Literal((int)v),
+            _ => Literal((uint)v),
         };
     }
 
@@ -616,17 +618,6 @@ public sealed partial class UsseTranslator
         return _valueSource.TryGetValue((bank, word), out ValueSource known) ? known : null;
     }
 
-    private static Val Compose(List<string> comps, char kind)
-    {
-        if (comps.Count == 1)
-        {
-            return new Val(comps[0], kind, 1);
-        }
-
-        string t = kind switch { 'f' => "vec", 'i' => "ivec", 'u' => "uvec", _ => "bvec" };
-        return new Val($"{t}{comps.Count}({string.Join(", ", comps)})", kind, comps.Count);
-    }
-
     private Val ApplyModifiers(Val v, OpFlags opFlags)
     {
         if ((opFlags & OpFlags.Abs) != 0)
@@ -636,11 +627,11 @@ public sealed partial class UsseTranslator
                 return v;
             }
 
-            v = v with { E = $"abs({v.E})", Sources = null };
+            v = _emitter.Apply(ShaderOp.Abs, v.K, v.N, v);
         }
         if ((opFlags & OpFlags.Neg) != 0)
         {
-            v = v with { E = v.K == 'u' ? $"(0u - {v.E})" : $"(-{v.E})", Sources = null };
+            v = _emitter.Apply(v.K == 'u' ? ShaderOp.NegateUnsigned : ShaderOp.Negate, v.K, v.N, v);
         }
 
         return v;
@@ -696,7 +687,7 @@ public sealed partial class UsseTranslator
 
         if (op.Bank == Bank.FpConstant)
         {
-            var cs = new List<string>();
+            var cs = new List<Val>();
             var constSources = new List<ValueSource?>();
             for (int i = 0; i < 4; i++)
             {
@@ -717,7 +708,7 @@ public sealed partial class UsseTranslator
                 {
                     uint[] table = s == 1 ? UsseConstants.F32Bank1 : UsseConstants.F32Bank0;
                     uint raw = op.Num < table.Length ? table[op.Num] : 0;
-                    cs.Add(kind == 'f' ? $"uintBitsToFloat({raw}u)" : kind == 'u' ? $"{raw}u" : $"int({raw}u)");
+                    cs.Add(_emitter.Constant(kind == 'f' ? $"uintBitsToFloat({raw}u)" : kind == 'u' ? $"{raw}u" : $"int({raw}u)", kind, raw));
                     constSources.Add(op.Type == DataType.F32 ? ValueSource.Const(BitConverter.UInt32BitsToSingle(raw)) : null);
                 }
                 else
@@ -726,17 +717,17 @@ public sealed partial class UsseTranslator
                     float fv = op.Num < table.Length ? table[op.Num] : 0;
                     if (kind == 'f')
                     {
-                        cs.Add(F(fv));
+                        cs.Add(Literal(fv));
                     }
                     else
                     {
                         ushort h = BitConverter.HalfToUInt16Bits((Half)fv);
-                        cs.Add(kind == 'u' ? $"{h}u" : $"{(short)fv}");
+                        cs.Add(kind == 'u' ? Literal((uint)h) : Literal((int)(short)fv));
                     }
                     constSources.Add(null);
                 }
             }
-            Val constant = Compose(cs, kind);
+            Val constant = _emitter.Compose(cs, kind);
             if (kind == 'f' && op.Type == DataType.F32)
             {
                 constant = constant with { Sources = constSources.ToArray() };
@@ -761,7 +752,7 @@ public sealed partial class UsseTranslator
 
         if (op.Bank == Bank.Predicate)
         {
-            return new Val($"p[{op.Num}]", 'b', 1);
+            return _emitter.Predicate(op.Num);
         }
 
         if (op.Bank == Bank.Index)
@@ -797,13 +788,14 @@ public sealed partial class UsseTranslator
                 ShaderGenerator.FaceRegisterMode.FrontAlways => "gl_FrontFacing",
                 _ => "(gl_FrontFacing && rinfo.face_cull > 0.5)",
             };
-            string c = kind switch
+            string facing = kind switch
             {
                 'f' => $"({face} ? uintBitsToFloat(0x3C003C00u) : 0.0)", // half 1.0 in both halves, a normal float32
                 'i' => $"({face} ? 1 : 0)",
                 _ => $"({face} ? 1u : 0u)",
             };
-            var cs = new List<string>();
+            var c = new Val(facing, kind, 1);
+            var cs = new List<Val>();
             for (int i = 0; i < 4; i++)
             {
                 if ((destMask & (1 << i)) != 0)
@@ -812,7 +804,7 @@ public sealed partial class UsseTranslator
                 }
             }
 
-            return ApplyModifiers(Compose(cs, kind), op.Flags);
+            return ApplyModifiers(_emitter.Compose(cs, kind), op.Flags);
         }
         if (op.Bank == Bank.Global && !_program.IsVertex && GlobalRegisters.PixelPositionValue(op.Num) is { } pixelValue
             && ShaderGenerator.PixelPositionRegisters)
@@ -826,16 +818,16 @@ public sealed partial class UsseTranslator
                 kind = 'u'; // raw bytes, as from any other bank
             }
 
-            var pixelComponents = new List<string>();
+            var pixelComponents = new List<Val>();
             for (int i = 0; i < 4; i++)
             {
                 if ((destMask & (1 << i)) != 0)
                 {
-                    pixelComponents.Add(op.Swizzle[i] >= Sw.Zero ? ConstOf(op.Swizzle[i], kind) : PixelRegisterComponent(op, pixelValue, (int)op.Swizzle[i]));
+                    pixelComponents.Add(op.Swizzle[i] >= Sw.Zero ? ConstOf(op.Swizzle[i], kind) : new Val(PixelRegisterComponent(op, pixelValue, (int)op.Swizzle[i]), kind, 1));
                 }
             }
 
-            return ApplyModifiers(Compose(pixelComponents, kind), op.Flags);
+            return ApplyModifiers(_emitter.Compose(pixelComponents, kind), op.Flags);
         }
         if (op.Bank == Bank.Immediate || (!indexed && BankName(op.Bank) == ""))
         {
@@ -850,8 +842,8 @@ public sealed partial class UsseTranslator
             }
 
             int imm = op.Bank == Bank.Immediate ? op.Num : 0;
-            string c = kind switch { 'f' => F(imm), 'i' => imm.ToString(CultureInfo.InvariantCulture), _ => $"{(uint)imm}u" };
-            var cs = new List<string>();
+            Val c = kind switch { 'f' => Literal((float)imm), 'i' => Literal(imm), _ => Literal((uint)imm) };
+            var cs = new List<Val>();
             for (int i = 0; i < 4; i++)
             {
                 if ((destMask & (1 << i)) != 0)
@@ -860,7 +852,7 @@ public sealed partial class UsseTranslator
                 }
             }
 
-            return ApplyModifiers(Compose(cs, kind), op.Flags);
+            return ApplyModifiers(_emitter.Compose(cs, kind), op.Flags);
         }
 
         string? dynBase = null;
@@ -874,9 +866,14 @@ public sealed partial class UsseTranslator
             dynBase = $"(idx[{idxReg}] * 2 + {addOff})";
         }
 
-        string W(int rel) => dynBase == null ? ReadWord(bank, baseWord + rel) : WordDyn(bank, $"{dynBase} + {rel}");
+        Val W(int rel) => dynBase == null ? ReadWord(bank, baseWord + rel) : WordDyn(bank, $"{dynBase} + {rel}");
 
-        var comps = new List<string>();
+        Val Bits(char bitKind, int rel) => _emitter.Apply(bitKind == 'u' ? ShaderOp.FloatBitsToUint : ShaderOp.FloatBitsToInt, bitKind, 1, W(rel));
+
+        Val Field(char fieldKind, int bits, int component) =>
+            _emitter.Apply(ShaderOp.ExtractBits, fieldKind, 1, Bits(fieldKind, component * bits / 32), Literal(component * bits % 32), Literal(bits));
+
+        var comps = new List<Val>();
         // statically known F32 values: attribute words, copies tracked in _valueSource, constant swizzles
         ValueSource?[]? sources = op.Type == DataType.F32 && dynBase == null ? new ValueSource?[BitOperations.PopCount((uint)destMask)] : null;
         int size = GxpProgram.TypeSize(op.Type);
@@ -904,29 +901,30 @@ public sealed partial class UsseTranslator
                     comps.Add(W(s));
                     break;
                 case DataType.UInt32:
-                    comps.Add($"floatBitsToUint({W(s)})");
+                    comps.Add(Bits('u', s));
                     break;
                 case DataType.Int32:
-                    comps.Add($"floatBitsToInt({W(s)})");
+                    comps.Add(Bits('i', s));
                     break;
                 case DataType.F16:
-                    comps.Add($"unpackHalf2x16(floatBitsToUint({W(s / 2)})).{Comps[s % 2]}");
+                    Val halves = _emitter.Apply(ShaderOp.UnpackHalf, 'f', 2, Bits('u', s / 2));
+                    comps.Add(_emitter.Component(halves, s % 2).As($"{halves}.{Comps[s % 2]}"));
                     break;
                 case DataType.UInt16:
-                    comps.Add($"bitfieldExtract(floatBitsToUint({W(s / 2)}), {16 * (s % 2)}, 16)");
+                    comps.Add(Field('u', 16, s));
                     break;
                 case DataType.Int16:
-                    comps.Add($"bitfieldExtract(floatBitsToInt({W(s / 2)}), {16 * (s % 2)}, 16)");
+                    comps.Add(Field('i', 16, s));
                     break;
                 case DataType.UInt8:
                 case DataType.O8:
-                    comps.Add($"bitfieldExtract(floatBitsToUint({W(s / 4)}), {8 * (s % 4)}, 8)");
+                    comps.Add(Field('u', 8, s));
                     break;
                 case DataType.Int8:
-                    comps.Add($"bitfieldExtract(floatBitsToInt({W(s / 4)}), {8 * (s % 4)}, 8)");
+                    comps.Add(Field('i', 8, s));
                     break;
                 case DataType.C10:
-                    comps.Add($"unpackC10({W(s / 3)}).{Comps[s % 3]}");
+                    comps.Add(new Val($"unpackC10({W(s / 3)}).{Comps[s % 3]}", 'f', 1));
                     break;
                 default:
                     comps.Add(W(s));
@@ -938,7 +936,7 @@ public sealed partial class UsseTranslator
             kind = 'u';
         }
 
-        Val loaded = Compose(comps, kind);
+        Val loaded = _emitter.Compose(comps, kind);
         if (sources != null)
         {
             loaded = loaded with { Sources = sources };
@@ -947,8 +945,7 @@ public sealed partial class UsseTranslator
         return ApplyModifiers(loaded, op.Flags);
     }
 
-    private static string Comp(Val v, int i) => v.N == 1 ? v.E : $"{Paren(v.E)}.{Comps[Math.Min(i, v.N - 1)]}";
-    private static string Paren(string e) => IsSimple(e) ? e : $"({e})";
+    private Val Comp(Val v, int i) => _emitter.Component(v, i);
 
     /// <summary>Port of Vita3K utils::store.</summary>
     public void Store(Operand dest, Val v, int destMask, int off = 0)
@@ -960,12 +957,19 @@ public sealed partial class UsseTranslator
 
         if (dest.Bank == Bank.Predicate)
         {
-            Line($"p[{dest.Num}] = {(v.K == 'b' ? Comp(v, 0) : $"({Comp(v, 0)} != {(v.K == 'f' ? "0.0" : v.K == 'u' ? "0u" : "0")})")};");
+            Val first = Comp(v, 0);
+            if (v.K != 'b')
+            {
+                first = _emitter.Apply(ShaderOp.NotEqual, 'b', 1, first, Zero(v.K));
+                first = first.As($"({first})");
+            }
+
+            _emitter.Assign(_emitter.Predicate(dest.Num), first);
             return;
         }
         if (dest.Bank == Bank.Index)
         {
-            string e = v.K switch { 'f' => $"floatBitsToInt({Comp(v, 0)})", 'u' => $"int({Comp(v, 0)})", _ => Comp(v, 0) };
+            string e = v.K switch { 'f' => $"floatBitsToInt({Comp(v, 0)})", 'u' => $"int({Comp(v, 0)})", _ => Comp(v, 0).E };
             // the index registers are 16 bits wide: a 32-bit write keeps only the low half. Compiled programs rely on
             // it (Tearaway's skinning builds the bone offset with a 16-bit VBW into the low half of a temporary and
             // moves the whole word to idx, the upper half being whatever the register held before).
@@ -1003,21 +1007,43 @@ public sealed partial class UsseTranslator
 
         v = Bind(v);
         int baseWord = dest.Num + off;
-        string W(int rel) => dynBase == null ? Word(bank, baseWord + rel) : WordDyn(bank, $"{dynBase} + {rel}");
+        Val W(int rel) => dynBase == null ? Word(bank, baseWord + rel) : WordDyn(bank, $"{dynBase} + {rel}");
 
         // source component cursor
         int taken = 0;
-        string NextSrc()
+        Val NextSrc()
         {
-            string c = Comp(v, v.N == 1 ? 0 : taken);
+            Val c = Comp(v, v.N == 1 ? 0 : taken);
             taken++;
             return c;
         }
 
-        string AsF32Bits(string c) => v.K switch { 'f' => c, 'u' => $"uintBitsToFloat({c})", 'i' => $"intBitsToFloat({c})", _ => $"({c} ? 1.0 : 0.0)" };
-        string AsU(string c) => v.K switch { 'f' => $"floatBitsToUint({c})", 'i' => $"uint({c})", 'b' => $"uint({c})", _ => c };
-        string AsI(string c) => v.K switch { 'f' => $"floatBitsToInt({c})", 'u' => $"int({c})", 'b' => $"int({c})", _ => c };
-        string AsF(string c) => v.K switch { 'f' => c, 'u' => $"float({c})", 'i' => $"float({c})", _ => $"({c} ? 1.0 : 0.0)" };
+        static Val OneIfTrue(Val c) => new($"({c} ? 1.0 : 0.0)", 'f', 1);
+        Val AsF32Bits(Val c) => v.K switch
+        {
+            'f' => c,
+            'u' => _emitter.Apply(ShaderOp.UintBitsToFloat, 'f', 1, c),
+            'i' => _emitter.Apply(ShaderOp.IntBitsToFloat, 'f', 1, c),
+            _ => OneIfTrue(c),
+        };
+        Val AsU(Val c) => v.K switch
+        {
+            'f' => _emitter.Apply(ShaderOp.FloatBitsToUint, 'u', 1, c),
+            'u' => c,
+            _ => _emitter.Convert(c, 'u'),
+        };
+        Val AsI(Val c) => v.K switch
+        {
+            'f' => _emitter.Apply(ShaderOp.FloatBitsToInt, 'i', 1, c),
+            'i' => c,
+            _ => _emitter.Convert(c, 'i'),
+        };
+        Val AsF(Val c) => v.K switch
+        {
+            'f' => c,
+            'b' => OneIfTrue(c),
+            _ => _emitter.Convert(c, 'f'),
+        };
 
         switch (dest.Type)
         {
@@ -1037,7 +1063,7 @@ public sealed partial class UsseTranslator
                     {
                         _wordType[(bank, baseWord + i)] = dest.Type;
                         // a known value written outside any block (predicate, branch, loop) holds from here on
-                        if (dest.Type == DataType.F32 && v.K == 'f' && _indent == 1 && v.Sources is { } known && sourceIndex < known.Length
+                        if (dest.Type == DataType.F32 && v.K == 'f' && _emitter.Depth == 1 && v.Sources is { } known && sourceIndex < known.Length
                             && known[sourceIndex] is { } source)
                         {
                             _valueSource[(bank, baseWord + i)] = source;
@@ -1065,7 +1091,7 @@ public sealed partial class UsseTranslator
                         continue;
                     }
 
-                    string w = W(word);
+                    Val w = W(word);
                     if (dynBase == null)
                     {
                         _wordType[(bank, baseWord + word)] = dest.Type;
@@ -1073,17 +1099,16 @@ public sealed partial class UsseTranslator
 
                     if (dest.Type == DataType.F16)
                     {
-                        string t = Tmp();
-                        Line($"vec2 {t} = unpackHalf2x16(floatBitsToUint({w}));");
+                        Val t = _emitter.Declare(_emitter.Apply(ShaderOp.UnpackHalf, 'f', 2, _emitter.Apply(ShaderOp.FloatBitsToUint, 'u', 1, w)), Tmp());
                         for (int j = 0; j < 2; j++)
                         {
                             if ((destMask & (1 << (word * 2 + j))) != 0)
                             {
-                                Line($"{t}.{Comps[j]} = {AsF(NextSrc())};");
+                                _emitter.Assign(Comp(t, j), AsF(NextSrc()));
                             }
                         }
 
-                        AssignWord(bank, dynBase, baseWord, word, $"uintBitsToFloat(packHalf2x16({t}))");
+                        AssignWord(bank, dynBase, baseWord, word, _emitter.Apply(ShaderOp.UintBitsToFloat, 'f', 1, _emitter.Apply(ShaderOp.PackHalf, 'u', 1, t)));
                     }
                     else if (dest.Type == DataType.C10)
                     {
@@ -1097,12 +1122,11 @@ public sealed partial class UsseTranslator
                             }
                         }
 
-                        AssignWord(bank, dynBase, baseWord, word, $"packC10({t})");
+                        AssignWord(bank, dynBase, baseWord, word, new Val($"packC10({t})", 'f', 1));
                     }
                     else
                     {
-                        string t = Tmp();
-                        Line($"uint {t} = floatBitsToUint({w});");
+                        Val t = _emitter.Declare(_emitter.Apply(ShaderOp.FloatBitsToUint, 'u', 1, w), Tmp());
                         for (int j = 0; j < n; j++)
                         {
                             if ((destMask & (1 << (word * n + j))) == 0)
@@ -1110,10 +1134,10 @@ public sealed partial class UsseTranslator
                                 continue;
                             }
 
-                            string src = GxpProgram.IsSigned(dest.Type) ? $"uint({AsI(NextSrc())})" : AsU(NextSrc());
-                            Line($"{t} = bitfieldInsert({t}, {src}, {j * bits}, {bits});");
+                            Val src = GxpProgram.IsSigned(dest.Type) ? _emitter.Convert(AsI(NextSrc()), 'u') : AsU(NextSrc());
+                            _emitter.Assign(t, _emitter.Apply(ShaderOp.InsertBits, 'u', 1, t, src, Literal(j * bits), Literal(bits)));
                         }
-                        AssignWord(bank, dynBase, baseWord, word, $"uintBitsToFloat({t})");
+                        AssignWord(bank, dynBase, baseWord, word, _emitter.Apply(ShaderOp.UintBitsToFloat, 'f', 1, t));
                     }
                 }
                 return;
@@ -1135,8 +1159,6 @@ public sealed partial class UsseTranslator
         _ => 1f,
     };
 
-    private static string Splat(string scalar, int n, char k) => n == 1 ? scalar : $"{(k == 'f' ? "vec" : k == 'i' ? "ivec" : "uvec")}{n}({scalar})";
-
     public Val ToFloat(Val v, DataType type, bool normalize)
     {
         if (v.K == 'f')
@@ -1144,17 +1166,16 @@ public sealed partial class UsseTranslator
             return v;
         }
 
-        string t = v.N == 1 ? "float" : $"vec{v.N}";
-        string e = $"{t}({v.E})";
+        Val value = _emitter.Convert(v, 'f');
         if (normalize)
         {
-            e = $"({e} / {Splat(F(IntNormRange(type)), v.N, 'f')})";
+            value = _emitter.Apply(ShaderOp.Divide, 'f', v.N, value, SplatLiteral(IntNormRange(type), v.N));
             if (v.K == 'i')
             {
-                e = $"max({e}, {Splat(F(type == DataType.C10 ? -2f : -1f), v.N, 'f')})";
+                value = _emitter.Apply(ShaderOp.Max, 'f', v.N, value, SplatLiteral(type == DataType.C10 ? -2f : -1f, v.N));
             }
         }
-        return new Val(e, 'f', v.N);
+        return value;
     }
 
     public Val ToInt(Val v, DataType type, bool normalize)
@@ -1165,16 +1186,14 @@ public sealed partial class UsseTranslator
         }
 
         bool uns = GxpProgram.IsUnsigned(type) || type == DataType.O8;
-        string e = v.E;
         if (normalize)
         {
             bool fx10 = type == DataType.C10;
             float lo = uns ? 0f : (fx10 ? -2f : -1f), hi = fx10 ? 2f : 1f;
-            e = $"round(clamp({e}, {Splat(F(lo), v.N, 'f')}, {Splat(F(hi), v.N, 'f')}) * {Splat(F(IntNormRange(type)), v.N, 'f')})";
+            v = _emitter.Apply(ShaderOp.QuantizeNormalized, 'f', v.N, v, SplatLiteral(lo, v.N), SplatLiteral(hi, v.N), SplatLiteral(IntNormRange(type), v.N));
         }
-        char k = uns ? 'u' : 'i';
-        string t = v.N == 1 ? (uns ? "uint" : "int") : $"{(uns ? "uvec" : "ivec")}{v.N}";
-        return new Val($"{t}({e})", k, v.N);
+
+        return _emitter.Convert(v, uns ? 'u' : 'i');
     }
 
     // ------------------------------------------------------------------ operand decoding (usse_decode_helpers)

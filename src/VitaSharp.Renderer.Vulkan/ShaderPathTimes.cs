@@ -1,5 +1,7 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Globalization;
+using VitaSharp.Core.Gxm.Shader;
 using VitaSharp.Core.Util;
 
 namespace VitaSharp.Renderer.Vulkan;
@@ -34,6 +36,11 @@ internal sealed class ShaderPathTimes(double stalledFrameMs)
     private readonly long _driverBefore = DriverTicks();
     private int _shaders;
 
+    // VulkanRendererOptions.SpirvDirect: the shaders written without shaderc, and why the others needed it
+    private int _direct;
+    private long _directTicks;
+    private readonly ConcurrentDictionary<string, int> _glslReasons = new(StringComparer.Ordinal);
+
     // the current frame
     private int _frameShaders;
     private long _frameTranslate;
@@ -51,7 +58,34 @@ internal sealed class ShaderPathTimes(double stalledFrameMs)
     public int StalledFrames => _stalledFrames;
 
     /// <summary>A shader was translated and compiled (any thread).</summary>
-    public void CountShader() => Interlocked.Increment(ref _shaders);
+    public void CountShader(GeneratedShader shader)
+    {
+        Interlocked.Increment(ref _shaders);
+        if (shader.Spirv != null)
+        {
+            Interlocked.Increment(ref _direct);
+            Interlocked.Add(ref _directTicks, shader.SpirvTicks);
+        }
+        else if (shader.GlslReason is { } reason)
+        {
+            _glslReasons.AddOrUpdate(reason, 1, (_, count) => count + 1);
+        }
+    }
+
+    /// <summary>"glsl", or with the direct path how many shaders took it and how many needed GLSL, by reason.</summary>
+    private string DescribePath()
+    {
+        KeyValuePair<string, int>[] reasons = [.. _glslReasons.OrderByDescending(reason => reason.Value).ThenBy(reason => reason.Key, StringComparer.Ordinal)];
+        if (_direct == 0 && reasons.Length == 0)
+        {
+            return "glsl";
+        }
+
+        string byGlsl = reasons.Length == 0 ? "" : ": " + string.Join(", ", reasons.Select(reason => $"{reason.Key} {reason.Value}"));
+        double emit = Ms(Interlocked.Read(ref _directTicks));
+        return string.Create(CultureInfo.InvariantCulture,
+            $"direct ({_direct} direct, {reasons.Sum(reason => reason.Value)} by GLSL{byGlsl}), direct emit {emit:F2} ms ({emit / Math.Max(1, _direct):F2}/shader, in translate)");
+    }
 
     /// <summary>The GPU thread waited for a shader (or built it itself) from <paramref name="waitStart"/> to
     /// <paramref name="waitEnd"/>.</summary>
@@ -98,7 +132,7 @@ internal sealed class ShaderPathTimes(double stalledFrameMs)
         double driver = Ms(DriverTicks() - _driverBefore);
         int each = Math.Max(1, shaders);
         string session = string.Create(CultureInfo.InvariantCulture,
-            $"shader path: glsl; translate {translate:F2} ms ({translate / each:F2}/shader), shaderc {shaderc:F2} ms ({shaderc / each:F2}/shader), {shaders} shaders, driver pipelines {driver:F1} ms (all threads)");
+            $"shader path: {DescribePath()}; translate {translate:F2} ms ({translate / each:F2}/shader), shaderc {shaderc:F2} ms ({shaderc / each:F2}/shader), {shaders} shaders, driver pipelines {driver:F1} ms (all threads)");
         string stalls = string.Create(CultureInfo.InvariantCulture, $"; frames stalled >= {stalledFrameMs} ms by a new shader: {_stalledFrames}");
         return _stalledFrames == 0 ? session + stalls : session + stalls + string.Create(CultureInfo.InvariantCulture, $", {Ms(_stalled.Total):F0} ms: ") + _stalled.Describe();
     }

@@ -33,7 +33,7 @@ public sealed class ShaderFuzzTests
 
     /// <summary>12 programs per opcode (bits 59-63) and stage, from a fixed seed: (name, instruction word, GLSL or the
     /// exception the translation threw).</summary>
-    private static IEnumerable<(string Name, ulong Word, bool Fragment, string? Glsl, Exception? Error)> Programs()
+    internal static IEnumerable<(string Name, ulong Word, bool Fragment, string? Glsl, Exception? Error)> Programs()
     {
         var rng = new Random(20261110);
         for (uint opcode = 0; opcode < 32; opcode++)

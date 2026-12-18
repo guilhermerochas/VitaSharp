@@ -161,7 +161,7 @@ public sealed unsafe partial class VulkanRenderer
         if (GpuBenchState.FragmentDiscard && !program.IsVertex)
         {
             var g = ShaderGenerator.Generate(program, hints(d, colorFormat), _generatorOptions);
-            var code = _compiler.Compile("#version 450\nvoid main() { discard; }\n", false, out var derr) ?? throw new InvalidOperationException($"discard shader: {derr}");
+            var code = _compiler.CompileBuiltin(BuiltinShaders.DiscardFs, false, out var derr) ?? throw new InvalidOperationException($"discard shader: {derr}");
             return _devShaders[key] = new ModuleEntry(CreateShaderModule(code), g);
         }
         string dir = GpuBenchState.ShaderDir ?? "";

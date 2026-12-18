@@ -43,6 +43,14 @@ build/testgame-run.ps1 <VitaSharp.Desktop> <vpk> <out>         # the test game h
 build/testgame-compare.ps1 <results.txt> <recording>          # a test game run against a real PS Vita's results (also .sh; -Record)
 ```
 
+The renderer's own shaders are embedded as SPIR-V (`src/VitaSharp.Renderer.Vulkan/Shaders/*.spv`). After a change to the
+GLSL of one, or a new one in `BuiltinShaders.All`, write the files again (same command on Windows, Linux and macOS) and
+commit them; `BuiltinShadersTests` fails until then, and that shader goes through shaderc meanwhile:
+
+```sh
+dotnet run --project src/VitaSharp.Desktop -c Release -- builtin-shaders src/VitaSharp.Renderer.Vulkan/Shaders
+```
+
 Projects in `src/`: `VitaSharp.Core` (CPU, HLE, kernel, memory; no window or graphics API), `VitaSharp.Gxm.Shader`
 (the shader translator: Vita GXP/USSE programs to the GLSL compiled to SPIR-V, with no emulator state; used by the
 core, the Vulkan renderer, the Desktop `shadercorpus` command and Android, and buildable on its own with `dotnet build

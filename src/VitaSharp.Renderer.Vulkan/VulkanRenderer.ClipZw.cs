@@ -166,7 +166,7 @@ public sealed unsafe partial class VulkanRenderer
             {
                 // a compiler without a disk cache: the variants exist only while a capture records
                 _clipZwCompiler ??= new ShaderCompiler(null);
-                byte[]? spv = _clipZwCompiler.Compile(gen.Glsl, true, out string? error);
+                byte[]? spv = _clipZwCompiler.Compile(gen.Glsl, true, out string? error, new ShadercNeed(gxmVertexProgram.Info.Program.Hash, "position range variant"));
                 if (spv != null)
                 {
                     entry.Module = CreateShaderModule(spv);

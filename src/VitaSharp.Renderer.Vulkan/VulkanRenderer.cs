@@ -70,6 +70,9 @@ public sealed class VulkanRendererOptions
     /// <summary>Changes the shader generator options the renderer picked for its device (null = as picked): tests run
     /// one option on the software device without touching the process defaults.</summary>
     public Func<Core.Gxm.Shader.ShaderGenerator.DeviceOptions, Core.Gxm.Shader.ShaderGenerator.DeviceOptions>? AdjustGeneratorOptions;
+    /// <summary>Write the SPIR-V of the shaders the translator fully covers without shaderc (null =
+    /// VITASHARP_SHADER_SPIRV_DIRECT, off by default).</summary>
+    public bool? SpirvDirect;
     /// <summary>GPU time per rendering (VulkanRenderer.PassTime.cs; null = VITASHARP_GPU_PASS_TIME, else the build's
     /// default: on in developer builds).</summary>
     public bool? PassTime;
@@ -366,6 +369,7 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
             _generatorOptions = adjust(_generatorOptions);
         }
 
+        _spirvDirect = options.SpirvDirect ?? Environment.GetEnvironmentVariable(EnvVars.ShaderSpirvDirect)?.Trim() == "1";
         // the GXM HLE packs the uniform data in the layout this renderer binds: publish it, put back by Dispose
         _savedSplitUniformSlots = Core.Gxm.Shader.ShaderGenerator.SplitUniformSlots;
         Core.Gxm.Shader.ShaderGenerator.SplitUniformSlots = _generatorOptions.SplitUniformSlots;
@@ -374,7 +378,7 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
         ConfigureAsyncShaders(options);
         ConfigureProgramLoad(options);
         InitPipelineLibrary(options.PipelineLibrary);
-        ShaderCompiler.WarmProcessInBackground(); // glslang's one-time initialisation off the first new shader's frame
+        ShaderCompiler.WarmProcessInBackground(_spirvDirect); // glslang's one-time initialisation off the first new shader's frame
         InitTrace();
         for (int i = 0; i < s_framesInFlight; i++)
         {
@@ -3247,6 +3251,8 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
     /// translated with them and its cache keys use their option word; nothing process-wide is set from them except
     /// the uniform layout (<see cref="_savedSplitUniformSlots"/>).</summary>
     private readonly Core.Gxm.Shader.ShaderGenerator.DeviceOptions _generatorOptions;
+
+    private readonly bool _spirvDirect;
 
     /// <summary>The GXM HLE's uniform layout before this renderer published its own: put back by Dispose.</summary>
     private readonly bool _savedSplitUniformSlots;

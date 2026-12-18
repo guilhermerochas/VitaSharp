@@ -36,7 +36,7 @@ public sealed unsafe class GeVulkanRasterizer : IGeRasterizer, IDisposable
     private static readonly uint s_qOffset = (uint)Marshal.OffsetOf<GeVertex>(nameof(GeVertex.Q));
     private const int PushConstantSize = 96;
 
-    private const string VertexShader = """
+    internal const string VertexShader = """
         #version 450
         layout(location = 0) in vec4 inPosition;
         layout(location = 1) in vec2 inUv;
@@ -63,7 +63,7 @@ public sealed unsafe class GeVulkanRasterizer : IGeRasterizer, IDisposable
         """;
 
     /// <summary>The merge of a draw with a partial bit mask (MASKRGB bits of a channel): a full-screen triangle.</summary>
-    private const string MergeVertexShader = """
+    internal const string MergeVertexShader = """
         #version 450
         void main()
         {
@@ -73,7 +73,7 @@ public sealed unsafe class GeVulkanRasterizer : IGeRasterizer, IDisposable
         """;
 
     /// <summary>The masked bits from the framebuffer before the draw, the others from the draw.</summary>
-    private const string MergeFragmentShader = """
+    internal const string MergeFragmentShader = """
         #version 450
         layout(set = 0, binding = 0) uniform sampler2D previous;
         layout(set = 0, binding = 1) uniform sampler2D drawn;
@@ -90,7 +90,7 @@ public sealed unsafe class GeVulkanRasterizer : IGeRasterizer, IDisposable
         }
         """;
 
-    private const string FragmentShader = """
+    internal const string FragmentShader = """
         #version 450
         layout(location = 0) in vec4 vColor;
         layout(location = 1) in vec3 vUvq;
@@ -2077,7 +2077,7 @@ public sealed unsafe class GeVulkanRasterizer : IGeRasterizer, IDisposable
 
     private ShaderModule CreateModule(ShaderCompiler compiler, string glsl, bool vertex)
     {
-        byte[] spirv = compiler.Compile(glsl, vertex, out string? error) ?? throw new InvalidOperationException($"GE shader: {error}");
+        byte[] spirv = compiler.CompileBuiltin(glsl, vertex, out string? error) ?? throw new InvalidOperationException($"GE shader: {error}");
         fixed (byte* code = spirv)
         {
             ShaderModuleCreateInfo info = new() { SType = StructureType.ShaderModuleCreateInfo, CodeSize = (nuint)spirv.Length, PCode = (uint*)code };

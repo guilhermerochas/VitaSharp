@@ -369,7 +369,11 @@ public sealed unsafe partial class VulkanRenderer
             : null;
     }
 
-    private uint CompilerLevel => (uint)_compiler.OptLevel;
+    /// <summary>What compiled a shader, in its pack key: the shaderc level and, in bit 8, the direct SPIR-V path (the
+    /// two paths' modules never replace each other).</summary>
+    private uint CompilerLevel => CompilerKey((uint)_compiler.OptLevel, _spirvDirect);
+
+    internal static uint CompilerKey(uint shadercLevel, bool spirvDirect) => shadercLevel | (spirvDirect ? 0x100u : 0u);
 
     /// <summary>The option record of a shader (cached per session), or null when the pack has none.</summary>
     private ShaderPackOptions? PackOptions(BlobPack pack, ulong programHash, ulong hintKey)
@@ -460,7 +464,7 @@ public sealed unsafe partial class VulkanRenderer
 
             stale++;
             string reason = ShaderOptions.DescribeChanges(options.Mask, options.LastWord, current);
-            reason = reason.Length > 0 ? reason : "shaderc level or an older variant";
+            reason = reason.Length > 0 ? reason : "shader path, shaderc level or an older variant";
             staleBy[reason] = staleBy.GetValueOrDefault(reason) + 1;
         }
         _statPackNotStored = notStored;
@@ -1428,7 +1432,7 @@ public sealed unsafe partial class VulkanRenderer
                 + $" built-in pipelines on the GPU thread: {_statBuiltinPipelines} ({Ms(_statBuiltinTicks):F1} ms, worst {Ms(_statBuiltinMaxTicks):F1} ms), MSAA load built by the workers {_statMsLoadPrebuilt} ({_statMsLoadPrebuiltUsed} used);"
                 + $" frames stalled >= {HitchMs} ms by shader/pipeline work: {_statHitchFrames}, >= {LongHitchMs} ms: {_statLongHitchFrames}, >= {SevereHitchMs} ms: {_statSevereHitchFrames} (worst {Ms(_statWorstFrameStallTicks):F1} ms);"
                 + $" shaderc ({_compiler.OptLevel}): {ShaderCompiler.Compiled} compiled in {Ms(ShaderCompiler.CompileTicks):F0} ms, {ShaderCompiler.DiskHits} .spv disk hits; prefetch: {_statAsyncQueued} shaders queued to {(_shaderWorkers == null ? 0 : _workerBudget.Steady)}-{(_shaderWorkers?.Length ?? 0)} workers ({_statJobsInStall} jobs beyond {_workerBudget.Steady} while the GPU thread waited), {_statAsyncWaited} waited for by the GPU thread; {_statPipelinesPrefetched} pipelines prefetched, {_statPipelineWaits} waited for ({Ms(_statPipelineWaitTicks):F0} ms)"
-                + $"; rebuild: {_rebuildSummary ?? (_rebuildActive ? "still running" : "not needed")}" + PipelineLibraryReport() + ProgramLoadReport() + GpuThreadPredictionReport() + $"; {_workerPipelineTimes.Describe()}; {_shaderPath.Describe()}");
+                + $"; rebuild: {_rebuildSummary ?? (_rebuildActive ? "still running" : "not needed")}" + PipelineLibraryReport() + ProgramLoadReport() + GpuThreadPredictionReport() + $"; {_workerPipelineTimes.Describe()}; {_shaderPath.Describe()}; {BuiltinShaders.Describe()}; {ShadercUse.Current.Describe()}");
         }
 
         if (_titleId != null)

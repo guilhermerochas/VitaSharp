@@ -394,7 +394,7 @@ public sealed partial class UsseTranslator
 {
     private ulong[] _code = [];
 
-    private string Condition(byte pred, bool neg = false)
+    private Val Condition(byte pred, bool neg = false)
     {
         int num = 0;
         bool doNeg = neg;
@@ -407,7 +407,8 @@ public sealed partial class UsseTranslator
             num = pred - 5;
             doNeg = !doNeg;
         }
-        return doNeg ? $"!p[{num}]" : $"p[{num}]";
+        Val predicate = _emitter.Predicate(num);
+        return doNeg ? _emitter.Apply(ShaderOp.Not, 'b', 1, predicate) : predicate;
     }
 
     /// <summary>Translates a complete USSE program (primary or secondary phase) into GLSL statements.</summary>
@@ -429,49 +430,32 @@ public sealed partial class UsseTranslator
     {
         foreach (CfNode cfNode in cfBlock.Children)
         {
+            _emitter.Context = "control flow";
             switch (cfNode)
             {
                 case CfCode c:
                     EmitCode(c);
                     break;
                 case CfBreak br:
-                    if (br.Condition != 0)
-                    {
-                        Line($"if ({Condition(br.Condition)}) break;");
-                    }
-                    else
-                    {
-                        Line("break;");
-                    }
-
+                    _emitter.Break(br.Condition != 0 ? Condition(br.Condition) : null);
                     break;
                 case CfContinue ct:
-                    if (ct.Condition != 0)
-                    {
-                        Line($"if ({Condition(ct.Condition)}) continue;");
-                    }
-                    else
-                    {
-                        Line("continue;");
-                    }
-
+                    _emitter.Continue(ct.Condition != 0 ? Condition(ct.Condition) : null);
                     break;
                 case CfConditional cd:
-                    Open($"if ({Condition(cd.NegIfCondition, true)})");
+                    _emitter.If(Condition(cd.NegIfCondition, true));
                     EmitBlock(cd.IfBlock);
                     if (cd.ElseBlock != null)
                     {
-                        _indent--;
-                        Line("} else {");
-                        _indent++;
+                        _emitter.Else(sameLine: true);
                         EmitBlock(cd.ElseBlock);
                     }
-                    Close();
+                    _emitter.EndIf();
                     break;
                 case CfLoop lp:
-                    Open("for (int loop_guard = 0; loop_guard < 65536; loop_guard++)");
+                    _emitter.Loop();
                     EmitBlock(lp.Content);
-                    Close();
+                    _emitter.EndLoop();
                     break;
             }
         }
@@ -487,18 +471,20 @@ public sealed partial class UsseTranslator
         bool cond = cfCode.Condition != 0 && !(cfCode.Size == 1 && (_code[cfCode.Offset] >> 59) == 0b10001);
         if (cond)
         {
-            Open($"if ({Condition(cfCode.Condition)})");
+            _emitter.Context = "predicate";
+            _emitter.If(Condition(cfCode.Condition));
         }
 
         for (uint pc = cfCode.Offset; pc < cfCode.Offset + cfCode.Size && pc < _code.Length; pc++)
         {
             UsseInst usseInst = UsseDecoder.Decode(_code[pc]);
-            Line($"// {pc}: {usseInst.Op} {_code[pc]:X16}");
+            _emitter.Comment($"{pc}: {usseInst.Op} {_code[pc]:X16}");
+            _emitter.Context = $"instruction {usseInst.Op}";
             Translate(usseInst);
         }
         if (cond)
         {
-            Close();
+            _emitter.EndIf();
         }
     }
 }
