@@ -958,6 +958,9 @@ public sealed partial class GpuQueue : IDisposable
     private bool Done(long sequence, int pid) =>
         Completed >= sequence || pid > 0 && Interlocked.Read(ref _processed) >= sequence && !(_heldHead.TryGetValue(pid, out long h) && h <= sequence);
 
+    /// <summary>The viewport width of each presented frame's main scene (PERF scene viewport line).</summary>
+    public SceneViewportStats SceneViewports { get; } = new();
+
     /// <summary>Where guest threads block on the GPU (PERF guest waits line).</summary>
     public enum GuestWait
     {
@@ -1323,6 +1326,7 @@ public sealed partial class GpuQueue : IDisposable
             }
         }
 
+        SceneViewports.Observe(cmd);
         switch (cmd)
         {
             case DrawCommand draw:
