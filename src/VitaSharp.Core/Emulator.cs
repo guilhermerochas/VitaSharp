@@ -152,6 +152,29 @@ public sealed partial class Emulator : IDisposable
     /// (<see cref="Package.LicenseTitleKey"/>): the emulated unit has none (null, the step answers 0x80020004); only
     /// the tests set one, with a test key.</summary>
     internal Func<byte[], byte[]?>? SecureProcessorRifKey { get; set; }
+
+    /// <summary>The game card in the slot at the file level: a game card image in the slot (.vci or .psv,
+    /// <see cref="Host.HostServices.GameCardImage"/>) mounts its gro0: and grw0: (<see cref="Host.GameCardSlot"/>), as
+    /// the console mounts an inserted card's partitions. Nothing for an empty slot or an SD card image.</summary>
+    internal void InsertGameCard()
+    {
+        if (Host.GameCardImage is not { Card: not null } slot)
+        {
+            return;
+        }
+
+        try
+        {
+            if (global::VitaSharp.Core.Host.GameCardSlot.Insert(Options.FsRoot, slot, Log.Info) is { } folders)
+            {
+                Vfs.InsertGameCard(folders.Gro0, folders.Grw0);
+            }
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException)
+        {
+            Log.Warn($"[gamecard] the card in the slot cannot be read ({e.GetType().Name}: {e.Message}); the slot stays empty at the file level");
+        }
+    }
     public string AppPath { get; internal set; } = "";
     public LoadedModule? MainModule { get; private set; }
     /// <summary>Local PSN services (TUS, rankings) of the emulated account, stored under <see cref="EmulatorOptions.NpRoot"/>.</summary>
@@ -229,6 +252,7 @@ public sealed partial class Emulator : IDisposable
         Pid = Vita.Register(this);
         AppId = Vita.RegisterApp(this);
         Vfs = new Vfs(options.FsRoot, options.SaveData);
+        InsertGameCard();
         InitProcess();
         // the syscon chip's RTC counter runs on the system's guest time (Kernel/SysconChip.cs)
         Vita.Syscon.GuestClockUs = () => Kernel.ProcessTimeUs;
@@ -288,6 +312,7 @@ public sealed partial class Emulator : IDisposable
         }
 
         Vfs = new Vfs(Options.FsRoot, Options.SaveData);
+        InsertGameCard();
         InitProcess();
     }
 
@@ -316,6 +341,7 @@ public sealed partial class Emulator : IDisposable
         Pid = KernelSpace.KernelPid;
         Vita.RegisterKernelProcess(this);
         Vfs = new Vfs(Options.FsRoot, Options.SaveData);
+        InsertGameCard();
         Running = true;
         InitProcess();
         Log.Info("Kernel process created: the kernel modules of every process live in it");

@@ -1,4 +1,4 @@
-<!-- pair: hardware-coverage.pt-BR.md sha256=325ac4ef4739046a36ab5600eeed9a776b6bef93d009d2d1a1f99c60c0d7dc4a -->
+<!-- pair: hardware-coverage.pt-BR.md sha256=5e91f52fc7054fb25adc71b784cac5827725bccd2ea7f016ee20764549b39c06 -->
 # Hardware coverage (PS Vita SoC and console)
 
 *Português: [hardware-coverage.pt-BR.md](hardware-coverage.pt-BR.md).*
@@ -304,7 +304,10 @@ Impact: every PSP and PSone title, PSP homebrew, PSP compat layer. The largest p
   the game card slot (`sdstor0:gcd-...`/`ext-...`, sdif host 1, inserted): an image without the master block is an SD
   card in a slot adapter (host 1 an SD device, type 2, as sdif identifies a card that answers ACMD41; only `entire`), an
   image with it a game card's raw dump (an MMC device, its partitions by name); the F8 capture names the slot's image
-  kind and size. Missing: the real callers' list from users' logs, USB storage (no image), the SD sector commands on
+  kind and size. A game card image (`.vci`/`.psv`, told by its header) in the slot is an inserted card: the device is
+  the raw card behind the header (zeros past a trimmed `.psv`), its writes stay in memory, its keys stand for the
+  CMD56 authentication (SceSblGcAuthMgr's cart secret, checked against a card-bound licence's +0xE0 as SceNpDrm does),
+  and its gro0/grw0 are mounted as `gro0:`/`grw0:` (`Host/GameCardSlot.cs`). Missing: the real callers' list from users' logs, USB storage (no image), the SD sector commands on
   the slot's image (sdstor's own reads are served by the image).
 - **Impact:** what the firmware does at the block level: formatting the memory card from Settings, the system update
   from Settings writing `os0`/`vs0`, homebrew that reads or writes raw partitions (the storage drivers of the scene).

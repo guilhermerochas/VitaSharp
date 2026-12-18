@@ -150,6 +150,27 @@ public sealed unsafe partial class LibretroCoreTests
         Assert.False(Directory.Exists(Path.Combine(Fs, "ux0", "app", "PCSE00000")));
     }
 
+    /// <summary>A game card image (.vci or .psv) is opened like a package: the card's game is installed into ux0 with
+    /// the licence derived from the card's keys, and opens.</summary>
+    [Theory]
+    [InlineData("my card.vci")]
+    [InlineData("my card.PSV")]
+    public void AGameCardImageIsInstalledAndItsGameOpens(string name)
+    {
+        string card = CardImage(name);
+        Open(card);
+        Assert.True(File.Exists(Path.Combine(Installed, "eboot.bin")));
+        Assert.True(File.Exists(Path.Combine(Installed, "sce_sys", "package", "work.bin")));
+        Assert.Contains(s_messages, message => message.Text.Contains(SyntheticTitle.Title, StringComparison.Ordinal));
+        Assert.Single(s_log, line => line.Contains("installing " + TitleId, StringComparison.Ordinal));
+        Call("retro_unload_game");
+
+        // the same card again opens at once
+        Open(card);
+        Assert.Single(s_log, line => line.Contains("installing " + TitleId, StringComparison.Ordinal));
+        Assert.DoesNotContain("shutdown", s_calls);
+    }
+
     [Fact]
     public void AFileThatIsNoPackageSaysSo()
     {
@@ -256,6 +277,21 @@ public sealed unsafe partial class LibretroCoreTests
         using Stream icon = archive.CreateEntry("sce_sys/icon0.png").Open();
         icon.Write(s_icon);
         return package;
+    }
+
+    /// <summary>A synthetic game card image of the synthetic title (a .psv when the name says so).</summary>
+    private string CardImage(string name)
+    {
+        var files = new Dictionary<string, byte[]>
+        {
+            [$"app/{TitleId}/eboot.bin"] = SyntheticTitle.Elf(),
+            [$"app/{TitleId}/sce_sys/param.sfo"] = SyntheticTitle.ParamSfo(TitleId),
+            [$"license/app/{TitleId}/0123456789abcdef0123456789abcdef.rif"] = VciInstallerTests.CardLicense(VciInstallerTests.CardKeys, new byte[16]),
+        };
+        byte[] vci = VciInstallerTests.Vci(files);
+        string card = Path.Combine(_root, name);
+        File.WriteAllBytes(card, name.EndsWith(".psv", StringComparison.OrdinalIgnoreCase) ? VciInstallerTests.Psv(vci) : vci);
+        return card;
     }
 
     private string RetailPackage()

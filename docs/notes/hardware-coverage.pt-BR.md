@@ -1,4 +1,4 @@
-<!-- pair: hardware-coverage.md sha256=3d7cd523b4ae36d50cf7a634aaeeb8be838e9468d58b009cbc21ddbd7956e93b -->
+<!-- pair: hardware-coverage.md sha256=d40be1e469adaaf37e681dfd93bc1059fa518c347d9d914f2ea715e65ace0b7b -->
 # Cobertura do hardware (SoC e console do PS Vita)
 
 *English: [hardware-coverage.md](hardware-coverage.md).*
@@ -289,7 +289,11 @@ compatibilidade PSP". Impacto: todo título de PSP e PSone, homebrew de PSP, cam
   `ext-...`, host 1 do sdif, inserido): uma imagem sem o bloco mestre é um cartão SD num adaptador do slot (host 1 um
   dispositivo SD, tipo 2, como o sdif identifica um cartão que responde ao ACMD41; só `entire`), uma imagem com ele é o
   dump cru de um cartão de jogo (dispositivo MMC, partições pelo nome); a captura F8 diz o tipo e o tamanho da imagem do
-  slot. Falta: a lista dos chamadores reais pelos logs dos usuários, o armazenamento USB (sem imagem), os comandos de
+  slot. Uma imagem de cartão (`.vci`/`.psv`, reconhecida pelo cabeçalho) no slot é um cartão inserido: o dispositivo é
+  o cartão cru depois do cabeçalho (zeros depois do fim de um `.psv` aparado), as gravações ficam na memória, as chaves
+  fazem o papel da autenticação CMD56 (o segredo do cartão do SceSblGcAuthMgr, conferido com o +0xE0 da licença
+  presa ao cartão como o SceNpDrm faz) e o gro0/grw0 dele são montados como `gro0:`/`grw0:` (`Host/GameCardSlot.cs`).
+  Falta: a lista dos chamadores reais pelos logs dos usuários, o armazenamento USB (sem imagem), os comandos de
   setor SD sobre a imagem do slot (as leituras do próprio sdstor são servidas pela imagem).
 - **Impacto:** o que o firmware faz no nível de bloco: formatar o cartão de memória pelos Ajustes, a atualização do
   sistema pelos Ajustes gravando `os0`/`vs0`, homebrew que lê ou grava partições cruas (os drivers de armazenamento

@@ -116,7 +116,7 @@ public sealed unsafe partial class LibretroCoreTests : IDisposable
         ((delegate* unmanaged[Cdecl]<RetroSystemInfo*, void>)Function("retro_get_system_info"))(&info);
         Assert.Equal("VitaSharp", Marshal.PtrToStringUTF8((nint)info.LibraryName));
         Assert.False(string.IsNullOrEmpty(Marshal.PtrToStringUTF8((nint)info.LibraryVersion)));
-        Assert.Equal("vpk|zip|pkg|bin|self", Marshal.PtrToStringUTF8((nint)info.ValidExtensions));
+        Assert.Equal("vpk|zip|pkg|vci|psv|bin|self", Marshal.PtrToStringUTF8((nint)info.ValidExtensions));
         Assert.Equal(1, info.NeedFullPath);
 
         RetroSystemAvInfo avInfo;

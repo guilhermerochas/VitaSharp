@@ -320,11 +320,14 @@ public sealed class LibraryView : Screen<LibraryState>
         var kind = await Choose(Loc.Get("MInstallGame"), [
             new Mobile.Core.Settings.Choice("vpk", Loc.Get("MVpkFile")),
             new Mobile.Core.Settings.Choice("pkg", Loc.Get("MPkgFile")),
+            new Mobile.Core.Settings.Choice("card", Loc.Get("MCardImageFile")),
         ]);
         if (kind == "vpk")
             await InstallVpk();
         else if (kind == "pkg")
             await InstallPkg();
+        else if (kind == "card")
+            await InstallCardImage();
     }
 
     static string ImportCache => System.IO.Path.Combine(AppServices.AppContext.CacheDir!.AbsolutePath, "imports");
@@ -437,6 +440,33 @@ public sealed class LibraryView : Screen<LibraryState>
         s.InstallProgress = p.Fraction;
         s.InstallDetail = p.Describe(Loc.Get("MRemaining"));
     });
+
+    /// <summary>A game card image (.vci or .psv, told by its header): the card's game goes to ux0:app with the licence
+    /// derived from the card's keys, as on the desktop.</summary>
+    async Task InstallCardImage()
+    {
+        var doc = await Saf.PickAsync("application/octet-stream");
+        if (doc == null)
+            return;
+        SetState(s => { s.Installing = doc.DisplayName; s.InstallProgress = 0; s.InstallDetail = ""; });
+        await Run(Loc.Get("MInstallCardImage"), async () =>
+        {
+            try
+            {
+                var t = await Task.Run(() =>
+                {
+                    using var stream = doc.OpenSeekable(ImportCache);
+                    return VciInstaller.Install(stream, AppServices.Data.Ux0, m => Log.Info($"Card image: {m}"), ShowProgress);
+                });
+                await Alert(Loc.Get("MInstallCardImage"), WithLicenseWarnings(Loc.Format("MInstalledOne", t.TitleId, t.Title, t.Type), [(t.Path, t.TitleId)]));
+            }
+            finally
+            {
+                SetState(s => s.Installing = null);
+                Reload();
+            }
+        });
+    }
 
     async Task InstallVpk()
     {

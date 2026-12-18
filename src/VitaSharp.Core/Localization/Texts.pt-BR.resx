@@ -2709,6 +2709,12 @@
   <data name="MVpkFile" xml:space="preserve">
     <value>Arquivo .vpk (ou .zip)</value>
   </data>
+  <data name="MCardImageFile" xml:space="preserve">
+    <value>Imagem de cartão de jogo (.vci ou .psv)</value>
+  </data>
+  <data name="MInstallCardImage" xml:space="preserve">
+    <value>Instalar imagem de cartão</value>
+  </data>
   <data name="MPkgFile" xml:space="preserve">
     <value>Arquivo .pkg + licença (work.bin, .rif ou zRIF)</value>
   </data>

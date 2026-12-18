@@ -1,4 +1,4 @@
-<!-- pair: user-guide.pt-BR.md sha256=da75f76593683ab734774a3ea435f230fbaed3e7279bb17562ad217492e40c1c -->
+<!-- pair: user-guide.pt-BR.md sha256=f8c3d5acdfae130415e97dc9e14946a0b1d2b61e47ed4418d7f21caf01e0bd9c -->
 # User guide
 
 **English** | [Português](user-guide.pt-BR.md)
@@ -19,9 +19,16 @@ README's [Quick start](../README.md#quick-start); come here when you need more.
 - **VPK or zip**;
 - **PKG with license**: the package with its license, a `work.bin`/`.rif` file or the pasted zRIF text;
 - **Decrypted folder**: a game folder that is already decrypted;
-- **Game card image (`.vci`)**: a dump of your own game card in the VCI format (also from the command line:
-  `install <card.vci>`). The card's game goes to `ux0:app/<TITLEID>` with its license, as a card dump installed by
-  hand; the card is not put in the slot. The F8 capture's `media:` line says the game came from a `.vci`.
+- **Game card image (`.vci` or `.psv`)**: a dump of your own game card in the VCI format or the PSV format of
+  psvgamesd (the same card behind another header; trimmed `.psv` files too), also from the command line:
+  `install <card.vci>`. The card's game goes to `ux0:app/<TITLEID>` with its license, as a card dump installed by
+  hand. The F8 capture's `media:` line says the game came from a `.vci` or a `.psv`. On Android: **Install game** >
+  **Game card image**; in the libretro core the image opens like a package.
+- **Game card in the slot** (no install): start VitaSharp with `--gamecard=<card.vci|card.psv>` (or
+  `VITASHARP_GAMECARD_IMAGE`): the image is a card inserted in the slot, as on the console. The system sees the card
+  and its game runs from `gro0:` with the card's license, opened with the card's keys; the card's partitions are
+  copied once into `gamecard/` in the data folder (`grw0:` is kept there) and the image file is never written. The F8
+  capture's `media:` line says `game card in the slot`.
 
 **Where things go.** Everything is kept where the console keeps it (games in `ux0:app`, updates in `ux0:patch`, DLC in
 `ux0:addcont`, PSP/PSone games in `ux0:pspemu/PSP/GAME`, PSM games in `ux0:psm`, saves in `ux0:user/00/savedata`,

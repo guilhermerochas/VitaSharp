@@ -8,10 +8,15 @@ using VitaSharp.Core.Package.Pfs;
 namespace VitaSharp.Core.Package;
 
 /// <summary>What a game card image holds, read from its header and partition table before installing.</summary>
-public sealed record VciInfo(int MajorVersion, int MinorVersion, long DeviceSize, long Gro0Offset, long Gro0Size);
+public sealed record VciInfo(int MajorVersion, int MinorVersion, long DeviceSize, long Gro0Offset, long Gro0Size)
+{
+    /// <summary>The image's header (format, where the card starts, the card's keys).</summary>
+    public GameCardImage? Header { get; init; }
+}
 
 /// <summary>
-/// Installs a game card image (.vci, the format of the open card dumping tools and of Vita3K) into ux0, as a card
+/// Installs a game card image (.vci, the format of the open card dumping tools and of Vita3K, or .psv, the psvgamesd
+/// format: the same raw card behind another header, <see cref="GameCardImage"/>) into ux0, as a card
 /// dump installed by hand: the card's application (gro0:app/&lt;title id&gt;) goes to ux0:app/&lt;title id&gt; with a
 /// work.bin holding its title key, its licence to ux0:license/app/&lt;title id&gt;, and it is registered for the shell
 /// (appmeta), like the package installers.
@@ -37,10 +42,7 @@ public static class VciInstaller
     /// <summary>The folder in ux0 where the application is copied before it is moved into place.</summary>
     public const string TemporaryFolder = ".vci-tmp";
 
-    private const int HeaderSize = 0x200;
     private const int BlockSize = 0x200;
-    private const ushort SupportedMajorVersion = 1;
-    private const int CardKeysOffset = 0x10;
     private const int CardKeysSize = 0x40;
     private const int PartitionTableOffset = 0x50;
     private const int PartitionEntrySize = 0x11;
@@ -61,7 +63,8 @@ public static class VciInstaller
 
     private static ReadOnlySpan<byte> MbrMagic => "Sony Computer Entertainment Inc."u8;
 
-    /// <summary>Whether <paramref name="path"/> starts with the VCI header (its magic).</summary>
+    /// <summary>Whether <paramref name="path"/> starts with the VCI header (its magic); for either card image format
+    /// see <see cref="GameCardImage.IsCardImage"/>.</summary>
     public static bool IsVci(string path)
     {
         try
@@ -82,13 +85,27 @@ public static class VciInstaller
     /// </summary>
     public static byte[] DeriveKlicensee(ReadOnlySpan<byte> cardKeys, ReadOnlySpan<byte> cardLicense)
     {
-        if (cardKeys.Length < CardKeysSize || cardLicense.Length < Key2Offset + 16)
+        if (cardKeys.Length < CardKeysSize)
         {
-            throw new InvalidDataException("The card's keys or licence are too short");
+            throw new InvalidDataException("The card's keys are too short");
+        }
+
+        return DeriveKlicenseeFromCartSecret(SHA256.HashData(cardKeys[..CardKeysSize]), cardLicense);
+    }
+
+    /// <summary>
+    /// The title key of the card's application from the cart secret (the SHA-256 of the card's CMD56 keys, what the
+    /// console's game card authentication hands to SceNpDrm; a .psv keeps it in its header) and the card's licence.
+    /// </summary>
+    public static byte[] DeriveKlicenseeFromCartSecret(ReadOnlySpan<byte> cartSecret, ReadOnlySpan<byte> cardLicense)
+    {
+        if (cartSecret.Length < GameCardImage.CartSecretSize || cardLicense.Length < Key2Offset + 16)
+        {
+            throw new InvalidDataException("The card's secret or licence are too short");
         }
 
         Span<byte> bind = stackalloc byte[32 + BoundLicenceBytes];
-        SHA256.HashData(cardKeys[..CardKeysSize], bind[..32]);
+        cartSecret[..GameCardImage.CartSecretSize].CopyTo(bind);
         cardLicense[..BoundLicenceBytes].CopyTo(bind[32..]);
         Span<byte> mac = stackalloc byte[32];
         HMACSHA256.HashData(BindKey, bind, mac);
@@ -97,25 +114,19 @@ public static class VciInstaller
         return aes.DecryptCbc(cardLicense.Slice(Key2Offset, 16), mac[16..32], PaddingMode.None);
     }
 
-    /// <summary>Reads the header and the partition table of the card image (seekable): the version and where gro0 is.</summary>
+    /// <summary>Reads the header and the partition table of the card image (.vci or .psv, seekable): the version and
+    /// where gro0 is.</summary>
     public static VciInfo Inspect(Stream vci)
     {
-        byte[] header = new byte[HeaderSize];
-        vci.Position = 0;
-        if (vci.ReadAtLeast(header, HeaderSize, throwOnEndOfStream: false) < HeaderSize || !header.AsSpan(0, 4).SequenceEqual(Magic))
-        {
-            throw new InvalidDataException("Not a game card image: no VCI header");
-        }
-
-        ushort major = BinaryPrimitives.ReadUInt16LittleEndian(header.AsSpan(4));
-        ushort minor = BinaryPrimitives.ReadUInt16LittleEndian(header.AsSpan(6));
-        if (major != SupportedMajorVersion)
-        {
-            throw new InvalidDataException($"Unsupported VCI version {major}.{minor} (version {SupportedMajorVersion} is read)");
-        }
-
-        long deviceSize = (long)BinaryPrimitives.ReadUInt64LittleEndian(header.AsSpan(8));
+        var header = GameCardImage.Read(vci);
+        string[] version = header.Version.Split('.');
+        int major = int.Parse(version[0], CultureInfo.InvariantCulture);
+        int minor = version.Length > 1 ? int.Parse(version[1], CultureInfo.InvariantCulture) : 0;
+        long deviceSize = header.DeviceSize;
+        // a trimmed image stops before the card's end: the sectors past the file are the card's zeros
+        long cardEnd = header.Trimmed ? Math.Max(vci.Length, header.ImageOffset + deviceSize) : vci.Length;
         byte[] mbr = new byte[BlockSize];
+        vci.Position = header.ImageOffset;
         if (vci.ReadAtLeast(mbr, BlockSize, throwOnEndOfStream: false) < BlockSize || !mbr.AsSpan(0, MbrMagic.Length).SequenceEqual(MbrMagic))
         {
             throw new InvalidDataException("The game card image has no SceMBR (partition table) in its first sector");
@@ -134,14 +145,14 @@ public static class VciInstaller
                 throw new InvalidDataException($"The card's gro0 partition is not exFAT (type 0x{entry[9]:X2})");
             }
 
-            long offset = HeaderSize + BinaryPrimitives.ReadUInt32LittleEndian(entry) * (long)BlockSize;
+            long offset = header.ImageOffset + BinaryPrimitives.ReadUInt32LittleEndian(entry) * (long)BlockSize;
             long size = BinaryPrimitives.ReadUInt32LittleEndian(entry[4..]) * (long)BlockSize;
-            if (size == 0 || offset + size > vci.Length)
+            if (size == 0 || offset + size > cardEnd)
             {
                 throw new InvalidDataException("The card's gro0 partition lies outside the image (a truncated dump?)");
             }
 
-            return new VciInfo(major, minor, deviceSize, offset, size);
+            return new VciInfo(major, minor, deviceSize, offset, size) { Header = header };
         }
 
         throw new InvalidDataException("The game card image has no gro0 partition (the card's application)");
@@ -164,18 +175,14 @@ public static class VciInstaller
                                          Action<InstallProgress>? progress = null, CancellationToken cancellationToken = default)
     {
         VciInfo info = Inspect(vci);
-        byte[] cardKeys = new byte[CardKeysSize];
-        vci.Position = CardKeysOffset;
-        vci.ReadExactly(cardKeys);
+        GameCardImage header = info.Header!;
         var gro0Stream = new StreamWindow(vci, info.Gro0Offset, info.Gro0Size);
         var gro0 = FsImage.Open(gro0Stream);
         var entries = gro0.Enumerate().ToList();
 
         string titleId = CardTitleId(entries);
         string appPrefix = s_cardApplicationRoot + titleId + "/";
-        FsImageEntry sfoEntry = entries.FirstOrDefault(e => !e.IsDirectory && e.Path.Equals(appPrefix + "sce_sys/param.sfo", StringComparison.OrdinalIgnoreCase))
-            ?? throw new InvalidDataException($"The card's application {titleId} has no sce_sys/param.sfo");
-        var sfo = new Sfo(Read(gro0, sfoEntry));
+        Sfo sfo = CardSfo(gro0, entries, titleId);
         // the card keeps its licence where the firmware keeps an application's licence, on gro0
         string licencePrefix = Io.FirmwareLayout.ApplicationLicenses.Folder + "/" + titleId + "/";
         FsImageEntry licenceEntry = entries.Where(e => !e.IsDirectory && e.Size >= LicenceSize
@@ -184,7 +191,7 @@ public static class VciInstaller
                                            .OrderBy(e => e.Path, StringComparer.Ordinal).FirstOrDefault()
             ?? throw new InvalidDataException($"The card has no licence for {titleId} ({Io.FirmwareLayout.GameCardApplications.Device}:{licencePrefix}*.rif): its title key cannot be derived");
         byte[] cardLicence = Read(gro0, licenceEntry);
-        byte[] klicensee = DeriveKlicensee(cardKeys, cardLicence);
+        byte[] klicensee = DeriveKlicenseeFromCartSecret(header.CartSecret, cardLicence);
         string contentId = sfo.ContentId.Length > 0 ? sfo.ContentId : Encoding.ASCII.GetString(cardLicence, 0x10, 0x30).TrimEnd('\0');
         if (!Io.SafePath.IsName(contentId))
         {
@@ -194,7 +201,7 @@ public static class VciInstaller
         byte[] licence = DumpLicence(contentId, klicensee);
         var appEntries = entries.Where(e => e.Path.StartsWith(appPrefix, StringComparison.OrdinalIgnoreCase)).ToList();
         long total = appEntries.Where(static e => !e.IsDirectory).Sum(static e => e.Size);
-        log?.Invoke($"VCI {info.MajorVersion}.{info.MinorVersion}: card {Megabytes(info.DeviceSize)}, gro0 {Megabytes(info.Gro0Size)}; "
+        log?.Invoke($"{header.Label}: card {Megabytes(info.DeviceSize)}, gro0 {Megabytes(info.Gro0Size)}; "
                     + $"application {titleId} \"{sfo.Title}\", {appEntries.Count} entries, {Megabytes(total)}");
 
         string dest = Io.FirmwareLayout.Applications.OnDevice(ux0Root, titleId);
@@ -218,7 +225,7 @@ public static class VciInstaller
                 new PfsDecryptor(tmp, klicensee) { Log = log }.DecryptInPlace();
             }
 
-            InstallMedia.Write(tmp, $"{InstallMedia.Vci} (VCI {info.MajorVersion}.{info.MinorVersion}, card {Megabytes(info.DeviceSize)}, "
+            InstallMedia.Write(tmp, $"{header.Format} ({header.Label}, card {Megabytes(info.DeviceSize)}, "
                                     + $"gro0 {Megabytes(info.Gro0Size)}, the card's licence derived from its keys)");
             cancellationToken.ThrowIfCancellationRequested();
             if (Directory.Exists(dest))
@@ -243,6 +250,27 @@ public static class VciInstaller
         reporter.Finish();
         log?.Invoke($"Installed {titleId} from the game card image -> {dest}");
         return new InstalledTitle(titleId, sfo.Title, dest, PkgContentType.App);
+    }
+
+    /// <summary>The title ID and title of the card's application in the image at <paramref name="path"/> (.vci or
+    /// .psv), read without installing anything.</summary>
+    public static (string TitleId, string Title) Identify(string path)
+    {
+        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 16);
+        VciInfo info = Inspect(stream);
+        var gro0 = FsImage.Open(new StreamWindow(stream, info.Gro0Offset, info.Gro0Size));
+        var entries = gro0.Enumerate().ToList();
+        string titleId = CardTitleId(entries);
+        return (titleId, CardSfo(gro0, entries, titleId).Title);
+    }
+
+    /// <summary>The param.sfo of the card's application <paramref name="titleId"/>.</summary>
+    private static Sfo CardSfo(FsImage gro0, List<FsImageEntry> entries, string titleId)
+    {
+        string path = s_cardApplicationRoot + titleId + "/sce_sys/param.sfo";
+        FsImageEntry sfoEntry = entries.FirstOrDefault(e => !e.IsDirectory && e.Path.Equals(path, StringComparison.OrdinalIgnoreCase))
+            ?? throw new InvalidDataException($"The card's application {titleId} has no sce_sys/param.sfo");
+        return new Sfo(Read(gro0, sfoEntry));
     }
 
     /// <summary>The title ID of the card's one application: the folder in gro0:app.</summary>
@@ -365,7 +393,8 @@ public static class VciInstaller
         }
     }
 
-    /// <summary>A read-only, seekable view of part of a stream (a partition of the card image).</summary>
+    /// <summary>A read-only, seekable view of part of a stream (a partition of the card image); past the stream's end
+    /// (a trimmed image) it reads the card's zeros.</summary>
     private sealed class StreamWindow(Stream inner, long start, long length) : Stream
     {
         private long _position;
@@ -396,8 +425,20 @@ public static class VciInstaller
                 buffer = buffer[..(int)left];
             }
 
-            inner.Position = start + _position;
-            int read = inner.Read(buffer);
+            int read = 0;
+            if (start + _position < inner.Length)
+            {
+                inner.Position = start + _position;
+                read = inner.Read(buffer);
+            }
+
+            if (read == 0)
+            {
+                // a trimmed image: the sectors it does not store are zeros
+                read = (int)Math.Min(buffer.Length, Math.Max(0, length - _position));
+                buffer[..read].Clear();
+            }
+
             _position += read;
             return read;
         }
@@ -430,8 +471,14 @@ public static class VciInstaller
 /// </summary>
 public static class InstallMedia
 {
-    /// <summary>A game card image.</summary>
+    /// <summary>A game card image (.vci).</summary>
     public const string Vci = "vci";
+
+    /// <summary>A game card image in the psvgamesd format (.psv).</summary>
+    public const string Psv = "psv";
+
+    /// <summary>The application of the game card image in the slot (Host/GameCardSlot.cs).</summary>
+    public const string CardInSlot = "game card in the slot";
 
     /// <summary>The answer for an application without a record.</summary>
     public const string NotRecorded = "not recorded (installed by an earlier version, from a package or a folder)";
@@ -446,6 +493,23 @@ public static class InstallMedia
         File.WriteAllText(Path.Combine(package, FileName), description);
     }
 
+    /// <summary>"game card in the slot (VCI 1.0)" when <paramref name="appDir"/> is gro0:app/&lt;id&gt; of the card
+    /// image in the slot (&lt;data&gt;/gamecard/&lt;card&gt;/gro0/app/&lt;id&gt;), else null.</summary>
+    private static string? InSlot(string appDir)
+    {
+        DirectoryInfo? gro0 = new DirectoryInfo(Path.TrimEndingDirectorySeparator(Path.GetFullPath(appDir))).Parent?.Parent;
+        DirectoryInfo? card = gro0?.Parent;
+        if (gro0 == null || card?.Parent == null || !gro0.Name.Equals("gro0", StringComparison.Ordinal)
+            || !card.Parent.Name.Equals(Host.GameCardSlot.FolderName, StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        string mark = Path.Combine(card.FullName, Host.GameCardSlot.CompleteMark);
+        string label = File.Exists(mark) ? File.ReadAllText(mark).Trim() : "";
+        return label.Length is > 0 and <= 60 && !label.Any(char.IsControl) ? $"{CardInSlot} ({label})" : CardInSlot;
+    }
+
     /// <summary>The F8 line's value for the application in <paramref name="appDir"/>.</summary>
     public static string Describe(string appDir)
     {
@@ -454,7 +518,7 @@ public static class InstallMedia
             string path = Io.Vfs.ResolveCaseInsensitive(appDir, "sce_sys/package/" + FileName);
             if (!File.Exists(path))
             {
-                return NotRecorded;
+                return InSlot(appDir) ?? NotRecorded;
             }
 
             string text = File.ReadAllText(path).Trim();

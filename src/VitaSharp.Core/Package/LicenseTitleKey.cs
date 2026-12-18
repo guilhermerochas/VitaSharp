@@ -42,12 +42,29 @@ public static class LicenseTitleKey
 
     private const byte KindAccount = 0, KindActivated = 2, KindFree = 0xD;
 
+    /// <summary>Where a card-bound licence keeps the hash of its card's packet 0x20 key.</summary>
+    private const int CardHashOffset = 0xE0;
+
     /// <summary>
     /// The title key of <paramref name="license"/> (0 and the key, or SceNpDrm's / the secure processor's error).
     /// <paramref name="activationData"/> is the unit's tm0:npdrm/act.dat (null: none); <paramref name="secureProcessor"/>
     /// verifies the licence and decrypts its key as the console's secure processor does (null on the emulated unit).
     /// </summary>
     public static int Get(ReadOnlySpan<byte> license, ReadOnlySpan<byte> activationData, Func<byte[], byte[]?>? secureProcessor, out byte[]? key)
+    {
+        return Get(license, activationData, secureProcessor, gameCard: null, out key);
+    }
+
+    /// <summary>
+    /// As <see cref="Get(ReadOnlySpan{byte}, ReadOnlySpan{byte}, Func{byte[], byte[]}, out byte[])"/>, with the game card
+    /// in the slot (<paramref name="gameCard"/>: an image whose keys authenticated it; null = no card). A licence bound
+    /// to a game card (flag 0x400) is taken as SceNpDrm 3.74 takes it (decompiled, study only): its +0xE0 (the SHA-1 of
+    /// the card's packet 0x20 key) goes to SceSblGcAuthMgr, which confirms it against the inserted card, else
+    /// <see cref="GameCard"/>; the key then comes out of key2 with the card's secret, as the card tools derive it
+    /// (<see cref="VciInstaller.DeriveKlicenseeFromCartSecret"/>). The bit test of +0xF4 against the card is not made.
+    /// </summary>
+    public static int Get(ReadOnlySpan<byte> license, ReadOnlySpan<byte> activationData, Func<byte[], byte[]?>? secureProcessor,
+                          GameCardImage? gameCard, out byte[]? key)
     {
         key = null;
         if (license.Length < LicenseSize)
@@ -64,7 +81,13 @@ public static class LicenseTitleKey
 
         if ((flags & 0x400) != 0)
         {
-            return GameCard;
+            if (gameCard == null || !license.Slice(CardHashOffset, GameCardImage.Packet20HashSize).SequenceEqual(gameCard.Packet20Hash))
+            {
+                return GameCard;
+            }
+
+            key = VciInstaller.DeriveKlicenseeFromCartSecret(gameCard.CartSecret, license);
+            return 0;
         }
 
         bool activated = activationData.Length >= 0x10;
