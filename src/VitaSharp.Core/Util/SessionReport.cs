@@ -402,6 +402,12 @@ public static class SessionReport
         }
 
         yield return VitaSharp.Core.Gpu.GpuQueue.GuestWaitReport(VitaSharp.Core.Hle.Modules.Display.FramesPresented);
+        // the game's own render width (dynamic resolution): the main scene's viewport per frame, since the last report
+        if (emu.Gpu.SceneViewports.Report() is { } viewportLine)
+        {
+            yield return viewportLine;
+        }
+
         // each process's scenes on the shared GPU: how long they stay open, held draws, waits (Gpu/GpuQueue.SceneTimes.cs)
         if (VitaSharp.Core.Gpu.GpuQueue.SceneTimesReport(emu, VitaSharp.Core.Hle.Modules.Display.FramesPresented) is { } sceneTimes)
         {
