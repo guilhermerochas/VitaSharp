@@ -608,8 +608,19 @@ Nenhum dos 7 jogos chama as 53 funções desta lista (F1 usa só as 9 já implem
   com um dump do FW 3.60 (módulo SceVideodecUser, não disponível nesta máquina: `fs/vs0` e `fs/os0` estão vazios) ou no
   ponto de chamada do primeiro jogo que importar.
 - **M4V (MPEG-4 Part 2):** decodificar com FFmpeg `AV_CODEC_ID_MPEG4`, criando um `H264Decoder` genérico ou um novo
-  `M4vDecoder` em `Media/`. Saída pelo mesmo `WritePicture`. O valor de `codecType` para M4V (presumivelmente
-  `SCE_VIDEODEC_TYPE_HW_M4VDEC`) está a confirmar e não está no header (só `HW_AVCDEC = 0x1001`).
+  `M4vDecoder` em `Media/`. Saída pelo mesmo `WritePicture`. **Implementado** (`Videodec.Mpeg4.cs`), conferido no
+  SceAvcodec 3.74: o `codecType` é **0x1002** (não está no header, que só tem `HW_AVCDEC = 0x1001`). Das chamadas de
+  biblioteca (`sceVideodecInitLibrary*`, `QueryMemSize*`) só as `Internal` o aceitam, com erros 0x806208xx. A consulta do
+  decodificador é {largura, altura, bytes do buffer de bitstream} (as públicas limitam a 0x500, 0x2D0 e 0x17C000), os
+  erros são 0x80620902 (valor) e 0x80620909 (ponteiro nulo), e a imagem tem 0x5C bytes, com o pts em +0x54.
+- **Callback de imagem (`sceAvcdecRegisterCallback*`):** **implementado** (`Videodec.Callbacks.cs`):
+  `(ctrl, UID de sceKernelCreateCallback, máscara de eventos)`, 6 lugares por processo; bits fora de 0x3B06 ou UID de
+  outro objeto dão 0x80620002, sem lugar 0x80620008. Cada imagem pronta notifica o callback com 2, na thread que o criou.
+  Não emitidos: o evento 4 (aceita mais entrada) e os de erro. `UnregisterCallback*(ctrl)` tira todos; a forma
+  `WithCbid` tira o indicado; nenhum encontrado é 0.
+- **Unidade em NAL (`SceAvcdecNalAu`, 0x30):** pts, dts, SPS em +0x10 e PPS em +0x18 (ponteiro, tamanho, sem start code),
+  dados em +0x20 (NALs com prefixo de tamanho), bytes do prefixo em +0x28 (1, 2 ou 4), em +0x2C quais conjuntos vêm
+  (bit 0 SPS, bit 1 PPS).
 - **Variantes `Internal` e `Nongameapp`:** FORA. São as entradas usadas por módulos do sistema (avplayer do VSH, apps
   não-jogo como Video/Browser). Um jogo importa a versão pública. Se uma aparecer, criar alias para a pública
   correspondente.
@@ -672,16 +683,16 @@ para a função pública indicada.
 | [ ] | sceAvcdecDecodeSetUserDataSei1FieldMemSizeNongameapp | 0xD037206A | — (SEI de user data) |
 | [ ] | sceAvcdecGetSeiPictureTimingInternal | 0x8EB07E2F | — |
 | [ ] | sceAvcdecGetSeiUserDataNongameapp | 0xD6B26396 | — |
-| [ ] | sceAvcdecRegisterCallbackInternal | 0x8FA94451 | — (callbacks de decodificação do sistema) |
-| [ ] | sceAvcdecRegisterCallbackNongameapp | 0x497F7EC7 | — |
-| [ ] | sceAvcdecUnregisterCallbackInternal | 0x24E905BF | — |
-| [ ] | sceAvcdecUnregisterCallbackNongameapp | 0xE07A91B5 | — |
-| [ ] | sceAvcdecUnregisterCallbackWithCbidInternal | 0x001069FB | — |
-| [ ] | sceAvcdecUnregisterCallbackWithCbidNongameapp | 0x7761522A | — |
+| [x] | sceAvcdecRegisterCallbackInternal | 0x8FA94451 | — (`Videodec.Callbacks.cs`) |
+| [x] | sceAvcdecRegisterCallbackNongameapp | 0x497F7EC7 | — (`Videodec.Callbacks.cs`) |
+| [x] | sceAvcdecUnregisterCallbackInternal | 0x24E905BF | — (`Videodec.Callbacks.cs`) |
+| [x] | sceAvcdecUnregisterCallbackNongameapp | 0xE07A91B5 | — (`Videodec.Callbacks.cs`) |
+| [x] | sceAvcdecUnregisterCallbackWithCbidInternal | 0x001069FB | — (`Videodec.Callbacks.cs`) |
+| [x] | sceAvcdecUnregisterCallbackWithCbidNongameapp | 0x7761522A | — (`Videodec.Callbacks.cs`) |
 | [ ] | sceAvcdecSetDecodeModeInternal | 0xF57CC2BC | sceAvcdecSetDecodeMode (0x1001: todos os bits menos 0x71; 0x1002: 0 a 2) |
 | [ ] | sceAvcdecSetLowDelayModeNongameapp | 0xD57F82C1 | — |
-| [ ] | sceM4vdecCreateDecoderInternal | 0x4D4CA34E | sceM4vdecCreateDecoder |
-| [ ] | sceM4vdecQueryDecoderMemSizeInternal | 0x84DC8101 | sceM4vdecQueryDecoderMemSize |
+| [ ] | sceM4vdecCreateDecoderInternal | 0x4D4CA34E | sceM4vdecCreateDecoder, sem os limites de tamanho |
+| [ ] | sceM4vdecQueryDecoderMemSizeInternal | 0x84DC8101 | sceM4vdecQueryDecoderMemSize, sem os limites de tamanho |
 
 ---
 

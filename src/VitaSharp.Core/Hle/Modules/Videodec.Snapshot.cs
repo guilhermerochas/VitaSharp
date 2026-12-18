@@ -39,7 +39,11 @@ public sealed partial class Videodec
     static void Replay(Decoder d, List<(long Pts, byte[] Data)> units, long lastTakenPts)
     {
         if (d.Codec == null || units.Count == 0) return;
-        if (d.ParamSets != null && ParameterSets(units[0].Data) == null) d.Codec.Send(d.ParamSets, units[0].Pts);
+        if (d.Mpeg4)
+        {
+            units[0] = (units[0].Pts, WithMpeg4Headers(d, units[0].Data));
+        }
+        else if (d.ParamSets != null && ParameterSets(units[0].Data) == null) d.Codec.Send(d.ParamSets, units[0].Pts);
         d.ResendParamSets = false;
         foreach (var (pts, data) in units)
         {
@@ -67,7 +71,9 @@ public sealed partial class Videodec
                 var units = new List<(long Pts, byte[] Data)>(count);
                 for (int u = 0; u < count; u++) { long pts = r.ReadInt64(); units.Add((pts, r.ReadBytes() ?? [])); }
                 long lastTaken = r.ReadInt64();
-                var d = new Decoder { Codec = VideoDecoders.CreateH264(new VideoDecoderOptions((int)w, (int)ht)), MaxWidth = w, MaxHeight = ht, Started = started, ParamSets = ps, ResendParamSets = ps != null };
+                bool mpeg4 = _mpeg4Decoders.Contains(h); // the generated fields are loaded before this
+                IVideoDecoder? codec = mpeg4 ? CreateMpeg4Codec() : VideoDecoders.CreateH264(new VideoDecoderOptions((int)w, (int)ht));
+                var d = new Decoder { Mpeg4 = mpeg4, Codec = codec, MaxWidth = w, MaxHeight = ht, Started = started, ParamSets = ps, ResendParamSets = ps != null };
                 _decoders[h] = d;
                 d.LastTakenPts = lastTaken;
                 Replay(d, units, lastTaken);

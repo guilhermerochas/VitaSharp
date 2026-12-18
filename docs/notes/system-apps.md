@@ -120,6 +120,13 @@ stopped there. The set-up calls now follow SceAvcodec, the calls with a work pic
 Covered by `VideodecSystemPlayerTests`; **playback in the app itself is not confirmed yet**. F8: a refused set-up call is
 on a `video decoder:` line with its arguments and code.
 
+**The app's two decoders** (read in the 3.74 code, study only). H.264: one thread feeds units as NAL units with the SPS and PPS
+apart (`sceAvcdecDecodeAuNalAuInternal`), another sleeps in a CB wait and takes pictures only after the decoder notified the
+kernel callback it registered (`sceAvcdecRegisterCallbackInternal`, events 0x3B02; a ready picture is 2). MPEG-4 part 2:
+codec type 0x1002 and a 0x5C-byte picture, one thread. Both are implemented (`Videodec.Callbacks.cs`, `Videodec.Mpeg4.cs`,
+tests `VideodecCallbackTests`, `VideodecMpeg4Tests`), not confirmed in the app yet. F8: the `video decoder:` line names the
+codec and says whether a callback is registered, with its events.
+
 ## Processes
 
 Each process is its own `Emulator` (kernel state, HLE modules, linker, mounts, code cache) and all share one
