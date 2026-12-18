@@ -237,9 +237,94 @@ static void check_neon_valid_sizes(void)
                  wrong, NEON_LOOPS * 8);
 }
 
+/* The same for the integer and VFP encodings: valid instructions next to the reserved ones (opcodes, sizes and fields the
+ * ARM ARM leaves undefined), the same ones in ARM and in Thumb code. */
+#define CORE_LOOPS 60000
+#define CORE_RESULTS 15
+
+static const unsigned int coreExpected[CORE_RESULTS] = {
+    0xFFE3005Eu, /* mls: c - a * b */
+    0x001D0009u, /* umaal, low word: a * b + 1 + 2 */
+    0x00000023u, /* umaal, high word */
+    0x00000040u, /* smmls: (c * 2^32 - a * b) >> 32 */
+    0x00050003u, /* pkhbt */
+    0x00070005u, /* pkhtb, asr #16 */
+    0x00000066u, /* uxtab */
+    0x00020001u, /* ssub16 */
+    0x0000000Du, /* clz */
+    0x11111111u, /* ldr with post-index (P = 0, W = 1) */
+    0x11111111u, /* ldr with a negative offset (P = 1, W = 0) */
+    0x0000002Eu, /* smlald, low word */
+    0x3F800000u, /* vcvt.f32.u32 and vdiv.f32: 100 / 100 */
+    0x64646464u, /* vdup.8 of 100 */
+    0x22222222u, /* vmov.32 to d0[1], vpush, vpop */
+};
+
+#define CORE_VALID_BODY(result, source)                                                                                \
+    unsigned int first, second;                                                                                        \
+    __asm__ volatile("mls %[x], %[a], %[b], %[c]\n\tstr %[x], [%[r], #0]\n\t"                                           \
+                     "mov %[x], #1\n\tmov %[y], #2\n\tumaal %[x], %[y], %[a], %[b]\n\t"                                   \
+                     "str %[x], [%[r], #4]\n\tstr %[y], [%[r], #8]\n\t"                                                 \
+                     "smmls %[x], %[a], %[b], %[c]\n\tstr %[x], [%[r], #12]\n\t"                                        \
+                     "pkhbt %[x], %[a], %[b]\n\tstr %[x], [%[r], #16]\n\t"                                             \
+                     "pkhtb %[x], %[a], %[b], asr #16\n\tstr %[x], [%[r], #20]\n\t"                                    \
+                     "uxtab %[x], %[c], %[b]\n\tstr %[x], [%[r], #24]\n\t"                                             \
+                     "ssub16 %[x], %[a], %[b]\n\tstr %[x], [%[r], #28]\n\t"                                            \
+                     "clz %[x], %[a]\n\tstr %[x], [%[r], #32]\n\t"                                                     \
+                     "mov %[y], %[s]\n\tldr %[x], [%[y]], #4\n\tstr %[x], [%[r], #36]\n\t"                             \
+                     "ldr %[x], [%[y], #-4]\n\tstr %[x], [%[r], #40]\n\t"                                              \
+                     "mov %[x], #5\n\tmov %[y], #0\n\tsmlald %[x], %[y], %[a], %[b]\n\tstr %[x], [%[r], #44]\n\t"     \
+                     "vmov s0, %[c]\n\tvcvt.f32.u32 s0, s0\n\tvdiv.f32 s0, s0, s0\n\tvstr s0, [%[r], #48]\n\t"       \
+                     "vdup.8 d1, %[c]\n\tvstr s2, [%[r], #52]\n\t"                                                    \
+                     "ldr %[x], [%[s], #4]\n\tvmov.32 d0[1], %[x]\n\tvpush {d0}\n\tvmov.i32 d0, #0\n\tvpop {d0}\n\t"    \
+                     "vstr s1, [%[r], #56]\n\t"                                                                       \
+                     : [x] "=&r"(first), [y] "=&r"(second)                                                             \
+                     : [a] "r"(0x00070003u), [b] "r"(0x00050002u), [c] "r"(100u), [s] "r"(source), [r] "r"(result)     \
+                     : "d0", "d1", "cc", "memory")
+
+static void __attribute__((noinline, target("arm"))) core_valid_arm(unsigned int *result, const unsigned int *source)
+{
+    CORE_VALID_BODY(result, source);
+}
+
+static void __attribute__((noinline, target("thumb"))) core_valid_thumb(unsigned int *result, const unsigned int *source)
+{
+    CORE_VALID_BODY(result, source);
+}
+
+static void check_core_valid_encodings(void)
+{
+    static const unsigned int source[2] = {0x11111111u, 0x22222222u};
+    int wrong = 0;
+    int firstWord = -1;
+    unsigned int firstWrong = 0;
+    for (int i = 0; i < CORE_LOOPS; i++)
+    {
+        unsigned int result[2][CORE_RESULTS];
+        core_valid_arm(result[0], source);
+        core_valid_thumb(result[1], source);
+        for (int word = 0; word < 2 * CORE_RESULTS; word++)
+        {
+            unsigned int value = result[word / CORE_RESULTS][word % CORE_RESULTS];
+            if (value != coreExpected[word % CORE_RESULTS])
+            {
+                if (wrong == 0)
+                {
+                    firstWord = word;
+                    firstWrong = value;
+                }
+                wrong++;
+            }
+        }
+    }
+    result_check(AREA, "core_valid_encodings_next_to_reserved", wrong == 0, "first wrong: word %d (ARM 0-%d, then Thumb) = 0x%08X, %d wrong",
+                 firstWord, CORE_RESULTS - 1, firstWrong, wrong);
+}
+
 void test_vfp_nan_run(void)
 {
     check_neon_valid_sizes();
+    check_core_valid_encodings();
     check_fpscr_mask();
     check_vmsr_same_mode();
     /* the reference test's case: vnmls s31, s29, s27, d a negative quiet NaN, IEEE mode */

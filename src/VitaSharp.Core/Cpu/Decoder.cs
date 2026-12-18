@@ -36,6 +36,12 @@ public static class Decoder
         var d = new DecodedInst { Raw = ins, Address = addr, Size = 4, Cond = (byte)(ins >> 28) };
         bool writesPc;
         d.Op = DecodeArmOp(ins, out writesPc);
+        if (CoreUndefined.IsUndefined(d.Op, ins))
+        {
+            d.Op = Op.A32_Udf;
+            writesPc = true;
+        }
+
         if (writesPc)
         {
             d.Flags |= InstFlags.EndsBlock;
@@ -652,6 +658,12 @@ public static class Decoder
     {
         var d = new DecodedInst { Raw = ins, Address = addr, Size = 4, Cond = inIt ? itCond : (byte)14 };
         d.Op = DecodeT32Op(ins, ref d.Raw, out bool writesPc, ref d.Cond);
+        if (CoreUndefined.IsUndefined(d.Op, ins))
+        {
+            d.Op = Op.T32_Udf;
+            writesPc = true;
+        }
+
         if (writesPc)
         {
             d.Flags |= InstFlags.EndsBlock;
