@@ -194,7 +194,10 @@ public sealed partial class SpirvDirectParityTests
     public void MemoryAndIndexRegistersDrawThePixelsOfTheGlsl(bool vectorLoads)
     {
         using IDisposable driver = SoftwareVulkan.Use();
-        string[] names = [.. s_memoryPrograms.Keys.Where(name => !name.Contains("store", StringComparison.Ordinal))];
+        // not drawn: the offsets 0xFFFFFFF0 and 0x0FFFFFF0, hundreds of MB past the buffer. Their loads are behind a bounds
+        // test, in the GLSL as in the SPIR-V, but drawing them on SwiftShader (no robustBufferAccess) took the test host
+        // down in 1 of 4 to 12 runs, right after them and with the GLSL as well. Their modules are checked above.
+        string[] names = [.. s_memoryPrograms.Keys.Where(name => !name.Contains("store", StringComparison.Ordinal) && !name.Contains("FFFFF", StringComparison.Ordinal))];
         byte[][] programs = [.. names.Select(name => s_memoryPrograms[name])];
         List<byte[]> glsl = Render(programs, direct: false, out _, draw: MemoryScene, adjust: options => options with { VectorLoads = vectorLoads });
         List<byte[]> spirv = Render(programs, direct: true, out string report, draw: MemoryScene, adjust: options => options with { VectorLoads = vectorLoads });
