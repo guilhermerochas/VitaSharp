@@ -71,7 +71,7 @@ public sealed class PerfWindow
         double processPercent = 100.0 * (now.ProcessCpuMs - before.ProcessCpuMs) / (seconds * 1000.0 * Math.Max(1, cpus));
         Gpu.GpuWorkerMeter.Snapshot worker = now.Worker.Since(before.Worker);
         // the GPU worker's host time by kind of command and its own CPU (none counted: a reading without a renderer)
-        string workerSplit = "";
+        string workerSplit = worker.IsEmpty || frames <= 0 ? "" : "; " + worker.Describe(frames);
         return string.Format(inv, "PERF window (frames {0}-{1}, {2:F1} s): {3}; {4} of {5} logical CPUs, this process {6:F0}%{7}",
             before.Frame, now.Frame, seconds, gpu, machine, cpus, processPercent, workerSplit);
     }

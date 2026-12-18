@@ -1843,11 +1843,11 @@ public sealed class SessionCapture : IPresentTap, IRandomHook, IDisposable
     /// <summary>The header of timeline.tsv; new columns go at the end, so older readers find theirs. workerMs and
     /// workerCpuMs are the GPU worker's time in commands and its own CPU since the previous present
     /// (<see cref="GpuWorkerMeter"/>).</summary>
-    internal const string TimelineHeader = "# present\tflip\tvblank\tguestUs\tflipMs\tpresentMs\tintervalMs\tgpuMs\tdraws\tscenes\tnewShaders\tnewPipelines\thitch\thitchMs\tfb\tsize\tpreroll\tpictureBytes\tvisTests\tvisVisible";
+    internal const string TimelineHeader = "# present\tflip\tvblank\tguestUs\tflipMs\tpresentMs\tintervalMs\tgpuMs\tdraws\tscenes\tnewShaders\tnewPipelines\thitch\thitchMs\tfb\tsize\tpreroll\tpictureBytes\tvisTests\tvisVisible\tworkerMs\tworkerCpuMs";
 
     /// <summary>One line of timeline.tsv (pure, unit-tested).</summary>
     internal static string TimelineLine(in PresentInfo presentInfo, byte flags, int bytes, long startNs) => string.Create(CultureInfo.InvariantCulture,
-        $"{presentInfo.Present}\t{presentInfo.Flip}\t{presentInfo.VBlank}\t{presentInfo.GuestUs}\t{(presentInfo.FlipNs - startNs) / 1e6:F3}\t{(presentInfo.PresentNs - startNs) / 1e6:F3}\t{presentInfo.IntervalMs:F2}\t{presentInfo.GpuMs:F2}\t{presentInfo.Draws}\t{presentInfo.Scenes}\t{presentInfo.NewShaders}\t{presentInfo.NewPipelines}\t{(string.IsNullOrEmpty(presentInfo.Hitch) ? "-" : presentInfo.Hitch)}\t{presentInfo.HitchMs:F2}\t0x{presentInfo.Address:X8}\t{presentInfo.SrcW}x{presentInfo.SrcH}\t{((flags & FramesFile.FlagPreRoll) != 0 ? 1 : 0)}\t{bytes}\t{presentInfo.VisTests}\t{presentInfo.VisVisible}");
+        $"{presentInfo.Present}\t{presentInfo.Flip}\t{presentInfo.VBlank}\t{presentInfo.GuestUs}\t{(presentInfo.FlipNs - startNs) / 1e6:F3}\t{(presentInfo.PresentNs - startNs) / 1e6:F3}\t{presentInfo.IntervalMs:F2}\t{presentInfo.GpuMs:F2}\t{presentInfo.Draws}\t{presentInfo.Scenes}\t{presentInfo.NewShaders}\t{presentInfo.NewPipelines}\t{(string.IsNullOrEmpty(presentInfo.Hitch) ? "-" : presentInfo.Hitch)}\t{presentInfo.HitchMs:F2}\t0x{presentInfo.Address:X8}\t{presentInfo.SrcW}x{presentInfo.SrcH}\t{((flags & FramesFile.FlagPreRoll) != 0 ? 1 : 0)}\t{bytes}\t{presentInfo.VisTests}\t{presentInfo.VisVisible}\t{presentInfo.WorkerMs:F2}\t{presentInfo.WorkerCpuMs:F2}");
 
     /// <summary>
     /// The session.txt line of the crash-safe recording: the control file the recording had while it ran (its name: the

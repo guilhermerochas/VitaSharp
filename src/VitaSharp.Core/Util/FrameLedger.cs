@@ -283,6 +283,15 @@ public static class FrameLedger
             ms[i] = (totals[i] - last[i]) * 1000.0 / Stopwatch.Frequency;
         }
 
+        // the GPU worker's timeline: idle (with the wait going on now, when the caller measured it), held for the display,
+        // fence and dump writer waits, and its commands (which contain its own shader, pipeline, texture and writeback
+        // work); the rest of the interval is worker time that none of these counters has
+        double workerMs = ms[(int)Cat.GpuWorker];
+        double idleMs = detail.Threads != null ? detail.GpuIdleTicks * 1000.0 / Stopwatch.Frequency : ms[(int)Cat.GpuIdle];
+        double unattributedMs = intervalMs - idleMs - ms[(int)Cat.DisplayHold] - ms[(int)Cat.FenceWait] - ms[(int)Cat.DumpWait] - workerMs;
+        ms[(int)Cat.GpuWorker] = Math.Max(0, workerMs - ms[(int)Cat.ShaderTranslate] - ms[(int)Cat.ShaderCompile] - ms[(int)Cat.ShaderPackLoad]
+            - ms[(int)Cat.PipelineCreate] - ms[(int)Cat.TextureUpload] - ms[(int)Cat.Writeback] - ms[(int)Cat.ShaderWait]);
+
         var sb = new System.Text.StringBuilder(160);
         sb.Append(System.Globalization.CultureInfo.InvariantCulture, $"[hitch] present {frame}: {intervalMs:F0} ms since the previous one;");
         bool any = false;
@@ -332,6 +341,12 @@ public static class FrameLedger
         }
 
         AppendNotTheGames(sb, ms, pausedGcs, any || !notTheGamesInInterval);
+        if (workerMs > 0 && unattributedMs >= 1)
+        {
+            sb.Append(System.Globalization.CultureInfo.InvariantCulture,
+                $"; unattributed {unattributedMs:F0} ms (GPU worker time in none of its counters: between commands, or a command still running)");
+        }
+
         if (detail.Threads != null)
         {
             AppendDetail(sb, intervalMs, detail);

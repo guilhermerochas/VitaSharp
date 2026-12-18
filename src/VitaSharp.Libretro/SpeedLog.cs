@@ -115,7 +115,9 @@ internal sealed class SpeedLog(Emulator emulator)
         GpuWorkerMeter.Snapshot worker = now.Worker.Since(before.Worker);
         // the worker's time by kind of command and its own CPU: wall time with little CPU is a blocking call or a
         // preempted thread, CPU in one kind of command is that command's work
-        string workerSplit = "";
+        string workerSplit = worker.IsEmpty
+            ? ""
+            : string.Create(CultureInfo.InvariantCulture, $"{worker.Describe(frames)}, outside commands {Math.Max(0, worked - worker.Ticks * ms) / frames:F1} ms; ");
         return string.Create(CultureInfo.InvariantCulture,
             $"libretro: speed: {(now.Frames - before.Frames) * 1000 / period:F1} frames/s of the game; per frame: GPU thread worked {worked / frames:F1} ms (textures {(now.Uploads - before.Uploads) * ms / frames:F1}), waited {held * ms / frames:F1} for the display and {fences * ms / frames:F1} for the GPU, game waited {(now.GuestWaits - before.GuestWaits) * ms / frames:F1} for GPU and display; {workerSplit}"
             + $"a button reaches the game in {buttonMs:F1} ms, a picture waits {pictureMs:F1} ms for the frontend (retro_run waited for {waits.Arrived} in time, {waits.Late} late); retro_run {frontend.Calls * 1000 / period:F1}/s, each: game {frontend.Game * ms / frontend.Calls:F1} ms, sound {frontend.Sound * ms / frontend.Calls:F1}, picture {frontend.Picture * ms / frontend.Calls:F1}, frontend {frontend.Between * ms / frontend.Calls:F1} (longest {frontend.LongestBetween * ms:F0})");

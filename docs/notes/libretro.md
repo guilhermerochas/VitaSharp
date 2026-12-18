@@ -321,10 +321,10 @@ RetroArch writes no log file unless the player turns it on, so the core keeps it
 window's size (Windows); keys of the keyboard have no name there.
 
 Every 600 calls of `retro_run` (ten seconds at 60 Hz) `SpeedLog.cs` writes `libretro: speed:`: the game's frames per second; per frame, the
-GPU thread's work and waits and the game's wait for GPU and display; the time from a button's change to the game's read of it, and from a
+GPU thread's work and waits (the work split by kind of command, with the time outside commands and the worker's own CPU: `GPU worker in commands ...`) and the game's wait for GPU and display; the time from a button's change to the game's read of it, and from a
 finished picture to the frontend's call that takes it, with how many of the calls' waits for a picture (`PictureWait`) got it in
 time and how many ran out; and the calls per second with the time each part of a call takes, `frontend` being
-the time between two calls. A `PERF window` line follows, with the GPU time, the machine's load and, on NVIDIA, the GPU's clocks. Every
+the time between two calls. A `PERF window` line follows, with the GPU time, the GPU worker's time by kind of command and its CPU, the machine's load and, on NVIDIA, the GPU's clocks. Every
 sixth time the log also gets the periodic report of the desktop (`SessionReport.PeriodicLines`: threads, GC, GPU).
 
 The file is open for the whole session and flushed every 500 ms (warnings and errors at once). Windows keeps a file's size and date in

@@ -35,7 +35,7 @@ public static unsafe partial class GpuWorkerMeter
     public static readonly string[] Names = ["draw", "beginScene", "endScene", "present", "callback", "other", "idleWork"];
 
     /// <summary><see cref="EnvVars.GpuWorkerSplit"/>=0 turns the meter off: no clock is read and the lines have no split.</summary>
-    private static readonly bool s_enabled = Environment.GetEnvironmentVariable(EnvVars.GpuWorkerSplit) is "not yet";
+    private static readonly bool s_enabled = Environment.GetEnvironmentVariable(EnvVars.GpuWorkerSplit) != "0";
 
     private static readonly long[] s_ticks = new long[(int)Kind.Count];
     private static long s_cpuNs;
@@ -46,7 +46,15 @@ public static unsafe partial class GpuWorkerMeter
     private static bool s_threadCpuStarted;
 
     /// <summary>The kind of <paramref name="command"/>.</summary>
-    public static Kind KindOf(GpuCommand command) => Kind.Other;
+    public static Kind KindOf(GpuCommand command) => command switch
+    {
+        DrawCommand => Kind.Draw,
+        BeginSceneCommand => Kind.BeginScene,
+        EndSceneCommand => Kind.EndScene,
+        PresentCommand => Kind.Present,
+        CallbackCommand => Kind.Callback,
+        _ => Kind.Other,
+    };
 
     /// <summary>The waits counted elsewhere so far (fence waits, display holds, dump writer waits): a command's time
     /// is its wall time minus how much these grew during it. (Plain 64-bit reads: Interlocked.Read is a locked
@@ -146,6 +154,11 @@ public static unsafe partial class GpuWorkerMeter
     /// the calibration of the whole run so far, or the thread times of the interval before 0.5 s of CPU (pure).</summary>
     internal static long WindowsNanos(long kiloCycles, long threadTimes100Ns, long kiloCyclesSinceStart, long threadTimesSinceStart100Ns)
     {
+        if (threadTimesSinceStart100Ns >= 5_000_000 && kiloCyclesSinceStart > 0)
+        {
+            return (long)(kiloCycles * (threadTimesSinceStart100Ns * 100.0 / kiloCyclesSinceStart));
+        }
+
         return threadTimes100Ns * 100;
     }
 
