@@ -65,10 +65,17 @@ public sealed class RendererOverlappingFetchTests(GuestMemoryFixture fx)
     /// </summary>
     [SoftwareVulkanTheory]
     [MemberData(nameof(Cases))]
-    public void OverlappingPrimitivesOfOneDrawReadWhatTheEarlierOnesWrote(string caseName)
+    public void OverlappingPrimitivesOfOneDrawReadWhatTheEarlierOnesWrote(string caseName) => AssertOrdered(caseName, direct: false);
+
+    /// <summary>The same with the SPIR-V the translator writes itself (the surface with gamma falls back to GLSL).</summary>
+    [SoftwareVulkanTheory]
+    [MemberData(nameof(Cases))]
+    public void OverlappingPrimitivesAreOrderedInTheDirectModules(string caseName) => AssertOrdered(caseName, direct: true);
+
+    private void AssertOrdered(string caseName, bool direct)
     {
         Case c = ByName(caseName);
-        (Result small, Result large, DeviceFeatures device) = Run(c);
+        (Result small, Result large, DeviceFeatures device) = Run(c, direct);
 
         uint keep = c.Background;
         uint once = c.Background ^ c.Xor;
@@ -133,12 +140,12 @@ public sealed class RendererOverlappingFetchTests(GuestMemoryFixture fx)
         }
     }
 
-    private (Result Small, Result Large, DeviceFeatures Device) Run(Case c)
+    private (Result Small, Result Large, DeviceFeatures Device) Run(Case c, bool direct)
     {
         using IDisposable driver = SoftwareVulkan.Use();
         // rasterization-order access masked: a device with it and with interlock (Mesa's lavapipe) takes the interlock
         // path, as NVIDIA and Intel desktop do; SwiftShader has neither
-        VulkanRenderer renderer = new(new VulkanRendererOptions { VSync = false, AsyncShaders = false, AsyncPipelines = false, GpuQuirks = "-RasterizationOrderColor" });
+        VulkanRenderer renderer = new(new VulkanRendererOptions { VSync = false, AsyncShaders = false, AsyncPipelines = false, GpuQuirks = "-RasterizationOrderColor", SpirvDirect = direct });
         using HleHarness harness = new(fx, "overlapfetch");
         try
         {

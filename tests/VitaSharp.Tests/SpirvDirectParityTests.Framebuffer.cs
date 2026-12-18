@@ -76,4 +76,22 @@ public sealed partial class SpirvDirectParityTests
             }
         }
     }
+
+    /// <summary>The conversions of a surface with gamma are GLSL functions: the direct path gives the shader to glslang, with
+    /// the same text as without it.</summary>
+    [ShadercTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void TheInterlockOfASurfaceWithGammaIsCompiledFromGlsl(bool samples)
+    {
+        var hints = new ShaderHints([0, 0, 0, 0x0C000000], [], 0, FetchInterlock: true, InterlockSrgb: true, InterlockSamples: samples);
+        byte[] gxp = RendererTextureTests.SamplingFragmentGxp(fragColor: true);
+        GeneratedShader shader = Direct(gxp, hints, s_options);
+
+        Assert.Null(shader.Spirv);
+        Assert.Equal("pixel interlock on a surface with gamma", shader.GlslReason);
+        Assert.Equal(ShaderGenerator.Generate(new GxpProgram(gxp, 0x81000000), hints, s_options).Glsl, shader.Glsl);
+        using var compiler = new ShaderCompiler(null);
+        Assert.True(compiler.Compile(shader.Glsl, vertex: false, out string? error) != null, error);
+    }
 }
