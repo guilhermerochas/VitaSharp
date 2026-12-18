@@ -18,12 +18,13 @@ public struct Operand
     public Sw[] Swizzle;
     public DataType Type;
     public int Index; // 0..2 = src0..src2, 3 = dest (repeat increment tables)
+    public bool IndexCountsPairs; // an indexed operand of 64 bits: its index register counts pairs of words
 
     public static Operand Make(int index) => new() { Num = 0, Bank = Bank.Invalid, Swizzle = [Sw.X, Sw.Y, Sw.Z, Sw.W], Type = DataType.F32, Index = index };
 
     public readonly bool IsSame(in Operand o, int mask)
     {
-        if (o.Bank != Bank || o.Num != Num)
+        if (o.Bank != Bank || o.Num != Num || o.IndexCountsPairs != IndexCountsPairs)
         {
             return false;
         }
@@ -539,10 +540,22 @@ public sealed partial class UsseTranslator
         return _emitter.WordAt(b, idx);
     }
 
-    /// <summary>The first word an indexed operand names: index register <paramref name="register"/> counts pairs of words.</summary>
-    private Val IndexedBase(int register, int offset) =>
-        _emitter.Apply(ShaderOp.Add, 'i', 1, _emitter.Apply(ShaderOp.Multiply, 'i', 1, _emitter.IndexRegister(register), Literal(2)), Literal(offset))
+    /// <summary>The first word an indexed operand names, plus <paramref name="shift"/>: the index register counts registers of the
+    /// operand's width, pairs of words for a double (64-bit) operand and single words for a 32-bit one. Jak and Daxter's
+    /// alpha test picks one of three words in a row (its result for less, equal and greater) with a 32-bit operand.</summary>
+    private Val IndexedBase(in Operand operand, int shift)
+    {
+        int register = operand.Bank == Bank.Indexed1 ? 0 : 1;
+        int offset = IndexedOffset(operand.Num) + shift;
+        Val index = _emitter.IndexRegister(register);
+        if (!operand.IndexCountsPairs)
+        {
+            return _emitter.Apply(ShaderOp.Add, 'i', 1, index, Literal(offset)).As($"(idx[{register}] + {offset})");
+        }
+
+        return _emitter.Apply(ShaderOp.Add, 'i', 1, _emitter.Apply(ShaderOp.Multiply, 'i', 1, index, Literal(2)), Literal(offset))
             .As($"(idx[{register}] * 2 + {offset})");
+    }
 
     private Val DynamicWord(Val dynBase, int rel) => _emitter.Apply(ShaderOp.Add, 'i', 1, dynBase, Literal(rel)).As($"{dynBase} + {rel}");
 
@@ -874,9 +887,7 @@ public sealed partial class UsseTranslator
         if (indexed)
         {
             bank = IndexedBaseBank(op.Num);
-            int addOff = IndexedOffset(op.Num) + shift;
-            int idxReg = op.Bank == Bank.Indexed1 ? 0 : 1;
-            dynBase = IndexedBase(idxReg, addOff);
+            dynBase = IndexedBase(op, shift);
         }
 
         Val W(int rel) => dynBase is { } indexBase ? WordDyn(bank, DynamicWord(indexBase, rel)) : ReadWord(bank, baseWord + rel);
@@ -1010,7 +1021,7 @@ public sealed partial class UsseTranslator
         if (indexed)
         {
             bank = IndexedBaseBank(dest.Num);
-            dynBase = IndexedBase(dest.Bank == Bank.Indexed1 ? 0 : 1, IndexedOffset(dest.Num) + off);
+            dynBase = IndexedBase(dest, off);
         }
         else if (BankName(bank) == "")
         {
@@ -1248,12 +1259,13 @@ public sealed partial class UsseTranslator
     /// as a primary-attribute one: the reVC vertex lighting loop of GTA: Vice City's port tested its light table in pa
     /// instead of sa, always found 0 and left the lit models black.)
     /// </summary>
-    private static void CanonicalIndexed(ref Operand r, int regBits)
+    private static void CanonicalIndexed(ref Operand r, bool dbl, int regBits)
     {
         int offsetBits = regBits - 2;
         int enc = (r.Num >> offsetBits) & 3;
         int offset = r.Num & ((1 << offsetBits) - 1);
         r.Num = (enc << IndexedBankShift) | offset;
+        r.IndexCountsPairs = dbl;
     }
 
     private static Bank IndexedBaseBank(int num) => ((num >> IndexedBankShift) & 3) switch
@@ -1270,7 +1282,7 @@ public sealed partial class UsseTranslator
     {
         if (r.Bank is Bank.Indexed1 or Bank.Indexed2)
         {
-            CanonicalIndexed(ref r, regBits);
+            CanonicalIndexed(ref r, dbl, regBits);
         }
 
         CheckRegInternal(ref r, dbl, regBits);

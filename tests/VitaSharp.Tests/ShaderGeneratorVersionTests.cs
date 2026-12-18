@@ -20,11 +20,11 @@ namespace VitaSharp.Tests;
 public sealed class ShaderGeneratorVersionTests
 {
     /// <summary>The version the hash below was recorded with.</summary>
-    private const int RecordedVersion = 44;
+    private const int RecordedVersion = 45;
     /// <summary>The <see cref="TranslationHash"/> of <see cref="RecordedVersion"/>.</summary>
-    private const string RecordedHash = "2A3BE3A6448395BB";
+    private const string RecordedHash = "B908DE7BBF52DD21";
     /// <summary>The same programs without clip distances (<see cref="ShaderGenerator.FarPlaneClip.Hardware"/>).</summary>
-    private const string RecordedHardwareHash = "C5A6A771F6D42977";
+    private const string RecordedHardwareHash = "3988C94EC357DC8F";
 
     private static GxpProgram CodeProgram(ulong[] code, bool fragment, uint address)
     {
