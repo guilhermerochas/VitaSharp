@@ -173,11 +173,50 @@ public sealed partial class SpirvDirectParityTests(GuestMemoryFixture fx)
         Assert.NotEqual(VulkanRenderer.CompilerKey(0, false), VulkanRenderer.CompilerKey(0, true));
     }
 
+    /// <summary>
+    /// The programs whose pixels are defined: a fragment program's output registers start uncleared (they may hold the
+    /// word an earlier program left in the tile, ShaderGenerator), so a program that reads one it never wrote draws
+    /// whatever the driver leaves in an uninitialised variable, which differs between two pipelines on MoltenVK.
+    /// </summary>
+    private static List<(ulong Code, GeneratedShader Shader)> DefinedPrograms(List<(ulong Code, GeneratedShader Shader)> programs)
+    {
+        return programs.FindAll(program => !ReadsTheOutputBank(program.Shader));
+    }
+
+    private static bool ReadsTheOutputBank(GeneratedShader shader)
+    {
+        string body = shader.Glsl[(shader.Glsl.IndexOf("// 0: ", StringComparison.Ordinal) + 1)..];
+        return s_outputBankRead.IsMatch(body);
+    }
+
+    private static readonly Regex s_outputBankRead = new(@"(?<![A-Za-z0-9_])o\[", RegexOptions.CultureInvariant);
+
+    [Fact]
+    public void ThePixelComparisonLeavesOutTheProgramsThatReadUnwrittenOutputs()
+    {
+        List<(ulong Code, GeneratedShader Shader)> programs = CoveredPrograms(out _);
+        List<(ulong Code, GeneratedShader Shader)> defined = DefinedPrograms(programs);
+        int reading = programs.Count(program => ReadsTheOutputBank(program.Shader));
+        Assert.True(reading > 0, "no covered program reads the output bank: the case is gone");
+        Assert.Equal(programs.Count - reading, defined.Count);
+        Assert.DoesNotContain(defined, program => ReadsTheOutputBank(program.Shader));
+        // the programs the macOS run saw drawing other pixels read o[] (CI 50212789350, 50214124549)
+        foreach (ulong code in new ulong[] { 0x28722AF650499056, 0x20934E5A50346883, 0x3010024A70389803, 0x0841BF1640323F65 })
+        {
+            (ulong Code, GeneratedShader Shader) program = programs.Find(candidate => candidate.Code == code);
+            if (program.Shader != null)
+            {
+                Assert.True(ReadsTheOutputBank(program.Shader), $"{code:X16} does not read the output bank");
+                Assert.DoesNotContain(defined, candidate => candidate.Code == code);
+            }
+        }
+    }
+
     [SoftwareVulkanFact]
     public void TheDirectModulesDrawThePixelsOfTheGlsl()
     {
         using IDisposable driver = SoftwareVulkan.Use();
-        ulong[] codes = [.. CoveredPrograms(out _).Select(program => program.Code)];
+        ulong[] codes = [.. DefinedPrograms(CoveredPrograms(out _)).Select(program => program.Code)];
         Assert.NotEmpty(codes);
         Drawing[] drawings = [.. codes.Select(code => Drawing.Of(FragmentGxp(code))), Drawing.Of(UniformFragmentGxp())];
         List<byte[]> glsl = Render(drawings, direct: false, out string glslReport), spirv = Render(drawings, direct: true, out string directReport);
