@@ -25,10 +25,48 @@ public sealed class CodePrecompilerTargetsTests(GuestMemoryFixture fixture)
         return exits;
     }
 
-    [Fact]
-    public void TbbCasesComeFromTheTableBoundedByTheCompareBefore()
+    /// <summary>Where the code of <see cref="TbbCases"/> starts in its memory: after zeros of its own, since the compare is
+    /// read together with the halfword before it, which at offset 0 is whatever an earlier test left there.</summary>
+    private const uint CodeOffset = 0x10;
+
+    /// <summary>What <see cref="CodePrecompiler.JumpTableTargets"/> decides from, for the message of a failure: the
+    /// halfwords from the one before <paramref name="code"/> (and its block) to the table, and whether they are mapped.</summary>
+    private static string Describe(uint code, List<(uint Pc, bool Thumb)> targets)
     {
-        uint code = fixture.Memory.Alloc(0x1000, "precompile tbb");
+        static string Half(uint address) => GuestMemory.IsMapped(address) ? $"{GuestMemory.Read<ushort>(address):X4}" : "unmapped";
+        IEnumerable<string> halfwords = Enumerable.Range(0, 8).Select(i => Half(code - 2 + 2 * (uint)i));
+        return $"targets [{string.Join(", ", targets.Select(t => $"{t.Pc:X8}"))}]; code at {code:X8} in {AddressSpace.Current}, after '{GuestMemory.Instance?.FindBlock(code - 2)?.Name}'; "
+            + $"the halfword before it, then CMP, B<c>, TBB, table: {string.Join(' ', halfwords)}";
+    }
+
+    [Fact]
+    public void TbbCasesComeFromTheTableBoundedByTheCompareBefore() => TbbCases(fixture.Memory.Alloc(0x1000, "precompile tbb"));
+
+    /// <summary>
+    /// The same when the memory right before holds another test's data. A compare is read backwards from the branch, so a
+    /// 0xE92D just before it makes the pair a 32-bit instruction: code that starts a block depended on its neighbour.
+    /// </summary>
+    [Theory]
+    [InlineData(0xE92D)]
+    [InlineData(0xF7FF)]
+    [InlineData(0xFFFF)]
+    public void TbbCasesDoNotDependOnTheMemoryBeforeTheirBlock(int halfwordBefore)
+    {
+        uint memory = fixture.Memory.Alloc(0x2000, "precompile tbb after data");
+        try
+        {
+            W16(memory + 0x0FFE, (ushort)halfwordBefore);
+            TbbCases(memory + 0x1000);
+        }
+        finally
+        {
+            fixture.Memory.Free(memory);
+        }
+    }
+
+    private static void TbbCases(uint memory)
+    {
+        uint code = memory + CodeOffset;
         W16(code + 0x00, 0x2803); // cmp r0, #3
         W16(code + 0x02, 0xD810); // bhi default
         W16(code + 0x04, 0xE8DF); // tbb [pc, r0]
@@ -39,7 +77,8 @@ public sealed class CodePrecompilerTargetsTests(GuestMemoryFixture fixture)
         GuestMemory.Write(code + 0x0A, (byte)4);
         GuestMemory.Write(code + 0x0B, (byte)4);
         GuestMemory.Write(code + 0x0C, (byte)0x7F); // past the bound: not a case
-        Assert.Equal([(code + 0x0C, true), (code + 0x0E, true), (code + 0x10, true), (code + 0x10, true)], TableTargets(code + 0x04));
+        List<(uint Pc, bool Thumb)> targets = TableTargets(code + 0x04);
+        Assert.True(targets.SequenceEqual([(code + 0x0C, true), (code + 0x0E, true), (code + 0x10, true), (code + 0x10, true)]), Describe(code, targets));
 
         // BHS/BCS: the bound itself is out of range (n entries)
         W16(code + 0x02, 0xD210); // bcs default
