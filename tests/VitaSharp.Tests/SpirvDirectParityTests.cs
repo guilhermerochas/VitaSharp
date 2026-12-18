@@ -189,7 +189,11 @@ public sealed partial class SpirvDirectParityTests(GuestMemoryFixture fx)
         Assert.True(pictures > codes.Length / 4, $"only {pictures} different pictures in {codes.Length} programs");
     }
 
-    private List<byte[]> Render(byte[][] programs, bool direct, out string report, string gpuQuirks = "", float firstW = 1)
+    /// <summary>Draws and presents one frame of <see cref="Render"/>.</summary>
+    private delegate void DrawFrame(HleHarness harness, RendererTextureTests.Workload workload, Gxm gxm, uint[] programs, int index, uint triangle, uint texture);
+
+    /// <param name="draw">the frame of each program (null: a triangle with it)</param>
+    private List<byte[]> Render(byte[][] programs, bool direct, out string report, string gpuQuirks = "", float firstW = 1, DrawFrame? draw = null)
     {
         string frames = Path.Combine(Path.GetTempPath(), "vitasharp-spirvdirect-" + Guid.NewGuid().ToString("N"));
         try
@@ -221,9 +225,17 @@ public sealed partial class SpirvDirectParityTests(GuestMemoryFixture fx)
                     }
 
                     Assert.Equal(0, HleHarness.Call(gxm, "sceGxmSetFragmentUniformBuffer", workload.Ctx, (uint)UniformBuffer, uniforms));
-                    foreach (byte[] program in programs)
+                    uint[] created = [.. programs.Select(program => workload.CreateFragmentProgram(program, 0))];
+                    for (int i = 0; i < created.Length; i++)
                     {
-                        RendererNearPlaneTests.Scene(harness, workload, gxm, (workload.CreateFragmentProgram(program, 0), triangle, texture));
+                        if (draw != null)
+                        {
+                            draw(harness, workload, gxm, created, i, triangle, texture);
+                        }
+                        else
+                        {
+                            RendererNearPlaneTests.Scene(harness, workload, gxm, (created[i], triangle, texture));
+                        }
                     }
 
                     harness.Emu.Gpu.WaitIdle();

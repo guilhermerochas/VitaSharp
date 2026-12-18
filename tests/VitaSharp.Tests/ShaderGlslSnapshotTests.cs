@@ -50,9 +50,10 @@ public sealed class ShaderGlslSnapshotTests
         ["opcode 29"] = "F9404B48CFF2B85F",
         ["opcode 30"] = "8A2879724E97ED12",
         ["opcode 31"] = "DA9FE85FE095ED1D",
-        ["phone options"] = "6DE4AF372494BBA7",
+        ["phone options"] = "52B21374C798AEBA",
+        ["program inputs"] = "6B74200BFA380978",
         ["sequences"] = "B42C608BC20D8343",
-        ["switch helpers"] = "FDC2EF0F158E25A6",
+        ["switch helpers"] = "47967BEAD5ECE8EF",
         ["version cases"] = "C5ADB61B1831C07D",
     };
 
@@ -107,6 +108,16 @@ public sealed class ShaderGlslSnapshotTests
         foreach ((string _, GxpProgram program, ShaderHints hints) in ShaderGeneratorVersionTests.Cases())
         {
             yield return ("version cases", program, hints);
+        }
+
+        foreach (SpirvDirectParityTests.VertexAttribute attribute in SpirvDirectParityTests.s_drawnAttributes.Concat(SpirvDirectParityTests.AllAttributes()))
+        {
+            yield return ("program inputs", new GxpProgram(attribute.Program(), 0x81000000), attribute.Hints());
+        }
+
+        foreach (byte[] fragment in new[] { SpirvDirectParityTests.PointerFragmentGxp(), SpirvDirectParityTests.PointCoordinateGxp() })
+        {
+            yield return ("program inputs", new GxpProgram(fragment, 0x81000000), new ShaderHints([], [], 0, false, 0));
         }
     }
 
