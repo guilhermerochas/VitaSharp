@@ -71,6 +71,8 @@ void test_graphics_threads_run(void);
 /* The per-draw binding setters (streams, uniform buffers, textures) between draws and their refused calls
  * (test_graphics_bindings.c), run by test_graphics_run. */
 void test_graphics_bindings_run(void);
+/* Fragment programs released and created again every frame (test_graphics_programs.c), run by test_graphics_run. */
+void test_graphics_programs_run(void);
 /* A picture measured by the CPU, frame by frame (test_exposure.c): the area "exposure" of the automatic run. */
 void test_exposure_run(void);
 /* Visibility tests read by the CPU (test_visibility.c): the area "visibility" of the automatic run. */

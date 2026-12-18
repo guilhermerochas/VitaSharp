@@ -32,6 +32,7 @@ public sealed class RendererTextureTests(GuestMemoryFixture fx)
         /// <summary>The format of each of <see cref="Textures"/>.</summary>
         public readonly List<TexBase> TextureFormats = [];
         private readonly uint _patcher, _fetchId, _vertexGxp;
+        private readonly uint _vertexId, _fragmentId, _attribute, _stream;
 
         public Workload(HleHarness h, ushort multisample = 0, uint colorFormat = 0, uint scaleMode = 0)
         {
@@ -79,6 +80,7 @@ public sealed class RendererTextureTests(GuestMemoryFixture fx)
             Assert.Equal(0, Call(_g, "sceGxmShaderPatcherCreateFragmentProgram", patcher, GuestMemory.R32(cid), 0u, 0u, 0u, vertexGxp, new Ptr<uint>(fc)));
             Assert.Equal(0, Call(_g, "sceGxmShaderPatcherCreateFragmentProgram", patcher, GuestMemory.R32(bid), 0u, 0u, 0u, vertexGxp, new Ptr<uint>(fb)));
             (_patcher, _fetchId, _vertexGxp) = (patcher, GuestMemory.R32(bid), vertexGxp);
+            (_vertexId, _fragmentId, _attribute, _stream) = (GuestMemory.R32(vid), GuestMemory.R32(fid), attr, stream);
             Vp = GuestMemory.R32(vp);
             Fp = GuestMemory.R32(fp);
             FpCube = GuestMemory.R32(fc);
@@ -177,6 +179,19 @@ public sealed class RendererTextureTests(GuestMemoryFixture fx)
             }
 
             return frames;
+        }
+
+        /// <summary>Releases <see cref="Vp"/> and <see cref="Fp"/> to their last reference and creates them again, as a game
+        /// does with the programs of a level part it streams out and in. Writes the new handles to
+        /// <paramref name="result"/> (two words), so a cycle allocates no guest memory of the test's own.</summary>
+        public void RecreatePrograms(uint result)
+        {
+            Assert.Equal(0, Call(_g, "sceGxmShaderPatcherReleaseVertexProgram", _patcher, Vp));
+            Assert.Equal(0, Call(_g, "sceGxmShaderPatcherReleaseFragmentProgram", _patcher, Fp));
+            Assert.Equal(0, Call(_g, "sceGxmShaderPatcherCreateVertexProgram", _patcher, _vertexId, _attribute, 1u, _stream, 1u, new Ptr<uint>(result)));
+            Assert.Equal(0, Call(_g, "sceGxmShaderPatcherCreateFragmentProgram", _patcher, _fragmentId, 0u, 0u, 0u, _vertexGxp, new Ptr<uint>(result + 4)));
+            Vp = GuestMemory.R32(result);
+            Fp = GuestMemory.R32(result + 4);
         }
 
         /// <summary>One scene with a programmable-blending draw (<see cref="FpFetch"/> reads the surface colour), drawn

@@ -1873,6 +1873,12 @@ public sealed unsafe class ImageMemoryPool : IDisposable
 
     private readonly List<Page> _pages = new();
     private long _pagesFreed;
+    /// <summary>Bytes of live sub-allocations by category: what <see cref="Dispose"/> takes back out of the device's
+    /// accounting. The device outlives the pool when the next renderer takes it (a state load): the render targets,
+    /// depth targets and textures the pool still held went with its pages, but their bytes stayed in the device's
+    /// categories, about 540 KB more at every load of a small scene.</summary>
+    private readonly long[] _categoryUsed = new long[VkCore.MemCats];
+    private bool _disposed;
 
     public ImageMemoryPool(VkCore vk) => _vk = vk;
 
@@ -1988,6 +1994,7 @@ public sealed unsafe class ImageMemoryPool : IDisposable
     private Allocation Take(Page p, ulong offset, ulong size, MemCat category)
     {
         p.Used += size;
+        _categoryUsed[(int)category] += (long)size;
         _vk.PoolAccount(category, (long)size);
         return new Allocation(p.Memory, offset, size, p, category);
     }
@@ -2025,12 +2032,13 @@ public sealed unsafe class ImageMemoryPool : IDisposable
 
     public void Free(Allocation a)
     {
-        if (a.Page is not Page p)
+        if (a.Page is not Page p || _disposed)
         {
             return;
         }
 
         p.Used -= a.Size;
+        _categoryUsed[(int)a.Category] -= (long)a.Size;
         _vk.PoolAccount(a.Category, -(long)a.Size);
         p.Free.Add(a.Offset, a.Size);
         // coalesce neighbours
@@ -2082,5 +2090,12 @@ public sealed unsafe class ImageMemoryPool : IDisposable
         }
 
         _pages.Clear();
+        for (int i = 0; i < _categoryUsed.Length; i++)
+        {
+            _vk.PoolAccount((MemCat)i, -_categoryUsed[i]);
+            _categoryUsed[i] = 0;
+        }
+
+        _disposed = true;
     }
 }

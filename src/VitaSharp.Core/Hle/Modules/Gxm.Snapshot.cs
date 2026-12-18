@@ -188,6 +188,7 @@ public sealed partial class Gxm : ISnapshotState, IServiceThreadOwner
         }
 
         _ubBlock = null;
+        _patcherHandlePage = 0; // the page belongs to the memory the state replaced
 
         _renderTargets.Clear();
         int n = r.ReadInt32();

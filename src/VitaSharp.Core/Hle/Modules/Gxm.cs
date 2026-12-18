@@ -67,11 +67,48 @@ public sealed partial class Gxm : HleModule
     /// <summary>The backend told about created programs and surfaces (null for a module without an emulator, in tests).</summary>
     IGpuBackend? CompileAheadBackend => Emu?.Gpu?.Backend;
 
+    /// <summary>The program objects of two live handles (tests).</summary>
+    internal (GxmVertexProgram? Vertex, GxmFragmentProgram? Fragment) ProgramsForTest(uint vertexProgram, uint fragmentProgram)
+    {
+        return (_vertexPrograms.GetValueOrDefault(vertexProgram), _fragmentPrograms.GetValueOrDefault(fragmentProgram));
+    }
+
     uint AllocObj(uint size, string name)
     {
         uint a = Emu.Memory.Alloc(Math.Max(size, 16), name, MemoryRegion.User, 16);
         GuestMemory.Fill(a, 0, Math.Max(size, 16));
         return a;
+    }
+
+    /// <summary>The bytes of a shader patcher handle (a registered program id, a vertex or fragment program).</summary>
+    const uint PatcherHandleSize = 16;
+
+    [VitaSharp.Core.SaveState.SnapshotIgnore] readonly Lock _patcherHandleLock = new();
+    /// <summary>The page the next patcher handles come from (0: none yet) and the bytes of it given out. Not saved: a
+    /// loaded state has other memory, so the first handle after it starts a page of its own.</summary>
+    [VitaSharp.Core.SaveState.SnapshotIgnore] uint _patcherHandlePage;
+    [VitaSharp.Core.SaveState.SnapshotIgnore] uint _patcherHandleUsed;
+
+    /// <summary>
+    /// A zeroed shader patcher handle, many to a page. A block of its own took a whole page (4 KB) of the game's memory
+    /// for 16 bytes, for good: a game that releases and creates its programs again as it streams levels lost 8 KB a pair.
+    /// A released handle's address is not given out again: a context, a precomputed state or a command list may still
+    /// name it, and would find another program there.
+    /// </summary>
+    uint AllocPatcherHandle()
+    {
+        lock (_patcherHandleLock)
+        {
+            if (_patcherHandlePage == 0 || _patcherHandleUsed + PatcherHandleSize > GuestMemory.PageSize)
+            {
+                _patcherHandlePage = AllocObj(GuestMemory.PageSize, "SceGxm shader patcher handles");
+                _patcherHandleUsed = 0;
+            }
+
+            uint handle = _patcherHandlePage + _patcherHandleUsed;
+            _patcherHandleUsed += PatcherHandleSize;
+            return handle;
+        }
     }
 
     // =========================================================== init / memory mapping
@@ -3321,7 +3358,7 @@ public sealed partial class Gxm : HleModule
             return ERR_INVALID_POINTER;
         }
 
-        uint id = AllocObj(16, "SceGxmRegisteredProgram");
+        uint id = AllocPatcherHandle();
         GuestMemory.W32(id, program);
         lock (sp)
         {
@@ -3381,7 +3418,7 @@ public sealed partial class Gxm : HleModule
             var strs = new GxmVertexStream[streamCount];
             for (uint i = 0; i < streamCount; i++)
                 strs[i] = new GxmVertexStream(GuestMemory.Read<ushort>(streams + i * 4), GuestMemory.Read<ushort>(streams + i * 4 + 2));
-            uint h = AllocObj(16, "SceGxmVertexProgram");
+            uint h = AllocPatcherHandle();
             GuestMemory.W32(h + 4, program);
             var vp = new GxmVertexProgram { Handle = h, Info = GxmProgramInfo.Get(program), Attributes = attrs, Streams = strs };
             _vertexPrograms[h] = vp;
@@ -3411,7 +3448,7 @@ public sealed partial class Gxm : HleModule
                 outFp.Value = cached.Handle;
                 return 0;
             }
-            uint h = AllocObj(16, "SceGxmFragmentProgram");
+            uint h = AllocPatcherHandle();
             GuestMemory.W32(h + 4, program);
             var fp = new GxmFragmentProgram
             {
@@ -3481,7 +3518,7 @@ public sealed partial class Gxm : HleModule
         }
 
         uint program = GuestMemory.R32(programId);
-        uint handle = AllocObj(16, "SceGxmFragmentProgram");
+        uint handle = AllocPatcherHandle();
         GuestMemory.W32(handle + 4, program);
         _fragmentPrograms[handle] = new GxmFragmentProgram
         {
@@ -3504,7 +3541,7 @@ public sealed partial class Gxm : HleModule
     int sceGxmShaderPatcherCreateMaskUpdateFragmentProgram(uint patcher, Ptr<uint> outFp)
     {
         if (outFp.Address == 0) return ERR_INVALID_POINTER;
-        uint h = AllocObj(16, "SceGxmFragmentProgram(mask)");
+        uint h = AllocPatcherHandle();
         _fragmentPrograms[h] = new GxmFragmentProgram { Handle = h, Info = null!, IsMaskUpdate = true };
         outFp.Value = h;
         return 0;

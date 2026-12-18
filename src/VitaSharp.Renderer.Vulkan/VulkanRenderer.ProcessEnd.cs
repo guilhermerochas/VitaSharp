@@ -35,6 +35,10 @@ public sealed unsafe partial class VulkanRenderer
     /// <summary>Bytes the renderer holds for <paramref name="category"/> (device-local, host): tests and reports.</summary>
     public (long Device, long Host) HeldBytes(MemCat category) => _core.CategoryBytes(category);
 
+    /// <summary>Entries the renderer keeps per guest program object: the shaders resolved for its draws and what program
+    /// load predicted for it (tests and reports).</summary>
+    public int HeldProgramEntries => _vsCache.Count + _fsCache.Count + _loadedFragmentPrograms.Count + _queuedCombinations.Count;
+
     /// <summary>The ended process's memory: its private space and the shared blocks it held.</summary>
     private readonly struct EndedMemory((uint Address, uint Size)[] shared, int spaceId)
     {

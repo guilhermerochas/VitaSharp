@@ -2169,6 +2169,7 @@ void test_graphics_run(void)
     test_graphics_held_run();
     test_graphics_threads_run();
     test_graphics_bindings_run();
+    test_graphics_programs_run();
     check_user_clip_planes(&target);
     check_precomputed_set_all_uniform_buffers();
     gfx_offscreen_destroy(&target);
