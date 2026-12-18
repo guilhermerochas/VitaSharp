@@ -5,6 +5,7 @@ namespace VitaSharp.Core.Gxm.Shader;
 /// <summary>The SPIR-V instructions the emitter writes (numbers of the SPIR-V 1.0 specification).</summary>
 internal enum SpirvOp : ushort
 {
+    Extension = 10,
     ExtInstImport = 11,
     ExtInst = 12,
     MemoryModel = 14,
@@ -16,6 +17,8 @@ internal enum SpirvOp : ushort
     TypeInt = 21,
     TypeFloat = 22,
     TypeVector = 23,
+    TypeImage = 25,
+    TypeSampledImage = 27,
     TypeArray = 28,
     TypeRuntimeArray = 29,
     TypeStruct = 30,
@@ -36,6 +39,16 @@ internal enum SpirvOp : ushort
     MemberDecorate = 72,
     CompositeConstruct = 80,
     CompositeExtract = 81,
+    ImageSampleImplicitLod = 87,
+    ImageSampleExplicitLod = 88,
+    ImageSampleProjImplicitLod = 91,
+    ImageFetch = 95,
+    ImageGather = 96,
+    ImageRead = 98,
+    ImageWrite = 99,
+    Image = 100,
+    ImageQuerySizeLod = 103,
+    ImageQueryLod = 105,
     ConvertFToU = 109,
     ConvertFToS = 110,
     ConvertSToF = 111,
@@ -53,6 +66,7 @@ internal enum SpirvOp : ushort
     Dot = 148,
     IsNan = 156,
     LogicalOr = 166,
+    LogicalAnd = 167,
     LogicalNot = 168,
     Select = 169,
     IEqual = 170,
@@ -77,11 +91,14 @@ internal enum SpirvOp : ushort
     BitwiseOr = 197,
     BitwiseXor = 198,
     BitwiseAnd = 199,
+    Not = 200,
     BitFieldInsert = 201,
     BitFieldSExtract = 202,
     BitFieldUExtract = 203,
     DPdx = 207,
     DPdy = 208,
+    AtomicAnd = 240,
+    AtomicOr = 241,
     LoopMerge = 246,
     SelectionMerge = 247,
     Label = 248,
@@ -90,6 +107,8 @@ internal enum SpirvOp : ushort
     Kill = 252,
     Return = 253,
     Unreachable = 255,
+    BeginInvocationInterlock = 5364,
+    EndInvocationInterlock = 5365,
 }
 
 /// <summary>The GLSL.std.450 extended instructions the emitter uses.</summary>
@@ -117,6 +136,7 @@ internal enum GlslStd450 : uint
 
 internal enum SpirvStorage : uint
 {
+    UniformConstant = 0,
     Input = 1,
     Uniform = 2,
     Output = 3,
@@ -163,6 +183,7 @@ internal sealed partial class SpirvModuleBuilder
     private readonly record struct Declaration(SpirvOp Op, uint Type, uint A = 0, uint B = 0);
 
     private readonly WordBuffer _capabilities = new();
+    private readonly WordBuffer _extensions = new();
     private readonly WordBuffer _header = new(); // extended instructions, memory model, entry point, execution modes
     private readonly WordBuffer _decorations = new();
     private readonly WordBuffer _globals = new();
@@ -171,12 +192,13 @@ internal sealed partial class SpirvModuleBuilder
     private readonly WordBuffer[] _sections;
     private readonly Dictionary<Declaration, uint> _declared = [];
     private readonly List<uint> _interface = [];
+    private readonly List<uint> _executionModes = [];
     private uint _nextId;
     private uint _glslStd450;
 
     public SpirvModuleBuilder()
     {
-        _sections = [_capabilities, _header, _decorations, _globals, _locals, _body];
+        _sections = [_capabilities, _extensions, _header, _decorations, _globals, _locals, _body];
         Reset();
     }
 
@@ -189,6 +211,7 @@ internal sealed partial class SpirvModuleBuilder
 
         _declared.Clear();
         _interface.Clear();
+        _executionModes.Clear();
         _nextId = 1;
         _glslStd450 = NewId();
     }
@@ -196,6 +219,16 @@ internal sealed partial class SpirvModuleBuilder
     public uint NewId() => _nextId++;
 
     public void Capability(uint capability) => _capabilities.Write(SpirvOp.Capability, [capability]);
+
+    public void Extension(ReadOnlySpan<byte> name)
+    {
+        // a string operand is UTF-8, zero-terminated, padded to a whole word
+        uint[] words = new uint[name.Length / sizeof(uint) + 1];
+        name.CopyTo(MemoryMarshal.AsBytes(words.AsSpan()));
+        _extensions.Write(SpirvOp.Extension, words);
+    }
+
+    public void ExecutionMode(uint mode) => _executionModes.Add(mode);
 
     public void Decorate(uint target, params ReadOnlySpan<uint> decoration) => _decorations.Write(SpirvOp.Decorate, [target, .. decoration]);
 
@@ -281,27 +314,7 @@ internal sealed partial class SpirvModuleBuilder
     }
 
     /// <summary>The storage buffer of uints at <paramref name="binding"/> of set 0, read only (once per binding).</summary>
-    public uint StorageBuffer(int binding)
-    {
-        const uint BufferBlock = 3, ArrayStride = 6, Restrict = 19, NonWritable = 24, Binding = 33, DescriptorSet = 34, Offset = 35;
-        var block = new Declaration(SpirvOp.TypeStruct, 0, (uint)SpirvOp.TypeRuntimeArray);
-        if (!_declared.TryGetValue(block, out uint type))
-        {
-            uint element = Type('u', 1);
-            uint array = Declare(new Declaration(SpirvOp.TypeRuntimeArray, 0, element), element);
-            Decorate(array, ArrayStride, sizeof(uint));
-            type = Declare(block, array);
-            Decorate(type, BufferBlock);
-            _decorations.Write(SpirvOp.MemberDecorate, [type, 0, NonWritable]);
-            _decorations.Write(SpirvOp.MemberDecorate, [type, 0, Offset, 0]);
-        }
-
-        uint variable = GlobalVariable(SpirvStorage.Uniform, type);
-        Decorate(variable, Restrict);
-        Decorate(variable, DescriptorSet, 0);
-        Decorate(variable, Binding, (uint)binding);
-        return variable;
-    }
+    public uint StorageBuffer(int binding) => StorageBuffer(binding, 1, writable: false);
 
     /// <summary>A variable of main.</summary>
     public uint LocalVariable(uint type)
@@ -328,9 +341,11 @@ internal sealed partial class SpirvModuleBuilder
 
     /// <summary>The finished module, with main as its only function.</summary>
     /// <param name="returns">the end of main is reached (false: its last block already ended)</param>
-    public byte[] Build(bool vertex, bool returns = true)
+    /// <param name="writesDepth">a fragment program that writes its depth</param>
+    /// <param name="earlyTests">a fragment program whose depth and stencil tests run before it (it stores to memory)</param>
+    public byte[] Build(bool vertex, bool returns = true, bool writesDepth = false, bool earlyTests = false)
     {
-        const uint LogicalAddressing = 0, Glsl450 = 1, Vertex = 0, Fragment = 4, OriginUpperLeft = 7;
+        const uint LogicalAddressing = 0, Glsl450 = 1, Vertex = 0, Fragment = 4, OriginUpperLeft = 7, EarlyFragmentTests = 9, DepthReplacing = 12;
         uint voidType = Declare(new Declaration(SpirvOp.TypeVoid, 0));
         uint functionType = Declare(new Declaration(SpirvOp.TypeFunction, 0, voidType), voidType);
         uint main = NewId(), entry = NewId();
@@ -341,6 +356,22 @@ internal sealed partial class SpirvModuleBuilder
         if (!vertex)
         {
             _header.Write(SpirvOp.ExecutionMode, [main, OriginUpperLeft]);
+        }
+
+        foreach (uint mode in _executionModes)
+        {
+            _header.Write(SpirvOp.ExecutionMode, [main, mode]);
+        }
+
+        // a program that stores to memory and reads its pixel under the interlock already asked for the early tests
+        if (earlyTests && !_executionModes.Contains(EarlyFragmentTests))
+        {
+            _header.Write(SpirvOp.ExecutionMode, [main, EarlyFragmentTests]);
+        }
+
+        if (writesDepth)
+        {
+            _header.Write(SpirvOp.ExecutionMode, [main, DepthReplacing]);
         }
 
         _globals.Write(SpirvOp.Function, [voidType, main, 0, functionType]);

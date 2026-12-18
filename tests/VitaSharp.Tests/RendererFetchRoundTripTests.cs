@@ -98,9 +98,20 @@ public sealed class RendererFetchRoundTripTests(GuestMemoryFixture fx)
     [InlineData(null, (ushort)0)]
     [InlineData("-RasterizationOrderColor", (ushort)0)]
     [InlineData(null, (ushort)2)]
-    public void TheFetchedPixelWrittenBackKeepsItsBits(string? gpuQuirks, ushort multisample)
+    public void TheFetchedPixelWrittenBackKeepsItsBits(string? gpuQuirks, ushort multisample) => AssertBitsKept(gpuQuirks, multisample, direct: false);
+
+    /// <summary>The same with the SPIR-V the translator writes itself.</summary>
+    [SoftwareVulkanTheory]
+    [InlineData(null, (ushort)0)]
+    [InlineData("-RasterizationOrderColor", (ushort)0)]
+    [InlineData("+TileBased", (ushort)0)]
+    [InlineData(null, (ushort)2)]
+    [InlineData("+TileBased", (ushort)2)]
+    public void TheDirectModulesKeepTheBitsOfTheFetchedPixel(string? gpuQuirks, ushort multisample) => AssertBitsKept(gpuQuirks, multisample, direct: true);
+
+    private void AssertBitsKept(string? gpuQuirks, ushort multisample, bool direct)
     {
-        List<string> failures = Run(gpuQuirks, multisample, fragmentEnabled: true);
+        List<string> failures = Run(gpuQuirks, multisample, fragmentEnabled: true, pairs: null, out _, direct);
         // open bug: the multisampled copy is a float view, so a float surface's signalling NaN comes back quiet
         // (7F800001 -> 7FC00001); fix/codblue 09c87e9b keeps that copy for real MSAA
         if (multisample != 0)
@@ -259,11 +270,12 @@ public sealed class RendererFetchRoundTripTests(GuestMemoryFixture fx)
     private List<string> Run(string? gpuQuirks, ushort multisample, bool fragmentEnabled, Pair[]? pairs = null) =>
         Run(gpuQuirks, multisample, fragmentEnabled, pairs, out _);
 
-    private List<string> Run(string? gpuQuirks, ushort multisample, bool fragmentEnabled, Pair[]? pairs, out int foreignRawRenderings)
+    private List<string> Run(string? gpuQuirks, ushort multisample, bool fragmentEnabled, Pair[]? pairs, out int foreignRawRenderings, bool direct = false)
     {
         using IDisposable driver = SoftwareVulkan.Use();
         var failures = new List<string>();
-        VulkanRenderer renderer = new(new VulkanRendererOptions { VSync = false, AsyncShaders = false, AsyncPipelines = false, GpuQuirks = gpuQuirks });
+        string directPath = "";
+        VulkanRenderer renderer = new(new VulkanRendererOptions { VSync = false, AsyncShaders = false, AsyncPipelines = false, GpuQuirks = gpuQuirks, SpirvDirect = direct });
         using (HleHarness harness = new(fx, "fetchroundtrip"))
         {
             try
@@ -314,11 +326,13 @@ public sealed class RendererFetchRoundTripTests(GuestMemoryFixture fx)
             {
                 harness.Emu.Gpu.WaitIdle();
                 harness.Emu.Gpu.Backend = null;
+                directPath = renderer.DescribeForDiagnostics();
                 foreignRawRenderings = renderer.ForeignRawFormatRenderings;
                 renderer.Dispose();
             }
         }
 
+        Assert.Matches(direct ? @"shader path: direct \(\d+ direct, 0 by GLSL\)" : "shader path: glsl;", directPath);
         return failures;
     }
 

@@ -35,6 +35,7 @@ internal sealed class GlslEmitter : IShaderEmitter
             ShaderOp.Min => $"min({a}, {b})",
             ShaderOp.Max => $"max({a}, {b})",
             ShaderOp.Fract => $"fract({a})",
+            ShaderOp.Round => $"round({a})",
             ShaderOp.SubtractFloor => $"({a} - floor({b}))",
             ShaderOp.DerivativeX => $"dFdx({a})",
             ShaderOp.DerivativeY => $"dFdy({a})",
@@ -60,13 +61,15 @@ internal sealed class GlslEmitter : IShaderEmitter
             ShaderOp.ExtractBits => $"bitfieldExtract({a}, {b}, {c})",
             ShaderOp.InsertBits => $"bitfieldInsert({a}, {b}, {c}, {d})",
             ShaderOp.QuantizeNormalized => $"round(clamp({a}, {b}, {c}) * {d})",
-            ShaderOp.Less => $"{a} < {b}",
-            ShaderOp.Equal => $"{a} == {b}",
-            ShaderOp.NotEqual => $"{a} != {b}",
-            ShaderOp.LessOrEqual => $"{a} <= {b}",
-            ShaderOp.Greater => $"{a} > {b}",
-            ShaderOp.GreaterOrEqual => $"{a} >= {b}",
+            ShaderOp.Less => count == 1 ? $"{a} < {b}" : $"lessThan({a}, {b})",
+            ShaderOp.Equal => count == 1 ? $"{a} == {b}" : $"equal({a}, {b})",
+            ShaderOp.NotEqual => count == 1 ? $"{a} != {b}" : $"notEqual({a}, {b})",
+            ShaderOp.LessOrEqual => count == 1 ? $"{a} <= {b}" : $"lessThanEqual({a}, {b})",
+            ShaderOp.Greater => count == 1 ? $"{a} > {b}" : $"greaterThan({a}, {b})",
+            ShaderOp.GreaterOrEqual => count == 1 ? $"{a} >= {b}" : $"greaterThanEqual({a}, {b})",
             ShaderOp.Not => $"!{a}",
+            ShaderOp.Complement => $"~{a}",
+            ShaderOp.Select => count == 1 ? $"({a} ? {b} : {c})" : $"mix({c}, {b}, {a})",
             _ => throw new ArgumentOutOfRangeException(nameof(op), op, "not an operator"),
         };
         return new Val(text, kind, count);
@@ -95,13 +98,19 @@ internal sealed class GlslEmitter : IShaderEmitter
 
     public Val Input(string name, int location, char kind, int count, bool centroid) => new(name, kind, count);
 
-    public Val Output(string name, int location) => new(name, 'f', 4);
+    public Val Output(string name, int location, char kind = 'f', int count = 4) => new(name, kind, count);
+
+    public Val Global(string name, char kind, int count) => new(name, kind, count);
 
     public Val BuiltIn(ShaderBuiltIn builtIn) => builtIn switch
     {
         ShaderBuiltIn.Position => new Val("gl_Position", 'f', 4),
         ShaderBuiltIn.PointSize => new Val("gl_PointSize", 'f', 1),
         ShaderBuiltIn.FragCoord => new Val("gl_FragCoord", 'f', 4),
+        ShaderBuiltIn.SampleId => new Val("gl_SampleID", 'i', 1),
+        ShaderBuiltIn.PointCoord => new Val("gl_PointCoord", 'f', 2),
+        ShaderBuiltIn.FrontFacing => new Val("gl_FrontFacing", 'b', 1),
+        ShaderBuiltIn.FragDepth => new Val("gl_FragDepth", 'f', 1),
         ShaderBuiltIn.VertexIndex => new Val("gl_VertexIndex", 'i', 1),
         _ => new Val("gl_InstanceIndex", 'i', 1),
     };
@@ -120,6 +129,55 @@ internal sealed class GlslEmitter : IShaderEmitter
         RenderInfoField.FbSamples => "rinfo.fb_samples",
         _ => "rinfo.face_cull",
     }, 'f', 1);
+
+    public Val Sample(ShaderOp op, UsseTranslator.SamplerUse sampler, int component, params ReadOnlySpan<Val> args)
+    {
+        (string function, char kind, int count) = op switch
+        {
+            ShaderOp.SampleLod => ("textureLod", 'f', 4),
+            ShaderOp.SampleGradients => ("textureGrad", 'f', 4),
+            ShaderOp.SampleProjected => ("textureProj", 'f', 4),
+            ShaderOp.SampleGather => ("textureGather", 'f', 4),
+            ShaderOp.QueryLod => ("textureQueryLod", 'f', 2),
+            ShaderOp.QuerySize => ("textureSize", 'i', 2),
+            _ => ("texture", 'f', 4),
+        };
+        string arguments = string.Join(", ", args.ToArray());
+        return new Val($"{function}({sampler.GlslName}, {arguments}{(op == ShaderOp.SampleGather ? $", {component}" : "")})", kind, count);
+    }
+
+    public Val ReadPixel(PixelImage image, Val sample)
+    {
+        const string Position = "ivec2(gl_FragCoord.xy)";
+        string text = image.Access switch
+        {
+            PixelImageAccess.Fetch => $"texelFetch({image.Name}, {Position}, {sample})",
+            PixelImageAccess.Subpass => image.Multisampled ? $"subpassLoad({image.Name}, {sample})" : $"subpassLoad({image.Name})",
+            _ => $"imageLoad({image.Name}, {Position})",
+        };
+        return new Val(text, image.Kind, 4);
+    }
+
+    public Val Choose(Val condition, Val then, Val otherwise) => new($"({condition} ? {then} : {otherwise})", then.K, then.N);
+
+    public void BeginPixelInterlock() => _text.AppendLine("beginInvocationInterlockARB();");
+
+    public void EndPixelInterlock(Val colour) =>
+        _text.AppendLine($"imageStore({PixelImage.Storage.Name}, ivec2(gl_FragCoord.xy), {colour});").AppendLine("endInvocationInterlockARB();");
+    public Val BufferWord(string glsl, int binding, int word) => new(glsl, 'u', 1);
+
+    public Val IndexRegister(int index) => new($"idx[{index}]", 'i', 1);
+
+    public Val WordAt(Bank bank, Val word) => new($"{ShaderEmitterText.BankName(bank)}[({word.E}) >> 2][({word.E}) & 3]", 'f', 1);
+
+    public Val ThreadWord(Val index) => new($"thread_buffer[{index.E}]", 'f', 1);
+
+    public Val MemoryWord(Val address) => new($"fetchMemory({address.E})", 'f', 1);
+
+    public Val MemoryQuad(Val address) => new($"fetch4({address.E})", 'f', 4);
+
+    public void StoreMemory(Val address, Val value, int bits) =>
+        Raw($"{bits switch { 16 => "storeMemory16", 8 => "storeMemory8", _ => "storeMemory" }}({address.E}, {value.E});");
 
     public Val Declare(Val value, string name)
     {
@@ -185,5 +243,9 @@ internal sealed class GlslEmitter : IShaderEmitter
 
     public void Comment(string text) => Raw("// " + text);
 
-    public void Raw(string glsl) => _text.Append(' ', Depth * 4).AppendLine(glsl);
+    public Val Text(string glsl, char kind, int count, string reason) => new(glsl, kind, count);
+
+    public void GlslOnly(string glsl) => Raw(glsl);
+
+    public void Raw(string glsl, string? reason = null) => _text.Append(' ', Depth * 4).AppendLine(glsl);
 }

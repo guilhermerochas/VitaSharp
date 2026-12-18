@@ -38,13 +38,60 @@ public interface IShaderEmitter
 
     Val Input(string name, int location, char kind, int count, bool centroid);
 
-    Val Output(string name, int location);
+    Val Output(string name, int location, char kind = 'f', int count = 4);
+
+    /// <summary>The one variable declared outside main that is neither input nor output: the colour while it is not (or not
+    /// only) the stage's output.</summary>
+    Val Global(string name, char kind, int count);
 
     Val BuiltIn(ShaderBuiltIn builtIn);
 
     Val ClipDistance(int index);
 
     Val RenderInfo(RenderInfoField field);
+
+    /// <summary>A texture read or query (<see cref="ShaderOp.Sample"/> and after).</summary>
+    /// <param name="component">the texture component a <see cref="ShaderOp.SampleGather"/> reads, else 0</param>
+    /// <param name="args">the coordinate and what follows it: the bias, the level or the two gradients; for
+    /// <see cref="ShaderOp.QuerySize"/> only the level</param>
+    Val Sample(ShaderOp op, UsseTranslator.SamplerUse sampler, int component, params ReadOnlySpan<Val> args);
+
+    /// <summary>The pixel the fragment program shades, as earlier fragments left it.</summary>
+    /// <param name="sample">the sample of a multisampled image, else 0</param>
+    Val ReadPixel(PixelImage image, Val sample);
+
+    /// <summary>GLSL's <c>?:</c> with a scalar condition.</summary>
+    Val Choose(Val condition, Val then, Val otherwise);
+
+    /// <summary>Starts, before every other statement, the critical section of <see cref="PixelImage.Storage"/>.</summary>
+    void BeginPixelInterlock();
+
+    /// <summary>Stores <paramref name="colour"/> to <see cref="PixelImage.Storage"/> and ends the critical section, after every
+    /// other statement.</summary>
+    void EndPixelInterlock(Val colour);
+    /// <summary>The <paramref name="word"/>-th uint of the storage buffer at <paramref name="binding"/> of set 0, which the GLSL
+    /// names <paramref name="glsl"/>.</summary>
+    Val BufferWord(string glsl, int binding, int word);
+
+    /// <summary>Index register <paramref name="index"/> (0 or 1, <c>idx</c>), an int.</summary>
+    Val IndexRegister(int index);
+
+    /// <summary>The word of <paramref name="bank"/> at the int <paramref name="word"/> the program computes.</summary>
+    Val WordAt(Bank bank, Val word);
+
+    /// <summary>The float of the thread buffer at the int <paramref name="index"/>.</summary>
+    Val ThreadWord(Val index);
+
+    /// <summary>The word at the byte address <paramref name="address"/> (an int) of the uniform data, a split slot or the
+    /// mapped memory (<c>fetchMemory</c>); 0 outside them.</summary>
+    Val MemoryWord(Val address);
+
+    /// <summary>The four words from <paramref name="address"/> on, as <see cref="MemoryWord"/> reads them (<c>fetch4</c>).</summary>
+    Val MemoryQuad(Val address);
+
+    /// <summary>Stores <paramref name="value"/> (a float; an int of <paramref name="bits"/> 16 or 8) at
+    /// <paramref name="address"/> of the mapped memory (<c>storeMemory</c>).</summary>
+    void StoreMemory(Val address, Val value, int bits);
 
     /// <summary>Declares a local variable holding <paramref name="value"/>.</summary>
     Val Declare(Val value, string name);
@@ -84,8 +131,15 @@ public interface IShaderEmitter
     /// <paramref name="glsl"/> is the statement that does it.</summary>
     void CopyUniforms(string glsl, int firstWord, IReadOnlyList<UniformWord> words);
 
+    /// <summary>A GLSL statement the module does without: what it does is in the values that follow.</summary>
+    void GlslOnly(string glsl);
+
     /// <summary>A GLSL statement as text.</summary>
-    void Raw(string glsl);
+    /// <param name="reason">what it is, when that is not the <see cref="Context"/></param>
+    void Raw(string glsl, string? reason = null);
+
+    /// <summary>A value as GLSL text: <paramref name="reason"/> is why the shader needs GLSL.</summary>
+    Val Text(string glsl, char kind, int count, string reason);
 }
 
 /// <summary>The register banks' names and the text helpers both emitters share.</summary>
@@ -104,6 +158,10 @@ internal static class ShaderEmitterText
         Bank.FpInternal => "fi",
         _ => "",
     };
+
+    /// <summary>GLSL's <c>value.components</c>.</summary>
+    public static Val Swizzle(this IShaderEmitter emitter, Val value, string components) =>
+        emitter.Compose([.. components.Select(component => emitter.Component(value, Components.IndexOf(component)))], value.K).As($"{value}.{components}");
 
     /// <summary>The same value with the GLSL text the shader always had, where it differs from the operators' own.</summary>
     public static Val As(this Val value, string glsl) => value with { E = glsl };

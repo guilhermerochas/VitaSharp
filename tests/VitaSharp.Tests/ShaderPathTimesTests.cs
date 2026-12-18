@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using VitaSharp.Core.Gxm.Shader;
 using VitaSharp.Renderer.Vulkan;
 
 namespace VitaSharp.Tests;
@@ -65,5 +66,18 @@ public sealed class ShaderPathTimesTests
 
         Assert.Equal(2, times.StalledFrames);
         Assert.EndsWith("by a new shader: 2, 100 ms: translate 20.0 ms (20%), shaderc 80.0 ms (80%), driver 0.0 ms (0%), queue and other 0.0 ms (0%)", times.Describe());
+    }
+
+    /// <summary>The log's and the F8 description's line counts each shader once, under everything that keeps it GLSL.</summary>
+    [Fact]
+    public void AShaderIsCountedUnderAllItsReasons()
+    {
+        var times = new ShaderPathTimes(16.7);
+        times.CountShader(new GeneratedShader { IsVertex = false, Glsl = "", Spirv = [] });
+        times.CountShader(new GeneratedShader { IsVertex = false, Glsl = "", GlslReason = "texture read" });
+        times.CountShader(new GeneratedShader { IsVertex = false, Glsl = "", GlslReason = "instruction VLDST + texture read" });
+        times.CountShader(new GeneratedShader { IsVertex = false, Glsl = "", GlslReason = "instruction VLDST + texture read" });
+
+        Assert.StartsWith("shader path: direct (1 direct, 3 by GLSL: instruction VLDST + texture read 2, texture read 1), ", times.Describe());
     }
 }

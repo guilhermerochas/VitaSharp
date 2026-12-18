@@ -11,9 +11,11 @@ public enum ShaderOp : byte
     Temporary,
     Input,
     Output,
+    Global,
     BuiltIn,
     ClipDistance,
     RenderInfo,
+    BufferWord,
     Component,
     Compose,
     Splat,
@@ -32,6 +34,7 @@ public enum ShaderOp : byte
     Min,
     Max,
     Fract,
+    Round,
     SubtractFloor,
     DerivativeX,
     DerivativeY,
@@ -47,6 +50,8 @@ public enum ShaderOp : byte
     Greater,
     GreaterOrEqual,
     Not,
+    Complement,
+    Select,
     And,
     Or,
     Xor,
@@ -64,6 +69,24 @@ public enum ShaderOp : byte
     InsertBits,
     QuantizeNormalized,
     Less,
+    Choose,
+    // index registers, memory (the emitters' own methods)
+    IndexRegister,
+    DynamicWord,
+    ThreadWord,
+    MemoryWord,
+    MemoryQuad,
+    // the images of the fragment's own pixel (IShaderEmitter.ReadPixel)
+    ReadPixel,
+    // texture reads and queries (IShaderEmitter.Sample), kept last
+    Sample,
+    SampleBias,
+    SampleLod,
+    SampleGradients,
+    SampleProjected,
+    SampleGather,
+    QueryLod,
+    QuerySize,
 }
 
 /// <summary>The stage built-ins the direct path knows (the values are SPIR-V's BuiltIn numbers).</summary>
@@ -72,6 +95,10 @@ public enum ShaderBuiltIn
     Position = 0,
     PointSize = 1,
     FragCoord = 15,
+    PointCoord = 16,
+    FrontFacing = 17,
+    SampleId = 18,
+    FragDepth = 22,
     VertexIndex = 42,
     InstanceIndex = 43,
 }
@@ -102,8 +129,8 @@ public readonly record struct UniformWord(int Binding, int Word, bool Checked, b
 /// </summary>
 /// <param name="Kind">f/i/u/b, as <see cref="Val.K"/></param>
 /// <param name="Count">components, as <see cref="Val.N"/></param>
-/// <param name="Data">the constant's bits, the register bank, the location or the built-in</param>
-/// <param name="Index">the register word or the component</param>
+/// <param name="Data">the constant's bits, the register bank, the location, the built-in or the buffer's binding</param>
+/// <param name="Index">the register word, the buffer's word or the component</param>
 internal sealed record ShaderExpression(ShaderOp Op, char Kind, int Count, ShaderExpression[] Args, uint Data = 0, int Index = 0)
 {
     // a node is itself only: the emitter remembers each node's value within a statement

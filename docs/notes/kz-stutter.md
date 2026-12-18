@@ -36,6 +36,12 @@ loading frames that are present warm too (boot, menu transitions, level load: gp
 - `VITASHARP_SHADER_SPIRV_DIRECT=1` (default 0): the translator writes the SPIR-V of the shaders it fully covers,
   without shaderc; the rest goes through GLSL, and the log and the F8 report count both and say why. The path is part
   of the shader pack key.
+  The `shader path` line names, for each shader left to GLSL, everything that keeps it there ("instruction VLDST +
+  texture read 3"), and counts the shaders under that set. Covered: the float and integer arithmetic, bitwise
+  instructions, integer multiply-adds, tests, masks and conditional moves, control flow, the fragment depth, every
+  vertex attribute form, the mapped uniform buffer pointer, the point coordinate, the facing register and the raw
+  colour outputs. Still GLSL: textures (SMP), memory (VLDST), framebuffer fetch, index registers, C10 and the pixel
+  position registers.
 - The shaderc library is loaded by the first shader that is really compiled (or by the warm-up at renderer start, which
   only runs without `VITASHARP_SHADER_SPIRV_DIRECT=1`). The `[shadercache] session` line and the F8 report's "Shader
   times" line say whether the process loaded it, when, and the first shader that needed it ("shaderc library: ...").

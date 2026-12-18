@@ -1,5 +1,7 @@
 using System.Buffers.Binary;
 using System.Diagnostics;
+using System.Globalization;
+using System.Text.RegularExpressions;
 using VitaSharp.Core.Gxm;
 using VitaSharp.Core.Gxm.Shader;
 using VitaSharp.Core.Hle.Modules;
@@ -159,11 +161,12 @@ public sealed partial class SpirvDirectParityTests(GuestMemoryFixture fx)
     [Fact]
     public void AnythingElseStaysGlslWithItsReason()
     {
+        // a texture that reads a render target of another format converts it in a GLSL function
         GxpProgram sampling = new(RendererTextureTests.SamplingFragmentGxp(), 0x81000000);
-        ShaderHints hints = new([0, 0, 0, 0x0C000000], [], 0, false, 0);
+        ShaderHints hints = new([0, 0, 0, (uint)TexBase.U8U8U8U8 | ShaderGenerator.RtReinterpretHint(2, 2)], [], 0, false, 0);
         GeneratedShader direct = ShaderGenerator.Generate(sampling, hints, s_options, spirvDirect: true);
         Assert.Null(direct.Spirv);
-        Assert.Equal("texture read", direct.GlslReason);
+        Assert.Equal(UsseTranslator.AliasRead, direct.GlslReason);
         GeneratedShader plain = ShaderGenerator.Generate(sampling, hints, s_options);
         Assert.Null(plain.GlslReason);
         Assert.Equal(plain.Glsl, direct.Glsl);
@@ -176,11 +179,10 @@ public sealed partial class SpirvDirectParityTests(GuestMemoryFixture fx)
         using IDisposable driver = SoftwareVulkan.Use();
         ulong[] codes = [.. CoveredPrograms(out _).Select(program => program.Code)];
         Assert.NotEmpty(codes);
-        byte[][] programs = [.. codes.Select(FragmentGxp), UniformFragmentGxp()];
-        List<byte[]> glsl = Render(programs, direct: false, out string glslReport), spirv = Render(programs, direct: true, out string directReport);
+        Drawing[] drawings = [.. codes.Select(code => Drawing.Of(FragmentGxp(code))), Drawing.Of(UniformFragmentGxp())];
+        List<byte[]> glsl = Render(drawings, direct: false, out string glslReport), spirv = Render(drawings, direct: true, out string directReport);
         Assert.Contains("shader path: glsl;", glslReport);
-        // the programs and their vertex program; the scenes' other programs sample a texture or read uniforms
-        Assert.Contains($"shader path: direct ({programs.Length + 1} direct, ", directReport);
+        AssertDirect(directReport, drawings.Length + 1); // the programs and their vertex program
         string[] different = [.. codes.Where((_, i) => !glsl[i].SequenceEqual(spirv[i])).Select(code => $"{UsseDecoder.Decode(code).Op} {code:X16}")];
         Assert.True(glsl[^1].SequenceEqual(spirv[^1]), "the uniform program draws other pixels");
         Assert.True(glsl[^1].Distinct().Count() > 2, "the uniform program draws one colour: its uniforms were not read");
@@ -189,9 +191,75 @@ public sealed partial class SpirvDirectParityTests(GuestMemoryFixture fx)
         Assert.True(pictures > codes.Length / 4, $"only {pictures} different pictures in {codes.Length} programs");
     }
 
-    private List<byte[]> Render(byte[][] programs, bool direct, out string report, string gpuQuirks = "", float firstW = 1)
+    /// <summary>One scene: a triangle over the whole surface whose position is also its texture coordinate 0.</summary>
+    /// <param name="InVertex">the program is the vertex program; the fragment program shows the texture at its coordinate</param>
+    private sealed record Drawing(byte[] Gxp, TexBase Format, bool Cube, float Z, float[] Ws, bool InVertex)
     {
-        string frames = Path.Combine(Path.GetTempPath(), "vitasharp-spirvdirect-" + Guid.NewGuid().ToString("N"));
+        public static Drawing Of(byte[] gxp, float firstW = 1) => new(gxp, TexBase.U8U8U8U8, Cube: false, 0.5f, [firstW, 1, 1], InVertex: false);
+    }
+
+    /// <summary>The renderer took at least <paramref name="shaders"/> shaders from the translator's own SPIR-V (the scenes
+    /// have others: the workload's own programs), and these needed GLSL.</summary>
+    private static void AssertDirect(string report, int shaders, string byGlsl = "0 by GLSL")
+    {
+        Match path = Regex.Match(report, @"shader path: direct \((\d+) direct, (\d+ by GLSL[^)]*)\)");
+        Assert.True(path.Success && int.Parse(path.Groups[1].Value, CultureInfo.InvariantCulture) >= shaders && path.Groups[2].Value == byGlsl, path.Success ? path.Value : report);
+    }
+
+    /// <summary>Draws and presents one frame of <see cref="Render(byte[][], bool, out string, string, float, DrawFrame?)"/>.</summary>
+    private delegate void DrawFrame(HleHarness harness, RendererTextureTests.Workload workload, Gxm gxm, uint[] programs, int index, uint triangle, uint texture);
+
+    /// <summary>Draws every scene of <paramref name="drawings"/>, one frame each.</summary>
+    private List<byte[]> Render(Drawing[] drawings, bool direct, out string report, string gpuQuirks = "") =>
+        RenderFrames(direct, out report, gpuQuirks, drawings.Length, (harness, workload, gxm) =>
+        {
+            uint passThrough = workload.Vp;
+            var textures = new Dictionary<(TexBase, bool), uint>();
+            foreach (Drawing drawing in drawings)
+            {
+                if (!textures.TryGetValue((drawing.Format, drawing.Cube), out uint texture))
+                {
+                    texture = Texture(harness, gxm, drawing.Format, drawing.Cube);
+                    textures.Add((drawing.Format, drawing.Cube), texture);
+                }
+
+                Assert.Equal(0, HleHarness.Call(gxm, "sceGxmSetVertexTexture", workload.Ctx, 3u, texture));
+                workload.Vp = drawing.InVertex ? workload.CreateVertexProgram(drawing.Gxp) : passThrough;
+                uint fragment = drawing.InVertex ? workload.Fp : workload.CreateFragmentProgram(drawing.Gxp, 0);
+                RendererNearPlaneTests.Scene(harness, workload, gxm, (fragment, RendererNearPlaneTests.Triangle(harness, drawing.Z, drawing.Ws), texture));
+            }
+        });
+
+    /// <summary>Draws one frame for each of the fragment <paramref name="programs"/>.</summary>
+    /// <param name="draw">the frame of each program (null: a triangle with it)</param>
+    /// <param name="adjust">changes the generator options of the device</param>
+    private List<byte[]> Render(byte[][] programs, bool direct, out string report, string gpuQuirks = "", float firstW = 1, DrawFrame? draw = null,
+        Func<ShaderGenerator.DeviceOptions, ShaderGenerator.DeviceOptions>? adjust = null) =>
+        RenderFrames(direct, out report, gpuQuirks, programs.Length, (harness, workload, gxm) =>
+        {
+            uint texture = workload.Textures[workload.TextureFormats.IndexOf(TexBase.U8U8U8U8)];
+            uint triangle = RendererNearPlaneTests.Triangle(harness, 0.5f, [firstW, 1, 1]);
+            uint[] created = [.. programs.Select(program => workload.CreateFragmentProgram(program, 0))];
+            for (int i = 0; i < created.Length; i++)
+            {
+                if (draw != null)
+                {
+                    draw(harness, workload, gxm, created, i, triangle, texture);
+                }
+                else
+                {
+                    RendererNearPlaneTests.Scene(harness, workload, gxm, (created[i], triangle, texture));
+                }
+            }
+        }, adjust);
+
+    /// <summary>The pixels of the <paramref name="frames"/> frames that <paramref name="drawAll"/> presents, the fragment
+    /// uniform buffer holding four factors.</summary>
+    /// <param name="adjust">changes the generator options of the device</param>
+    private List<byte[]> RenderFrames(bool direct, out string report, string gpuQuirks, int frames, Action<HleHarness, RendererTextureTests.Workload, Gxm> drawAll,
+        Func<ShaderGenerator.DeviceOptions, ShaderGenerator.DeviceOptions>? adjust = null)
+    {
+        string folder = Path.Combine(Path.GetTempPath(), "vitasharp-spirvdirect-" + Guid.NewGuid().ToString("N"));
         try
         {
             VulkanRenderer renderer = new(new VulkanRendererOptions
@@ -201,8 +269,9 @@ public sealed partial class SpirvDirectParityTests(GuestMemoryFixture fx)
                 AsyncPipelines = false,
                 SpirvDirect = direct,
                 GpuQuirks = gpuQuirks,
-                DumpFramesDir = frames,
+                DumpFramesDir = folder,
                 DumpEvery = 1,
+                AdjustGeneratorOptions = adjust,
             });
             using (HleHarness harness = new(fx, "spirvdirect"))
             {
@@ -211,8 +280,6 @@ public sealed partial class SpirvDirectParityTests(GuestMemoryFixture fx)
                     harness.Emu.Gpu.Backend = renderer;
                     RendererTextureTests.Workload workload = new(harness);
                     Gxm gxm = harness.Module<Gxm>();
-                    uint texture = workload.Textures[workload.TextureFormats.IndexOf(TexBase.U8U8U8U8)];
-                    uint triangle = RendererNearPlaneTests.Triangle(harness, 0.5f, [firstW, 1, 1]);
                     uint uniforms = harness.Alloc(16);
                     float[] factors = [0.25f, 0.5f, 1.5f, 1f];
                     for (uint i = 0; i < factors.Length; i++)
@@ -221,11 +288,7 @@ public sealed partial class SpirvDirectParityTests(GuestMemoryFixture fx)
                     }
 
                     Assert.Equal(0, HleHarness.Call(gxm, "sceGxmSetFragmentUniformBuffer", workload.Ctx, (uint)UniformBuffer, uniforms));
-                    foreach (byte[] program in programs)
-                    {
-                        RendererNearPlaneTests.Scene(harness, workload, gxm, (workload.CreateFragmentProgram(program, 0), triangle, texture));
-                    }
-
+                    drawAll(harness, workload, gxm);
                     harness.Emu.Gpu.WaitIdle();
                     report = renderer.DescribeForDiagnostics();
                     workload.Terminate();
@@ -238,13 +301,13 @@ public sealed partial class SpirvDirectParityTests(GuestMemoryFixture fx)
                 }
             }
 
-            string[] files = [.. Directory.GetFiles(frames, "frame_*.png").Order()];
-            Assert.Equal(programs.Length, files.Length);
+            string[] files = [.. Directory.GetFiles(folder, "frame_*.png").Order()];
+            Assert.Equal(frames, files.Length);
             return [.. files.Select(RendererNearPlaneTests.Pixels)];
         }
         finally
         {
-            TempFolder.DeleteQuietly(frames);
+            TempFolder.DeleteQuietly(folder);
         }
     }
 

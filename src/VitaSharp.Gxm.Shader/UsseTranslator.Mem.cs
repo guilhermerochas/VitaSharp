@@ -9,41 +9,51 @@ public sealed partial class UsseTranslator
 
     private static readonly DataType[] s_smpDestFmt = [DataType.Unk, DataType.Unk, DataType.F16, DataType.F32];
 
-    /// <summary>GLSL for a texture fetch (port of do_fetch_texture).</summary>
-    private Val FetchTexture(SamplerUse samplerUse, string coords, int dim, DataType destType, int lodMode, string? extra1 = null, string? extra2 = null, int gatherComp = -1)
+    /// <summary>Why a shader that reads through <see cref="ShaderGenerator.RtFetchHelper"/> needs the GLSL compiler.</summary>
+    internal const string AliasRead = "texture read of a scaled render target alias";
+
+    /// <summary>A texture fetch (port of do_fetch_texture).</summary>
+    private Val FetchTexture(SamplerUse samplerUse, Val coords, DataType destType, int lodMode, Val extra1, Val extra2, int gatherComp = -1)
     {
-        string e;
+        Val v;
         // a reinterpreted render target above native: one texel at the native mapping (ShaderGenerator.RtFetchHelper)
         if (samplerUse.RtFetch != null && gatherComp < 0 && !samplerUse.IsCube)
         {
-            e = lodMode == 4 && dim == 3 ? $"{samplerUse.RtFetch}(({coords}).xy / ({coords}).z)" : $"{samplerUse.RtFetch}(({coords}).xy)";
+            _emitter.Context = AliasRead;
+            v = new Val($"{samplerUse.RtFetch}(({coords}).xy)", 'f', 4);
         }
         else if (gatherComp >= 0)
         {
-            e = $"textureGather({samplerUse.GlslName}, {coords}, {gatherComp})";
-        }
-        else if (extra1 == null)
-        {
-            e = lodMode == 4 ? $"textureProj({samplerUse.GlslName}, {coords})" : $"texture({samplerUse.GlslName}, {coords})";
+            v = _emitter.Sample(ShaderOp.SampleGather, samplerUse, gatherComp, coords);
         }
         else
         {
-            e = lodMode switch
+            v = lodMode switch
             {
-                1 => $"texture({samplerUse.GlslName}, {coords}, {extra1})",
-                2 => $"textureLod({samplerUse.GlslName}, {coords}, {extra1})",
-                3 => $"textureGrad({samplerUse.GlslName}, {coords}, {extra1}, {extra2})",
-                _ => $"texture({samplerUse.GlslName}, {coords})",
+                1 => _emitter.Sample(ShaderOp.SampleBias, samplerUse, 0, coords, extra1),
+                2 => _emitter.Sample(ShaderOp.SampleLod, samplerUse, 0, coords, extra1),
+                3 => _emitter.Sample(ShaderOp.SampleGradients, samplerUse, 0, coords, extra1, extra2),
+                _ => _emitter.Sample(ShaderOp.Sample, samplerUse, 0, coords),
             };
         }
 
-        var v = new Val(e, 'f', 4);
-        if (GxpProgram.IsInteger(destType))
-        {
-            v = ToInt(v, destType, true);
-        }
+        return GxpProgram.IsInteger(destType) ? ToInt(v, destType, true) : v;
+    }
 
-        return v;
+    /// <summary>The level of detail a read at <paramref name="coords"/> takes.</summary>
+    private Val SampledLevel(SamplerUse sampler, Val coords)
+    {
+        Val query = _emitter.Sample(ShaderOp.QueryLod, sampler, 0, coords);
+        return Comp(query, 0).As($"{query}.x");
+    }
+
+    /// <summary>Where <paramref name="coords"/> falls between the four texels a linear filter reads at level <paramref name="lod"/>.</summary>
+    private Val TexelFraction(SamplerUse sampler, Val coords, Val lod)
+    {
+        Val size = _emitter.Convert(_emitter.Sample(ShaderOp.QuerySize, sampler, 0, _emitter.Convert(lod, 'i')), 'f');
+        Val texel = _emitter.Apply(ShaderOp.Multiply, 'f', 2, _emitter.Swizzle(coords, "xy"), size);
+        Val corner = _emitter.Apply(ShaderOp.Subtract, 'f', 2, texel, SplatLiteral(0.5f, 2));
+        return _emitter.Apply(ShaderOp.Fract, 'f', 2, corner).As($"fract({coords}.xy * {size} - vec2(0.5))");
     }
 
     private void Smp(UsseInst i)
@@ -83,33 +93,34 @@ public sealed partial class UsseTranslator
         int coordMask = dim == 3 ? 0b0111 : dim == 1 ? 0b0001 : 0b0011;
         uint sbMode = i['b'];
         int lodMode = (int)i['l'];
-        Val coords = Load(src0, coordMask);
-        string c = coords.E;
+        Val c = Load(src0, coordMask);
         if (dim == 1)
         {
-            c = $"vec2({c}, 0.0)";
+            c = _emitter.Compose([c, Literal(0f)], 'f').As($"vec2({c}, 0.0)");
             dim = 2;
         }
         if (sampler.IsCube && dim == 2)
         {
             Warnings.Add("cube sampled with 2D coords");
-            c = $"vec3({c}, 1.0)";
+            c = _emitter.Compose([Comp(c, 0), Comp(c, 1), Literal(1f)], 'f').As($"vec3({c}, 1.0)");
         }
-        c = Bind(new Val(c, 'f', sampler.IsCube ? 3 : dim)).E;
+        c = Bind(c with { N = sampler.IsCube ? 3 : dim, Sources = null });
 
         if (sbMode == 2)
         {
             // info query: (u, v fractional, trilinear fraction, lod)
-            string lod = Bind(new Val($"textureQueryLod({sampler.GlslName}, {c}).x", 'f', 1)).E;
-            string size = $"vec2(textureSize({sampler.GlslName}, int({lod})))";
-            string uv = $"fract({c}.xy * {size} - vec2(0.5))";
+            Val lod = Bind(SampledLevel(sampler, c));
+            Val uv = TexelFraction(sampler, c, lod);
+            Val position = ToInt(uv, DataType.UInt8, true);
+            Val between = _emitter.Apply(ShaderOp.Multiply, 'f', 1, _emitter.Apply(ShaderOp.Fract, 'f', 1, lod), Literal(255f));
+            Val trilinear = _emitter.Convert(_emitter.Apply(ShaderOp.Round, 'f', 1, between), 'u');
+            Val v = _emitter.Compose([Comp(position, 0), Comp(position, 1), trilinear, _emitter.Convert(lod, 'u')], 'u');
             dest.Type = DataType.UInt8;
-            var v = new Val($"uvec4(uvec2(round(clamp({uv}, 0.0, 1.0) * 255.0)), uint(round(fract({lod}) * 255.0)), uint({lod}))", 'u', 4);
-            Store(dest, v, 0b1111);
+            Store(dest, v.As($"uvec4(uvec2(round(clamp({uv}, 0.0, 1.0) * 255.0)), uint(round(fract({lod}) * 255.0)), uint({lod}))"), 0b1111);
             return;
         }
 
-        string? e1 = null, e2 = null;
+        Val e1 = default, e2 = default;
         if (lodMode != 0)
         {
             Operand src2 = DecodeSrc12(2, i['v'], i['j'], i.Bit('e'), true, 8);
@@ -118,18 +129,18 @@ public sealed partial class UsseTranslator
             {
                 case 1:
                 case 2:
-                    e1 = Bind(Load(src2, 0b1)).E;
+                    e1 = Bind(Load(src2, 0b1));
                     break;
                 case 3:
                     if (dim == 2)
                     {
-                        e1 = Bind(Load(src2, 0b0011)).E;
-                        e2 = Bind(Load(src2, 0b1100)).E;
+                        e1 = Bind(Load(src2, 0b0011));
+                        e2 = Bind(Load(src2, 0b1100));
                     }
                     else
                     {
-                        e1 = Bind(Load(src2, 0b0111)).E;
-                        e2 = Bind(Load(src2, 0b0111, 1)).E;
+                        e1 = Bind(Load(src2, 0b0111));
+                        e2 = Bind(Load(src2, 0b0111, 1));
                     }
                     break;
             }
@@ -137,48 +148,50 @@ public sealed partial class UsseTranslator
         int compCount = Math.Clamp(sampler.ComponentCount, 1, 4);
         if (sbMode == 0)
         {
-            Val res = FetchTexture(sampler, c, dim, dest.Type, lodMode, e1, e2);
+            Val res = FetchTexture(sampler, c, dest.Type, lodMode, e1, e2);
             Store(dest, res, (1 << compCount) - 1);
         }
         else
         {
             // gather4: per-component gathers, interleaved by pixel
-            var gathers = new List<string>();
+            var gathers = new List<Val>();
             for (int comp = 0; comp < compCount; comp++)
             {
-                gathers.Add(Bind(FetchTexture(sampler, c, dim, dest.Type, lodMode, e1, e2, comp)).E);
+                gathers.Add(Bind(FetchTexture(sampler, c, dest.Type, lodMode, e1, e2, comp)));
             }
 
             int step = GxpProgram.TypeSize(dest.Type);
             if (compCount == 1)
             {
-                Store(dest, new Val(gathers[0], GxpProgram.IsInteger(dest.Type) ? (GxpProgram.IsSigned(dest.Type) ? 'i' : 'u') : 'f', 4), 0b1111);
+                Store(dest, gathers[0], 0b1111);
                 dest.Num += step;
             }
             else
             {
-                char k = GxpProgram.IsInteger(dest.Type) ? (GxpProgram.IsSigned(dest.Type) ? 'i' : 'u') : 'f';
                 var all = new List<Val>();
                 for (int px = 0; px < 4; px++)
                 {
                     for (int comp = 0; comp < compCount; comp++)
                     {
-                        all.Add(new Val($"{gathers[comp]}.{"xyzw"[px]}", k, 1));
+                        all.Add(Comp(gathers[comp], px));
                     }
                 }
 
                 for (int idx = 0; idx + 3 < all.Count; idx += 4)
                 {
-                    Store(dest, _emitter.Compose(all.GetRange(idx, 4), k), 0b1111);
+                    Store(dest, _emitter.Compose(all.GetRange(idx, 4), gathers[0].K), 0b1111);
                     dest.Num += step;
                 }
             }
             if (sbMode == 3)
             {
-                string lod2 = $"textureQueryLod({sampler.GlslName}, {c}).x";
-                string uv = Bind(new Val($"fract({c}.xy * vec2(textureSize({sampler.GlslName}, int({lod2}))) - vec2(0.5))", 'f', 2)).E;
+                Val uv = Bind(TexelFraction(sampler, c, SampledLevel(sampler, c)));
+                Val right = Comp(uv, 0), bottom = Comp(uv, 1);
+                Val left = _emitter.Apply(ShaderOp.Subtract, 'f', 1, Literal(1f), right), top = _emitter.Apply(ShaderOp.Subtract, 'f', 1, Literal(1f), bottom);
+                Val Weight(Val horizontal, Val vertical) => _emitter.Apply(ShaderOp.Multiply, 'f', 1, horizontal, vertical);
+                Val coeffs = _emitter.Compose([Weight(left, top), Weight(right, top), Weight(right, bottom), Weight(left, bottom)], 'f')
+                    .As($"vec4(vec2(1.0 - {uv}.x, {uv}.x) * {uv}.y, vec2(1.0 - {uv}.x, {uv}.x) * (1.0 - {uv}.y)).zwyx");
                 dest.Type = DataType.F16;
-                var coeffs = new Val($"vec4(vec2(1.0 - {uv}.x, {uv}.x) * {uv}.y, vec2(1.0 - {uv}.x, {uv}.x) * (1.0 - {uv}.y)).zwyx", 'f', 4);
                 Store(dest, coeffs, 0b1111);
             }
         }
@@ -235,14 +248,14 @@ public sealed partial class UsseTranslator
         {
             int off = LiteralBufferBase + src1.Num + src2.Num;
             float lit = off + 4 <= _program.Data.Length - _program.LiteralBufferData ? BitConverter.ToSingle(_program.Data, _program.LiteralBufferData + off) : 0;
-            Store(toStore, new Val(F(lit), 'f', 1), 1);
+            Store(toStore, Literal(lit), 1);
             return;
         }
         if (src0.Bank == Bank.SecAttr && src0.Num == TextureBufferSaOffset)
         {
             int off = (TextureBufferBase + src1.Num + src2.Num) / 4;
             toStore.Type = DataType.Int32;
-            Store(toStore, new Val($"{off / 4}", 'i', 1), 1);
+            Store(toStore, Literal(off / 4), 1);
             return;
         }
 
@@ -256,39 +269,41 @@ public sealed partial class UsseTranslator
             int s1off = isStore ? RepeatOffset(Operand.Make(3), r, RepeatMode.Slmsi) : 0;
             Val b0 = Load(src0, 1, s0off);
             Val b1 = Load(src1, 1, s1off);
-            string addr = $"int({b1})";
+            Val addr = Int(b1);
             int regIndexBase = thread ? 0x1000000 : 0x10000;
             if (src1.Bank != Bank.Immediate)
             {
-                addr = $"({addr} - {regIndexBase})";
+                addr = _emitter.Apply(ShaderOp.Subtract, 'i', 1, addr, Literal(regIndexBase)).As($"({addr} - {regIndexBase})");
             }
 
             if (!moeExpand)
             {
-                addr = $"({addr} + 4)";
+                addr = Plus(addr, Literal(4), "4");
             }
 
             if (!isStore)
             {
-                addr = $"({addr} + int({Load(src2, 1)}))";
+                Val offset = Int(Load(src2, 1));
+                addr = Plus(addr, offset, offset.E);
             }
 
             if (thread)
             {
                 UsesThreadBuffer = true;
-                string index = $"(({addr} + {ThreadBufferBase}) >> 2)";
+                Val index = _emitter.Apply(ShaderOp.ShiftRight, 'i', 1, Plus(addr, Literal(ThreadBufferBase), $"{ThreadBufferBase}"), Literal(2));
+                index = index.As($"(({addr} + {ThreadBufferBase}) >> 2)");
                 if (isStore)
                 {
-                    Line($"thread_buffer[{index}] = {Load(toStore, 1, storeOff)};");
+                    _emitter.Assign(_emitter.ThreadWord(index), Load(toStore, 1, storeOff));
                 }
                 else
                 {
-                    Store(toStore, new Val($"thread_buffer[{index}]", 'f', 1), 1);
+                    Store(toStore, _emitter.ThreadWord(index), 1);
                 }
 
                 continue;
             }
-            string baseAddr = Bind(new Val($"(int({b0}) + {addr})", 'i', 1)).E;
+            Val baseAddr = Bind(Plus(Int(b0), addr, addr.E));
             if (isStore)
             {
                 // memory written by the program (Croixleur Sigma skins its meshes in a vertex program that stores the
@@ -300,14 +315,8 @@ public sealed partial class UsseTranslator
                     continue;
                 }
                 WritesMemory = true;
-                if (type == DataType.F32)
-                {
-                    Line($"storeMemory({baseAddr}, {Load(toStore, 1, storeOff)});");
-                }
-                else
-                {
-                    Line($"{(type == DataType.Int16 ? "storeMemory16" : "storeMemory8")}({baseAddr}, int({Load(toStore, 1, storeOff)}));");
-                }
+                Val value = Load(toStore, 1, storeOff);
+                _emitter.StoreMemory(baseAddr, type == DataType.F32 ? value : Int(value), type switch { DataType.Int16 => 16, DataType.Int8 => 8, _ => 32 });
 
                 continue;
             }
@@ -323,11 +332,11 @@ public sealed partial class UsseTranslator
                 // Compile-time addresses stay word loads: the driver promotes those to uniform registers
                 for (; k + 4 <= words; k += 4)
                 {
-                    string quad = Bind(new Val($"fetch4({baseAddr} + {4 * k})", 'f', 4)).E;
+                    Val quad = Bind(_emitter.MemoryQuad(Plus(baseAddr, Literal(4 * k), $"{4 * k}", parenthesised: false)));
                     UsesVectorLoads = true;
                     for (int c = 0; c < 4; c++)
                     {
-                        Store(toStore, new Val($"{quad}.{"xyzw"[c]}", 'f', 1), 1);
+                        Store(toStore, _emitter.Component(quad, c).As($"{quad}.{"xyzw"[c]}"), 1);
                         toStore.Num += 1;
                     }
                 }
@@ -335,10 +344,17 @@ public sealed partial class UsseTranslator
 
             for (; k < words; k++)
             {
-                Store(toStore, new Val($"fetchMemory({baseAddr} + {4 * k})", 'f', 1), 1);
+                Store(toStore, _emitter.MemoryWord(Plus(baseAddr, Literal(4 * k), $"{4 * k}", parenthesised: false)), 1);
                 toStore.Num += 1;
             }
         }
         ResetRepeatMultiplier();
     }
+
+    /// <summary><c>int(value)</c>, the text a memory address or a narrow stored value has.</summary>
+    private Val Int(Val value) => _emitter.Convert(value, 'i').As($"int({value})");
+
+    /// <summary>first + second, written <c>(first + text)</c> (or without the parentheses).</summary>
+    private Val Plus(Val first, Val second, string text, bool parenthesised = true) =>
+        _emitter.Apply(ShaderOp.Add, 'i', 1, first, second).As(parenthesised ? $"({first} + {text})" : $"{first} + {text}");
 }

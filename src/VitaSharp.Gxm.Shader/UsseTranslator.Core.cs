@@ -523,22 +523,32 @@ public sealed partial class UsseTranslator
         return Word(b, w);
     }
 
+    /// <summary>Why a shader that names an index register needs GLSL.</summary>
+    private const string IndexRegister = "index register";
+
     /// <summary>Expression for a raw word at a dynamic index.</summary>
-    private Val WordDyn(Bank b, string idx)
+    private Val WordDyn(Bank b, Val idx)
     {
         Track(b, 255);
         if (ShaderGenerator.LowerDynamicIndexing)
         {
             // Adreno quirk: no dynamic vector component index, a switch helper instead (ShaderGenerator.DynHelpers)
             DynBanks.Add(BankName(b));
-            return new Val($"dynR_{BankName(b)}({idx})", 'f', 1);
+            return _emitter.Text($"dynR_{BankName(b)}({idx})", 'f', 1, IndexRegister);
         }
-        return new Val($"{BankName(b)}[({idx}) >> 2][({idx}) & 3]", 'f', 1);
+        return _emitter.WordAt(b, idx);
     }
+
+    /// <summary>The first word an indexed operand names: index register <paramref name="register"/> counts pairs of words.</summary>
+    private Val IndexedBase(int register, int offset) =>
+        _emitter.Apply(ShaderOp.Add, 'i', 1, _emitter.Apply(ShaderOp.Multiply, 'i', 1, _emitter.IndexRegister(register), Literal(2)), Literal(offset))
+            .As($"(idx[{register}] * 2 + {offset})");
+
+    private Val DynamicWord(Val dynBase, int rel) => _emitter.Apply(ShaderOp.Add, 'i', 1, dynBase, Literal(rel)).As($"{dynBase} + {rel}");
 
     /// <summary>Statement writing <paramref name="value"/> to a word: an assignment, or with
     /// <see cref="ShaderGenerator.LowerDynamicIndexing"/> a dynamically indexed word goes through its switch helper.</summary>
-    private void AssignWord(Bank b, string? dynBase, int baseWord, int rel, Val value)
+    private void AssignWord(Bank b, Val? dynBase, int baseWord, int rel, Val value)
     {
         if (_valueSource.Count > 0)
         {
@@ -584,10 +594,10 @@ public sealed partial class UsseTranslator
         {
             Track(b, 255);
             DynBanks.Add(BankName(b));
-            Line($"dynW_{BankName(b)}({dynBase} + {rel}, {value});");
+            _emitter.Raw($"dynW_{BankName(b)}({dynBase} + {rel}, {value});", IndexRegister);
             return;
         }
-        _emitter.Assign(dynBase == null ? Word(b, baseWord + rel) : WordDyn(b, $"{dynBase} + {rel}"), value);
+        _emitter.Assign(dynBase is { } indexBase ? WordDyn(b, DynamicWord(indexBase, rel)) : Word(b, baseWord + rel), value);
     }
 
     private static int PackedCount(DataType dataType) => dataType == DataType.C10 ? 3 : 4 / GxpProgram.TypeSize(dataType);
@@ -761,16 +771,17 @@ public sealed partial class UsseTranslator
             if (op.Num is not (1 or 2))
             {
                 Warnings.Add($"read of index register {op.Num} (0)");
-                return kind == 'u' ? new Val("0u", 'u', 1) : new Val("0", 'i', 1);
+                return Zero(kind == 'u' ? 'u' : 'i');
             }
-            string e = $"idx[{op.Num - 1}]";
+            Val index = _emitter.IndexRegister(op.Num - 1);
             int sz = GxpProgram.TypeSize(op.Type);
             if (!GxpProgram.IsFloat(op.Type) && sz < 4)
             {
-                e = $"({e} & {(sz == 1 ? 0xFF : 0xFFFF)})";
+                int mask = sz == 1 ? 0xFF : 0xFFFF;
+                index = _emitter.Apply(ShaderOp.And, 'i', 1, index, Literal(mask)).As($"({index} & {mask})");
             }
 
-            return kind == 'u' ? new Val($"uint({e})", 'u', 1) : new Val(e, 'i', 1);
+            return kind == 'u' ? _emitter.Convert(index, 'u').As($"uint({index})") : index;
         }
 
         int count = BitOperations.PopCount((uint)destMask);
@@ -782,19 +793,21 @@ public sealed partial class UsseTranslator
             // HemiRimBump/toon materials tests its low 16 bits (VTST G16 != 0) and negates the normal when it is zero,
             // which points at non-zero on front faces (checked against a real Vita, with culling on). In draws without
             // culling it reads 0: Tearaway's two-sided paper matches the Vita that way (ShaderGenerator.FaceRegister).
-            string face = ShaderGenerator.FaceRegister switch
+            Val front = _emitter.BuiltIn(ShaderBuiltIn.FrontFacing);
+            Val face = ShaderGenerator.FaceRegister switch
             {
-                ShaderGenerator.FaceRegisterMode.Back => "!gl_FrontFacing",
-                ShaderGenerator.FaceRegisterMode.FrontAlways => "gl_FrontFacing",
-                _ => "(gl_FrontFacing && rinfo.face_cull > 0.5)",
+                ShaderGenerator.FaceRegisterMode.Back => _emitter.Apply(ShaderOp.Not, 'b', 1, front),
+                ShaderGenerator.FaceRegisterMode.FrontAlways => front,
+                _ => _emitter.Apply(ShaderOp.And, 'b', 1, front, _emitter.Apply(ShaderOp.Greater, 'b', 1, _emitter.RenderInfo(RenderInfoField.FaceCull), Literal(0.5f)))
+                    .As("(gl_FrontFacing && rinfo.face_cull > 0.5)"),
             };
-            string facing = kind switch
+            (Val one, Val zero) = kind switch
             {
-                'f' => $"({face} ? uintBitsToFloat(0x3C003C00u) : 0.0)", // half 1.0 in both halves, a normal float32
-                'i' => $"({face} ? 1 : 0)",
-                _ => $"({face} ? 1u : 0u)",
+                'f' => (_emitter.Constant("uintBitsToFloat(0x3C003C00u)", 'f', 0x3C003C00), Literal(0f)), // half 1.0 in both halves, a normal float32
+                'i' => (Literal(1), Literal(0)),
+                _ => (Literal(1u), Literal(0u)),
             };
-            var c = new Val(facing, kind, 1);
+            Val c = _emitter.Apply(ShaderOp.Select, kind, 1, face, one, zero);
             var cs = new List<Val>();
             for (int i = 0; i < 4; i++)
             {
@@ -823,7 +836,7 @@ public sealed partial class UsseTranslator
             {
                 if ((destMask & (1 << i)) != 0)
                 {
-                    pixelComponents.Add(op.Swizzle[i] >= Sw.Zero ? ConstOf(op.Swizzle[i], kind) : new Val(PixelRegisterComponent(op, pixelValue, (int)op.Swizzle[i]), kind, 1));
+                    pixelComponents.Add(op.Swizzle[i] >= Sw.Zero ? ConstOf(op.Swizzle[i], kind) : _emitter.Text(PixelRegisterComponent(op, pixelValue, (int)op.Swizzle[i]), kind, 1, "pixel position register"));
                 }
             }
 
@@ -855,7 +868,7 @@ public sealed partial class UsseTranslator
             return ApplyModifiers(_emitter.Compose(cs, kind), op.Flags);
         }
 
-        string? dynBase = null;
+        Val? dynBase = null;
         int baseWord = op.Num + shift;
         Bank bank = op.Bank;
         if (indexed)
@@ -863,10 +876,10 @@ public sealed partial class UsseTranslator
             bank = IndexedBaseBank(op.Num);
             int addOff = IndexedOffset(op.Num) + shift;
             int idxReg = op.Bank == Bank.Indexed1 ? 0 : 1;
-            dynBase = $"(idx[{idxReg}] * 2 + {addOff})";
+            dynBase = IndexedBase(idxReg, addOff);
         }
 
-        Val W(int rel) => dynBase == null ? ReadWord(bank, baseWord + rel) : WordDyn(bank, $"{dynBase} + {rel}");
+        Val W(int rel) => dynBase is { } indexBase ? WordDyn(bank, DynamicWord(indexBase, rel)) : ReadWord(bank, baseWord + rel);
 
         Val Bits(char bitKind, int rel) => _emitter.Apply(bitKind == 'u' ? ShaderOp.FloatBitsToUint : ShaderOp.FloatBitsToInt, bitKind, 1, W(rel));
 
@@ -924,7 +937,7 @@ public sealed partial class UsseTranslator
                     comps.Add(Field('i', 8, s));
                     break;
                 case DataType.C10:
-                    comps.Add(new Val($"unpackC10({W(s / 3)}).{Comps[s % 3]}", 'f', 1));
+                    comps.Add(_emitter.Text($"unpackC10({W(s / 3)}).{Comps[s % 3]}", 'f', 1, "C10"));
                     break;
                 default:
                     comps.Add(W(s));
@@ -969,28 +982,35 @@ public sealed partial class UsseTranslator
         }
         if (dest.Bank == Bank.Index)
         {
-            string e = v.K switch { 'f' => $"floatBitsToInt({Comp(v, 0)})", 'u' => $"int({Comp(v, 0)})", _ => Comp(v, 0).E };
+            Val first = Comp(v, 0);
+            Val word = v.K switch
+            {
+                'f' => _emitter.Apply(ShaderOp.FloatBitsToInt, 'i', 1, first).As($"floatBitsToInt({first})"),
+                'u' => _emitter.Convert(first, 'i').As($"int({first})"),
+                _ => first,
+            };
             // the index registers are 16 bits wide: a 32-bit write keeps only the low half. Compiled programs rely on
             // it (Tearaway's skinning builds the bone offset with a 16-bit VBW into the low half of a temporary and
             // moves the whole word to idx, the upper half being whatever the register held before).
             int sz = GxpProgram.TypeSize(dest.Type);
-            e = $"({e} & {(!GxpProgram.IsFloat(dest.Type) && sz == 1 ? 0xFF : 0xFFFF)})";
+            int mask = !GxpProgram.IsFloat(dest.Type) && sz == 1 ? 0xFF : 0xFFFF;
+            Val masked = _emitter.Apply(ShaderOp.And, 'i', 1, word, Literal(mask)).As($"({word} & {mask})");
             // only the two index registers (1 and 2) exist: a write to another number changes nothing
             if (dest.Num is not (1 or 2))
             {
                 Warnings.Add($"write to index register {dest.Num} (dropped)");
                 return;
             }
-            Line($"idx[{dest.Num - 1}] = {e};");
+            _emitter.Assign(_emitter.IndexRegister(dest.Num - 1), masked);
             return;
         }
         bool indexed = dest.Bank is Bank.Indexed1 or Bank.Indexed2;
         Bank bank = dest.Bank;
-        string? dynBase = null;
+        Val? dynBase = null;
         if (indexed)
         {
             bank = IndexedBaseBank(dest.Num);
-            dynBase = $"(idx[{(dest.Bank == Bank.Indexed1 ? 0 : 1)}] * 2 + {IndexedOffset(dest.Num) + off})";
+            dynBase = IndexedBase(dest.Bank == Bank.Indexed1 ? 0 : 1, IndexedOffset(dest.Num) + off);
         }
         else if (BankName(bank) == "")
         {
@@ -1007,7 +1027,7 @@ public sealed partial class UsseTranslator
 
         v = Bind(v);
         int baseWord = dest.Num + off;
-        Val W(int rel) => dynBase == null ? Word(bank, baseWord + rel) : WordDyn(bank, $"{dynBase} + {rel}");
+        Val W(int rel) => dynBase is { } indexBase ? WordDyn(bank, DynamicWord(indexBase, rel)) : Word(bank, baseWord + rel);
 
         // source component cursor
         int taken = 0;

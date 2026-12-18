@@ -243,14 +243,15 @@ public sealed class RendererTextureTests(GuestMemoryFixture fx)
             return GuestMemory.R32(fp);
         }
 
-        /// <summary>Creates a vertex program object from <paramref name="gxp"/> with the workload's attribute and stream
-        /// (F32x4 in attribute register 0, 16 bytes a vertex).</summary>
-        public uint CreateVertexProgram(byte[] gxp)
+        /// <summary>Creates a vertex program object from <paramref name="gxp"/> with one attribute in attribute register 0 (the
+        /// workload's by default: F32x4, 16 bytes a vertex).</summary>
+        public uint CreateVertexProgram(byte[] gxp, byte format = 9, byte components = 4, ushort offset = 0, ushort stride = 16)
         {
             uint id = _h.Word(0), vertexProgram = _h.Word(0), attribute = _h.Alloc(8), stream = _h.Alloc(4);
-            GuestMemory.Write(attribute + 4, (byte)9); // F32
-            GuestMemory.Write(attribute + 5, (byte)4);
-            GuestMemory.Write(stream, (ushort)16);
+            GuestMemory.Write(attribute + 2, offset);
+            GuestMemory.Write(attribute + 4, format);
+            GuestMemory.Write(attribute + 5, components);
+            GuestMemory.Write(stream, stride);
             Assert.Equal(0, Call(_g, "sceGxmShaderPatcherRegisterProgram", _patcher, Copy(_h, gxp), new Ptr<uint>(id)));
             Assert.Equal(0, Call(_g, "sceGxmShaderPatcherCreateVertexProgram", _patcher, GuestMemory.R32(id), attribute, 1u, stream, 1u, new Ptr<uint>(vertexProgram)));
             return GuestMemory.R32(vertexProgram);

@@ -10,6 +10,13 @@
  *   flow_loop          white with red and blue halved in a loop left by a test after three rounds
  *   flow_discard       a fragment whose test fails (1 == 0) is discarded: the green under it stays
  *   flow_discard_kept  the same program with the opposite test (1 != 0) draws its white
+ * The last ones have the integer instructions and the writes that only some programs use. The colour is the four bytes of
+ * the 32-bit result:
+ *   alu_bitwise        XOR with a rotated and inverted word, arithmetic shift, rotate by more than 32, OR and AND
+ *   alu_integer_mad    signed 16 x 16 + 32 bits past the 32 bits
+ *   alu_mask           1.0 where 1 < (2, 1, 4, 2), 0.0 in the others: magenta
+ *   alu_select         the second word because the first is negative
+ *   alu_depth          a depth of 0.25 written by the program: the later draw at 0.75 fails its depth test
  *
  * The programs are the precompiled vita2d color_f with its code replaced, as in test_graphics_c10.c.
  */
@@ -39,6 +46,12 @@ static AluProgram g_minProgram;
 static AluProgram g_loopProgram;
 static AluProgram g_discardProgram;
 static AluProgram g_keptProgram;
+static AluProgram g_bitwiseProgram;
+static AluProgram g_integerMadProgram;
+static AluProgram g_maskProgram;
+static AluProgram g_selectProgram;
+static AluProgram g_depthProgram;
+static AluProgram g_behindProgram;
 
 static uint32_t read32(const uint8_t *bytes, uint32_t offset)
 {
@@ -106,9 +119,7 @@ static bool build_program(AluProgram *program, uint32_t colourType, uint32_t reg
     return true;
 }
 
-/* Draws the program (over the picture of "under", when given) and compares the pixel in the middle. */
-static void check_case(Offscreen *target, const char *check, const AluProgram *under, AluProgram *program,
-                       const uint64_t *code, int codeCount, uint32_t want)
+static bool create_program(const char *check, AluProgram *program, const uint64_t *code, int codeCount)
 {
     if (program->fragment == NULL && build_program(program, COLOUR_TYPE_F16, 2, GXP_PARAM_TYPE_F16, code, codeCount))
     {
@@ -118,6 +129,23 @@ static void check_case(Offscreen *target, const char *check, const AluProgram *u
     if (program->fragment == NULL)
     {
         result_check(AREA, check, false, "no program");
+        return false;
+    }
+    return true;
+}
+
+static void check_middle(const Offscreen *target, const char *check, uint32_t want)
+{
+    uint32_t got = gfx_offscreen_word(target, ALU_SIZE / 2, ALU_SIZE / 2, 0);
+    result_check(AREA, check, got == want, "%08X want %08X", (unsigned int)got, (unsigned int)want);
+}
+
+/* Draws the program (over the picture of "under", when given) and compares the pixel in the middle. */
+static void check_case(Offscreen *target, const char *check, const AluProgram *under, AluProgram *program,
+                       const uint64_t *code, int codeCount, uint32_t want)
+{
+    if (!create_program(check, program, code, codeCount))
+    {
         return;
     }
     gfx_offscreen_begin(target);
@@ -127,8 +155,27 @@ static void check_case(Offscreen *target, const char *check, const AluProgram *u
     }
     gfx_draw_rect_with(program->fragment, 0, 0, ALU_SIZE, ALU_SIZE);
     gfx_offscreen_end(target);
-    uint32_t got = gfx_offscreen_word(target, ALU_SIZE / 2, ALU_SIZE / 2, 0);
-    result_check(AREA, check, got == want, "%08X want %08X", (unsigned int)got, (unsigned int)want);
+    check_middle(target, check, want);
+}
+
+/* The program that writes its depth, then a magenta one at the depth of the rectangle (0.75) where it is not behind. */
+static void check_depth(Offscreen *target, const char *check, const uint64_t *code, int codeCount,
+                        const uint64_t *behindCode, int behindCount, uint32_t want)
+{
+    if (!create_program(check, &g_depthProgram, code, codeCount) ||
+        !create_program(check, &g_behindProgram, behindCode, behindCount))
+    {
+        return;
+    }
+    gfx_offscreen_begin(target);
+    sceGxmSetFrontDepthWriteEnable(gfx_context(), SCE_GXM_DEPTH_WRITE_ENABLED);
+    sceGxmSetBackDepthWriteEnable(gfx_context(), SCE_GXM_DEPTH_WRITE_ENABLED);
+    gfx_draw_rect_with(g_depthProgram.fragment, 0, 0, ALU_SIZE, ALU_SIZE);
+    sceGxmSetFrontDepthFunc(gfx_context(), SCE_GXM_DEPTH_FUNC_LESS_EQUAL);
+    sceGxmSetBackDepthFunc(gfx_context(), SCE_GXM_DEPTH_FUNC_LESS_EQUAL);
+    gfx_draw_rect_with(g_behindProgram.fragment, 0, 0, ALU_SIZE, ALU_SIZE);
+    gfx_offscreen_end(target);
+    check_middle(target, check, want);
 }
 
 void test_graphics_alu_run(void)
@@ -153,7 +200,36 @@ void test_graphics_alu_run(void)
         0x10C0478820520000ull, 0x10C4478800B69001ull, 0x4880000000038101ull, 0xF9300206F0000000ull,
         0x3884042285000000ull,
     };
-    static const char *const CHECKS[] = {"alu_multiply", "alu_min", "flow_loop", "flow_discard", "flow_discard_kept"};
+    /* r0 = 0x9234567A, r1 = 0x0F1E2D3C, r2 = 39, r3 = 0xFF000000, r4 = 3; r5 = r0 ^ ~rotl(r1, 5), r5 = r5 >> r4 (signed),
+     * r6 = rotl(r0, r2) | r3, r8 = r5 & r6; VPCK.F16 pa0..pa1 = the bytes of r8, the same VMOV */
+    static const uint64_t BITWISE_CODE[] = {
+        0xFC2241100014567Aull, 0xFC203180003E2D3Cull, 0xFC20000000400027ull, 0xFC23F18000600000ull,
+        0xFC20000000800003ull, 0x5800094000A00001ull, 0x6800000800A00284ull, 0x6000000800C00002ull,
+        0x5000000800C00303ull, 0x5000000001000286ull, 0x4000017E001D8400ull, 0x3884042285000000ull,
+    };
+    /* r8 = low half of r0 (-7) * high half of r1 (32767) + r2 (INT_MIN + 3), the bytes of r8 */
+    static const uint64_t INTEGER_MAD_CODE[] = {
+        0xFC2041100014FFF9ull, 0xFC21F1F0003F0005ull, 0xFC22000000400003ull, 0xA820088001000082ull,
+        0x4000017E001D8400ull, 0x3884042285000000ull,
+    };
+    /* VTSTMSK r8..r9 = pa0..pa1 < r0..r1 ? 1 : 0, pa0..pa1 = r8..r9 (the copy of flow_loop) */
+    static const uint64_t MASK_CODE[] = {
+        0xFC20F00000004000ull, 0xFC21000000204400ull, 0x7800042080938000ull, 0x10C0478A00121004ull,
+        0x3884042285000000ull,
+    };
+    /* r8 = r0 < 0 ? r1 : r2, the bytes of r8 */
+    static const uint64_t SELECT_CODE[] = {
+        0xFC22000000000000ull, 0xFC220070003F7F01ull, 0xFC20008000420304ull, 0x3840420001200042ull,
+        0x4000017E001D8400ull, 0x3884042285000000ull,
+    };
+    /* r4 = 0.25, DEPTHF r4, then the same as MULTIPLY_CODE */
+    static const uint64_t DEPTH_CODE[] = {
+        0xFC20F14000800000ull, 0xFB30000000008000ull, 0x10C4478AA0160000ull, 0x3884042285000000ull,
+    };
+    static const char *const CHECKS[] = {
+        "alu_multiply", "alu_min",         "flow_loop", "flow_discard", "flow_discard_kept",
+        "alu_bitwise",  "alu_integer_mad", "alu_mask",  "alu_select",   "alu_depth",
+    };
     Offscreen target;
     if (!gfx_offscreen_create_format(&target, ALU_SIZE, ALU_SIZE, SCE_GXM_COLOR_FORMAT_A8B8G8R8, 4))
     {
@@ -171,5 +247,12 @@ void test_graphics_alu_run(void)
                RGBA(0, 255, 0, 255));
     check_case(&target, CHECKS[4], &g_multiplyProgram, &g_keptProgram, KEPT_CODE, (int)ARRAY_COUNT(KEPT_CODE),
                RGBA(255, 255, 255, 255));
+    check_case(&target, CHECKS[5], NULL, &g_bitwiseProgram, BITWISE_CODE, (int)ARRAY_COUNT(BITWISE_CODE), 0xF1010140u);
+    check_case(&target, CHECKS[6], NULL, &g_integerMadProgram, INTEGER_MAD_CODE, (int)ARRAY_COUNT(INTEGER_MAD_CODE),
+               0x7FFC800Au);
+    check_case(&target, CHECKS[7], NULL, &g_maskProgram, MASK_CODE, (int)ARRAY_COUNT(MASK_CODE), RGBA(255, 0, 255, 255));
+    check_case(&target, CHECKS[8], NULL, &g_selectProgram, SELECT_CODE, (int)ARRAY_COUNT(SELECT_CODE), 0x80FF7F01u);
+    check_depth(&target, CHECKS[9], DEPTH_CODE, (int)ARRAY_COUNT(DEPTH_CODE), MIN_CODE, (int)ARRAY_COUNT(MIN_CODE),
+                RGBA(0, 255, 0, 255));
     gfx_offscreen_destroy(&target);
 }

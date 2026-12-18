@@ -126,16 +126,24 @@ public sealed partial class SpirvDirectParityTests
         return gxp;
     }
 
+    /// <summary>The program with a discard that depends on the pixel, with more flags.</summary>
+    internal static byte[] DiscardingGxp(uint flags)
+    {
+        byte[] gxp = FlowGxp(s_flowPrograms["conditional discard"].Code);
+        BinaryPrimitives.WriteUInt32LittleEndian(gxp.AsSpan(0x14), GxpProgram.FlagFragment | flags);
+        return gxp;
+    }
+
     private static GeneratedShader Direct(byte[] gxp, ShaderHints hints, in ShaderGenerator.DeviceOptions options) =>
         ShaderGenerator.Generate(new GxpProgram(gxp, 0x81000000), hints, options, spirvDirect: true);
 
-    private static void AssertValid(GeneratedShader shader)
+    private static void AssertValid(GeneratedShader shader, string name = "")
     {
-        Assert.True(shader.Spirv != null, $"by GLSL: {shader.GlslReason}\n{shader.Glsl}");
+        Assert.True(shader.Spirv != null, $"{name} by GLSL: {shader.GlslReason}\n{shader.Glsl}");
         if (Validator() is { } validator)
         {
             string error = Validate(validator, shader.Spirv!);
-            Assert.True(error.Length == 0, $"{error}\n{shader.Glsl}");
+            Assert.True(error.Length == 0, $"{name} {error}\n{shader.Glsl}");
         }
     }
 
@@ -199,9 +207,9 @@ public sealed partial class SpirvDirectParityTests
     {
         using IDisposable driver = SoftwareVulkan.Use();
         string[] names = [.. s_flowPrograms.Keys];
-        byte[][] programs = [.. names.Select(name => FlowGxp(s_flowPrograms[name].Code))];
+        Drawing[] programs = [.. names.Select(name => Drawing.Of(FlowGxp(s_flowPrograms[name].Code)))];
         List<byte[]> glsl = Render(programs, direct: false, out _), spirv = Render(programs, direct: true, out string report);
-        Assert.Contains($"shader path: direct ({programs.Length + 1} direct, ", report);
+        AssertDirect(report, programs.Length + 1);
         string[] different = [.. names.Where((_, i) => !glsl[i].SequenceEqual(spirv[i]))];
         Assert.True(different.Length == 0, $"other pixels: {string.Join(", ", different)}");
         string[] pictures = [.. glsl.Select(image => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(image)))];
@@ -217,11 +225,12 @@ public sealed partial class SpirvDirectParityTests
     public void TheFarPlaneDiscardDrawsThePixelsOfTheGlsl()
     {
         using IDisposable driver = SoftwareVulkan.Use();
-        byte[][] programs = [FlowGxp([s_colourIsCoordinate, s_output])];
-        List<byte[]> whole = Render(programs, direct: false, out _, "+FarPlaneDiscard");
-        List<byte[]> glsl = Render(programs, direct: false, out _, "+FarPlaneDiscard", firstW: 0.25f);
-        List<byte[]> spirv = Render(programs, direct: true, out string report, "+FarPlaneDiscard", firstW: 0.25f);
-        Assert.Contains("shader path: direct (1 direct, ", report);
+        byte[] program = FlowGxp([s_colourIsCoordinate, s_output]);
+        Drawing[] cut = [Drawing.Of(program, firstW: 0.25f)];
+        List<byte[]> whole = Render([Drawing.Of(program)], direct: false, out _, "+FarPlaneDiscard");
+        List<byte[]> glsl = Render(cut, direct: false, out _, "+FarPlaneDiscard");
+        List<byte[]> spirv = Render(cut, direct: true, out string report, "+FarPlaneDiscard");
+        AssertDirect(report, 1, "1 by GLSL: vertex outputs 1"); // the vertex program writes the far plane as text
         Assert.False(whole[0].SequenceEqual(glsl[0]), "nothing was cut");
         Assert.True(glsl[0].SequenceEqual(spirv[0]), "other pixels");
     }

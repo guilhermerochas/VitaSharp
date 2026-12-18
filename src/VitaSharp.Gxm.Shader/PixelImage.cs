@@ -1,0 +1,53 @@
+namespace VitaSharp.Core.Gxm.Shader;
+
+/// <summary>
+/// An image of descriptor set 3 through which a fragment program reads the pixel it shades (programmable blending). Which
+/// one a program has depends on how its scene is rendered (<see cref="ShaderHints"/>).
+/// </summary>
+/// <param name="Type">its GLSL type</param>
+/// <param name="Kind">f or u: what a read gives four of</param>
+/// <param name="Access">how it is read</param>
+/// <param name="Multisampled">a read names its sample</param>
+/// <param name="Attachment">the input attachment index of a subpass input</param>
+public sealed record PixelImage(string Name, int Binding, string Type, char Kind, PixelImageAccess Access, bool Multisampled, int Attachment = 0)
+{
+    /// <summary>A copy of the colour surface, one sample.</summary>
+    public static PixelImage Copy { get; } = new("last_frag_tex", 0, "sampler2D", 'f', PixelImageAccess.Fetch, false);
+
+    /// <summary>The copy as unsigned words (a surface that keeps the output register unconverted).</summary>
+    public static PixelImage CopyWords { get; } = new("last_frag_words", 0, "usampler2D", 'u', PixelImageAccess.Fetch, false);
+
+    /// <summary>The copy of a multisampled scene.</summary>
+    public static PixelImage CopySamples { get; } = new("last_frag_ms", 1, "sampler2DMS", 'f', PixelImageAccess.Fetch, true);
+
+    /// <summary>The colour attachment itself, in a render pass.</summary>
+    public static PixelImage Input { get; } = new("last_frag_in", 2, "subpassInput", 'f', PixelImageAccess.Subpass, false);
+
+    public static PixelImage InputSamples { get; } = new("last_frag_in", 2, "subpassInputMS", 'f', PixelImageAccess.Subpass, true);
+
+    /// <summary>The attachment that keeps the second output register word (<see cref="TileWord1Use"/>).</summary>
+    public static PixelImage TileWordInput { get; } = new("tile_word1_in", 3, "usubpassInputMS", 'u', PixelImageAccess.Subpass, true, Attachment: 1);
+
+    public static PixelImage TileWordCopy { get; } = new("tile_word1_tex", 4, "usampler2D", 'u', PixelImageAccess.Fetch, false);
+
+    public static PixelImage TileWordCopySamples { get; } = new("tile_word1_ms", 5, "usampler2DMS", 'u', PixelImageAccess.Fetch, true);
+
+    /// <summary>The surface as an RGBA8 storage image, read and written in the pixel interlock's critical section.</summary>
+    public static PixelImage Storage { get; } = new("last_frag_img", ShaderGenerator.InterlockColorBinding, "image2D", 'f', PixelImageAccess.Storage, false);
+
+    /// <summary>The GLSL declaration.</summary>
+    public string Declaration => Access switch
+    {
+        PixelImageAccess.Subpass => $"layout(input_attachment_index = {Attachment}, set = 3, binding = {Binding}) uniform {Type} {Name};",
+        PixelImageAccess.Storage => $"layout(set = 3, binding = {Binding}, rgba8) uniform coherent {Type} {Name};",
+        _ => $"layout(set = 3, binding = {Binding}) uniform {Type} {Name};",
+    };
+}
+
+public enum PixelImageAccess : byte
+{
+    /// <summary>A texel fetch at the fragment's position.</summary>
+    Fetch,
+    Subpass,
+    Storage,
+}

@@ -2165,6 +2165,7 @@ void test_graphics_run(void)
     test_graphics_alu_run();
     test_graphics_global_run();
     test_graphics_stencilmem_run();
+    test_graphics_memory_run();
     test_graphics_chain_run();
     test_graphics_held_run();
     test_graphics_threads_run();

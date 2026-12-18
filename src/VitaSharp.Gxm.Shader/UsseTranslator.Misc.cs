@@ -93,12 +93,7 @@ public sealed partial class UsseTranslator
         if (lhs.K != rhs.K)
         {
             // align kinds (integer tests on float-loaded data)
-            rhs = lhs.K switch
-            {
-                'i' => new Val($"ivec{rhs.N}({rhs})".Replace("ivec1", "int"), 'i', rhs.N),
-                'u' => new Val($"uvec{rhs.N}({rhs})".Replace("uvec1", "uint"), 'u', rhs.N),
-                _ => rhs
-            };
+            rhs = lhs.K == 'f' ? rhs : _emitter.Convert(rhs, lhs.K);
         }
         alu = isSub ? _emitter.Apply(ShaderOp.Subtract, lhs.K, lhs.N, lhs, rhs) : lhs;
         bool eq = zeroTest == 1;
@@ -107,24 +102,20 @@ public sealed partial class UsseTranslator
             return _emitter.Constant("true", 'b', 1);
         }
 
-        if (lhs.N == 1)
+        ShaderOp comparison = signTest switch
         {
-            ShaderOp comparison = signTest switch
-            {
-                0 => eq ? ShaderOp.Equal : ShaderOp.NotEqual,
-                1 => eq ? ShaderOp.LessOrEqual : ShaderOp.Less,
-                _ => eq ? ShaderOp.GreaterOrEqual : ShaderOp.Greater,
-            };
-            Val test = _emitter.Apply(comparison, 'b', 1, lhs, rhs);
-            return test.As($"({test})");
-        }
-        string fn = signTest switch
-        {
-            0 => eq ? "equal" : "notEqual",
-            1 => eq ? "lessThanEqual" : "lessThan",
-            _ => eq ? "greaterThanEqual" : "greaterThan"
+            0 => eq ? ShaderOp.Equal : ShaderOp.NotEqual,
+            1 => eq ? ShaderOp.LessOrEqual : ShaderOp.Less,
+            _ => eq ? ShaderOp.GreaterOrEqual : ShaderOp.Greater,
         };
-        return new Val($"{fn}({lhs}, {rhs})", 'b', lhs.N);
+        return Compare(comparison, lhs, rhs);
+    }
+
+    /// <summary>A comparison of two values, by component.</summary>
+    private Val Compare(ShaderOp comparison, Val left, Val right)
+    {
+        Val test = _emitter.Apply(comparison, 'b', left.N, left, right);
+        return left.N == 1 ? test.As($"({test})") : test;
     }
 
     private void Vtst(UsseInst i)
@@ -206,30 +197,17 @@ public sealed partial class UsseTranslator
         bool isVdp = op == VOp.VDp;
         bool out4 = i['l'] == 0 && maskType == 2;
         Val res = Bind(TestImpl(op, isSub, src1, src2, (int)i['z'], (int)i['i'], (isVdp || out4) ? 0b1111 : 0b1));
-        Val outV;
-        switch (dt)
+        (Val one, Val zero) = dt switch
         {
-            case DataType.F16:
-            case DataType.F32:
-                outV = res.N == 1 ? new Val($"({res} ? 1.0 : 0.0)", 'f', 1) : new Val($"mix(vec{res.N}(0.0), vec{res.N}(1.0), {res})", 'f', res.N);
-                break;
-            default:
-            {
-                (uint ones, bool signed) = dt switch
-                {
-                    DataType.Int8 => (0x7Fu, true),
-                    DataType.Int16 => (0x7FFFu, true),
-                    DataType.Int32 => (0x7FFFFFFFu, true),
-                    DataType.UInt8 => (0xFFu, false),
-                    DataType.UInt16 => (0xFFFFu, false),
-                    _ => (0xFFFFFFFFu, false),
-                };
-                string zero = signed ? "0" : "0u", one = signed ? $"{(int)ones}" : $"{ones}u";
-                outV = res.N == 1 ? new Val($"({res} ? {one} : {zero})", signed ? 'i' : 'u', 1)
-                    : new Val($"mix({(signed ? "ivec" : "uvec")}{res.N}({zero}), {(signed ? "ivec" : "uvec")}{res.N}({one}), {res})", signed ? 'i' : 'u', res.N);
-                break;
-            }
-        }
+            DataType.F16 or DataType.F32 => (Literal(1f), Literal(0f)),
+            DataType.Int8 => (Literal(0x7F), Literal(0)),
+            DataType.Int16 => (Literal(0x7FFF), Literal(0)),
+            DataType.Int32 => (Literal(0x7FFFFFFF), Literal(0)),
+            DataType.UInt8 => (Literal(0xFFu), Literal(0u)),
+            DataType.UInt16 => (Literal(0xFFFFu), Literal(0u)),
+            _ => (Literal(0xFFFFFFFFu), Literal(0u)),
+        };
+        Val outV = _emitter.Apply(ShaderOp.Select, one.K, res.N, res, _emitter.Splat(one, res.N), _emitter.Splat(zero, res.N));
         Store(dest, outV, out4 ? 0b1111 : 0b1);
     }
 
@@ -263,7 +241,7 @@ public sealed partial class UsseTranslator
         uint rot = i['t'];
         for (int r = 0; r < repeats; r++)
         {
-            string s2;
+            Val s2;
             bool immediate = i.Bit('x') && src2.Bank == Bank.Immediate;
             bool copy = false; // OR/XOR with 0 / AND with ~0 on a 32-bit word: a plain move
             if (immediate)
@@ -292,40 +270,41 @@ public sealed partial class UsseTranslator
                     value &= 0xFFFF;
                 }
 
-                s2 = $"{value}u";
+                s2 = Literal(value);
                 copy = dt == DataType.UInt32 && (op is VOp.Or or VOp.Xor ? value == 0 : op == VOp.And && value == uint.MaxValue);
             }
             else
             {
-                s2 = Bind(Load(src2, 1, RepeatOffset(src2, r, RepeatMode.Slmsi))).E;
+                s2 = Bind(Load(src2, 1, RepeatOffset(src2, r, RepeatMode.Slmsi)));
                 if (rot != 0)
                 {
                     uint rr = dt == DataType.UInt16 ? rot & 15 : rot;
                     uint right = dt == DataType.UInt16 ? 16 - rr : 32 - rr;
-                    s2 = $"(({s2} << {rr}u) | ({s2} >> {right}u))";
+                    s2 = Bitwise(ShaderOp.Or, Bitwise(ShaderOp.ShiftLeft, s2, Literal(rr)), Bitwise(ShaderOp.ShiftRight, s2, Literal(right)));
                     if (dt == DataType.UInt16)
                     {
-                        s2 = $"({s2} & 0xFFFFu)";
+                        s2 = LowHalf(s2);
                     }
                 }
                 if (i.Bit('i'))
                 {
-                    s2 = dt == DataType.UInt16 ? $"(~{s2} & 0xFFFFu)" : $"(~{s2})";
+                    Val inverted = Bitwise(ShaderOp.Complement, s2);
+                    s2 = dt == DataType.UInt16 ? LowHalf(inverted) : inverted.As($"({inverted})");
                 }
             }
             Val a = Load(src1, 1, RepeatOffset(src1, r, RepeatMode.Slmsi));
-            string e = op switch
+            Val result = op switch
             {
-                VOp.And => $"({a} & {s2})",
-                VOp.Or => $"({a} | {s2})",
-                VOp.Xor => $"({a} ^ {s2})",
-                VOp.Shl => $"({a} << {s2})",
-                VOp.Shr => $"({a} >> {s2})",
-                VOp.Asr => $"uint(int({a}) >> int({s2}))",
-                _ => $"(({a} << ({s2} & 31u)) | ({a} >> ((32u - ({s2} & 31u)) & 31u)))", // ROL
+                VOp.And => Bitwise(ShaderOp.And, a, s2),
+                VOp.Or => Bitwise(ShaderOp.Or, a, s2),
+                VOp.Xor => Bitwise(ShaderOp.Xor, a, s2),
+                VOp.Shl => Bitwise(ShaderOp.ShiftLeft, a, s2),
+                VOp.Shr => Bitwise(ShaderOp.ShiftRight, a, s2),
+                VOp.Asr => _emitter.Convert(_emitter.Apply(ShaderOp.SignedShiftRight, 'i', 1, a, s2), 'u').As($"uint(int({a}) >> int({s2}))"),
+                _ => RotateLeft(a, Bitwise(ShaderOp.And, s2, Literal(31u))),
             };
             int destOff = RepeatOffset(dest, r, RepeatMode.Slmsi);
-            Store(dest, new Val(e, 'u', 1), 1, destOff);
+            Store(dest, result, 1, destOff);
             // keep track of copied SA words (texture state moved to temporaries for SMP, see Smp)
             if (copy && src1.Bank is not (Bank.Indexed1 or Bank.Indexed2))
             {
@@ -333,6 +312,17 @@ public sealed partial class UsseTranslator
             }
         }
         ResetRepeatMultiplier();
+    }
+
+    private Val Bitwise(ShaderOp op, params ReadOnlySpan<Val> args) => _emitter.Apply(op, 'u', 1, args);
+
+    private Val LowHalf(Val value) => Bitwise(ShaderOp.And, value, _emitter.Constant("0xFFFFu", 'u', 0xFFFF));
+
+    /// <param name="count">0 to 31</param>
+    private Val RotateLeft(Val value, Val count)
+    {
+        Val right = Bitwise(ShaderOp.And, Bitwise(ShaderOp.Subtract, Literal(32u), count), Literal(31u));
+        return Bitwise(ShaderOp.Or, Bitwise(ShaderOp.ShiftLeft, value, count), Bitwise(ShaderOp.ShiftRight, value, right));
     }
 
     // ===================================================================== SOP (colour combine)
@@ -593,8 +583,11 @@ public sealed partial class UsseTranslator
             Val m1 = Load(src1, 0b1111, RepeatOffset(src1, r, RepeatMode.Slmsi));
             Val m2 = Load(src2, 0b1111, RepeatOffset(src2, r, RepeatMode.Slmsi));
             Val add = Load(src0, 0b1111, RepeatOffset(src0, r, RepeatMode.Slmsi));
-            string e = i.Bit('k') ? $"({m1} * {m2} - {add})" : $"({m1} * {m2} + {add})";
-            Store(dest, new Val(e, 'u', 4), 0b1111, RepeatOffset(dest, r, RepeatMode.Slmsi));
+            Val product = _emitter.Apply(ShaderOp.Multiply, 'u', 4, m1, m2);
+            Val result = i.Bit('k')
+                ? _emitter.Apply(ShaderOp.Subtract, 'u', 4, product, add).As($"({m1} * {m2} - {add})")
+                : _emitter.Apply(ShaderOp.MultiplyAdd, 'u', 4, m1, m2, add);
+            Store(dest, result, 0b1111, RepeatOffset(dest, r, RepeatMode.Slmsi));
         }
     }
 
@@ -640,8 +633,7 @@ public sealed partial class UsseTranslator
             Val a = Load(src0, 1, RepeatOffset(src0, r, RepeatMode.Slmsi));
             Val b = Load(src1, m1, RepeatOffset(src1, r, RepeatMode.Slmsi));
             Val c = Load(src2, m2, RepeatOffset(src2, r, RepeatMode.Slmsi));
-            string e = signed ? $"(int({a}) * int({b}) + int({c}))" : $"(uint({a}) * uint({b}) + uint({c}))";
-            Store(dest, new Val(e, signed ? 'i' : 'u', 1), 1, RepeatOffset(dest, r, RepeatMode.Slmsi));
+            Store(dest, MultiplyAddIntegers(a, b, c, signed), 1, RepeatOffset(dest, r, RepeatMode.Slmsi));
         }
     }
 
@@ -667,10 +659,16 @@ public sealed partial class UsseTranslator
             Val a = Load(src0, m0, RepeatOffset(src0, r, RepeatMode.Slmsi));
             Val b = Load(src1, m1, RepeatOffset(src1, r, RepeatMode.Slmsi));
             Val c = Load(src2, m2, RepeatOffset(src2, r, RepeatMode.Slmsi));
-            string e = signed ? $"(int({a}) * int({b}) + int({c}))" : $"(uint({a}) * uint({b}) + uint({c}))";
-            Store(dest, new Val(e, signed ? 'i' : 'u', 1), 1, RepeatOffset(dest, r, RepeatMode.Slmsi));
+            Store(dest, MultiplyAddIntegers(a, b, c, signed), 1, RepeatOffset(dest, r, RepeatMode.Slmsi));
         }
         ResetRepeatMultiplier();
+    }
+
+    /// <summary>a * b + c in 32 bits, what is past them dropped.</summary>
+    private Val MultiplyAddIntegers(Val a, Val b, Val c, bool signed)
+    {
+        char kind = signed ? 'i' : 'u';
+        return _emitter.Apply(ShaderOp.MultiplyAdd, kind, 1, _emitter.Convert(a, kind), _emitter.Convert(b, kind), _emitter.Convert(c, kind));
     }
 
     private void I32mad2(UsseInst i)
@@ -703,8 +701,8 @@ public sealed partial class UsseTranslator
             // 32-bit x 16-bit + 32-bit: only the low half of src1 takes part. Shaders pack 16-bit coordinates into
             // registers whose upper half still holds unrelated bits and use them directly as src1 (row index * stride),
             // while src0 carries full 32-bit values (pixel index * bytes per pixel).
-            string b16 = signed ? $"bitfieldExtract(int({b}), 0, 16)" : $"({b} & 0xFFFFu)";
-            Val res = i['s'] == 0 ? new Val($"({a} * {b16} + {c})", a.K, 1) : c;
+            Val b16 = signed ? _emitter.Apply(ShaderOp.ExtractBits, 'i', 1, _emitter.Convert(b, 'i'), Literal(0), Literal(16)) : LowHalf(b);
+            Val res = i['s'] == 0 ? _emitter.Apply(ShaderOp.MultiplyAdd, a.K, 1, a, b16, c) : c;
             Store(dest, res, 1, RepeatOffset(dest, r, RepeatMode.Slmsi));
         }
         ResetRepeatMultiplier();
@@ -723,7 +721,7 @@ public sealed partial class UsseTranslator
             return;
         }
         UsesFragDepth = true;
-        Line($"gl_FragDepth = {Load(src0, 1)};");
+        _emitter.Assign(_emitter.BuiltIn(ShaderBuiltIn.FragDepth), Load(src0, 1));
     }
 
     private void Smlsi(UsseInst i)
