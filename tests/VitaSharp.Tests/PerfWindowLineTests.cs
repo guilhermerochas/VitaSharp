@@ -21,6 +21,21 @@ public sealed class PerfWindowLineTests
         Assert.Equal("PERF window (frames 1000-1600, 10.0 s): GPU 10.00 ms/frame (busy 60% of the time); machine cpu 75% of 8 logical CPUs, this process 25%", line);
     }
 
+    /// <summary>The window line also splits the GPU worker's time by command and gives its own CPU (the desktop's and
+    /// the phone's periodic line and the F8 context.txt), when the worker counted anything.</summary>
+    [Fact]
+    public void TheLineSplitsTheGpuWorkersTimeByCommandAndGivesItsCpu()
+    {
+        // 100 frames: 3 s of draws, 0.06 s of scene begins, 0.12 s of presents, 0.3 s of callbacks, 0.12 s of idle work,
+        // 1.7 s of the worker's CPU
+        var workerNow = new VitaSharp.Core.Gpu.GpuWorkerMeter.Snapshot(s_second * 3, s_second * 6 / 100, 0, s_second * 12 / 100, s_second * 30 / 100, 0, s_second * 12 / 100,
+            100 * 17_000_000L);
+        var before = new PerfWindow.Mark(1000, 0, 4_000_000_000, 1_000, 4_000, 5_000);
+        var now = new PerfWindow.Mark(1100, 10 * s_second, 10_000_000_000, 4_000, 8_000, 25_000, workerNow);
+        string line = PerfWindow.Format(before, now, 8);
+        Assert.EndsWith("this process 25%; GPU worker in commands 36.0 ms/frame (draw 30.0, beginScene 0.6, endScene 0.0, present 1.2, callback 3.0, other 0.0, idleWork 1.2), its CPU 17.0 ms/frame", line);
+    }
+
     [Fact]
     public void WithoutTimestampsOrFramesOrMachineTimesTheLineSaysSo()
     {

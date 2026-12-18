@@ -39,6 +39,57 @@ public sealed class FrameLedgerHitchTests
         Assert.Equal("[hitch] present 9: 120 ms since the previous one; pipeline 30 ms", line);
     }
 
+    /// <summary>Call of Duty Declassified's 116 ms hitches named only guestGpuWait: the game waited for a GPU worker that
+    /// was busy with something the ledger did not count. The worker's own command time (without the GPU-thread causes
+    /// inside it), its display holds and what nothing on its timeline explains are now in the line.</summary>
+    [Fact]
+    public void TheGpuWorkersTimeAndTheUnattributedRestAreNamed()
+    {
+        long[] last = new long[(int)FrameLedger.Cat.Count];
+        long[] totals = new long[(int)FrameLedger.Cat.Count];
+        totals[(int)FrameLedger.Cat.GuestGpuWait] = Ms(91);
+        totals[(int)FrameLedger.Cat.GpuWorker] = Ms(100); // 10 of them uploading textures
+        totals[(int)FrameLedger.Cat.TextureUpload] = Ms(10);
+        totals[(int)FrameLedger.Cat.GpuIdle] = Ms(5);
+        totals[(int)FrameLedger.Cat.DisplayHold] = Ms(3);
+
+        string? line = FrameLedger.HitchLine(10534, 116, totals, last, 0);
+
+        Assert.Equal("[hitch] present 10534: 116 ms since the previous one; guestGpuWait 91 ms, gpuWorker 90 ms, texUpload 10 ms, gpuIdle 5 ms, displayHold 3 ms; "
+            + "unattributed 8 ms (GPU worker time in none of its counters: between commands, or a command still running)", line);
+    }
+
+    /// <summary>The hitch of a capture's GPU dump (present 10828): the worker waited for the dump writer, which the line
+    /// names as not the game's and leaves out of the unattributed rest.</summary>
+    [Fact]
+    public void TheDumpWritersWaitIsNamed()
+    {
+        long[] last = new long[(int)FrameLedger.Cat.Count];
+        long[] totals = new long[(int)FrameLedger.Cat.Count];
+        totals[(int)FrameLedger.Cat.GuestGpuWait] = Ms(322);
+        totals[(int)FrameLedger.Cat.DumpWait] = Ms(333);
+        totals[(int)FrameLedger.Cat.GpuWorker] = Ms(4);
+
+        string? line = FrameLedger.HitchLine(10829, 340, totals, last, 0);
+
+        Assert.Equal("[hitch] present 10829: 340 ms since the previous one; guestGpuWait 322 ms, gpuWorker 4 ms; not the game's: dumpWait 333 ms; "
+            + "unattributed 3 ms (GPU worker time in none of its counters: between commands, or a command still running)", line);
+    }
+
+    /// <summary>A worker that explains the whole interval leaves nothing unattributed.</summary>
+    [Fact]
+    public void AWorkerTimelineThatAddsUpHasNoUnattributedRest()
+    {
+        long[] last = new long[(int)FrameLedger.Cat.Count];
+        long[] totals = new long[(int)FrameLedger.Cat.Count];
+        totals[(int)FrameLedger.Cat.GpuWorker] = Ms(110);
+        totals[(int)FrameLedger.Cat.GpuIdle] = Ms(10);
+
+        string? line = FrameLedger.HitchLine(5, 120, totals, last, 0);
+
+        Assert.Equal("[hitch] present 5: 120 ms since the previous one; gpuWorker 110 ms, gpuIdle 10 ms", line);
+    }
+
     [Fact]
     public void NoMeasuredCauseIsSaid()
     {

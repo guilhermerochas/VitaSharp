@@ -45,6 +45,12 @@ public static class FrameLedger
         BgShaderTranslate,
         /// <summary>shaderc GLSL to SPIR-V on the background workers (reference).</summary>
         BgShaderCompile,
+        /// <summary>GPU worker running commands and the backend's idle work, without its fence waits, display holds and dump
+        /// writer waits (Gpu.GpuWorkerMeter, filled at the snapshot); the [hitch] line shows it without the GPU-thread
+        /// causes above that run inside it (shTrans, shaderc, shPack, pipeline, texUpload, writeback, shWait).</summary>
+        GpuWorker,
+        /// <summary>GPU worker held until the display released a buffer (GpuQueue.CountDisplayHold; filled at the snapshot).</summary>
+        DisplayHold,
         /// <summary>Not the game's: the frontend (libretro) did not ask for a frame for longer than a vblank period (its
         /// menu, a window drag), before the emulation pauses itself (FramePace).</summary>
         FrontendAway,
@@ -56,7 +62,7 @@ public static class FrameLedger
         Count,
     }
 
-    public static readonly string[] Names = ["shTrans", "shaderc", "shPack", "pipeline", "texUpload", "fence", "writeback", "guestGpuWait", "fileIo", "jit", "gpuIdle", "pacing", "gc", "shWait", "bgPipeline", "bgTranslate", "bgShaderc", "frontendAway", "dumpWait", "gcPaused"];
+    public static readonly string[] Names = ["shTrans", "shaderc", "shPack", "pipeline", "texUpload", "fence", "writeback", "guestGpuWait", "fileIo", "jit", "gpuIdle", "pacing", "gc", "shWait", "bgPipeline", "bgTranslate", "bgShaderc", "gpuWorker", "displayHold", "frontendAway", "dumpWait", "gcPaused"];
 
     private static readonly long[] s_totals = new long[(int)Cat.Count];
     private const int Ring = 8192;
@@ -110,6 +116,10 @@ public static class FrameLedger
     public static Scope Time(Cat c) => new(c);
 
     public static long Total(Cat c) => Interlocked.Read(ref s_totals[(int)c]);
+
+    /// <summary><see cref="Total"/> without a locked instruction (a plain 64-bit read, atomic on the 64-bit hosts the
+    /// emulator runs on): for the GPU worker's per-command meter, which reads it twice per command.</summary>
+    internal static long TotalRelaxed(Cat c) => Volatile.Read(ref s_totals[(int)c]);
 
     /// <summary>VITASHARP_HITCH_MS: a present this long after the previous one (emulation time, pauses excluded) logs a
     /// <c>[hitch]</c> line with the per-cause host time of the interval (default 100 ms; 0 turns it off).</summary>
@@ -604,7 +614,8 @@ public static class FrameLedger
 
     private static long GcTicksNow() => GC.GetTotalPauseDuration().Ticks * Stopwatch.Frequency / TimeSpan.TicksPerSecond;
 
-    /// <summary>Fills the sampled totals (the GC split by pause, the pacing sleeps); returns the collections made while
+    /// <summary>Fills the sampled totals (the GC split by pause, the pacing sleeps, the GPU worker's commands and display
+    /// holds); returns the collections made while
     /// the emulation ran and, in <paramref name="pausedCollections"/>, those made while it was paused.</summary>
     private static int SampleTotals(out int pausedCollections)
     {
@@ -614,6 +625,8 @@ public static class FrameLedger
         s_totals[(int)Cat.GcPause] = gcTicks - pausedTicks;
         s_totals[(int)Cat.GcWhilePaused] = pausedTicks;
         s_totals[(int)Cat.PacingSleep] = Cpu.CpuCore.SleepStats[0].Actual + Cpu.CpuCore.SleepStats[1].Actual;
+        s_totals[(int)Cat.GpuWorker] = Gpu.GpuWorkerMeter.TotalTicks();
+        s_totals[(int)Cat.DisplayHold] = Gpu.GpuQueue.DisplayHoldTicks;
         pausedCollections = paused;
         return collections - paused;
     }

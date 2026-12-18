@@ -28,11 +28,12 @@ internal sealed class SpeedLog(Emulator emulator)
     private Task _report = Task.CompletedTask;
 
     /// <summary>The emulator's counters (Stopwatch ticks).</summary>
-    internal readonly record struct Totals(long Timestamp, long Frames, long GuestWaits, long DisplayHolds, long GpuThreadIdle, long GpuThreadFences, long Uploads)
+    internal readonly record struct Totals(long Timestamp, long Frames, long GuestWaits, long DisplayHolds, long GpuThreadIdle, long GpuThreadFences, long Uploads,
+        GpuWorkerMeter.Snapshot Worker = default)
     {
         public static Totals Now() => new(Stopwatch.GetTimestamp(), Display.FramesPresented, FrameLedger.Total(FrameLedger.Cat.GuestGpuWait),
             GpuQueue.DisplayHoldTicks, FrameLedger.Total(FrameLedger.Cat.GpuIdle), FrameLedger.Total(FrameLedger.Cat.FenceWait),
-            FrameLedger.Total(FrameLedger.Cat.TextureUpload));
+            FrameLedger.Total(FrameLedger.Cat.TextureUpload), GpuWorkerMeter.Snapshot.Now());
     }
 
     /// <summary>The frontend's thread (Stopwatch ticks): in retro_run, in the frontend's own sound and picture functions, and
@@ -111,8 +112,12 @@ internal sealed class SpeedLog(Emulator emulator)
         long frames = Math.Max(1, now.Frames - before.Frames);
         long idle = now.GpuThreadIdle - before.GpuThreadIdle, held = now.DisplayHolds - before.DisplayHolds, fences = now.GpuThreadFences - before.GpuThreadFences;
         double worked = Math.Max(0, period - (idle + held + fences) * ms);
+        GpuWorkerMeter.Snapshot worker = now.Worker.Since(before.Worker);
+        // the worker's time by kind of command and its own CPU: wall time with little CPU is a blocking call or a
+        // preempted thread, CPU in one kind of command is that command's work
+        string workerSplit = "";
         return string.Create(CultureInfo.InvariantCulture,
-            $"libretro: speed: {(now.Frames - before.Frames) * 1000 / period:F1} frames/s of the game; per frame: GPU thread worked {worked / frames:F1} ms (textures {(now.Uploads - before.Uploads) * ms / frames:F1}), waited {held * ms / frames:F1} for the display and {fences * ms / frames:F1} for the GPU, game waited {(now.GuestWaits - before.GuestWaits) * ms / frames:F1} for GPU and display; "
+            $"libretro: speed: {(now.Frames - before.Frames) * 1000 / period:F1} frames/s of the game; per frame: GPU thread worked {worked / frames:F1} ms (textures {(now.Uploads - before.Uploads) * ms / frames:F1}), waited {held * ms / frames:F1} for the display and {fences * ms / frames:F1} for the GPU, game waited {(now.GuestWaits - before.GuestWaits) * ms / frames:F1} for GPU and display; {workerSplit}"
             + $"a button reaches the game in {buttonMs:F1} ms, a picture waits {pictureMs:F1} ms for the frontend (retro_run waited for {waits.Arrived} in time, {waits.Late} late); retro_run {frontend.Calls * 1000 / period:F1}/s, each: game {frontend.Game * ms / frontend.Calls:F1} ms, sound {frontend.Sound * ms / frontend.Calls:F1}, picture {frontend.Picture * ms / frontend.Calls:F1}, frontend {frontend.Between * ms / frontend.Calls:F1} (longest {frontend.LongestBetween * ms:F0})");
     }
 }

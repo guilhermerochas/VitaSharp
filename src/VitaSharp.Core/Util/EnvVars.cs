@@ -46,6 +46,9 @@ public static class EnvVars
     public const string RetireDeferred = "VITASHARP_RETIRE_DEFERRED";
     /// <summary>Developer builds: presented frame from which VITASHARP_WORKER_PROF measures (default 30).</summary>
     public const string WorkerProfFrom = "VITASHARP_WORKER_PROF_FROM";
+    /// <summary>=0: the GPU worker's time is not split by command (Gpu/GpuWorkerMeter.cs: no clock read per command, and no
+    /// split in the speed, PERF window, [hitch] and timeline.tsv lines), to measure what the split costs.</summary>
+    public const string GpuWorkerSplit = "VITASHARP_GPU_WORKER_SPLIT";
     /// <summary>=1: every HLE call is timed (wall clock, blocking included) per guest thread, and each periodic summary
     /// adds "PERF hle time" lines: where the busiest guest threads spend the time since the previous summary, per HLE
     /// function (Util/HleTimeReport.cs). Two timestamps per call; works on every platform (Android included).</summary>

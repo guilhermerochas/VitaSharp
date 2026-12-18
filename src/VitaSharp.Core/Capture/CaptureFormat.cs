@@ -22,6 +22,10 @@ public struct PresentInfo
     /// follows in the same call).</summary>
     public long FlipNs, PresentNs;
     public float IntervalMs, GpuMs, HitchMs;
+    /// <summary>The GPU worker since the previous present: host time in commands (without fence waits, display holds and
+    /// dump writer waits; Gpu.GpuWorkerMeter) and its own CPU (as of its last present). Kept in memory for timeline.tsv,
+    /// not in frames.vsfr.</summary>
+    public float WorkerMs, WorkerCpuMs;
     public int Draws, Scenes, NewShaders, NewPipelines;
     /// <summary>GXM visibility answers written since the last present, and those that said visible (timeline.tsv only;
     /// not in frames.vsfr).</summary>

@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using VitaSharp.Core;
+using VitaSharp.Core.Gpu;
 using VitaSharp.Core.Util;
 using VitaSharp.Libretro;
 
@@ -24,6 +25,31 @@ public sealed class SpeedLogTests(GuestMemoryFixture fixture)
         Assert.Contains("GPU thread worked 20.0 ms (textures 2.0), waited 25.0 for the display and 5.0 for the GPU, game waited 24.0", line);
         Assert.Contains("a button reaches the game in 12.5 ms, a picture waits 8.3 ms", line.Replace("8.2 ms", "8.3 ms"));
         Assert.Contains("retro_run 60.0/s, each: game 4.0 ms, sound 3.0, picture 2.0, frontend 1.0 (longest 33)", line);
+    }
+
+    /// <summary>Call of Duty Declassified in the core: 16.6 fps with "GPU thread worked 52 ms" and nothing else in the line
+    /// to tell CPU in a kind of command from wall time without CPU. The line now splits the worker's time by command,
+    /// with what is outside commands, and gives the worker's own CPU.</summary>
+    [Fact]
+    public void TheLineSplitsTheGpuThreadsWorkByCommandAndGivesItsCpu()
+    {
+        // 200 frames in 12 s (60 ms each): 8 ms held for the display, so the worker worked 52 ms per frame
+        var workerBefore = new GpuWorkerMeter.Snapshot(Ms(1), Ms(1), Ms(1), Ms(1), Ms(1), Ms(1), Ms(1), 1_000_000);
+        var workerNow = new GpuWorkerMeter.Snapshot(Ms(1 + 200 * 30), Ms(1 + 200 * 2), Ms(1 + 200 * 3), Ms(1 + 200 * 5), Ms(1 + 200 * 10), Ms(1), Ms(1),
+            1_000_000 + 200 * 17_000_000L);
+        var before = new SpeedLog.Totals(Ms(1000), 100, 0, Ms(20), Ms(30), Ms(40), Ms(50), workerBefore);
+        var now = new SpeedLog.Totals(Ms(13000), 300, Ms(200 * 49), Ms(20 + 200 * 8), Ms(30), Ms(40), Ms(50), workerNow);
+        string line = SpeedLog.Format(before, now, new SpeedLog.FrontendTime(600, 0, 0, 0, 0, 0), 0, 0);
+        Assert.Contains("GPU thread worked 52.0 ms", line);
+        Assert.Contains("GPU worker in commands 50.0 ms/frame (draw 30.0, beginScene 2.0, endScene 3.0, present 5.0, callback 10.0, other 0.0, idleWork 0.0), its CPU 17.0 ms/frame, outside commands 2.0 ms; a button", line);
+    }
+
+    [Fact]
+    public void WithoutTheWorkersCountersTheLineHasNoSplit()
+    {
+        var now = new SpeedLog.Totals(Ms(10000), 300, 0, 0, 0, 0, 0);
+        string line = SpeedLog.Format(new SpeedLog.Totals(Ms(1), 0, 0, 0, 0, 0, 0), now, new SpeedLog.FrontendTime(600, 0, 0, 0, 0, 0), 0, 0);
+        Assert.DoesNotContain("GPU worker in commands", line);
     }
 
     [Fact]

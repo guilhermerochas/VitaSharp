@@ -16,7 +16,8 @@ public sealed class PerfWindow
 {
     /// <summary>One sample: frames presented, GPU nanoseconds, machine CPU time (busy and total, in the platform's
     /// units; -1 when unknown), this process's CPU time and the time it was taken.</summary>
-    internal readonly record struct Mark(long Frame, long Timestamp, long GpuNanos, long MachineBusy, long MachineTotal, double ProcessCpuMs);
+    internal readonly record struct Mark(long Frame, long Timestamp, long GpuNanos, long MachineBusy, long MachineTotal, double ProcessCpuMs,
+        Gpu.GpuWorkerMeter.Snapshot Worker = default);
 
     private Mark? _previous;
 
@@ -48,7 +49,7 @@ public sealed class PerfWindow
         {
         }
 
-        return new Mark(frame, Stopwatch.GetTimestamp(), GpuBusy.Nanos, busy, total, processMs);
+        return new Mark(frame, Stopwatch.GetTimestamp(), GpuBusy.Nanos, busy, total, processMs, Gpu.GpuWorkerMeter.Snapshot.Now());
     }
 
     /// <summary>The line from two samples (pure, unit-tested). <paramref name="cpus"/>: logical CPUs of the machine.</summary>
@@ -68,8 +69,11 @@ public sealed class PerfWindow
             ? "machine cpu unknown"
             : string.Format(inv, "machine cpu {0:F0}%", 100.0 * (now.MachineBusy - before.MachineBusy) / machineTotal);
         double processPercent = 100.0 * (now.ProcessCpuMs - before.ProcessCpuMs) / (seconds * 1000.0 * Math.Max(1, cpus));
-        return string.Format(inv, "PERF window (frames {0}-{1}, {2:F1} s): {3}; {4} of {5} logical CPUs, this process {6:F0}%",
-            before.Frame, now.Frame, seconds, gpu, machine, cpus, processPercent);
+        Gpu.GpuWorkerMeter.Snapshot worker = now.Worker.Since(before.Worker);
+        // the GPU worker's host time by kind of command and its own CPU (none counted: a reading without a renderer)
+        string workerSplit = "";
+        return string.Format(inv, "PERF window (frames {0}-{1}, {2:F1} s): {3}; {4} of {5} logical CPUs, this process {6:F0}%{7}",
+            before.Frame, now.Frame, seconds, gpu, machine, cpus, processPercent, workerSplit);
     }
 
     /// <summary>The machine's CPU time so far, summed over every logical CPU: <paramref name="busy"/> (not idle) and
