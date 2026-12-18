@@ -50,6 +50,26 @@ public interface IShaderEmitter
     /// names <paramref name="glsl"/>.</summary>
     Val BufferWord(string glsl, int binding, int word);
 
+    /// <summary>Index register <paramref name="index"/> (0 or 1, <c>idx</c>), an int.</summary>
+    Val IndexRegister(int index);
+
+    /// <summary>The word of <paramref name="bank"/> at the int <paramref name="word"/> the program computes.</summary>
+    Val WordAt(Bank bank, Val word);
+
+    /// <summary>The float of the thread buffer at the int <paramref name="index"/>.</summary>
+    Val ThreadWord(Val index);
+
+    /// <summary>The word at the byte address <paramref name="address"/> (an int) of the uniform data, a split slot or the
+    /// mapped memory (<c>fetchMemory</c>); 0 outside them.</summary>
+    Val MemoryWord(Val address);
+
+    /// <summary>The four words from <paramref name="address"/> on, as <see cref="MemoryWord"/> reads them (<c>fetch4</c>).</summary>
+    Val MemoryQuad(Val address);
+
+    /// <summary>Stores <paramref name="value"/> (a float; an int of <paramref name="bits"/> 16 or 8) at
+    /// <paramref name="address"/> of the mapped memory (<c>storeMemory</c>).</summary>
+    void StoreMemory(Val address, Val value, int bits);
+
     /// <summary>Declares a local variable holding <paramref name="value"/>.</summary>
     Val Declare(Val value, string name);
 

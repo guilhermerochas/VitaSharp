@@ -128,6 +128,19 @@ internal sealed class GlslEmitter : IShaderEmitter
 
     public Val BufferWord(string glsl, int binding, int word) => new(glsl, 'u', 1);
 
+    public Val IndexRegister(int index) => new($"idx[{index}]", 'i', 1);
+
+    public Val WordAt(Bank bank, Val word) => new($"{ShaderEmitterText.BankName(bank)}[({word.E}) >> 2][({word.E}) & 3]", 'f', 1);
+
+    public Val ThreadWord(Val index) => new($"thread_buffer[{index.E}]", 'f', 1);
+
+    public Val MemoryWord(Val address) => new($"fetchMemory({address.E})", 'f', 1);
+
+    public Val MemoryQuad(Val address) => new($"fetch4({address.E})", 'f', 4);
+
+    public void StoreMemory(Val address, Val value, int bits) =>
+        Raw($"{bits switch { 16 => "storeMemory16", 8 => "storeMemory8", _ => "storeMemory" }}({address.E}, {value.E});");
+
     public Val Declare(Val value, string name)
     {
         Raw($"{value.GlslType} {name} = {value.E};");

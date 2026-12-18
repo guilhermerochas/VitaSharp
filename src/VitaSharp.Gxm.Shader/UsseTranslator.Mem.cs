@@ -235,14 +235,14 @@ public sealed partial class UsseTranslator
         {
             int off = LiteralBufferBase + src1.Num + src2.Num;
             float lit = off + 4 <= _program.Data.Length - _program.LiteralBufferData ? BitConverter.ToSingle(_program.Data, _program.LiteralBufferData + off) : 0;
-            Store(toStore, new Val(F(lit), 'f', 1), 1);
+            Store(toStore, Literal(lit), 1);
             return;
         }
         if (src0.Bank == Bank.SecAttr && src0.Num == TextureBufferSaOffset)
         {
             int off = (TextureBufferBase + src1.Num + src2.Num) / 4;
             toStore.Type = DataType.Int32;
-            Store(toStore, new Val($"{off / 4}", 'i', 1), 1);
+            Store(toStore, Literal(off / 4), 1);
             return;
         }
 
@@ -256,39 +256,41 @@ public sealed partial class UsseTranslator
             int s1off = isStore ? RepeatOffset(Operand.Make(3), r, RepeatMode.Slmsi) : 0;
             Val b0 = Load(src0, 1, s0off);
             Val b1 = Load(src1, 1, s1off);
-            string addr = $"int({b1})";
+            Val addr = Int(b1);
             int regIndexBase = thread ? 0x1000000 : 0x10000;
             if (src1.Bank != Bank.Immediate)
             {
-                addr = $"({addr} - {regIndexBase})";
+                addr = _emitter.Apply(ShaderOp.Subtract, 'i', 1, addr, Literal(regIndexBase)).As($"({addr} - {regIndexBase})");
             }
 
             if (!moeExpand)
             {
-                addr = $"({addr} + 4)";
+                addr = Plus(addr, Literal(4), "4");
             }
 
             if (!isStore)
             {
-                addr = $"({addr} + int({Load(src2, 1)}))";
+                Val offset = Int(Load(src2, 1));
+                addr = Plus(addr, offset, offset.E);
             }
 
             if (thread)
             {
                 UsesThreadBuffer = true;
-                string index = $"(({addr} + {ThreadBufferBase}) >> 2)";
+                Val index = _emitter.Apply(ShaderOp.ShiftRight, 'i', 1, Plus(addr, Literal(ThreadBufferBase), $"{ThreadBufferBase}"), Literal(2));
+                index = index.As($"(({addr} + {ThreadBufferBase}) >> 2)");
                 if (isStore)
                 {
-                    Line($"thread_buffer[{index}] = {Load(toStore, 1, storeOff)};");
+                    _emitter.Assign(_emitter.ThreadWord(index), Load(toStore, 1, storeOff));
                 }
                 else
                 {
-                    Store(toStore, new Val($"thread_buffer[{index}]", 'f', 1), 1);
+                    Store(toStore, _emitter.ThreadWord(index), 1);
                 }
 
                 continue;
             }
-            string baseAddr = Bind(new Val($"(int({b0}) + {addr})", 'i', 1)).E;
+            Val baseAddr = Bind(Plus(Int(b0), addr, addr.E));
             if (isStore)
             {
                 // memory written by the program (Croixleur Sigma skins its meshes in a vertex program that stores the
@@ -300,14 +302,8 @@ public sealed partial class UsseTranslator
                     continue;
                 }
                 WritesMemory = true;
-                if (type == DataType.F32)
-                {
-                    Line($"storeMemory({baseAddr}, {Load(toStore, 1, storeOff)});");
-                }
-                else
-                {
-                    Line($"{(type == DataType.Int16 ? "storeMemory16" : "storeMemory8")}({baseAddr}, int({Load(toStore, 1, storeOff)}));");
-                }
+                Val value = Load(toStore, 1, storeOff);
+                _emitter.StoreMemory(baseAddr, type == DataType.F32 ? value : Int(value), type switch { DataType.Int16 => 16, DataType.Int8 => 8, _ => 32 });
 
                 continue;
             }
@@ -323,11 +319,11 @@ public sealed partial class UsseTranslator
                 // Compile-time addresses stay word loads: the driver promotes those to uniform registers
                 for (; k + 4 <= words; k += 4)
                 {
-                    string quad = Bind(new Val($"fetch4({baseAddr} + {4 * k})", 'f', 4)).E;
+                    Val quad = Bind(_emitter.MemoryQuad(Plus(baseAddr, Literal(4 * k), $"{4 * k}", parenthesised: false)));
                     UsesVectorLoads = true;
                     for (int c = 0; c < 4; c++)
                     {
-                        Store(toStore, new Val($"{quad}.{"xyzw"[c]}", 'f', 1), 1);
+                        Store(toStore, _emitter.Component(quad, c).As($"{quad}.{"xyzw"[c]}"), 1);
                         toStore.Num += 1;
                     }
                 }
@@ -335,10 +331,17 @@ public sealed partial class UsseTranslator
 
             for (; k < words; k++)
             {
-                Store(toStore, new Val($"fetchMemory({baseAddr} + {4 * k})", 'f', 1), 1);
+                Store(toStore, _emitter.MemoryWord(Plus(baseAddr, Literal(4 * k), $"{4 * k}", parenthesised: false)), 1);
                 toStore.Num += 1;
             }
         }
         ResetRepeatMultiplier();
     }
+
+    /// <summary><c>int(value)</c>, the text a memory address or a narrow stored value has.</summary>
+    private Val Int(Val value) => _emitter.Convert(value, 'i').As($"int({value})");
+
+    /// <summary>first + second, written <c>(first + text)</c> (or without the parentheses).</summary>
+    private Val Plus(Val first, Val second, string text, bool parenthesised = true) =>
+        _emitter.Apply(ShaderOp.Add, 'i', 1, first, second).As(parenthesised ? $"({first} + {text})" : $"{first} + {text}");
 }

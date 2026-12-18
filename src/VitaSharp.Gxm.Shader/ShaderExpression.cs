@@ -67,6 +67,12 @@ public enum ShaderOp : byte
     InsertBits,
     QuantizeNormalized,
     Less,
+    // index registers, memory (the emitters' own methods)
+    IndexRegister,
+    DynamicWord,
+    ThreadWord,
+    MemoryWord,
+    MemoryQuad,
 }
 
 /// <summary>The stage built-ins the direct path knows (the values are SPIR-V's BuiltIn numbers).</summary>
