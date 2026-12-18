@@ -401,6 +401,35 @@ public sealed class GameOverlayTests : IDisposable
         other.Close();
     }
 
+    /// <summary>The log (F8) of the picker's close says how many window updates read the controller while it was open and
+    /// whether one saw nothing pressed (armed): a picker left open by a press the window loop never read (the CI's
+    /// 1320 ms window stop) is told apart from one whose press came while the button was already held.</summary>
+    [WindowFact]
+    public void ThePickersCloseLineCountsTheUpdatesThatReadTheController()
+    {
+        string dir = Path.Combine(_root, "states-log");
+        Directory.CreateDirectory(dir);
+        var overlay = new SaveStateOverlay(_window, Show, slot => Path.Combine(dir, $"slot{slot}.vss"), _ => null, () => _pad);
+        List<string> lines = LogCapture.Lines(LogLevel.Info, () =>
+        {
+            Assert.True(overlay.Open(1));
+            Tick();                         // nothing pressed: armed
+            Tick();
+            PadPress(VitaButtons.Circle);   // closes on the press (the release is not read: the picker is closed)
+            Assert.False(overlay.IsOpen);
+
+            _pad = ControllerState.Neutral with { Buttons = VitaButtons.Circle };
+            Assert.True(overlay.Open(1));
+            Tick();                         // Circle still held: not armed
+            overlay.OnKey(Key.Escape);
+            _pad = ControllerState.Neutral;
+        });
+        var closes = lines.Where(l => l.Contains("Save state picker: closed", StringComparison.Ordinal)).ToList();
+        Assert.Equal(2, closes.Count);
+        Assert.Contains("3 window updates read the controller, pad armed yes, last buttons Circle", closes[0], StringComparison.Ordinal);
+        Assert.Contains("1 window updates read the controller, pad armed no, last buttons Circle", closes[1], StringComparison.Ordinal);
+    }
+
     /// <summary>Pictures that do not decode (a state or a trophy set cut half way) leave the slot and the card without
     /// one: the picker opens and the card is drawn as without an icon.</summary>
     [WindowFact]
