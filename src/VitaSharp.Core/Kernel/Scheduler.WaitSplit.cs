@@ -55,7 +55,7 @@ public static partial class Scheduler
         }
 
         long toLine = signalled != 0 ? Math.Max(0, lineSince - signalled) : 0;
-        if (lineSince >= 0 || toLine + running - lineSince <= s_longestWait.Total) // not kept yet
+        if (toLine + running - lineSince <= s_longestWait.Total)
         {
             return;
         }
