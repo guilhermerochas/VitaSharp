@@ -21,8 +21,24 @@ public static class Log
 {
     public static LogLevel Level { get; set; } = LogLevel.Info;
 
+    private static ILogSink? s_sink;
+    private static int s_sinkChanges;
+
     /// <summary>Extra destination (Android: logcat). Null on the desktop.</summary>
-    public static ILogSink? Sink { get; set; }
+    public static ILogSink? Sink
+    {
+        get => s_sink;
+        set
+        {
+            s_sink = value;
+            Interlocked.Increment(ref s_sinkChanges);
+        }
+    }
+
+    /// <summary>How many times <see cref="Sink"/> was assigned (any value, also the same one). A test that
+    /// captures lines reads it to know whether another test swapped the sink meanwhile, even when the sink was given
+    /// back before the end. Only the assignment pays for it: a log line does not.</summary>
+    public static int SinkChanges => Volatile.Read(ref s_sinkChanges);
 
     /// <summary>False stops the console copy (Android, where the sink already reaches logcat and stdout would
     /// duplicate every line under another tag).</summary>

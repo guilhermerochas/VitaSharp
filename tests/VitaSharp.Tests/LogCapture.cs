@@ -7,7 +7,9 @@ internal static class LogCapture
 {
     /// <summary>The warnings logged while <paramref name="action"/> runs. The log sink is global: the capture forwards
     /// every line to the sink it found (a test of another class reading its own lines meanwhile still gets them), gives
-    /// the sink back only if nobody replaced it, and repeats the run (up to 5 times) when another test swapped it.</summary>
+    /// the sink back only if nobody replaced it, and repeats the run (up to 5 times) when another test swapped the
+    /// sink meanwhile, even one that gave ours back before the end (the lines it took never reached the capture).
+    /// Five lost runs in a row throw, never an incomplete list.</summary>
     public static List<string> Warnings(Action action) => Lines(LogLevel.Warn, action);
 
     /// <summary>The lines of <paramref name="level"/> logged while <paramref name="action"/> runs (see
@@ -25,11 +27,13 @@ internal static class LogCapture
 
     private static List<string> LinesInTurn(LogLevel level, Action action)
     {
-        for (int attempt = 0; attempt < 5; attempt++)
+        const int Attempts = 5;
+        for (int attempt = 0; attempt < Attempts; attempt++)
         {
             ILogSink? saved = Log.Sink;
             var sink = new LevelSink(saved, level);
             Log.Sink = sink;
+            int changesAfterOurs = Log.SinkChanges;
             bool kept;
             try
             {
@@ -37,13 +41,15 @@ internal static class LogCapture
             }
             finally
             {
-                kept = ReferenceEquals(Log.Sink, sink);
-                if (kept)
+                // kept = still ours AND nobody assigned the sink since ours went in (a test that took ours, put its
+                // own without forwarding and gave ours back before this point leaves the same sink and no lines)
+                kept = ReferenceEquals(Log.Sink, sink) && Log.SinkChanges == changesAfterOurs;
+                if (ReferenceEquals(Log.Sink, sink))
                 {
                     Log.Sink = saved;
                 }
             }
-            if (kept || attempt == 4)
+            if (kept)
             {
                 lock (sink.Lines)
                 {
@@ -51,7 +57,7 @@ internal static class LogCapture
                 }
             }
         }
-        throw new InvalidOperationException("unreachable");
+        throw new InvalidOperationException($"LogCapture: another test swapped the log sink during all {Attempts} runs, the captured lines would be incomplete");
     }
 
     private sealed class LevelSink(ILogSink? next, LogLevel captured) : ILogSink
