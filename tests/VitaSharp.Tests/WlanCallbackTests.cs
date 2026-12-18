@@ -1,3 +1,4 @@
+using VitaSharp.Core.Hle;
 using VitaSharp.Core.Hle.Modules;
 using VitaSharp.Core.Kernel;
 using static VitaSharp.Tests.HleHarness;
@@ -59,5 +60,25 @@ public sealed class WlanCallbackTests(GuestMemoryFixture fixture) : IDisposable
     {
         Assert.Equal(0, Call(Wlan, "sceWlanSetConfiguration", WifiOff));
         Assert.Equal(WifiOff, Call(Wlan, "sceWlanGetConfiguration"));
+    }
+
+    /// <summary>The driver's state word has bit 0 set while the Wi-Fi is on, whether or not anyone asked for a change:
+    /// libmtp 3.74 refuses to pair with a PC (0x805400D0) when bits 0 and 2 are clear. Without the host's network (the
+    /// default) the word stays the last request, 0 before any.</summary>
+    [Fact]
+    public void WithTheHostNetworkTheWifiStateWordSaysOn()
+    {
+        NetConfig saved = NetConfig.Current;
+        try
+        {
+            NetConfig.Current = NetConfig.Off;
+            Assert.Equal(0, Call(Wlan, "sceWlanGetConfiguration"));
+            NetConfig.Current = new NetConfig(NetMode.Real, ["localhost"]);
+            Assert.Equal(1, Call(Wlan, "sceWlanGetConfiguration") & 1);
+        }
+        finally
+        {
+            NetConfig.Current = saved;
+        }
     }
 }
