@@ -104,6 +104,31 @@ public sealed class RendererOverlappingFetchTests(GuestMemoryFixture fx)
         }
     }
 
+    /// <summary>
+    /// The TestGame's rectangle: two triangles that share the diagonal and do not overlap, so one copy XORs every pixel
+    /// once (the diagonal included) and two copies give the colour back. Both draws are small: exact on every device.
+    /// </summary>
+    [SoftwareVulkanTheory]
+    [MemberData(nameof(Cases))]
+    public void ARectangleOfTwoTrianglesIsReadOncePerCopy(string caseName)
+    {
+        Case c = ByName(caseName);
+        (Result one, Result two) = WithWorkload(c, direct: false, (harness, gxm, workload, renderer, program) =>
+        {
+            uint rectangle = harness.Alloc(64);
+            float[] corners = [-1, 1, 0.5f, 1, 1, 1, 0.5f, 1, -1, -1, 0.5f, 1, 1, -1, 0.5f, 1];
+            for (int i = 0; i < corners.Length; i++)
+            {
+                GuestMemory.Write(rectangle + (uint)i * 4, corners[i]);
+            }
+
+            return (Draw(harness, gxm, workload, renderer, c, program, 2, rectangle), Draw(harness, gxm, workload, renderer, c, program, 4, rectangle));
+        });
+        uint once = c.Background ^ c.Xor;
+        Assert.True(one.Mismatches(once) == 0, $"{c.Name}, one copy: {one.Describe(once)}; path {one.Path ?? "(not reported)"}");
+        Assert.True(two.Mismatches(c.Background) == 0, $"{c.Name}, two copies: {two.Describe(c.Background)}; path {two.Path ?? "(not reported)"}");
+    }
+
     /// <summary>What the device offers for the interlock path.</summary>
     private readonly record struct DeviceFeatures(bool PixelInterlock, bool SampleInterlockMultisample);
 
@@ -140,7 +165,16 @@ public sealed class RendererOverlappingFetchTests(GuestMemoryFixture fx)
         }
     }
 
-    private (Result Small, Result Large, DeviceFeatures Device) Run(Case c, bool direct)
+    private (Result Small, Result Large, DeviceFeatures Device) Run(Case c, bool direct) =>
+        WithWorkload(c, direct, (harness, gxm, workload, renderer, program) =>
+        {
+            Result small = Draw(harness, gxm, workload, renderer, c, program, SmallTriangles);
+            Result large = Draw(harness, gxm, workload, renderer, c, program, LargeTriangles);
+            return (small, large, Features(renderer));
+        });
+
+    /// <summary>Runs <paramref name="draws"/> on a new renderer with the workload and the XOR program of the case.</summary>
+    private T WithWorkload<T>(Case c, bool direct, Func<HleHarness, Gxm, RendererTextureTests.Workload, VulkanRenderer, uint, T> draws)
     {
         using IDisposable driver = SoftwareVulkan.Use();
         // rasterization-order access masked: a device with it and with interlock (Mesa's lavapipe) takes the interlock
@@ -155,9 +189,7 @@ public sealed class RendererOverlappingFetchTests(GuestMemoryFixture fx)
             {
                 Gxm gxm = harness.Module<Gxm>();
                 uint program = workload.CreateFragmentProgram(XorGxp(c.OutputType, c.Xor), c.OutputFormat);
-                Result small = Draw(harness, gxm, workload, renderer, c, program, SmallTriangles);
-                Result large = Draw(harness, gxm, workload, renderer, c, program, LargeTriangles);
-                return (small, large, Features(renderer));
+                return draws(harness, gxm, workload, renderer, program);
             }
             finally
             {
@@ -185,8 +217,9 @@ public sealed class RendererOverlappingFetchTests(GuestMemoryFixture fx)
         typeof(VulkanRenderer).GetMethod("ColourReadPathOf", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)?.Invoke(renderer, [address]) as string;
 
     /// <summary>One scene on a new surface filled with the case's background: one draw of <paramref name="triangles"/>
-    /// copies of the full-surface triangle with the XOR program.</summary>
-    private static Result Draw(HleHarness harness, Gxm gxm, RendererTextureTests.Workload workload, VulkanRenderer renderer, Case c, uint program, int triangles)
+    /// copies of the full-surface triangle with the XOR program, or of the two triangles of <paramref name="rectangle"/>
+    /// (four vertices: top left, top right, bottom left, bottom right) in turn.</summary>
+    private static Result Draw(HleHarness harness, Gxm gxm, RendererTextureTests.Workload workload, VulkanRenderer renderer, Case c, uint program, int triangles, uint rectangle = 0)
     {
         int bytes = W * H * c.PixelBytes;
         uint data = harness.Alloc((uint)bytes);
@@ -197,10 +230,11 @@ public sealed class RendererOverlappingFetchTests(GuestMemoryFixture fx)
             BinaryPrimitives.WriteUInt32LittleEndian(memory[i..], c.Background);
         }
 
+        ReadOnlySpan<ushort> pattern = rectangle != 0 ? [0, 1, 2, 1, 3, 2] : [0, 1, 2];
         uint indices = harness.Alloc((uint)(triangles * 3 * 2));
         for (int i = 0; i < triangles * 3; i++)
         {
-            GuestMemory.Write(indices + (uint)i * 2, (ushort)(i % 3));
+            GuestMemory.Write(indices + (uint)i * 2, pattern[i % pattern.Length]);
         }
 
         uint surface = harness.Alloc(0x40);
@@ -216,7 +250,7 @@ public sealed class RendererOverlappingFetchTests(GuestMemoryFixture fx)
         Invoke(gxm, "sceGxmSetFragmentProgram", workload.Ctx, program);
         Invoke(gxm, "sceGxmSetFrontDepthFunc", workload.Ctx, 0x01C00000u); // SCE_GXM_DEPTH_FUNC_ALWAYS
         Invoke(gxm, "sceGxmSetCullMode", workload.Ctx, 0u);
-        Assert.Equal(0, Call(gxm, "sceGxmSetVertexStream", workload.Ctx, 0u, workload.Verts));
+        Assert.Equal(0, Call(gxm, "sceGxmSetVertexStream", workload.Ctx, 0u, rectangle != 0 ? rectangle : workload.Verts));
         Assert.Equal(0, Call(gxm, "sceGxmDraw", workload.Ctx, 0u, 0u, indices, (uint)(triangles * 3)));
         Assert.Equal(0, Call(gxm, "sceGxmEndScene", workload.Ctx, 0u, 0u));
         Assert.Equal(0, Call(gxm, "sceGxmFinish", workload.Ctx));

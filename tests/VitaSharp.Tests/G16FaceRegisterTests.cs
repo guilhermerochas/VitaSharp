@@ -63,9 +63,29 @@ public sealed class G16FaceRegisterTests(GuestMemoryFixture fx)
             $"CW {cw:X8}, CCW {ccw:X8}: one mode keeps the quad as a front face (0000FF01), the other culls it ({Background:X8})");
     }
 
-    /// <summary>One scene of the quad with the face program in the given cull mode over a U8U8U8U8 surface filled with
+    /// <summary>
+    /// The neighbour with the opposite winding (the TestGame's second rectangle): the front winding is fixed, the cull
+    /// mode only chooses which winding is dropped. CW culling keeps the front faces (0xFF01, Zero Time Dilemma's draws);
+    /// CCW culling keeps the other winding, the back faces, which store 0xFF00.
+    /// </summary>
+    [SoftwareVulkanFact]
+    public void TheFacingIsTheWindingNotTheSideTheCullModeKeeps()
+    {
+        uint frontWithCw = DrawWithCull(1u);
+        uint frontWithCcw = DrawWithCull(2u);
+        uint backWithNone = DrawWithCull(0u, reversed: true);
+        uint backWithCw = DrawWithCull(1u, reversed: true);
+        uint backWithCcw = DrawWithCull(2u, reversed: true);
+        Assert.Equal(0x0000FF01u, frontWithCw);
+        Assert.Equal(Background, frontWithCcw);
+        Assert.Equal(0x0000FF00u, backWithNone);
+        Assert.Equal(Background, backWithCw);
+        Assert.Equal(0x0000FF00u, backWithCcw);
+    }
+
+    /// <summary>One scene of the quad (<paramref name="reversed"/>: its winding reversed) with the face program in the given cull mode over a U8U8U8U8 surface filled with
     /// <see cref="Background"/>; the word at the centre.</summary>
-    private uint DrawWithCull(uint cullMode)
+    private uint DrawWithCull(uint cullMode, bool reversed = false)
     {
         using IDisposable driver = SoftwareVulkan.Use();
         VulkanRenderer renderer = new(new VulkanRendererOptions { VSync = false, AsyncShaders = false, AsyncPipelines = false });
@@ -86,6 +106,16 @@ public sealed class G16FaceRegisterTests(GuestMemoryFixture fx)
                     BinaryPrimitives.WriteUInt32LittleEndian(memory[i..], Background);
                 }
 
+                uint indices = workload.IdxPair;
+                if (reversed)
+                {
+                    indices = harness.Alloc(12);
+                    for (int i = 0; i < 6; i++)
+                    {
+                        GuestMemory.Write(indices + (uint)i * 2, (ushort)(2 - i % 3));
+                    }
+                }
+
                 uint surface = harness.Alloc(0x40);
                 Assert.Equal(0, Call(gxm, "sceGxmColorSurfaceInit", surface, 0u, 0u, 0u, 0u, (uint)W, (uint)H, (uint)W, data));
                 workload.Color = surface;
@@ -95,7 +125,7 @@ public sealed class G16FaceRegisterTests(GuestMemoryFixture fx)
                 Invoke(gxm, "sceGxmSetFrontDepthFunc", workload.Ctx, 0x01C00000u); // SCE_GXM_DEPTH_FUNC_ALWAYS
                 Invoke(gxm, "sceGxmSetCullMode", workload.Ctx, cullMode);
                 Assert.Equal(0, Call(gxm, "sceGxmSetVertexStream", workload.Ctx, 0u, workload.Verts));
-                Assert.Equal(0, Call(gxm, "sceGxmDraw", workload.Ctx, 0u, 0u, workload.IdxPair, 6u));
+                Assert.Equal(0, Call(gxm, "sceGxmDraw", workload.Ctx, 0u, 0u, indices, 6u));
                 Assert.Equal(0, Call(gxm, "sceGxmEndScene", workload.Ctx, 0u, 0u));
                 Assert.Equal(0, Call(gxm, "sceGxmFinish", workload.Ctx));
                 harness.Emu.Gpu.WaitIdle();

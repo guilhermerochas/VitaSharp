@@ -126,7 +126,8 @@ barriers (or of a single primitive); "undefined" means overlapping primitives of
 
 Tests: `RendererOverlappingFetchTests` (an XOR program drawn 2 and 300 times over the same pixels in one draw, every
 case on SwiftShader and, with `VK_DRIVER_FILES`, on the real GPU; the reported path must match the pixels), and the
-TestGame cases `gfx/fetch_overlap_*`.
+TestGame cases `gfx/fetch_overlap_*` (a rectangle of two triangles drawn 1, 2 and 150 times in one draw: its triangles do
+not overlap each other, so one copy XORs each pixel once and only an even number of copies gives the colour back).
 
 Not yet: other surface formats, supersampled scenes.
 

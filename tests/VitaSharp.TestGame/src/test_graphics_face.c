@@ -2,13 +2,16 @@
  * The facing register G16 of fragment programs, part of the gfx area.
  *
  * In a fragment program G16 holds the facing of the primitive: non-zero on the front faces of a draw with culling on,
- * 0 in a draw without culling. Zero Time Dilemma's two-sided lighting tests it and negates the normal when it is 0;
+ * 0 on its back faces and in a draw without culling. The front winding is fixed: GXM names its cull modes by winding
+ * (CW / CCW) and has no call that chooses the front one, so only one of the two modes keeps front faces. It is the CW
+ * mode (Zero Time Dilemma's draws, compared with a real Vita); the 0 of the CCW mode follows from that rule and was not
+ * seen on a console. Zero Time Dilemma's two-sided lighting tests it and negates the normal when it is 0;
  * Tearaway's two-sided paper is drawn without culling and reads 0. A native-colour program declared U32 writes
  * o0 = G16 | 0xFF00 into an A8B8G8R8 surface (the word stored as it is), over the left half of the target in one
  * winding and over the right half in the other. Cases:
  *   face_g16_cull_none  no culling: both halves drawn, both 0000FF00 (G16 = 0)
  *   face_g16_cull_cw    CW culling: one half drawn with 0000FF01 (a front face), the other culled (background)
- *   face_g16_cull_ccw   CCW culling: the other half drawn with 0000FF01, the first culled
+ *   face_g16_cull_ccw   CCW culling: the other half drawn with 0000FF00 (a back face), the first culled
  *
  * No shader compiler is available to homebrew, so the program is the precompiled vita2d color_f header with the
  * output type and the code replaced (as in test_graphics_fetch.c): its phase instruction, then VBW OR with source 1
@@ -128,13 +131,13 @@ void test_graphics_face_run(void)
     uint32_t ccwLeft;
     uint32_t ccwRight;
     draw_halves(&target, SCE_GXM_CULL_CCW, &ccwLeft, &ccwRight);
-    /* each mode keeps exactly one half, as a front face, and the two modes keep different halves */
+    /* each mode keeps exactly one half, CW the front face and CCW the back face, and the two keep different halves */
     bool cwOk = (cwLeft == FACE_FRONT && cwRight == FACE_BACKGROUND) || (cwLeft == FACE_BACKGROUND && cwRight == FACE_FRONT);
-    bool ccwOk = (ccwLeft == FACE_FRONT && ccwRight == FACE_BACKGROUND) ||
-                 (ccwLeft == FACE_BACKGROUND && ccwRight == FACE_FRONT);
+    bool ccwOk = cwLeft == FACE_BACKGROUND ? ccwLeft == FACE_NONE && ccwRight == FACE_BACKGROUND
+                                           : ccwLeft == FACE_BACKGROUND && ccwRight == FACE_NONE;
     result_check(AREA, CHECKS[1], cwOk, "%08X %08X want one %08X, one %08X", (unsigned int)cwLeft,
                  (unsigned int)cwRight, (unsigned int)FACE_FRONT, (unsigned int)FACE_BACKGROUND);
-    result_check(AREA, CHECKS[2], ccwOk && cwLeft != ccwLeft, "%08X %08X want the other half %08X",
-                 (unsigned int)ccwLeft, (unsigned int)ccwRight, (unsigned int)FACE_FRONT);
+    result_check(AREA, CHECKS[2], cwOk && ccwOk, "%08X %08X want the other half %08X", (unsigned int)ccwLeft,
+                 (unsigned int)ccwRight, (unsigned int)FACE_NONE);
     gfx_offscreen_destroy(&target);
 }

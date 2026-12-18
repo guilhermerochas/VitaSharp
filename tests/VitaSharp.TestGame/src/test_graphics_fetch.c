@@ -284,8 +284,9 @@ static void run_fetch_case(int index, const FetchCase *testCase)
 
 /* Overlapping primitives of ONE programmable-blending draw: on the Vita every fragment reads what the earlier
  * primitives of the same draw wrote. The writer stores FF000000; one draw of the same rectangle "copies" times (two
- * triangles a copy) with the XOR reader (o0 ^= FFFF) runs over it: an even number of XORs in primitive order leaves
- * FF000000, a read of the colour from before the draw leaves FF00FFFF. Bytes 00 and FF only, so the surface-gamma (sRGB)
+ * triangles a copy) with the XOR reader (o0 ^= FFFF) runs over it. The two triangles of a copy share the diagonal and do
+ * not overlap: each pixel is XORed once per copy. An even number of copies in primitive order leaves FF000000 (a read of
+ * the colour from before the draw leaves FF00FFFF); one copy leaves FF00FFFF, which shows that the reader draws. Bytes 00 and FF only, so the surface-gamma (sRGB)
  * cases are exact through the linear conversion. The large draws have more primitives (300) than the renderer splits
  * into pieces (256): only fragment-shader interlock or rasterization-order access keeps their order. */
 static FetchProgram g_overlapWriter;
@@ -333,7 +334,7 @@ static void run_overlap_case(const char *check, bool gamma, int copies)
     gfx_draw_rect_with(g_overlapWriter.fragment, 0, 0, FETCH_SIZE, FETCH_SIZE);
     gfx_draw_rect_repeat_with(g_overlapReader.fragment, 0, 0, FETCH_SIZE, FETCH_SIZE, copies);
     gfx_offscreen_end(&target);
-    uint32_t wanted = 0xFF000000u;
+    uint32_t wanted = copies % 2 == 0 ? 0xFF000000u : 0xFF00FFFFu;
     check_words(&target, check, 1, &wanted);
     gfx_offscreen_destroy(&target);
 }
@@ -368,9 +369,11 @@ void test_graphics_fetch_run(void)
     {
         run_fetch_case((int)index, &CASES[index]);
     }
-    /* the neighbours: one copy (two triangles, drawn as two pieces with a barrier between them) */
-    run_overlap_case("fetch_overlap_small", false, 1);
-    run_overlap_case("fetch_overlap_small_srgb", true, 1);
+    /* the neighbours: one copy (no overlap), and two copies (four triangles, few enough to be drawn in pieces) */
+    run_overlap_case("fetch_overlap_once", false, 1);
+    run_overlap_case("fetch_overlap_once_srgb", true, 1);
+    run_overlap_case("fetch_overlap_small", false, 2);
+    run_overlap_case("fetch_overlap_small_srgb", true, 2);
     run_overlap_case("fetch_overlap_large", false, 150);
     run_overlap_case("fetch_overlap_large_srgb", true, 150);
 }
