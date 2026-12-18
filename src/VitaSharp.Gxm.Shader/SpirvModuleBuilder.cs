@@ -97,6 +97,8 @@ internal enum SpirvOp : ushort
     BitFieldUExtract = 203,
     DPdx = 207,
     DPdy = 208,
+    AtomicAnd = 240,
+    AtomicOr = 241,
     LoopMerge = 246,
     SelectionMerge = 247,
     Label = 248,
@@ -312,27 +314,7 @@ internal sealed partial class SpirvModuleBuilder
     }
 
     /// <summary>The storage buffer of uints at <paramref name="binding"/> of set 0, read only (once per binding).</summary>
-    public uint StorageBuffer(int binding)
-    {
-        const uint BufferBlock = 3, ArrayStride = 6, Restrict = 19, NonWritable = 24, Binding = 33, DescriptorSet = 34, Offset = 35;
-        var block = new Declaration(SpirvOp.TypeStruct, 0, (uint)SpirvOp.TypeRuntimeArray);
-        if (!_declared.TryGetValue(block, out uint type))
-        {
-            uint element = Type('u', 1);
-            uint array = Declare(new Declaration(SpirvOp.TypeRuntimeArray, 0, element), element);
-            Decorate(array, ArrayStride, sizeof(uint));
-            type = Declare(block, array);
-            Decorate(type, BufferBlock);
-            _decorations.Write(SpirvOp.MemberDecorate, [type, 0, NonWritable]);
-            _decorations.Write(SpirvOp.MemberDecorate, [type, 0, Offset, 0]);
-        }
-
-        uint variable = GlobalVariable(SpirvStorage.Uniform, type);
-        Decorate(variable, Restrict);
-        Decorate(variable, DescriptorSet, 0);
-        Decorate(variable, Binding, (uint)binding);
-        return variable;
-    }
+    public uint StorageBuffer(int binding) => StorageBuffer(binding, 1, writable: false);
 
     /// <summary>A variable of main.</summary>
     public uint LocalVariable(uint type)
@@ -360,9 +342,10 @@ internal sealed partial class SpirvModuleBuilder
     /// <summary>The finished module, with main as its only function.</summary>
     /// <param name="returns">the end of main is reached (false: its last block already ended)</param>
     /// <param name="writesDepth">a fragment program that writes its depth</param>
-    public byte[] Build(bool vertex, bool returns = true, bool writesDepth = false)
+    /// <param name="earlyTests">a fragment program whose depth and stencil tests run before it (it stores to memory)</param>
+    public byte[] Build(bool vertex, bool returns = true, bool writesDepth = false, bool earlyTests = false)
     {
-        const uint LogicalAddressing = 0, Glsl450 = 1, Vertex = 0, Fragment = 4, OriginUpperLeft = 7, DepthReplacing = 12;
+        const uint LogicalAddressing = 0, Glsl450 = 1, Vertex = 0, Fragment = 4, OriginUpperLeft = 7, EarlyFragmentTests = 9, DepthReplacing = 12;
         uint voidType = Declare(new Declaration(SpirvOp.TypeVoid, 0));
         uint functionType = Declare(new Declaration(SpirvOp.TypeFunction, 0, voidType), voidType);
         uint main = NewId(), entry = NewId();
@@ -378,6 +361,12 @@ internal sealed partial class SpirvModuleBuilder
         foreach (uint mode in _executionModes)
         {
             _header.Write(SpirvOp.ExecutionMode, [main, mode]);
+        }
+
+        // a program that stores to memory and reads its pixel under the interlock already asked for the early tests
+        if (earlyTests && !_executionModes.Contains(EarlyFragmentTests))
+        {
+            _header.Write(SpirvOp.ExecutionMode, [main, EarlyFragmentTests]);
         }
 
         if (writesDepth)

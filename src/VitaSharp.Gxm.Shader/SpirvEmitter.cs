@@ -25,6 +25,8 @@ internal sealed partial class SpirvEmitter : IShaderEmitter
         Discard,
         BeginPixelInterlock,
         EndPixelInterlock,
+        ClearIndexRegisters,
+        StoreMemory,
     }
 
     private readonly record struct Statement(StatementKind Kind, ShaderExpression? Target = null, ShaderExpression? Value = null, Bank Bank = default, UniformWord Uniform = default);
@@ -221,9 +223,6 @@ internal sealed partial class SpirvEmitter : IShaderEmitter
         _statements.Add(new Statement(StatementKind.ClearBank, Bank: bank));
     }
 
-    // a program that names an index register needs GLSL, so there is nothing to clear here
-    public void ClearIndexRegisters() => _glsl.ClearIndexRegisters();
-
     public void Comment(string text) => _glsl.Comment(text);
 
     public void CopyUniforms(string glsl, int firstWord, IReadOnlyList<UniformWord> words)
@@ -254,7 +253,8 @@ internal sealed partial class SpirvEmitter : IShaderEmitter
 
     /// <summary>The module, or null when the shader needs GLSL (<see cref="Unsupported"/>).</summary>
     /// <param name="bankSizes">vec4 registers of each bank</param>
-    public byte[]? Build(bool vertex, IReadOnlyDictionary<Bank, int> bankSizes)
+    /// <param name="earlyTests">the fragment's depth and stencil tests run before it (a program that stores to memory)</param>
+    public byte[]? Build(bool vertex, IReadOnlyDictionary<Bank, int> bankSizes, bool earlyTests = false)
     {
         const uint ShaderCapability = 1, ClipDistanceCapability = 32;
         if (vertex && _discards)
@@ -320,12 +320,18 @@ internal sealed partial class SpirvEmitter : IShaderEmitter
                 case StatementKind.EndPixelInterlock:
                     StorePixel(statement.Value!);
                     break;
+                case StatementKind.ClearIndexRegisters:
+                    BuildClearIndexRegisters();
+                    break;
+                case StatementKind.StoreMemory:
+                    BuildStoreMemory(statement.Target!, statement.Value!);
+                    break;
                 default:
                     throw new InvalidOperationException($"no SPIR-V for {statement.Kind}");
             }
         }
 
-        return _module.Build(vertex, returns: !_ended, writesDepth: _variables.ContainsKey((ShaderOp.BuiltIn, (uint)ShaderBuiltIn.FragDepth)));
+        return _module.Build(vertex, returns: !_ended, writesDepth: _variables.ContainsKey((ShaderOp.BuiltIn, (uint)ShaderBuiltIn.FragDepth)), earlyTests);
     }
 
     /// <summary>The copies stand before everything else of main, so a buffer's length is asked once for all of them.</summary>
@@ -443,6 +449,11 @@ internal sealed partial class SpirvEmitter : IShaderEmitter
     /// <summary>A pointer to what an expression names: a variable, a register word or a component of a variable.</summary>
     private uint Pointer(ShaderExpression target)
     {
+        if (target.Op is >= ShaderOp.IndexRegister and <= ShaderOp.MemoryQuad)
+        {
+            return IndexedPointer(target);
+        }
+
         Variable variable = VariableOf(target.Op == ShaderOp.Component ? target.Args[0] : target);
         uint pointer = _module.PointerType(variable.Storage, _module.Type(target.Kind, target.Count));
         return target.Op switch
@@ -466,6 +477,7 @@ internal sealed partial class SpirvEmitter : IShaderEmitter
         {
             ShaderOp.Constant => ConstantValue(expression),
             ShaderOp.BufferWord => LoadBufferWord(BufferAt((int)expression.Data).Variable, expression.Index),
+            >= ShaderOp.IndexRegister and <= ShaderOp.MemoryQuad => EvaluateMemory(expression),
             < ShaderOp.Component => _module.Emit(SpirvOp.Load, _module.Type(expression.Kind, expression.Count), Pointer(expression)),
             >= ShaderOp.Sample => TextureOperation(expression),
             ShaderOp.ReadPixel => PixelRead(expression),

@@ -1139,6 +1139,7 @@ float packC10(vec3 c) {
         result.UniformBytes = lastBase;
         bool hasUb = fullBytes > 0;
         bool hasMapped = slots.Any(s => s.Mapped);
+        direct?.UseMemory(vertex, hasUb, hasMapped, splitSlots);
         if (hasUb)
         {
             decl.AppendLine($"layout(std430, set = 0, binding = {(vertex ? 0 : 1)}) readonly restrict buffer UniformData {{ uint ub[]; }};");
@@ -1202,6 +1203,7 @@ float packC10(vec3 c) {
             uint n = Math.Max(1, program.ThreadBufferCount / (4 * 4 * 4));
             t.Emitter.Comment($"thread buffer ({n} floats)");
             decl.AppendLine($"float thread_buffer[{n}];");
+            direct?.UseThreadBuffer((int)n);
         }
 
         // ---- copy register-resident uniform blocks into SA
@@ -1491,6 +1493,11 @@ float packC10(vec3 c) {
                 decl.Clear().Append(text.Replace(mapped, $"layout(std430, set = 0, binding = {(vertex ? 2 : 3)}) restrict buffer MappedData"));
                 // the program runs for the fragments the user clip planes cut, until the discard: they store nothing
                 string inside = clipsFragments ? "if (clippedFragment()) return; " : "";
+                if (clipsFragments)
+                {
+                    direct?.NotCovered("memory store in a clipped fragment");
+                }
+
                 decl.AppendLine($"void storeMemory(int addr, float v) {{ {inside}if ((addr & 0x{MappedFlag:X}) != 0) {{ uint j = uint(addr & 0x{MappedFlag - 1:X}) >> 2; " +
                                 "if (j < uint(mem.length())) mem[j] = floatBitsToUint(v); } }");
                 // 16- and 8-bit stores (VLDST INT16/INT8) replace their bytes of the little-endian word and keep the
@@ -1639,7 +1646,7 @@ float packC10(vec3 c) {
             [Bank.Temp] = tempSize,
             [Bank.Output] = outSize,
             [Bank.FpInternal] = internalSize,
-        });
+        }, result.TestsEarly);
         long spirvTicks = spirv == null ? 0 : System.Diagnostics.Stopwatch.GetTimestamp() - spirvStart;
 
         return new GeneratedShader

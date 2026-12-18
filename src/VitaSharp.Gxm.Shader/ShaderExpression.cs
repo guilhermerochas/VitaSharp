@@ -70,6 +70,12 @@ public enum ShaderOp : byte
     QuantizeNormalized,
     Less,
     Choose,
+    // index registers, memory (the emitters' own methods)
+    IndexRegister,
+    DynamicWord,
+    ThreadWord,
+    MemoryWord,
+    MemoryQuad,
     // the images of the fragment's own pixel (IShaderEmitter.ReadPixel)
     ReadPixel,
     // texture reads and queries (IShaderEmitter.Sample), kept last

@@ -220,17 +220,18 @@ public sealed partial class SpirvDirectParityTests
     }
 
     /// <summary>A shader with two things that are not covered names both, whatever the order they come in (the framebuffer
-    /// fetch and the texture read of the first version of this test are written as SPIR-V since: a vector load and an
-    /// indexed operand).</summary>
+    /// fetch and the texture read of the first version of this test, then the vector load and the indexed operand, are
+    /// written as SPIR-V since: an indexed operand through the switch helpers and the relaxed half precision).</summary>
     [Fact]
     public void EveryReasonForTheGlslIsReported()
     {
         const ulong VectorLoad = 0xE8833084A3C58000, IndexedOperand = 0x048292822183CF86; // VectorLoadsTests, IndexRegisterTests
-        foreach (ulong[] code in new[] { new[] { VectorLoad, IndexedOperand, s_output }, [IndexedOperand, VectorLoad, s_output] })
+        ShaderGenerator.DeviceOptions options = s_options with { LowerDynamicIndexing = true, RelaxHalfPrecision = true };
+        foreach (ulong[] code in new[] { new[] { IndexedOperand, s_output }, [VectorLoad, IndexedOperand, s_output] })
         {
-            GeneratedShader shader = Direct(FlowGxp(code), new ShaderHints([], [], 0, false, 0), s_options);
+            GeneratedShader shader = Direct(FlowGxp(code), new ShaderHints([], [], 0, false, 0), options);
             Assert.Null(shader.Spirv);
-            Assert.Equal("index register + instruction VLDST", shader.GlslReason);
+            Assert.Equal("half precision + index register", shader.GlslReason);
         }
     }
 }

@@ -60,6 +60,9 @@ void test_graphics_alu_run(void);
 void test_graphics_global_run(void);
 /* A stencil plane a fragment program stores to (test_graphics_stencilmem.c), run by test_graphics_run. */
 void test_graphics_stencilmem_run(void);
+/* Memory loads and stores of fragment programs and the index registers (test_graphics_memory.c), run by
+ * test_graphics_run. */
+void test_graphics_memory_run(void);
 /* Post-processing passes chained through regions of one target in one scene (test_graphics_chain.c), run by
  * test_graphics_run. */
 void test_graphics_chain_run(void);

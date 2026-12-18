@@ -232,7 +232,9 @@ public sealed partial class SpirvDirectParityTests(GuestMemoryFixture fx)
 
     /// <summary>Draws one frame for each of the fragment <paramref name="programs"/>.</summary>
     /// <param name="draw">the frame of each program (null: a triangle with it)</param>
-    private List<byte[]> Render(byte[][] programs, bool direct, out string report, string gpuQuirks = "", float firstW = 1, DrawFrame? draw = null) =>
+    /// <param name="adjust">changes the generator options of the device</param>
+    private List<byte[]> Render(byte[][] programs, bool direct, out string report, string gpuQuirks = "", float firstW = 1, DrawFrame? draw = null,
+        Func<ShaderGenerator.DeviceOptions, ShaderGenerator.DeviceOptions>? adjust = null) =>
         RenderFrames(direct, out report, gpuQuirks, programs.Length, (harness, workload, gxm) =>
         {
             uint texture = workload.Textures[workload.TextureFormats.IndexOf(TexBase.U8U8U8U8)];
@@ -249,11 +251,13 @@ public sealed partial class SpirvDirectParityTests(GuestMemoryFixture fx)
                     RendererNearPlaneTests.Scene(harness, workload, gxm, (created[i], triangle, texture));
                 }
             }
-        });
+        }, adjust);
 
     /// <summary>The pixels of the <paramref name="frames"/> frames that <paramref name="drawAll"/> presents, the fragment
     /// uniform buffer holding four factors.</summary>
-    private List<byte[]> RenderFrames(bool direct, out string report, string gpuQuirks, int frames, Action<HleHarness, RendererTextureTests.Workload, Gxm> drawAll)
+    /// <param name="adjust">changes the generator options of the device</param>
+    private List<byte[]> RenderFrames(bool direct, out string report, string gpuQuirks, int frames, Action<HleHarness, RendererTextureTests.Workload, Gxm> drawAll,
+        Func<ShaderGenerator.DeviceOptions, ShaderGenerator.DeviceOptions>? adjust = null)
     {
         string folder = Path.Combine(Path.GetTempPath(), "vitasharp-spirvdirect-" + Guid.NewGuid().ToString("N"));
         try
@@ -267,6 +271,7 @@ public sealed partial class SpirvDirectParityTests(GuestMemoryFixture fx)
                 GpuQuirks = gpuQuirks,
                 DumpFramesDir = folder,
                 DumpEvery = 1,
+                AdjustGeneratorOptions = adjust,
             });
             using (HleHarness harness = new(fx, "spirvdirect"))
             {
