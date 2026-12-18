@@ -51,7 +51,7 @@ public sealed class ShaderGlslSnapshotTests
         ["opcode 30"] = "8A2879724E97ED12",
         ["opcode 31"] = "DA9FE85FE095ED1D",
         ["memory and index registers"] = "D5FD39CB14C0F1CC",
-        ["memory and index registers, phone options"] = "B89A4C53CA91211F",
+        ["memory and index registers, phone options"] = "6841684546E7C026",
         ["memory and index registers, switch helpers"] = "9B98A7215F99E762",
         ["phone options"] = "6DE4AF372494BBA7",
         ["pixel reads and colour outputs"] = "585DAE7663612832",

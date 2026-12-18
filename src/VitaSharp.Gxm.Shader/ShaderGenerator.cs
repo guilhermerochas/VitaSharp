@@ -964,11 +964,12 @@ float packC10(vec3 c) {
 
     /// <summary>
     /// <c>vec4 fetch4(int addr)</c>: the four words <c>fetchMemory</c> reads at addr, addr + 4, addr + 8 and addr + 12.
-    /// A 16-byte aligned address whose four words lie inside one binding reads them with one load through a uvec4
-    /// view of that binding (the same descriptor, so the same bytes); any other address goes word by word through
+    /// A 16-byte aligned address whose four words lie inside one binding reads them behind one bounds test from that
+    /// binding's own uint array (one block per binding: a second uvec4 block on the same set and binding aliases it,
+    /// and MoltenVK refuses that in vkCreateGraphicsPipelines); any other address goes word by word through
     /// fetchMemory, so the values are the same in both cases. The bindings are tested in fetchMemory's order (split
-    /// slots, the mapped memory, the uniform data). A program that stores to the mapped memory reads it word by word
-    /// (its writable binding is not aliased); a flagged address never passes the uniform data's bounds test.
+    /// slots, the mapped memory, the uniform data). A program that stores to the mapped memory reads it word by word;
+    /// a flagged address never passes the uniform data's bounds test.
     /// </summary>
     internal static string VectorFetch(bool vertex, bool hasUb, bool mappedView, IReadOnlyList<UniformBufferSlot> splitSlots)
     {
@@ -980,26 +981,27 @@ float packC10(vec3 c) {
             return text.ToString();
         }
 
-        text.AppendLine($"layout(std430, set = 0, binding = {(vertex ? 0 : 1)}) readonly restrict buffer UniformDataQ {{ uvec4 ubq[]; }};");
         var body = new StringBuilder("if ((addr & 15) == 0) { ");
         foreach (UniformBufferSlot slot in splitSlots)
         {
-            text.AppendLine($"layout(std430, set = 0, binding = {SplitBinding(vertex, slot.Split)}) readonly restrict buffer SplitData{slot.Split}Q {{ uvec4 us{slot.Split}q[]; }};");
             body.Append($"if ((addr & 0x{SplitFlag(slot.Split):X}) != 0) {{ uint j = uint(addr & 0x{SplitFlag(0) - 1:X}) >> 4; " +
-                        $"if (j < {slot.ByteSize / 16}u) {{ return uintBitsToFloat(us{slot.Split}q[j]); }} }} else ");
+                        $"if (j < {slot.ByteSize / 16}u) {{ {QuadRead($"us{slot.Split}", "j")} }} }} else ");
         }
 
         if (mappedView)
         {
-            text.AppendLine($"layout(std430, set = 0, binding = {(vertex ? 2 : 3)}) readonly restrict buffer MappedDataQ {{ uvec4 memq[]; }};");
             body.Append($"if ((addr & 0x{MappedFlag:X}) != 0) {{ uint j = uint(addr & 0x{MappedFlag - 1:X}) >> 4; " +
-                        "if (j < uint(memq.length())) { return uintBitsToFloat(memq[j]); } } else ");
+                        $"if (j < (uint(mem.length()) >> 2)) {{ {QuadRead("mem", "j")} }} }} else ");
         }
 
-        body.Append("{ uint i = uint(addr) >> 4; if (i < uint(ubq.length())) { return uintBitsToFloat(ubq[i]); } } } ");
+        body.Append($"{{ uint i = uint(addr) >> 4; if (i < (uint(ub.length()) >> 2)) {{ {QuadRead("ub", "i")} }} }} }} ");
         text.AppendLine("vec4 fetch4(int addr) { " + body + Fallback + " }");
         return text.ToString();
     }
+
+    /// <summary>The return of the four words of quad <paramref name="quad"/> of the uint array <paramref name="array"/>.</summary>
+    private static string QuadRead(string array, string quad) =>
+        $"uint w = {quad} << 2; return uintBitsToFloat(uvec4({array}[w], {array}[w + 1u], {array}[w + 2u], {array}[w + 3u]));";
 
     /// <summary>The values of every <see cref="ShaderOptions"/> field a generation on this thread reads now
     /// (<see cref="CaptureDeviceOptions"/>), as one option word (not a read).</summary>

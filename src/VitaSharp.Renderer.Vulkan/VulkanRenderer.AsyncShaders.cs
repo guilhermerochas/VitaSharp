@@ -376,6 +376,9 @@ public sealed unsafe partial class VulkanRenderer
     private readonly ConcurrentDictionary<PipelineKey, ManualResetEventSlim> _pipelineInflight = new();
     private int _statPipelinesPrefetched, _statPipelineWaits;
 
+    /// <summary>Pipelines the driver refused (vkCreateGraphicsPipelines with an error other than device lost).</summary>
+    private int _statFailedPipelines;
+
     private PredictedScene PredictScene(BeginSceneCommand beginSceneCommand)
     {
         if (beginSceneCommand.Color is not { } c)

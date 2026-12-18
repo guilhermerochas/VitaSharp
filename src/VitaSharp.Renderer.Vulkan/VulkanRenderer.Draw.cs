@@ -1175,7 +1175,8 @@ public sealed unsafe partial class VulkanRenderer
                 }
                 else
                 {
-                    Log.Error($"vkCreateGraphicsPipelines failed: {r}");
+                    Interlocked.Increment(ref _statFailedPipelines);
+                    Log.Error($"vkCreateGraphicsPipelines failed: {r} (vertex program {key.Vs:X16}, fragment program {key.Fs:X16})");
                 }
 
                 p = default;

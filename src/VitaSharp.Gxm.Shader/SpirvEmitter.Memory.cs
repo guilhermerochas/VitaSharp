@@ -3,8 +3,9 @@ namespace VitaSharp.Core.Gxm.Shader;
 /// <summary>
 /// Memory loads and stores (VLDST) and the thread buffer, as the GLSL helpers do them (<see cref="ShaderGenerator"/>):
 /// <c>fetchMemory</c> reads a word of the first of the split slots, the mapped memory or the uniform data whose flag the
-/// address has, 0 past the end of it; <c>fetch4</c> reads a 16-byte aligned quad inside one of them with one load through
-/// a view of four words, any other through four word reads; <c>storeMemory</c> writes the mapped memory only, inside it,
+/// address has, 0 past the end of it; <c>fetch4</c> reads a 16-byte aligned quad inside one of them behind one bounds test
+/// from the binding's own word array (one variable per binding: MoltenVK refuses two on one binding), any other through
+/// four word reads; <c>storeMemory</c> writes the mapped memory only, inside it,
 /// a 16- or 8-bit value with two atomics that keep the word's other bytes. The checks are branches, not selects: a load
 /// past the end never runs.
 /// </summary>
@@ -18,9 +19,6 @@ internal sealed partial class SpirvEmitter
     private IReadOnlyList<UniformBufferSlot> _splitSlots = [];
     private bool _storesMemory;
     private int _threadFloats;
-
-    // while building
-    private readonly Dictionary<int, uint> _quadViews = []; // by binding
 
     /// <summary>The buffers of the program's stage: uniform data, mapped memory (<paramref name="hasMapped"/>) and the
     /// split slots, in the order fetchMemory tests them.</summary>
@@ -167,10 +165,8 @@ internal sealed partial class SpirvEmitter
     /// <param name="hit">set true when the quad was read</param>
     private void ReadChecked(uint result, uint buffer, uint index, uint length, int components, uint hit = 0)
     {
-        uint type = _module.Type('u', components);
         (uint Else, uint Merge, bool InElse) branch = OpenBranch(_module.Emit(SpirvOp.ULessThan, _module.Type('b', 1), index, length));
-        uint pointer = _module.Emit(SpirvOp.AccessChain, _module.PointerType(SpirvStorage.Uniform, type), buffer, Index(0), index);
-        uint bits = _module.Emit(SpirvOp.Load, type, pointer);
+        uint bits = components == 1 ? LoadWord(buffer, index) : LoadQuad(buffer, index);
         _module.EmitStatement(SpirvOp.Store, result, _module.Emit(SpirvOp.Bitcast, _module.Type('f', components), bits));
         if (components == 1)
         {
@@ -186,6 +182,31 @@ internal sealed partial class SpirvEmitter
 
         CloseBranch(branch);
     }
+
+    /// <summary>buffer[index] of a word array.</summary>
+    private uint LoadWord(uint buffer, uint index)
+    {
+        uint uintType = _module.Type('u', 1);
+        uint pointer = _module.Emit(SpirvOp.AccessChain, _module.PointerType(SpirvStorage.Uniform, uintType), buffer, Index(0), index);
+        return _module.Emit(SpirvOp.Load, uintType, pointer);
+    }
+
+    /// <summary>The words 4 * quad to 4 * quad + 3 of a word array, as a uvec4.</summary>
+    private uint LoadQuad(uint buffer, uint quad)
+    {
+        uint uintType = _module.Type('u', 1);
+        uint first = _module.Emit(SpirvOp.ShiftLeftLogical, uintType, quad, UintConstant(2));
+        Span<uint> words = stackalloc uint[4];
+        for (int i = 0; i < words.Length; i++)
+        {
+            words[i] = LoadWord(buffer, i == 0 ? first : _module.Emit(SpirvOp.IAdd, uintType, first, UintConstant((uint)i)));
+        }
+
+        return _module.Emit(SpirvOp.CompositeConstruct, _module.Type('u', 4), words);
+    }
+
+    /// <summary>The number of whole quads of a word array.</summary>
+    private uint QuadLength(uint buffer) => _module.Emit(SpirvOp.ShiftRightLogical, _module.Type('u', 1), Length(buffer), UintConstant(2));
 
     /// <summary>fetch4(address): a 16-byte aligned quad inside one region in one load, any other word by word.</summary>
     private uint FetchQuad(uint address)
@@ -217,16 +238,16 @@ internal sealed partial class SpirvEmitter
     {
         if (region == regions.Length)
         {
-            uint uniforms = QuadView(UniformBinding);
-            ReadChecked(result, uniforms, Offset(address, uint.MaxValue, 4), Length(uniforms), 4, hit);
+            uint uniforms = BufferAt(UniformBinding).Variable;
+            ReadChecked(result, uniforms, Offset(address, uint.MaxValue, 4), QuadLength(uniforms), 4, hit);
             return;
         }
 
         (uint flag, int binding, int bytes) = regions[region];
         (uint Else, uint Merge, bool InElse) branch = OpenBranch(HasFlag(address, flag));
-        uint view = QuadView(binding);
+        uint buffer = BufferAt(binding).Variable;
         uint quad = Offset(address, (flag == ShaderGenerator.MappedFlag ? flag : ShaderGenerator.SplitFlag(0)) - 1, 4);
-        ReadChecked(result, view, quad, bytes < 0 ? Length(view) : UintConstant((uint)bytes / 16), 4, hit);
+        ReadChecked(result, buffer, quad, bytes < 0 ? QuadLength(buffer) : UintConstant((uint)bytes / 16), 4, hit);
         _module.EmitStatement(SpirvOp.Branch, branch.Merge);
         _module.EmitStatement(SpirvOp.Label, branch.Else);
         FetchQuad(regions, region + 1, address, result, hit);
@@ -243,17 +264,6 @@ internal sealed partial class SpirvEmitter
         }
 
         _module.EmitStatement(SpirvOp.Store, result, _module.Emit(SpirvOp.CompositeConstruct, _module.Type('f', 4), words));
-    }
-
-    private uint QuadView(int binding)
-    {
-        if (!_quadViews.TryGetValue(binding, out uint view))
-        {
-            view = _module.StorageBuffer(binding, 4, writable: false);
-            _quadViews.Add(binding, view);
-        }
-
-        return view;
     }
 
     /// <summary>storeMemory(address, value): only into the mapped memory, inside it; nothing without a mapped slot.</summary>

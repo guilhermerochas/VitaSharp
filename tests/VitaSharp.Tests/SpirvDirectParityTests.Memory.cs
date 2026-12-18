@@ -159,6 +159,50 @@ public sealed partial class SpirvDirectParityTests
         }
     }
 
+    /// <summary>Each descriptor (set, binding) is one variable of the module, with vector loads too, in the direct SPIR-V
+    /// and in the GLSL's: a second variable on a binding (a uvec4 view of the uniform data, of the mapped memory or of
+    /// a split slot) is aliasing, and MoltenVK refused every such pipeline (vkCreateGraphicsPipelines
+    /// ErrorInitializationFailed in the macOS CI).</summary>
+    [Fact]
+    public void EveryBindingIsOneVariableWithVectorLoads()
+    {
+        using var compiler = new ShaderCompiler(null);
+        var shared = new List<string>();
+        foreach (string name in s_memoryPrograms.Keys)
+        {
+            GeneratedShader shader = Direct(s_memoryPrograms[name], s_noHints, s_options with { VectorLoads = true });
+            byte[]? glsl = compiler.Compile(shader.Glsl, vertex: false, out string? error);
+            Assert.True(glsl != null, error);
+            foreach ((string path, byte[]? module) in new[] { ("direct", shader.Spirv), ("GLSL", glsl) })
+            {
+                if (module == null)
+                {
+                    continue;
+                }
+
+                string[] repeated = [.. SharedBindings(module)];
+                if (repeated.Length > 0)
+                {
+                    shared.Add($"{name} ({path}): {string.Join(", ", repeated)}");
+                }
+            }
+        }
+
+        Assert.True(shared.Count == 0, $"{shared.Count} modules with two variables on one binding: {string.Join("; ", shared)}");
+    }
+
+    /// <summary>The (set, binding) pairs decorated on more than one variable of a module.</summary>
+    private static IEnumerable<string> SharedBindings(byte[] module)
+    {
+        const uint BindingDecoration = 33, DescriptorSetDecoration = 34;
+        List<uint[]> decorations = Operands(module, 71);
+        Dictionary<uint, uint> sets = decorations.Where(operands => operands[1] == DescriptorSetDecoration).ToDictionary(operands => operands[0], operands => operands[2]);
+        return decorations.Where(operands => operands[1] == BindingDecoration)
+            .GroupBy(operands => (Set: sets.GetValueOrDefault(operands[0]), Binding: operands[2]))
+            .Where(group => group.Count() > 1)
+            .Select(group => $"set {group.Key.Set} binding {group.Key.Binding} x{group.Count()}");
+    }
+
     /// <summary>The operands of every instruction <paramref name="opcode"/> of a module.</summary>
     private static List<uint[]> Operands(byte[] module, uint opcode)
     {
@@ -199,9 +243,11 @@ public sealed partial class SpirvDirectParityTests
         // down in 1 of 4 to 12 runs, right after them and with the GLSL as well. Their modules are checked above.
         string[] names = [.. s_memoryPrograms.Keys.Where(name => !name.Contains("store", StringComparison.Ordinal) && !name.Contains("FFFFF", StringComparison.Ordinal))];
         byte[][] programs = [.. names.Select(name => s_memoryPrograms[name])];
-        List<byte[]> glsl = Render(programs, direct: false, out _, draw: MemoryScene, adjust: options => options with { VectorLoads = vectorLoads });
+        List<byte[]> glsl = Render(programs, direct: false, out string glslReport, draw: MemoryScene, adjust: options => options with { VectorLoads = vectorLoads });
         List<byte[]> spirv = Render(programs, direct: true, out string report, draw: MemoryScene, adjust: options => options with { VectorLoads = vectorLoads });
         Assert.Contains($"shader path: direct ({programs.Length + 5} direct, 0 by GLSL)", report); // with the vertex program and the workload's four
+        Assert.Contains(", 0 refused by the driver;", glslReport); // every pipeline of both paths was created
+        Assert.Contains(", 0 refused by the driver;", report);
         string[] different = [.. names.Where((_, i) => !glsl[i].SequenceEqual(spirv[i]))];
         Assert.True(different.Length == 0, $"{different.Length} of {programs.Length} programs draw other pixels: {string.Join(", ", different)}");
         int pictures = glsl.Select(image => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(image))).Distinct().Count();

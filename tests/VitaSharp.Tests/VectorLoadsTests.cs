@@ -88,23 +88,25 @@ public sealed class VectorLoadsTests
         Assert.Equal(1, Count(glsl, @"vec4 t\d+ = fetch4\(t\d+ \+ 0\);"));
         Assert.Equal(0, Count(glsl, @"= fetchMemory\(t\d+ \+ (0|4|8|12)\);"));
         Assert.Equal(4, Count(glsl, @"= t\d+\.[xyzw];"));
-        // the uvec4 view shares the uniform data's binding; the aligned in-range test guards the vector load
+        // one block on the uniform data's binding (no second view: aliasing, refused by MoltenVK); the aligned in-range
+        // test of the whole quad guards the four word reads
         int binding = fragment ? 1 : 0;
         Assert.Contains($"layout(std430, set = 0, binding = {binding}) readonly restrict buffer UniformData {{ uint ub[]; }};", glsl);
-        Assert.Contains($"layout(std430, set = 0, binding = {binding}) readonly restrict buffer UniformDataQ {{ uvec4 ubq[]; }};", glsl);
+        Assert.Equal(1, Count(glsl, $@"set = 0, binding = {binding}\)"));
         Assert.Contains("if ((addr & 15) == 0)", glsl);
-        Assert.Contains("if (i < uint(ubq.length())) { return uintBitsToFloat(ubq[i]); }", glsl);
+        Assert.Contains("if (i < (uint(ub.length()) >> 2)) { uint w = i << 2; return uintBitsToFloat(uvec4(ub[w], ub[w + 1u], ub[w + 2u], ub[w + 3u])); }", glsl);
         Assert.Contains("return vec4(fetchMemory(addr), fetchMemory(addr + 4), fetchMemory(addr + 8), fetchMemory(addr + 12));", glsl);
     }
 
     [Fact]
-    public void SplitSlotsHaveTheirOwnViewTestedBeforeTheUniformData()
+    public void SplitSlotsAreTestedBeforeTheUniformData()
     {
         string glsl = Generate(true, fragment: false, bufferBytes: 8192, split: true);
 
-        Assert.Contains($"binding = {ShaderGenerator.SplitBinding(true, 0)}) readonly restrict buffer SplitData0Q {{ uvec4 us0q[]; }};", glsl);
+        Assert.Equal(1, Count(glsl, $@"binding = {ShaderGenerator.SplitBinding(true, 0)}\)"));
+        Assert.Contains("if (j < 512u) { uint w = j << 2; return uintBitsToFloat(uvec4(us0[w], us0[w + 1u], us0[w + 2u], us0[w + 3u])); }", glsl);
         int split = glsl.IndexOf("j < 512u", StringComparison.Ordinal);
-        int uniform = glsl.IndexOf("ubq.length()", StringComparison.Ordinal);
+        int uniform = glsl.IndexOf("(uint(ub.length()) >> 2)", StringComparison.Ordinal);
         Assert.True(split > 0 && split < uniform, "fetch4 must test the split slot's flag before the uniform data, as fetchMemory does");
     }
 
