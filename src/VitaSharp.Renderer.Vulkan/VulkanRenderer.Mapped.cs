@@ -533,6 +533,12 @@ public sealed unsafe partial class VulkanRenderer
         if (addr is >= GuestMemory.CdramStart and < GuestMemory.CdramEnd)
         {
             RenderTarget? colour = RenderTargetContaining(addr);
+            if (colour is { Freed: true })
+            {
+                NoteFreedSurfaceRead(addr);
+                colour = null;
+            }
+
             // a stencil plane used after the colour surface was: its memory is the plane's now
             bool planeFirst = _stencilPlanes.Count > 0 && (colour == null || StencilPlaneUsedAfter(addr, colour.LastScene));
             bool planeMapped = planeFirst && MapStencilPlane(addr, declaredBytes, writes);
@@ -546,7 +552,14 @@ public sealed unsafe partial class VulkanRenderer
                 Log.DebugOnce($"mapped-{addr:X8}", $"[gpu] mapped 0x{addr:X8}: stencil plane with a program's stores");
                 return addr - GuestMemory.CdramStart;
             }
-            if (DepthTargetContaining(addr, out bool stencil) is { Scale: 1f } dt && !(writes && stencil && InAgedStencilPlane(addr)) && MirrorDepthTarget(dt, stencil))
+            DepthTarget? depthTarget = DepthTargetContaining(addr, out bool stencil);
+            if (depthTarget != null && (stencil ? depthTarget.StencilFreed : depthTarget.DepthFreed))
+            {
+                NoteFreedSurfaceRead(addr);
+                depthTarget = null;
+            }
+
+            if (depthTarget is { Scale: 1f } dt && !(writes && stencil && InAgedStencilPlane(addr)) && MirrorDepthTarget(dt, stencil))
             {
                 Log.DebugOnce($"mapped-{addr:X8}", $"[gpu] mapped 0x{addr:X8}: {(stencil ? "stencil" : "depth")} surface of {dt.Width}x{dt.Height}");
                 return addr - GuestMemory.CdramStart;

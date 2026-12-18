@@ -246,6 +246,7 @@ public sealed partial class Emulator : IDisposable
         Code.Space = Space;
         Host = new Host.HostServices();
         Gpu = new Gpu.GpuQueue();
+        Memory.Released = Gpu.Released;
         Vita = new VitaSystem();
         // the display went off or on: what is in front is shown again, dark or lit, even if it flips no more frames
         Vita.Power.DisplayChanged += _ => Vita.Foreground?.OnForeground();
@@ -3094,6 +3095,11 @@ public sealed partial class Emulator : IDisposable
         VitaSharp.Core.Gxm.GxmProgramInfo.Clear(); // the parsed programs of this system's guest memory
         Vita.Power.Dispose();
         Gpu.Shutdown(); // the worker first, then the backend once the worker left it
+        if (Memory.Released == Gpu.Released)
+        {
+            Memory.Released = null; // the guest memory may outlive the system
+        }
+
         Host.Dispose();
         IoTiming.GameEnded();
         // what the system's processes still hold goes back (the kernel process's went above, an ended process's at its

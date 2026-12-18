@@ -195,6 +195,25 @@ public sealed class RendererReusedMemoryTests(GuestMemoryFixture fx)
         Assert.True(Matching(frames[1], s_newOwner) == Pixels, $"{Matching(frames[1], s_firstOwner)} of {Pixels} pixels are the freed surface's, {Matching(frames[1], s_newOwner)} the new owner's");
     }
 
+    /// <summary>The PERF gpu line (in the F8 capture's log) says what the mirror dropped for freed memory.</summary>
+    [SoftwareVulkanFact]
+    public void TheReportCountsWhatTheFreesDropped()
+    {
+        string report = "";
+        Run("reusereport", setup =>
+        {
+            uint buffer = fx.Memory.Alloc(BufferBytes, "first owner", MemoryRegion.Cdram);
+            StoreAndWait(setup, buffer);
+            fx.Memory.Free(buffer);
+            uint again = fx.Memory.Alloc(BufferBytes, "new owner", MemoryRegion.Cdram);
+            Kick(setup, setup.Reading, again, setup.Workload.Verts);
+            setup.Harness.Emu.Gpu.WaitIdle();
+            fx.Memory.Free(again);
+        }, renderer => report = ((IGpuBackend)renderer).Report() ?? "");
+
+        Assert.Contains("freed memory: 1 blocks, 1 stored ranges, 0 stencil planes and 0 surfaces dropped from the mirror, 0 reads where a freed surface was, 0 frees missed", report, StringComparison.Ordinal);
+    }
+
     // ------------------------------------------------------------------ the scenes
 
     /// <summary>The GPU worker waits inside a command until this is disposed: the guest goes on, the worker does not.</summary>
