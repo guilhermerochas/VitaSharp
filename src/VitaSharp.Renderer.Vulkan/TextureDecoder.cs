@@ -199,8 +199,9 @@ public static class TextureDecoder
         {
             case TexConvert.Yuv420P2:
             case TexConvert.Yuv420P3:
-                return Yuv420(addr, w, h, rowPitch == 0 ? w : (uint)Math.Max(rowPitch, w), info.Convert == TexConvert.Yuv420P3,
-                    (gxmTextureDesc.Swizzle & 1) != 0, yuvProfiles.ProfileOf(gxmTextureDesc.Format));
+                bool threePlanes = info.Convert == TexConvert.Yuv420P3;
+                var planes = Yuv420Planes.Of(gxmTextureDesc, w, h, rowPitch == 0 ? w : Math.Max(rowPitch, w), threePlanes);
+                return Yuv420(addr, w, h, planes, threePlanes, (gxmTextureDesc.Swizzle & 1) != 0, yuvProfiles.ProfileOf(gxmTextureDesc.Format));
             case TexConvert.Yuv422:
                 return Yuv422(addr, w, h, rowPitch, gxmTextureDesc.Swizzle & 3, yuvProfiles.ProfileOf(gxmTextureDesc.Format));
         }
@@ -438,7 +439,14 @@ public static class TextureDecoder
     /// <paramref name="yuvProfile"/>: the SceGxmYuvProfile of the texture's converter (<see cref="GxmYuvProfiles.ProfileOf"/>).</summary>
     public static Texels Yuv420(uint addr, uint w, uint h, uint pitch, bool threePlane, bool yvu, int yuvProfile)
     {
-        return Yuv420Fast(addr, w, h, pitch, threePlane, yvu, yuvProfile) ?? Yuv420Texel(addr, w, h, pitch, threePlane, yvu, yuvProfile);
+        return Yuv420(addr, w, h, Yuv420Planes.Packed(pitch, h, threePlane), threePlane, yvu, yuvProfile);
+    }
+
+    /// <summary><see cref="Yuv420(uint, uint, uint, uint, bool, bool, int)"/> with the chroma where
+    /// <paramref name="planes"/> puts it.</summary>
+    public static Texels Yuv420(uint addr, uint w, uint h, Yuv420Planes planes, bool threePlane, bool yvu, int yuvProfile)
+    {
+        return Yuv420Fast(addr, w, h, planes, threePlane, yvu, yuvProfile) ?? Yuv420Texel(addr, w, h, planes, threePlane, yvu, yuvProfile);
     }
 
     /// <summary>The per-channel terms of each SceGxmYuvProfile's conversion (<see cref="GxmYuv.Coefficients"/>) by
@@ -474,21 +482,17 @@ public static class TextureDecoder
     /// pictures a second where the Vita shows ~25). Null when the planes cannot be read as one span (a decoder picture
     /// covering only part of them): the per-texel path reads each sample from wherever it lies.
     /// </summary>
-    private static Texels? Yuv420Fast(uint addr, uint w, uint h, uint pitch, bool threePlane, bool yvu, int yuvProfile)
+    private static Texels? Yuv420Fast(uint addr, uint w, uint h, Yuv420Planes planes, bool threePlane, bool yvu, int yuvProfile)
     {
         if (w == 0 || h == 0)
         {
             return null;
         }
 
-        ulong ySize = (ulong)pitch * h;
-        uint chromaPitch = threePlane ? pitch / 2 : pitch;
-        ulong chromaPlane = (ulong)(pitch / 2) * (h / 2);
-        // the last byte the per-texel path reads: the last chroma sample of the last row
-        ulong lastChroma = threePlane
-            ? ySize + chromaPlane + (ulong)((h - 1) / 2) * chromaPitch + (w - 1) / 2
-            : ySize + (ulong)((h - 1) / 2) * pitch + ((w - 1) & ~1u) + 1;
-        ulong length = Math.Max(lastChroma + 1, ySize);
+        uint pitch = planes.LumaPitch;
+        // the last byte the per-texel path reads: the last sample of the second chroma component
+        ulong lastChroma = planes.SecondOffset + (ulong)((h - 1) / 2) * planes.ChromaPitch + (threePlane ? (w - 1) / 2 : (w - 1) & ~1u);
+        ulong length = Math.Max(lastChroma + 1, planes.ChromaOffset);
         if (length > int.MaxValue || addr + length > 0x1_0000_0000UL)
         {
             return null;
@@ -511,9 +515,9 @@ public static class TextureDecoder
         for (uint y = 0; y < h; y++)
         {
             ReadOnlySpan<byte> lumaRow = src.Slice((int)(y * pitch), (int)w);
-            int chromaRow = (int)(ySize + (y / 2) * chromaPitch);
-            int uBase = threePlane ? chromaRow + (yvu ? (int)chromaPlane : 0) : chromaRow + (yvu ? 1 : 0);
-            int vBase = threePlane ? chromaRow + (yvu ? 0 : (int)chromaPlane) : chromaRow + (yvu ? 0 : 1);
+            uint chromaRow = (y / 2) * planes.ChromaPitch;
+            int uBase = (int)(chromaRow + (yvu ? planes.SecondOffset : planes.ChromaOffset));
+            int vBase = (int)(chromaRow + (yvu ? planes.ChromaOffset : planes.SecondOffset));
             Span<byte> outRow = dst.Slice((int)(y * w * 4), (int)(w * 4));
             for (int x = 0; x < (int)w; x++)
             {
@@ -535,28 +539,22 @@ public static class TextureDecoder
     /// and the path for planes a decoder picture covers only in part.</summary>
     public static Texels Yuv420Texel(uint addr, uint w, uint h, uint pitch, bool threePlane, bool yvu, int yuvProfile)
     {
+        return Yuv420Texel(addr, w, h, Yuv420Planes.Packed(pitch, h, threePlane), threePlane, yvu, yuvProfile);
+    }
+
+    public static Texels Yuv420Texel(uint addr, uint w, uint h, Yuv420Planes planes, bool threePlane, bool yvu, int yuvProfile)
+    {
         var tables = YuvTables.Of(yuvProfile);
         var result = Texels.Rent(w * h * 4L);
         Span<byte> dst = result.Span;
-        uint ySize = pitch * h;
         for (uint y = 0; y < h; y++)
         {
             for (uint x = 0; x < w; x++)
             {
-                int Y = Mem8(addr + y * pitch + x);
-                int U, V;
-                if (threePlane)
-                {
-                    uint cp = pitch / 2, cs = cp * (h / 2);
-                    U = Mem8(addr + ySize + (yvu ? cs : 0) + (y / 2) * cp + x / 2);
-                    V = Mem8(addr + ySize + (yvu ? 0 : cs) + (y / 2) * cp + x / 2);
-                }
-                else
-                {
-                    uint c = addr + ySize + (y / 2) * pitch + (x & ~1u);
-                    U = Mem8(c + (yvu ? 1u : 0u));
-                    V = Mem8(c + (yvu ? 0u : 1u));
-                }
+                int Y = Mem8(addr + y * planes.LumaPitch + x);
+                uint sample = addr + (y / 2) * planes.ChromaPitch + (threePlane ? x / 2 : x & ~1u);
+                int U = Mem8(sample + (yvu ? planes.SecondOffset : planes.ChromaOffset));
+                int V = Mem8(sample + (yvu ? planes.ChromaOffset : planes.SecondOffset));
                 YuvToRgb(Y, U, V, dst.Slice((int)((y * w + x) * 4), 4), tables);
             }
         }
