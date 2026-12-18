@@ -184,13 +184,15 @@ public sealed class RunnerProcessTests : IDisposable
     /// host keys: the swapchain presents the guest's frames (dumped), F5 / F7 save and load the quick state, F6 opens the
     /// save state picker over the game (its panel dumped with --overlay-dump) and Circle closes it, F10 captures, F1
     /// changes the internal resolution (a new renderer on the same window), and "Close" closes the window as its X does.
+    /// A second Close 60 s (window loop's time) after frame 80 needs no frame: a run whose frames stopped (the picker
+    /// left open pauses the game) ends there and fails on the asserts below, not on the 180 s timeout.
     /// </summary>
     [HiddenWindowVulkanFact]
     public void HiddenWindowRunPresentsAndAnswersTheHostKeys()
     {
         string frames = Path.Combine(_root, "frames"), overlays = Path.Combine(_root, "overlays");
         DesktopProcess.Result r = DesktopProcess.Run(_root, ["run", _app, "--no-vsync", $"--dump-frames={frames}", "--dump-every=1", $"--overlay-dump={overlays}",
-            "--input=cross@f20:10,key@f40:F5,key@f60:F7,key@f80:F6,circle@f80+1:0.3,key@f100:F10,key@f120:F1,key@f160:Close"], timeoutMs: 180_000, systemLoader: true);
+            "--input=cross@f20:10,key@f40:F5,key@f60:F7,key@f80:F6,circle@f80+1:0.3,key@f100:F10,key@f120:F1,key@f160:Close,key@f80+60:Close"], timeoutMs: 180_000, systemLoader: true);
         Assert.True(r.ExitCode == 0, Tail(r.Output));
         Assert.True(File.Exists(Path.Combine(_root, "savestates", "VSTS00001", "quick.vss")), Tail(r.Output));
         Assert.Contains("Save state picker: open", r.Output);

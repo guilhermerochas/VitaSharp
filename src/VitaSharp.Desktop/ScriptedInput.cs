@@ -164,6 +164,11 @@ sealed class ScriptedInput : IInputBackend, IMotionSource
         }
     }
 
+    /// <summary>One update of the window loop (window runs: <see cref="Host.WindowHost.Tick"/>).</summary>
+    internal void WindowTick()
+    {
+    }
+
     /// <summary>Where the step's timeline is now and where it starts, in the step's unit.</summary>
     (double Now, double Start) Timeline(Step s)
     {

@@ -176,6 +176,95 @@ public sealed class ScriptedInputTests
         Assert.Equal(1, gated.GetTouches(false, one));
     }
 
+    /// <summary>
+    /// "fN+S" in a window run: the step is read by the window loop (the save state picker polls the script's controller
+    /// once per update and needs an update with nothing pressed, then one with the button). On the Windows CI the window
+    /// thread stopped for 1320 ms while a 0.3 s Circle was due and the picker never saw it (the game stayed paused under
+    /// it and the run hit its 180 s timeout). The step's clock is the window loop's: a stop of the window thread counts
+    /// as one update of at most 1/60 s, so the step lasts as many updates as it would without the stop.
+    /// </summary>
+    [Fact]
+    public void AWindowStopDoesNotSwallowAStepTimedAfterAFrame()
+    {
+        double seconds = 0;
+        var s = new ScriptedInput("circle@f0+1:0.3", () => seconds);
+        bool armed = false, seen = false;
+        int updates = 0;
+
+        // one update of the window loop at the script clock's time: the picker's read of the controller
+        void Update(double at)
+        {
+            seconds = at;
+            s.WindowTick();
+            updates++;
+            bool circle = (s.GetController(0).Buttons & VitaButtons.Circle) != 0;
+            if (!armed)
+            {
+                armed = !circle;
+            }
+            else if (circle)
+            {
+                seen = true;
+            }
+        }
+
+        Update(0);
+        Update(0.01);
+        Assert.True(armed, "the first updates see nothing pressed");
+        // the window thread stops for 1.32 s (the CI's "the window thread did not run for 1320 ms"), across the whole step
+        double at = 1.33;
+        for (int i = 0; i < 300 && !seen; i++)
+        {
+            Update(at);
+            at += 1.0 / 60;
+        }
+        Assert.True(seen, $"Circle was never read by the window loop ({updates} updates, script clock {seconds:F2} s)");
+    }
+
+    /// <summary>The neighbours of the window loop's clock: steps in seconds from the start keep the script clock in a
+    /// window run too, and without window updates (headless runs) "fN+S" is S seconds of the script clock.</summary>
+    [Fact]
+    public void OnlyStepsAfterAFrameInAWindowRunUseTheWindowLoopsClock()
+    {
+        double seconds = 0;
+        var windowRun = new ScriptedInput("circle@1:0.3", () => seconds);
+        windowRun.WindowTick();
+        seconds = 1.1;
+        windowRun.WindowTick();
+        Assert.Equal(VitaButtons.Circle, windowRun.GetController(0).Buttons & VitaButtons.Circle);
+        seconds = 1.5;
+        windowRun.WindowTick();
+        Assert.Equal((VitaButtons)0, windowRun.GetController(0).Buttons & VitaButtons.Circle);
+
+        // a window loop that never stops (an update every 2.5 ms, as WindowHost's 2 ms wait gives): "fN+S" keeps the
+        // script clock's seconds
+        double windowSeconds = 0;
+        var steadyWindow = new ScriptedInput("circle@f0+1:0.3", () => windowSeconds);
+        for (; windowSeconds < 0.99; windowSeconds += 0.0025)
+        {
+            steadyWindow.WindowTick();
+            Assert.Equal((VitaButtons)0, steadyWindow.GetController(0).Buttons & VitaButtons.Circle);
+        }
+        for (; windowSeconds < 1.25; windowSeconds += 0.0025)
+        {
+            steadyWindow.WindowTick();
+        }
+        Assert.Equal(VitaButtons.Circle, steadyWindow.GetController(0).Buttons & VitaButtons.Circle);
+        for (; windowSeconds < 1.4; windowSeconds += 0.0025)
+        {
+            steadyWindow.WindowTick();
+        }
+        Assert.Equal((VitaButtons)0, steadyWindow.GetController(0).Buttons & VitaButtons.Circle);
+
+        double headless = 0;
+        var noWindow = new ScriptedInput("circle@f0+1:0.3", () => headless);
+        Assert.Equal((VitaButtons)0, noWindow.GetController(0).Buttons & VitaButtons.Circle); // frame 0 seen at 0 s
+        headless = 1.1;
+        Assert.Equal(VitaButtons.Circle, noWindow.GetController(0).Buttons & VitaButtons.Circle);
+        headless = 1.5;
+        Assert.Equal((VitaButtons)0, noWindow.GetController(0).Buttons & VitaButtons.Circle);
+    }
+
     [Theory]
     [InlineData("circle@52,5")]       // a decimal comma
     [InlineData("circle")]            // no time
