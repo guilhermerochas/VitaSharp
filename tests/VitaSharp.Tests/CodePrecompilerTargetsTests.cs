@@ -25,8 +25,9 @@ public sealed class CodePrecompilerTargetsTests(GuestMemoryFixture fixture)
         return exits;
     }
 
-    /// <summary>Where the code of <see cref="TbbCases"/> starts in its memory.</summary>
-    private const uint CodeOffset = 0;
+    /// <summary>Where the code of <see cref="TbbCases"/> starts in its memory: after zeros of its own, since the compare is
+    /// read together with the halfword before it, which at offset 0 is whatever an earlier test left there.</summary>
+    private const uint CodeOffset = 0x10;
 
     /// <summary>What <see cref="CodePrecompiler.JumpTableTargets"/> decides from, for the message of a failure: the
     /// halfwords from the one before <paramref name="code"/> (and its block) to the table, and whether they are mapped.</summary>
