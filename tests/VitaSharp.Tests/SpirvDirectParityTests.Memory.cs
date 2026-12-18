@@ -196,7 +196,7 @@ public sealed partial class SpirvDirectParityTests
     {
         const uint BindingDecoration = 33, DescriptorSetDecoration = 34;
         List<uint[]> decorations = Operands(module, 71);
-        Dictionary<uint, uint> sets = decorations.Where(operands => operands[1] == DescriptorSetDecoration).ToDictionary(operands => operands[0], operands => operands[2]);
+        var sets = decorations.Where(operands => operands[1] == DescriptorSetDecoration).ToDictionary(operands => operands[0], operands => operands[2]);
         return decorations.Where(operands => operands[1] == BindingDecoration)
             .GroupBy(operands => (Set: sets.GetValueOrDefault(operands[0]), Binding: operands[2]))
             .Where(group => group.Count() > 1)
