@@ -337,13 +337,13 @@ public sealed class MemoryGrowthCycleTests(GuestMemoryFixture fixture, ITestOutp
             var renderers = new List<WeakReference>();
             var threads = new List<WeakReference>();
             Loads(harness, scene, state, options, 5, renderers, threads);
-            Report("5 loads", harness, gpu.Backend as VulkanRenderer);
+            ReportCurrent("5 loads", harness);
             long guest = harness.Emu.Memory.CommittedBytes;
-            long held = HeldBytes((VulkanRenderer)gpu.Backend!);
+            long held = CurrentHeldBytes(gpu);
             for (int step = 1; step <= 4; step++)
             {
                 Loads(harness, scene, state, options, 10, renderers, threads);
-                Report($"{5 + step * 10} loads", harness, gpu.Backend as VulkanRenderer);
+                ReportCurrent($"{5 + step * 10} loads", harness);
             }
 
             int aliveRenderers = renderers.Count(renderer => renderer.IsAlive);
@@ -356,7 +356,7 @@ public sealed class MemoryGrowthCycleTests(GuestMemoryFixture fixture, ITestOutp
             Assert.Equal(guest, harness.Emu.Memory.CommittedBytes);
             // the renderer of each load takes the device: what the one before held went with it, also in the accounting
             // (one load may end with a render target more or less, ~0.5 MB; the bytes left behind were 21 MB in 40 loads)
-            long heldNow = HeldBytes((VulkanRenderer)gpu.Backend!);
+            long heldNow = CurrentHeldBytes(gpu);
             Assert.True(heldNow <= held + 2 * 1024 * 1024, $"the renderer's memory went from {held / 1024} KB after 5 loads to {heldNow / 1024} KB after 45");
 
             // handles made after the save are in memory the load takes away: the next ones are in memory that is there
@@ -383,6 +383,16 @@ public sealed class MemoryGrowthCycleTests(GuestMemoryFixture fixture, ITestOutp
             options.ReleaseKeptDevice();
         }
     }
+
+    /// <summary>The current renderer is read in a frame of its own: a temporary of the test method that named a renderer
+    /// could keep it alive while the JIT left that stack slot live ("3 of 45 renderers are still held", about 1 run in
+    /// 10: in the failure caught with a heap dump the extra one was the renderer of the 5th load, the one reported after
+    /// it, and nothing else rooted it).</summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private void ReportCurrent(string step, HleHarness harness) => Report(step, harness, harness.Emu.Gpu.Backend as VulkanRenderer);
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static long CurrentHeldBytes(GpuQueue gpu) => HeldBytes((VulkanRenderer)gpu.Backend!);
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static void Loads(HleHarness harness, FlashScene scene, string state, VulkanRendererOptions options, int count, List<WeakReference> renderers, List<WeakReference> threads)
