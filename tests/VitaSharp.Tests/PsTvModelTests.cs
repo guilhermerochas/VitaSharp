@@ -384,6 +384,66 @@ public sealed class PsTvModelTests(GuestMemoryFixture fixture)
         }
     }
 
+    private const int Automatic = 0x10000000;
+
+    /// <summary>
+    /// SceAVConfig 3.74, sceAVConfigHdmiSetResolution (read in the module, study only). With a monitor and mode 0 (what
+    /// the Settings application passes with the automatic choice) the resolution kept is one the monitor has: automatic is
+    /// 0x8600 (720p) when the monitor has 720p 60, 720p 50, 1080i 50, 576p, 1080p 24 or 1080p 60, else 0x8300 (480p); one asked
+    /// for by its code stays when the monitor has it or a mode tested after it, else it is chosen like the automatic one.
+    /// Mode 1 (the Settings application's other choices) applies what was asked without the test.
+    /// </summary>
+    [Theory]
+    // automatic: the host window, 720p only, 480p only, 1080i 60 only (not one of the tested bits), 576p, 1080p 24
+    [InlineData(Automatic, 0, 0x0D, 0x0E, 0x03, 0x8600, "0x8600 (automatic -> 720p 60 Hz, 1280x720, 16:9)")]
+    [InlineData(Automatic, 0, 0x05, 0x00, 0x00, 0x8600, "0x8600 (automatic -> 720p 60 Hz, 1280x720, 16:9)")]
+    [InlineData(Automatic, 0, 0x01, 0x00, 0x00, 0x8300, "0x8300 (automatic -> 480p 60 Hz, 720x480, standard definition)")]
+    [InlineData(Automatic, 0, 0x09, 0x00, 0x00, 0x8300, "0x8300 (automatic -> 480p 60 Hz, 720x480, standard definition)")]
+    [InlineData(Automatic, 0, 0x01, 0x02, 0x00, 0x8600, "0x8600 (automatic -> 720p 60 Hz, 1280x720, 16:9)")]
+    [InlineData(Automatic, 0, 0x01, 0x00, 0x01, 0x8600, "0x8600 (automatic -> 720p 60 Hz, 1280x720, 16:9)")]
+    // by its code: the monitor has it, has not, has one tested after it
+    [InlineData(0x8600, 0, 0x05, 0x00, 0x00, 0x8600, "0x8600 (720p 60 Hz, 1280x720, 16:9)")]
+    [InlineData(0x8600, 0, 0x01, 0x00, 0x00, 0x8300, "0x8300 (0x8600 asked -> 480p 60 Hz, 720x480, standard definition)")]
+    [InlineData(0x8710, 0, 0x05, 0x00, 0x00, 0x8600, "0x8600 (0x8710 asked -> 720p 60 Hz, 1280x720, 16:9)")]
+    [InlineData(0x8500, 0, 0x05, 0x00, 0x00, 0x8500, "0x8500 (1080i 60 Hz, 1920x1080, 16:9)")]
+    // mode 1: not tested; automatic stays automatic, its picture is 720p
+    [InlineData(0x8600, 1, 0x01, 0x00, 0x00, 0x8600, "0x8600 (720p 60 Hz, 1280x720, 16:9)")]
+    [InlineData(Automatic, 1, 0x01, 0x00, 0x00, Automatic, "0x10000000 (automatic -> 720p 60 Hz, 1280x720, 16:9)")]
+    public void TheResolutionKeptIsOneTheMonitorHas(int asked, int mode, int modes60, int modes50, int modes1080p, int kept, string described)
+    {
+        (HleHarness harness, _) = Make(ConsoleModel.PsTv, 1);
+        using (harness)
+        {
+            harness.Emu.IsSystemProgram = true;
+            var monitor = new SystemServicesVsh.HdmiMonitorModes((byte)modes60, (byte)modes50, (byte)modes1080p);
+            harness.Module<SystemServicesVsh>().ConnectHdmiMonitor(monitor);
+            VshBridge vsh = harness.Module<VshBridge>();
+            Assert.Equal(0, Call(vsh, "sceAVConfigHdmiSetResolution", asked, mode));
+            Assert.Equal($"0x{kept:X}", $"0x{vsh.AvcHdmiValues.Resolution:X}");
+            Assert.Contains($"hdmi: monitor yes, resolution {described}, monitor info kept yes", CaptureContext.HdmiLine(harness.Emu));
+        }
+    }
+
+    /// <summary>Without a monitor SceAVConfig 3.74 keeps the code as it was asked, reads no monitor information and
+    /// answers 0: there is nothing to choose the automatic resolution by.</summary>
+    [Theory]
+    [InlineData(Automatic, "0x10000000 (automatic, no monitor to choose by)")]
+    [InlineData(0x8600, "0x8600 (720p 60 Hz, 1280x720, 16:9)")]
+    public void WithoutAMonitorTheResolutionIsKeptAsAsked(int asked, string described)
+    {
+        (HleHarness harness, _) = Make(ConsoleModel.PsTv, 1);
+        using (harness)
+        {
+            harness.Emu.IsSystemProgram = true;
+            harness.Module<SystemServicesVsh>().ConnectHdmiMonitor(null);
+            VshBridge vsh = harness.Module<VshBridge>();
+            Assert.Equal(0, Call(vsh, "sceAVConfigHdmiSetResolution", asked, 0));
+            Assert.Equal(asked, vsh.AvcHdmiValues.Resolution);
+            Assert.Equal(AvcNoMonitorInfo, Call(vsh, "sceAVConfigHdmiGetMonitorInfo", SizedBlock(harness, 0x40, 0)));
+            Assert.Contains($"hdmi: monitor no, resolution {described}, monitor info kept no", CaptureContext.HdmiLine(harness.Emu));
+        }
+    }
+
     [Fact]
     public void TheTransmitterReadsThePsTvMonitorAndNoneOnTheHandheld()
     {
