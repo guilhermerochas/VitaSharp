@@ -487,16 +487,15 @@ public sealed class RendererOverlappingFetchTests(GuestMemoryFixture fx, ITestOu
         return bytes;
     }
 
-    /// <summary>The program's GLSL reads the surface and XORs the immediate into its first output word.</summary>
+    /// <summary>The program's module reads the surface and XORs the immediate into its first output word.</summary>
     [Fact]
     public void TheXorProgramReadsTheSurfaceAndXorsTheImmediate()
     {
-        GeneratedShader shader = ShaderGenerator.Generate(new GxpProgram(XorGxp(ParamType.U8, 0xFFFF), 0x81000000), new ShaderHints([], [], U8U8U8U8Abgr, false, Uchar4));
-        Assert.True(shader.Glsl.Contains("last_frag", StringComparison.Ordinal) || shader.Glsl.Contains("subpassLoad", StringComparison.Ordinal),
-            "the program does not read the surface");
-        Assert.Contains("65535u", shader.Glsl);
-        Assert.Contains("^", shader.Glsl);
-        Assert.Empty(shader.Warnings);
+        var module = PixelModule.Of(new GxpProgram(XorGxp(ParamType.U8, 0xFFFF), 0x81000000), new ShaderHints([], [], U8U8U8U8Abgr, false, Uchar4));
+        Assert.True(module.ReadsThePixel, "the program does not read the surface");
+        // o0.x = the fetched word ^ the immediate
+        Assert.Equal($"Bitcast<float>(BitwiseXor(Bitcast<uint>({module.Fetched("o[0].x")}), 65535u))", module.Reader.SourceOf("o[0].x", depth: 100));
+        Assert.Empty(module.Shader.Warnings);
     }
 
     /// <summary>The F8 targets.txt note of the colour-read paths: the path's name alone, or each path with its count;

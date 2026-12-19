@@ -247,9 +247,8 @@ public sealed class RendererFetchRoundTripTests(GuestMemoryFixture fx)
     {
         foreach (Pair pair in s_pairs)
         {
-            GeneratedShader shader = ShaderGenerator.Generate(new GxpProgram(IdentityGxp(), 0x81000000), new ShaderHints([], [], pair.ColorFormat, false, pair.OutputFormat));
-            Assert.True(shader.Glsl.Contains("last_frag", StringComparison.Ordinal) || shader.Glsl.Contains("subpassLoad", StringComparison.Ordinal)
-                || shader.Glsl.Contains("imageLoad", StringComparison.Ordinal), $"{pair.Name}: the program does not read the surface");
+            var module = PixelModule.Of(new GxpProgram(IdentityGxp(), 0x81000000), new ShaderHints([], [], pair.ColorFormat, false, pair.OutputFormat));
+            Assert.True(module.ReadsThePixel, $"{pair.Name}: the program does not read the surface");
         }
     }
 

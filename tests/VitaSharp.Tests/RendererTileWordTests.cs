@@ -70,7 +70,11 @@ public sealed class RendererTileWordTests(GuestMemoryFixture fx)
         GeneratedShader read = ShaderGenerator.Generate(reader, hints);
         Assert.True((written.TileWord1 & TileWord1Use.Writes) != 0, written.Glsl);
         Assert.True((read.TileWord1 & TileWord1Use.Reads) != 0, read.Glsl);
-        Assert.Contains("out_tile_word1 = floatBitsToUint(o[0].y);", ShaderGenerator.Generate(writer, hints with { TileWord1 = true }).Glsl);
+        var kept = PixelModule.Of(writer, hints with { TileWord1 = true });
+        Assert.Equal(["float4 out0", "uint out1"], kept.Outputs);
+        Assert.Equal("Bitcast<uint>(o[0].y)", kept.LastValue("out1")); // the word as it is, beside the converted colour
+        Assert.Equal(PixelModule.BytesColour, kept.Colour);
+        Assert.Equal(["float4 out0"], PixelModule.Of(writer, hints).Outputs);
     }
 
     /// <summary>The red byte of every pixel of the last presented frame after the writer and the reader drew the whole
