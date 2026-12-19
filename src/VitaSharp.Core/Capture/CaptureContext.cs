@@ -214,7 +214,7 @@ public static class CaptureContext
     private static readonly GpuSubmitterThread.ReportWindow s_recorderWindow = new();
 
     /// <summary>The first words of the lines <see cref="HostThreadLines"/> picks.</summary>
-    private static readonly string[] s_hostThreadPrefixes = ["PERF clock caps: ", "PERF measure keys: ", "PERF scene recorder ", "PERF clusters ", "PERF clocks ", "PERF core line: "];
+    private static readonly string[] s_hostThreadPrefixes = ["PERF clock caps: ", "PERF measure keys: ", "PERF scene recorder ", "PERF clusters ", "PERF clocks ", "PERF core line: ", "PERF core wait: "];
 
     /// <summary>The lines of a section of context.txt that say which side of each key ran and how the threads got their
     /// cores: report.txt's "Host threads and keys".</summary>
@@ -463,6 +463,7 @@ public static class CaptureContext
         }
 
         sb.AppendLine(Scheduler.StarvedLine());
+        sb.AppendLine(Scheduler.LongestWaitLine());
 
         // the guest clock's time left out for late threads (Util/GuestClock.Lag.cs)
         sb.AppendLine(GuestClock.LagLine());

@@ -87,6 +87,11 @@ public sealed unsafe partial class GuestThread : KernelObject, IDisposable, Cpu.
     /// began).</summary>
     public long CoreHandedAt;
 
+    /// <summary>When the signal that ended its wait came (<see cref="KernelObject.SignalHostTicks"/>; 0: something else
+    /// made it ready), until it has a core again (Scheduler.WaitSplit.cs).</summary>
+    [SnapshotIgnore]
+    public long ReadySince;
+
     /// <summary>A freed emulated core was handed to this thread while it waited in line (see <see cref="Scheduler"/>):
     /// it is the thread's own, and the thread takes it when the host runs it.</summary>
     public bool CoreGranted;
@@ -1634,7 +1639,7 @@ public sealed unsafe partial class GuestThread : KernelObject, IDisposable, Cpu.
         long inLineSince = InLineSince;
         if (place > 0 && inLineSince != 0)
         {
-            line += $" for {(System.Diagnostics.Stopwatch.GetTimestamp() - inLineSince) * 1000.0 / System.Diagnostics.Stopwatch.Frequency:F1} ms";
+            line += $" for {(Util.GuestClock.HostNow() - inLineSince) * 1000.0 / System.Diagnostics.Stopwatch.Frequency:F1} ms";
         }
 
         if (StarvedTurns > 0)

@@ -42,7 +42,7 @@ public static partial class Scheduler
             return false;
         }
 
-        long elapsed = Stopwatch.GetTimestamp() - t.TurnSince;
+        long elapsed = GuestClock.HostNow() - t.TurnSince;
         return elapsed < HoldMilliseconds * Stopwatch.Frequency / 1000 && TurnCycles(t) < HoldCycles;
     }
 
@@ -68,7 +68,7 @@ public static partial class Scheduler
     {
         if (waiter.HeldBackSince == 0)
         {
-            waiter.HeldBackSince = Stopwatch.GetTimestamp();
+            waiter.HeldBackSince = GuestClock.HostNow();
             HeldBack++;
         }
     }

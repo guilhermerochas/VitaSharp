@@ -192,6 +192,7 @@ public static partial class Scheduler
     private static void AcquireCore(GuestThread t, Pool pool, int cores)
     {
         bool woken = false;
+        bool tookFreeCore = false;
         long waitStarted = 0;
         while (true)
         {
@@ -204,13 +205,11 @@ public static partial class Scheduler
                     t.HasCore = true;
                     if (MinHold)
                     {
-                        t.TurnSince = System.Diagnostics.Stopwatch.GetTimestamp(); // the host may have run it late
+                        t.TurnSince = GuestClock.HostNow(); // the host may have run it late
                     }
 
-                    if (waitStarted != 0)
-                    {
-                        NoteCoreWait(t, pool, waitStarted);
-                    }
+                    long running = waitStarted != 0 ? NoteCoreWait(t, pool, waitStarted) : 0;
+                    NoteWaitParts(t, pool, waitStarted, running, tookFreeCore);
 
                     t.CoreLostTo = 0; // a core came before it got in line: no wait to report
                     t.Core.LagReadyAt = WorkClock.Enabled ? t.WorkMark.ReadyAt(out _) : 0;
@@ -229,12 +228,13 @@ public static partial class Scheduler
                 GrantFreeCores(pool, cores, t);
                 if (t.CoreGranted)
                 {
+                    tookFreeCore = true;
                     continue;
                 }
 
                 if (waitStarted == 0)
                 {
-                    waitStarted = System.Diagnostics.Stopwatch.GetTimestamp();
+                    waitStarted = GuestClock.HostNow();
                     t.InLineSince = waitStarted;
                     t.CoreHandedAt = 0;
                     t.WorkMark.InCoreLine = true; // every core it may run on taken: it would wait on the console too
@@ -342,7 +342,7 @@ public static partial class Scheduler
             pool.Running++;
             pool.Holders.Add(next);
             next.CoreGranted = true;
-            long now = System.Diagnostics.Stopwatch.GetTimestamp();
+            long now = GuestClock.HostNow();
             bool starved = byRule && IsStarved(next, now, cores);
             if (starved)
             {
@@ -781,10 +781,10 @@ public static partial class Scheduler
     }
 
     /// <summary>Accounts a wait for a core that just ended (the caller holds the pool's lock): the thread's total, and
-    /// for a long one, who held the cores (they are the threads the wait was behind).</summary>
-    private static void NoteCoreWait(GuestThread t, Pool pool, long waitStarted)
+    /// for a long one, who held the cores (they are the threads the wait was behind). Returns the moment it ended.</summary>
+    private static long NoteCoreWait(GuestThread t, Pool pool, long waitStarted)
     {
-        long now = System.Diagnostics.Stopwatch.GetTimestamp();
+        long now = GuestClock.HostNow();
         long ticks = now - waitStarted;
         long handed = t.CoreHandedAt;
         // the last hand-over to this thread ends the part of the wait with every core taken; without one (a core came
@@ -800,11 +800,12 @@ public static partial class Scheduler
 
         if (microseconds < LongCoreWaitMicroseconds || microseconds <= t.LongestCoreWaitMicroseconds)
         {
-            return;
+            return now;
         }
 
         t.LongestCoreWaitMicroseconds = microseconds;
         t.RecordCoreWaitHolders(pool.Holders);
+        return now;
     }
 
     private static bool SamePriorityWaiting(Pool pool, int priority, int core, int cores)
