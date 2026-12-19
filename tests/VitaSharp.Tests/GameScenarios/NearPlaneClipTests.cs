@@ -97,20 +97,23 @@ public sealed class NearPlaneClipTests(GuestMemoryFixture fixture)
     [Fact]
     public void TheVertexEpilogueClipsOnlyTheFarPlane()
     {
-        string vs = ShaderGenerator.Generate(MaliDeviceTests.Program(false), new ShaderHints([], [], 0x00000000, false, 0)).Glsl;
-        Assert.Contains("gl_Position.z = vpos.z * rinfo.z_scale + rinfo.z_offset * vpos.w;", vs);
-        Assert.Contains("gl_ClipDistance[0] = gl_Position.w - gl_Position.z;", vs);
-        Assert.DoesNotContain("gl_ClipDistance[1]", vs);
-        Assert.DoesNotContain("max(gl_Position.z", vs);
+        SpirvModules.AssertOnlyTheFarPlaneIsClipped(SpirvModules.Read(MaliDeviceTests.Program(false), new ShaderHints([], [], 0x00000000, false, 0)));
     }
 
     /// <summary>The DEPTHF program translates to gl_FragDepth (the Zero Time Dilemma shape).</summary>
     [Fact]
     public void TheDepthWritingProgramWritesFragDepth()
     {
-        GeneratedShader shader = ShaderGenerator.Generate(new GxpProgram(DepthFragmentGxp(), 0x81000000), new ShaderHints([], [], 0x00000000, false, 0));
+        var hints = new ShaderHints([], [], 0x00000000, false, 0);
+        GeneratedShader shader = ShaderGenerator.Generate(new GxpProgram(DepthFragmentGxp(), 0x81000000), hints, ShaderGenerator.CaptureDeviceOptions(), spirvDirect: true);
         Assert.True(shader.WritesDepth);
-        Assert.Contains("gl_FragDepth = ", shader.Glsl);
+        SpirvReader module = SpirvModules.Read(shader);
+        Assert.NotEmpty(module.ValuesOf("FragDepth"));
+        Assert.True(module.HasMode(SpirvModules.DepthReplacing));
+
+        SpirvReader sampling = SpirvModules.Read(new GxpProgram(RendererTextureTests.SamplingFragmentGxp(), 0x81000000), hints);
+        Assert.DoesNotContain("FragDepth", sampling.Variables().Keys);
+        Assert.False(sampling.HasMode(SpirvModules.DepthReplacing));
     }
 
     /// <summary>The sampling fragment program with one instruction: DEPTHF pa0.x.</summary>
