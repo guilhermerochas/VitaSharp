@@ -375,7 +375,12 @@ Found in this round (not fixed):
   broadcast coming back to the same PC.
 - The PC's MTP side is `Host/Mtp/MtpInitiator.cs`, over a transport (PTP/IP in the tests; USB still to come). A copy ends
   three ways besides the normal one: the PC cancels (PTP/IP packet 0x0B with the transaction), the console cancels (event
-  0xC108, then response 0x201F) or the connection falls. The F8 line `content manager:` tells which, and the operation.
+  0xC108, then response 0x201F) or the connection falls. The F8 line `content manager:` tells which, and the operation,
+  and ends with the kind of what is copied and its way ("copying application save to the console", "last copy: photo from
+  the console"); the kind comes from the folder the console works in and the file's format (`Hle/ContentManagerCopy.cs`).
+- The tests' PC answers every request of the console as QCMA 0.4.1 does (`ContentManagerAttendant`, on a temporary
+  folder): lists, whole applications with their save both ways, no room, cancels. Against a scripted console only; the
+  firmware's app against it is `build/content-manager-run.sh` / `.ps1` (not run yet).
 - The Wi-Fi state (`Kernel/WlanState.cs`) is one for the system and starts from /CONFIG/NET/wifi_flag and
   /CONFIG/SYSTEM/flight_mode (only with `--net=real`): airplane mode turned on in Settings holds in the Content Manager.
 - (Fixed) Email (NPXS10072) "database from another PS Vita" (C2-14818-2) was not an ID mismatch: the app writes
