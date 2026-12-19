@@ -70,6 +70,23 @@ internal sealed class ContentManagerLibrary(string root)
         return number;
     }
 
+    /// <summary>An object has another name from now on: it and what is in it keep their numbers.</summary>
+    public void Renamed(string from, string to)
+    {
+        string inside = from + Path.DirectorySeparatorChar;
+        foreach ((uint number, string path) in _paths.ToArray())
+        {
+            if (path == from)
+            {
+                _paths[number] = to;
+            }
+            else if (path.StartsWith(inside, StringComparison.Ordinal))
+            {
+                _paths[number] = Path.Combine(to, path[inside.Length..]);
+            }
+        }
+    }
+
     /// <summary>What a folder has, in the order of the names.</summary>
     public static string[] Children(string folder)
     {
