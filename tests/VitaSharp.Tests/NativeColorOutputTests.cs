@@ -41,65 +41,79 @@ public class NativeColorOutputTests
         return p;
     }
 
-    private static string OutColor(string glsl) => glsl.Split('\n').Last(l => l.TrimStart().StartsWith("out_color = "));
+    private static PixelModule Generate(ulong[] code, uint outputFormat) => GenerateOn(code, 0x00000000, outputFormat);
 
-    private static string Generate(ulong[] code, uint outputFormat) =>
-        ShaderGenerator.Generate(Program(code), new ShaderHints([], [], 0x00000000, false, outputFormat)).Glsl;
+    /// <summary>The single-sampled and the multisampled copy of the pixel, as images of words or of floats.</summary>
+    private static readonly string[] s_wordCopies = ["set3.b0: uint 2D", "set3.b1: uint 2D of samples"];
+    private static readonly string[] s_floatCopies = ["set3.b0: float 2D", "set3.b1: float 2D of samples"];
+
+    private static readonly (string, string) s_fetchedWords = (PixelModule.WholeWords(PixelModule.OneSampleCopy), PixelModule.WholeWords(PixelModule.SamplesCopy));
+    private static readonly (string, string) s_fetchedHalves = (PixelModule.PackedHalves(PixelModule.OneSampleCopy), PixelModule.PackedHalves(PixelModule.SamplesCopy));
+    private static readonly (string, string) s_fetchedColour = (PixelModule.OneSampleCopy, PixelModule.SamplesCopy);
+
+    /// <summary>No store to the word packs a pair of floats into halves.</summary>
+    private static void AssertNeverPackedAsHalves(PixelModule module, string word)
+    {
+        string[] values = [.. module.Reader.StoresTo(word).Select(store => module.Reader.Describe(store.Operands[1]))];
+        Assert.NotEmpty(values);
+        Assert.DoesNotContain(values, value => value.Contains("PackHalf2x16", StringComparison.Ordinal));
+    }
 
     [Fact]
     public void PackedBytesInO0AreTheColourWithUchar4()
     {
-        string glsl = Generate(s_packedBytes, 1);
-        Assert.Contains("bitfieldExtract(floatBitsToUint(o[0].x), 24, 8)", OutColor(glsl));
-        Assert.DoesNotContain("unpackHalf2x16", OutColor(glsl));
+        Assert.Equal(PixelModule.BytesColour, Generate(s_packedBytes, 1).Colour);
     }
 
     [Fact]
     public void HalfColourInO0IsConvertedWithUchar4()
     {
-        string glsl = Generate(s_halfColour, 1);
-        Assert.Contains("unpackHalf2x16(floatBitsToUint(o[0].y))", OutColor(glsl));
+        Assert.Equal(PixelModule.HalvesColour, Generate(s_halfColour, 1).Colour);
     }
 
     [Fact]
     public void DeclaredOutputFormatKeepsTheDeclaredType()
     {
-        string glsl = Generate(s_packedBytes, 0);
-        Assert.Contains("unpackHalf2x16(floatBitsToUint(o[0].x))", OutColor(glsl));
+        Assert.Equal(PixelModule.HalvesColour, Generate(s_packedBytes, 0).Colour);
     }
 
     [Fact]
     public void DeclaredBytesStayBytesWithHalf4()
     {
-        string glsl = ShaderGenerator.Generate(Program(s_byteBlend, GxpProgram.FlagFragColorUsed, ParamType.U8),
-            new ShaderHints([], [], 0x00000000, false, 5)).Glsl;
+        var module = PixelModule.Of(Program(s_byteBlend, GxpProgram.FlagFragColorUsed, ParamType.U8), new ShaderHints([], [], 0x00000000, false, 5));
         // the framebuffer colour is preloaded as packed bytes and the blended bytes are the colour
-        Assert.DoesNotContain("unpackHalf2x16", OutColor(glsl));
-        Assert.Contains("bitfieldExtract(floatBitsToUint(o[0].x), 24, 8)", OutColor(glsl));
-        Assert.DoesNotContain("o[0].x = uintBitsToFloat(packHalf2x16(", glsl);
+        Assert.Equal(PixelModule.BytesColour, module.Colour);
+        Assert.Contains("BitFieldInsert", module.Fetched("o[0].x"), StringComparison.Ordinal);
+        AssertNeverPackedAsHalves(module, "o[0].x");
     }
 
     [Fact]
     public void UnconditionalF16MoveCopiesBits()
     {
         // through unpackHalf2x16/packHalf2x16 the packed bytes forming half NaNs would be canonicalised
-        string glsl = Generate(s_packedBytes, 1);
-        Assert.DoesNotContain("o[0].x = uintBitsToFloat(packHalf2x16(", glsl);
-        Assert.DoesNotContain("o[0].y = uintBitsToFloat(packHalf2x16(", glsl);
+        PixelModule module = Generate(s_packedBytes, 1);
+        foreach (string component in new[] { "x", "y" })
+        {
+            AssertNeverPackedAsHalves(module, $"o[0].{component}");
+            Assert.Equal(module.Reader.SourceOf($"pa[0].{component}", depth: 100), module.Reader.SourceOf($"o[0].{component}", depth: 100));
+        }
     }
 
-    // the line of the framebuffer-fetch preload of o0 (programmable blending)
-    private static string FetchPreload(ulong[] code, uint flags) =>
-        string.Join("\n", ShaderGenerator.Generate(Program(code, flags), new ShaderHints([], [], 0x00000000, false, 1)).Glsl
-            .Split('\n').SkipWhile(l => !l.Contains("last_frag_tex, ivec2")).Take(6));
+    // what the framebuffer-fetch preload gives o0.x (programmable blending)
+    private static string FetchPreload(ulong[] code, uint flags)
+    {
+        var module = PixelModule.Of(Program(code, flags), new ShaderHints([], [], 0x00000000, false, 1));
+        Assert.Equal(s_fetchedColour, module.FetchedCopies("o[0].x"));
+        return module.Fetched("o[0].x");
+    }
 
     [Fact]
     public void FragColourIsFetchedAsPackedBytesWithUchar4()
     {
         // Tearaway's blend programs copy o0 and unpack it as bytes (VBW + SOP2): the fetch packs the pixel into o0.x
         string fetch = FetchPreload(s_halfColour, GxpProgram.FlagFragColorUsed);
-        Assert.Contains("bitfieldInsert", fetch);
-        Assert.DoesNotContain("packHalf2x16", fetch);
+        Assert.Contains("BitFieldInsert", fetch, StringComparison.Ordinal);
+        Assert.DoesNotContain("PackHalf2x16", fetch, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -107,16 +121,44 @@ public class NativeColorOutputTests
     {
         // fs FBCBF73FF511C077 (pause cross-fade) / CED46C72A7EE1040 (intro camera sky) blend o0 with F16 instructions
         string fetch = FetchPreload(s_halfColour, GxpProgram.FlagFragColorUsed | GxpProgram.FlagFragColorDeclared);
-        Assert.Contains("packHalf2x16", fetch);
-        Assert.DoesNotContain("bitfieldInsert", fetch);
+        Assert.Contains("PackHalf2x16", fetch, StringComparison.Ordinal);
+        Assert.DoesNotContain("BitFieldInsert", fetch, StringComparison.Ordinal);
     }
 
     // Assassin's Creed III Liberation G-buffer tail (fs 256C5AF9CD46C573, declared half4, created with HALF4, F32F32
     // surface): pa0.x = VPCK.U8.F16 albedo, pa0.y = two VPCK.S8.F16 normal halves, o0..o1 = VMOV pa0..pa1
     private static readonly ulong[] s_gbufferWords = [0x40810A3EA01D8000, 0x40810A4EA0250100, 0x40810A72A0270102, 0x3880054183000000];
 
-    private static GeneratedShader GenerateOn(ulong[] code, uint colorFormat, uint outputFormat) =>
-        ShaderGenerator.Generate(Program(code), new ShaderHints([], [], colorFormat, false, outputFormat));
+    private static PixelModule GenerateOn(ulong[] code, uint colorFormat, uint outputFormat) =>
+        PixelModule.Of(Program(code), new ShaderHints([], [], colorFormat, false, outputFormat));
+
+    /// <summary>The output is an unsigned one and gets the first <paramref name="words"/> output register words as they are,
+    /// in components of <paramref name="bits"/> bits.</summary>
+    private static void AssertRawColour(PixelModule module, int words, int bits)
+    {
+        Assert.Equal(bits, module.Shader.RawColorBits);
+        Assert.Equal(["uint4 out0"], module.Outputs);
+        Assert.Equal(PixelModule.RawWords(words, bits), module.Colour);
+    }
+
+    /// <summary>The output is a float one and gets the colour <paramref name="colour"/>, converted from the registers.</summary>
+    private static void AssertConvertedColour(PixelModule module, string colour)
+    {
+        Assert.Equal(0, module.Shader.RawColorBits);
+        Assert.Equal(["float4 out0"], module.Outputs);
+        Assert.Equal(colour, module.Colour);
+    }
+
+    /// <summary>The rule of this class, its two sides on one program: the packed words go out as they are where the surface
+    /// keeps the register, and as the colour they hold where it does not.</summary>
+    [Fact]
+    public void RawWordsReachTheOutputWithoutAConversion()
+    {
+        AssertRawColour(GenerateOn(s_gbufferWords, 0x11000000, 5), words: 2, bits: 32);
+        AssertRawColour(GenerateOn(s_gbufferWords, 0x01000000, 5), words: 2, bits: 16);
+        AssertConvertedColour(GenerateOn(s_gbufferWords, 0x00000000, 5), PixelModule.BytesColour);
+        AssertConvertedColour(GenerateOn(s_halfColour, 0x01000000, 5), PixelModule.HalvesColour);
+    }
 
     /// <summary>The native-colour program without instructions of RendererFetchRoundTripTests (declared half4): with
     /// <paramref name="readsPixel"/> its output registers start as the fetched pixel.</summary>
@@ -138,10 +180,7 @@ public class NativeColorOutputTests
         // the 64-bit output register goes to the 8-byte pixel unconverted: the game samples the surface back as
         // U8U8U8U8 albedo at +0 and S8S8S8S8 normal at +4. Read as bytes of o0.x into a float view, the albedo became
         // two floats and the normal was dropped (cyan/yellow noise over the whole scene)
-        GeneratedShader gen = GenerateOn(s_gbufferWords, 0x11000000, 5);
-        Assert.Equal(32, gen.RawColorBits);
-        Assert.Contains("uvec4 raw_words = uvec4(uvec2(floatBitsToUint(o[0].x), floatBitsToUint(o[0].y)), 0u, 0u);", gen.Glsl);
-        Assert.Contains("out_raw = raw_words;", gen.Glsl);
+        AssertRawColour(GenerateOn(s_gbufferWords, 0x11000000, 5), words: 2, bits: 32);
     }
 
     [Fact]
@@ -150,13 +189,9 @@ public class NativeColorOutputTests
         // the decal blend programs of the same G-buffer (fs E75AC07A68CC79A1) read the pixel and SOP2 its packed
         // bytes: the fetch must give back o0.x/o0.y as the surface's words, not as four halves, and the blended words
         // go out raw too (the bushes/decals were blue-green noise)
-        GeneratedShader gen = ShaderGenerator.Generate(Program(s_gbufferWords, GxpProgram.FlagFragColorUsed), new ShaderHints([], [], 0x11000000, false, 5));
-        string fetch = string.Join("\n", gen.Glsl.Split('\n').SkipWhile(l => !l.Contains("last_frag_words, ivec2")).Take(6));
-        Assert.DoesNotContain("packHalf2x16", fetch);
-        Assert.Matches(@"o\[0\]\.x = t\d+\.x;", fetch);
-        Assert.Matches(@"o\[0\]\.y = t\d+\.y;", fetch);
-        Assert.Equal(32, gen.RawColorBits);
-        Assert.Contains("out_raw = raw_words;", gen.Glsl);
+        var module = PixelModule.Of(Program(s_gbufferWords, GxpProgram.FlagFragColorUsed), new ShaderHints([], [], 0x11000000, false, 5));
+        Assert.Equal(s_fetchedWords, module.FetchedWords(2));
+        AssertRawColour(module, words: 2, bits: 32);
     }
 
     [Theory]
@@ -170,12 +205,12 @@ public class NativeColorOutputTests
         // R32G32_SFLOAT copy a float texel fetch may flush or canonicalise them, and the decals of fs E75AC07A68CC79A1
         // wrote the altered words back where their alpha test kept the pixel (blue/green noise on the ground). The
         // single-sampled copy is an unsigned-integer image whose words become the registers' bits unchanged
-        GeneratedShader gen = ShaderGenerator.Generate(Program(s_gbufferWords, GxpProgram.FlagFragColorUsed), new ShaderHints([], [], colorFormat, false, outputFormat));
-        Assert.True(gen.FetchesRawWords);
-        Assert.Contains("layout(set = 3, binding = 0) uniform usampler2D last_frag_words;", gen.Glsl);
-        Assert.DoesNotContain("uniform sampler2D last_frag_tex;", gen.Glsl);
-        Assert.Contains("uintBitsToFloat(texelFetch(last_frag_words, ivec2(gl_FragCoord.xy), 0))", gen.Glsl);
-        Assert.Equal(32, gen.RawColorBits);
+        var module = PixelModule.Of(Program(s_gbufferWords, GxpProgram.FlagFragColorUsed), new ShaderHints([], [], colorFormat, false, outputFormat));
+        int words = colorFormat == 0x11000000 ? 2 : 1;
+        Assert.True(module.Shader.FetchesRawWords);
+        Assert.Equal(s_wordCopies, module.Images);
+        Assert.Equal(s_fetchedWords, module.FetchedWords(words));
+        AssertRawColour(module, words, bits: 32);
     }
 
     [Theory]
@@ -189,10 +224,10 @@ public class NativeColorOutputTests
     [InlineData(0x01100000u, 5u)] // swizzled F16F16F16F16 surface
     public void ConvertedColourFetchKeepsTheFloatCopy(uint colorFormat, uint outputFormat)
     {
-        GeneratedShader gen = ShaderGenerator.Generate(Program(s_gbufferWords, GxpProgram.FlagFragColorUsed), new ShaderHints([], [], colorFormat, false, outputFormat));
-        Assert.False(gen.FetchesRawWords);
-        Assert.Contains("layout(set = 3, binding = 0) uniform sampler2D last_frag_tex;", gen.Glsl);
-        Assert.DoesNotContain("last_frag_words", gen.Glsl);
+        var module = PixelModule.Of(Program(s_gbufferWords, GxpProgram.FlagFragColorUsed), new ShaderHints([], [], colorFormat, false, outputFormat));
+        Assert.False(module.Shader.FetchesRawWords);
+        Assert.Equal(s_floatCopies, module.Images);
+        Assert.Equal(s_fetchedColour, module.FetchedCopies("o[0].x"));
     }
 
     /// <summary>
@@ -211,15 +246,12 @@ public class NativeColorOutputTests
     [InlineData(0x00800000u, 8u, 1)] // FLOAT on F16F16
     public void FetchingProgramOnAHalfSurfaceOfItsRegisterSizeKeepsTheHalves(uint colorFormat, uint outputFormat, int words)
     {
-        GeneratedShader gen = ShaderGenerator.Generate(IdentityProgram(readsPixel: true), new ShaderHints([], [], colorFormat, false, outputFormat));
-        Assert.True(gen.FetchesRawWords);
-        Assert.Equal(16, gen.RawColorBits);
-        Assert.Contains("layout(set = 3, binding = 0) uniform usampler2D last_frag_words;", gen.Glsl);
-        Assert.Contains("layout(set = 3, binding = 1) uniform usampler2DMS last_frag_ms;", gen.Glsl);
-        Assert.Contains("lastFragHalfWords(texelFetch(last_frag_words, ivec2(gl_FragCoord.xy), 0))", gen.Glsl);
-        Assert.DoesNotContain("packHalf2x16", gen.Glsl);
-        string expected = words == 2 ? "uvec4(uvec2(floatBitsToUint(o[0].x), floatBitsToUint(o[0].y)), 0u, 0u)" : "uvec4(floatBitsToUint(o[0].x), 0u, 0u, 0u)";
-        Assert.Contains($"uvec4 raw_words = {expected};", gen.Glsl);
+        var module = PixelModule.Of(IdentityProgram(readsPixel: true), new ShaderHints([], [], colorFormat, false, outputFormat));
+        Assert.True(module.Shader.FetchesRawWords);
+        Assert.Equal(s_wordCopies, module.Images);
+        Assert.Equal(s_fetchedHalves, module.FetchedWords(words));
+        Assert.False(module.Uses(GlslStd450.PackHalf2x16));
+        AssertRawColour(module, words, bits: 16);
     }
 
     /// <summary>The neighbours of the one above that keep the float copy: a declared half4 on F16F16 (8 bytes on 4), a
@@ -230,24 +262,29 @@ public class NativeColorOutputTests
     [Fact]
     public void HalfSurfaceProgramsOutsideThatCaseKeepTheirPath()
     {
-        GeneratedShader declaredOnHalf2 = ShaderGenerator.Generate(IdentityProgram(readsPixel: true), new ShaderHints([], [], 0x00800000, false, 0));
-        Assert.False(declaredOnHalf2.FetchesRawWords);
-        Assert.Equal(0, declaredOnHalf2.RawColorBits);
-        GeneratedShader noFetch = ShaderGenerator.Generate(IdentityProgram(readsPixel: false), new ShaderHints([], [], 0x01000000, false, 5));
-        Assert.False(noFetch.FetchesRawWords);
-        Assert.Equal(0, noFetch.RawColorBits);
-        GeneratedShader interlock = ShaderGenerator.Generate(IdentityProgram(readsPixel: true), new ShaderHints([], [], 0x01000000, false, 5) with { FetchInterlock = true });
-        Assert.True(interlock.FetchesRawWords);
-        Assert.Equal(16, interlock.RawColorBits);
-        Assert.Contains("rgba16ui) uniform coherent uimage2D last_frag_img;", interlock.Glsl);
-        Assert.Contains("imageStore(last_frag_img, ivec2(gl_FragCoord.xy), out_raw);", interlock.Glsl);
-        Assert.DoesNotContain("layout(location = 0) out", interlock.Glsl);
-        GeneratedShader interlockOnHalf2 = ShaderGenerator.Generate(IdentityProgram(readsPixel: true), new ShaderHints([], [], 0x00800000, false, 0) with { FetchInterlock = true });
-        Assert.False(interlockOnHalf2.FetchesRawWords);
-        Assert.Equal(0, interlockOnHalf2.RawColorBits);
-        GeneratedShader input = ShaderGenerator.Generate(IdentityProgram(readsPixel: true), new ShaderHints([], [], 0x01000000, false, 5) with { FetchInputAttachment = true });
-        Assert.False(input.FetchesRawWords);
-        Assert.Equal(0, input.RawColorBits);
+        var declaredOnHalf2 = PixelModule.Of(IdentityProgram(readsPixel: true), new ShaderHints([], [], 0x00800000, false, 0));
+        Assert.False(declaredOnHalf2.Shader.FetchesRawWords);
+        Assert.Equal(s_floatCopies, declaredOnHalf2.Images);
+        AssertConvertedColour(declaredOnHalf2, PixelModule.HalvesColour);
+        var noFetch = PixelModule.Of(IdentityProgram(readsPixel: false), new ShaderHints([], [], 0x01000000, false, 5));
+        Assert.False(noFetch.Shader.FetchesRawWords);
+        Assert.Empty(noFetch.Images);
+        AssertConvertedColour(noFetch, PixelModule.HalvesColour);
+        var interlock = PixelModule.Of(IdentityProgram(readsPixel: true), new ShaderHints([], [], 0x01000000, false, 5) with { FetchInterlock = true });
+        Assert.True(interlock.Shader.FetchesRawWords);
+        Assert.Equal(16, interlock.Shader.RawColorBits);
+        Assert.Equal(["set3.b6: coherent uint 2D, rgba16ui"], interlock.Images);
+        Assert.Equal($"set3.b6, {PixelModule.Here}, private0", interlock.PixelWrite);
+        Assert.Equal(PixelModule.RawWords(2, 16), interlock.LastValue("private0"));
+        Assert.Empty(interlock.Outputs);
+        var interlockOnHalf2 = PixelModule.Of(IdentityProgram(readsPixel: true), new ShaderHints([], [], 0x00800000, false, 0) with { FetchInterlock = true });
+        Assert.False(interlockOnHalf2.Shader.FetchesRawWords);
+        Assert.Equal(0, interlockOnHalf2.Shader.RawColorBits);
+        Assert.Equal(PixelModule.HalvesColour, interlockOnHalf2.LastValue("private0"));
+        var input = PixelModule.Of(IdentityProgram(readsPixel: true), new ShaderHints([], [], 0x01000000, false, 5) with { FetchInputAttachment = true });
+        Assert.False(input.Shader.FetchesRawWords);
+        Assert.Equal(["set3.b2: float subpass of samples"], input.Images);
+        AssertConvertedColour(input, PixelModule.HalvesColour);
     }
 
     [Theory]
@@ -257,10 +294,7 @@ public class NativeColorOutputTests
     [InlineData(0x10800000u, 8u, 1)] // FLOAT on F32: one word
     public void RegisterThatFillsAFloatChannelPixelIsStoredAsRawBits(uint colorFormat, uint outputFormat, int words)
     {
-        GeneratedShader gen = GenerateOn(s_gbufferWords, colorFormat, outputFormat);
-        Assert.Equal(32, gen.RawColorBits);
-        string expected = words == 2 ? "uvec4(uvec2(floatBitsToUint(o[0].x), floatBitsToUint(o[0].y)), 0u, 0u)" : "uvec4(floatBitsToUint(o[0].x), 0u, 0u, 0u)";
-        Assert.Contains($"uvec4 raw_words = {expected};", gen.Glsl);
+        AssertRawColour(GenerateOn(s_gbufferWords, colorFormat, outputFormat), words, bits: 32);
     }
 
     [Theory]
@@ -274,9 +308,10 @@ public class NativeColorOutputTests
     [InlineData(0x01000000u, 0u)] // F16F16F16F16 without an explicit register format: declared type
     public void OtherSurfacesAndRegisterSizesKeepTheConvertedColour(uint colorFormat, uint outputFormat)
     {
-        GeneratedShader gen = GenerateOn(s_gbufferWords, colorFormat, outputFormat);
-        Assert.Equal(0, gen.RawColorBits);
-        Assert.DoesNotContain("out_raw", gen.Glsl);
+        // with a register format the program's packed bytes are the colour; without one, the declared halves (read as
+        // floats on F32F32, OutputType)
+        string declared = colorFormat == 0x11000000 ? PixelModule.FloatsColour : PixelModule.HalvesColour;
+        AssertConvertedColour(GenerateOn(s_gbufferWords, colorFormat, outputFormat), outputFormat != 0 ? PixelModule.BytesColour : declared);
     }
 
     [Fact]
@@ -286,11 +321,9 @@ public class NativeColorOutputTests
         // the 64-bit output register goes to the pixel unconverted and the surface is sampled back as U8U8U8U8 albedo
         // at +0 and S8S8S8S8 normal at +4. Read as the bytes of o0.x into the half view, the albedo became four halves
         // and the normal was dropped (green, saturated ships and planet on the title screen)
-        GeneratedShader gen = GenerateOn(s_gbufferWords, 0x01000000, 5);
-        Assert.Equal(16, gen.RawColorBits);
-        Assert.Contains("uvec4 raw_words = uvec4(uvec2(floatBitsToUint(o[0].x), floatBitsToUint(o[0].y)), 0u, 0u);", gen.Glsl);
-        Assert.Contains("out_raw = uvec4(raw_words.x & 0xFFFFu, raw_words.x >> 16, raw_words.y & 0xFFFFu, raw_words.y >> 16);", gen.Glsl);
-        Assert.Equal(0, (int)gen.TileWord1);
+        PixelModule module = GenerateOn(s_gbufferWords, 0x01000000, 5);
+        AssertRawColour(module, words: 2, bits: 16);
+        Assert.Equal(0, (int)module.Shader.TileWord1);
     }
 
     [Theory]
@@ -298,9 +331,7 @@ public class NativeColorOutputTests
     [InlineData(6u)] // HALF2 on F16F16
     public void PackedWordOnF16F16SurfaceIsStoredAsRawBits(uint outputFormat)
     {
-        GeneratedShader gen = GenerateOn(s_gbufferWords, 0x00800000, outputFormat);
-        Assert.Equal(16, gen.RawColorBits);
-        Assert.Contains("uvec4 raw_words = uvec4(floatBitsToUint(o[0].x), 0u, 0u, 0u);", gen.Glsl);
+        AssertRawColour(GenerateOn(s_gbufferWords, 0x00800000, outputFormat), words: 1, bits: 16);
     }
 
     [Theory]
@@ -313,25 +344,12 @@ public class NativeColorOutputTests
         // through the R16G16B16A16_SFLOAT copy, the halves that packed bytes form as NaNs (alpha 0xFF) came back
         // canonicalised: the albedo's blue byte was lost and the decal quad showed as a blue-purple square with pink
         // dots. The copy is read as unsigned 16-bit components and packed into the register words unchanged
-        GeneratedShader gen = ShaderGenerator.Generate(Program(s_gbufferWords, GxpProgram.FlagFragColorUsed, ParamType.U32, (byte)words),
+        var module = PixelModule.Of(Program(s_gbufferWords, GxpProgram.FlagFragColorUsed, ParamType.U32, (byte)words),
             new ShaderHints([], [], colorFormat, false, 0));
-        Assert.Equal(16, gen.RawColorBits);
-        Assert.True(gen.FetchesRawWords);
-        Assert.Contains("layout(set = 3, binding = 0) uniform usampler2D last_frag_words;", gen.Glsl);
-        Assert.DoesNotContain("uniform sampler2D last_frag_tex;", gen.Glsl);
-        Assert.Contains("lastFragHalfWords(texelFetch(last_frag_words, ivec2(gl_FragCoord.xy), 0))", gen.Glsl);
-        Assert.Contains("uintBitsToFloat(uvec4(halves.x | (halves.y << 16), halves.z | (halves.w << 16), 0u, 0u))", gen.Glsl);
-        string fetch = string.Join("\n", gen.Glsl.Split('\n').SkipWhile(l => !l.Contains("last_frag_words, ivec2")).Take(6));
-        Assert.DoesNotContain("packHalf2x16(t", fetch);
-        Assert.Matches(@"o\[0\]\.x = t\d+\.x;", fetch);
-        if (words == 2)
-        {
-            Assert.Matches(@"o\[0\]\.y = t\d+\.y;", fetch);
-        }
-        else
-        {
-            Assert.DoesNotMatch(@"o\[0\]\.y = ", fetch);
-        }
+        Assert.True(module.Shader.FetchesRawWords);
+        Assert.Equal(s_wordCopies, module.Images);
+        Assert.Equal(s_fetchedHalves, module.FetchedWords(words)); // only the words of the pixel: one on F16F16
+        AssertRawColour(module, words, bits: 16);
     }
 
     [Theory]
@@ -340,30 +358,28 @@ public class NativeColorOutputTests
     [InlineData(0x01100000u, 2)] // swizzled F16F16F16F16 surface: host layout differs
     public void OtherU32FetchesKeepTheFloatCopy(uint colorFormat, int words)
     {
-        GeneratedShader gen = ShaderGenerator.Generate(Program(s_gbufferWords, GxpProgram.FlagFragColorUsed, ParamType.U32, (byte)words),
+        var module = PixelModule.Of(Program(s_gbufferWords, GxpProgram.FlagFragColorUsed, ParamType.U32, (byte)words),
             new ShaderHints([], [], colorFormat, false, 0));
-        Assert.False(gen.FetchesRawWords);
-        Assert.Contains("layout(set = 3, binding = 0) uniform sampler2D last_frag_tex;", gen.Glsl);
-        Assert.DoesNotContain("last_frag_words", gen.Glsl);
+        Assert.False(module.Shader.FetchesRawWords);
+        Assert.Equal(s_floatCopies, module.Images);
+        Assert.Equal(s_fetchedColour, module.FetchedCopies("o[0].x"));
     }
 
     [Fact]
     public void U32WordsOnHalfSurfaceWithoutFetchHaveNoFetchBindings()
     {
         // the G-buffer programs that only write (fs B67606CF980BA135) are unchanged: raw halves out, nothing read
-        GeneratedShader gen = ShaderGenerator.Generate(Program(s_gbufferWords, 0, ParamType.U32, 2), new ShaderHints([], [], 0x01000000, false, 0));
-        Assert.Equal(16, gen.RawColorBits);
-        Assert.False(gen.FetchesRawWords);
-        Assert.DoesNotContain("last_frag", gen.Glsl);
+        var module = PixelModule.Of(Program(s_gbufferWords, 0, ParamType.U32, 2), new ShaderHints([], [], 0x01000000, false, 0));
+        AssertRawColour(module, words: 2, bits: 16);
+        Assert.False(module.Shader.FetchesRawWords);
+        Assert.Empty(module.Images);
     }
 
     [Fact]
     public void HalfColourOnF16x4SurfaceKeepsTheConvertedColour()
     {
         // a real half colour in o0 (VPCK.F16.U8) is the colour the float attachment receives, and keeps blending
-        GeneratedShader gen = GenerateOn(s_halfColour, 0x01000000, 5);
-        Assert.Equal(0, gen.RawColorBits);
-        Assert.Contains("unpackHalf2x16(floatBitsToUint(o[0].y))", OutColor(gen.Glsl));
+        AssertConvertedColour(GenerateOn(s_halfColour, 0x01000000, 5), PixelModule.HalvesColour);
     }
 
     [Fact]
