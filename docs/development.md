@@ -218,6 +218,11 @@ What `dotnet test tests/VitaSharp.Tests` needs per system; a test whose requirem
   `libshacccg.suprx` in `ur0:data` of Vita3K's data folder or of the folder named by `VITASHARP_TEST_INSTALLED_DATA`.
 - `VITASHARP_TEST_INSTALLED_DATA` (optional, read only): a VitaSharp data folder with installed games and firmware for
   the tests of real installed modules (`LleLibrariesTests`, the Piglet compiler); unset, they are skipped.
+- `build/content-manager-run.sh` / `.ps1` `<data folder> <VitaSharpTest.vpk> <new output folder>` (on request only): the
+  firmware's Content Manager, without a window, against the suite's scripted PC on 127.0.0.1. It searches, pairs, copies
+  the test game with its save to the PC, lists it and copies it back, and prints after each step the first refused call
+  or function with no implementation. The data folder is only read (its firmware is copied); QCMA must be closed.
+  It sets `VITASHARP_TEST_CONTENT_MANAGER_RUN`, without which the suite skips this run.
 - Shards: `build/test-shards.ps1` / `build/test-shards.sh` (bash 3.2 or newer; Windows: Git Bash or Windows
   PowerShell; Linux/macOS: bash or pwsh) runs the suite as N processes in parallel (`VITASHARP_TEST_SHARD=i/N`: the
   test classes whose FNV-1a hash of the full name modulo N is i, so each process has its own static state and the

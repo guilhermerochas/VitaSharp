@@ -27,15 +27,17 @@ internal sealed class ScriptedContentManagerPc : IDisposable
     private const int Ok = 200, Accepted = 210, WrongCode = 610;
 
     private readonly UdpClient _search;
-    private readonly TcpListener _requests = new(IPAddress.Loopback, 0);
+    private readonly TcpListener _requests;
     private readonly CancellationTokenSource _stop = new();
     private readonly List<string> _seen = [];
     private readonly TaskCompletionSource<int> _standby = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private MtpInitiator? _initiator;
 
-    public ScriptedContentManagerPc()
+    /// <param name="port">The port of the searches and of the requests; 0 = any free one, for each.</param>
+    public ScriptedContentManagerPc(int port = 0)
     {
-        _search = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
+        _search = new UdpClient(new IPEndPoint(IPAddress.Loopback, port));
+        _requests = new TcpListener(IPAddress.Loopback, port);
         _requests.Start();
         _ = Task.Run(AnswerSearches);
         _ = Task.Run(AnswerRequests);
@@ -79,9 +81,9 @@ internal sealed class ScriptedContentManagerPc : IDisposable
 
     /// <summary>Connects back as the pairing ends: once the console sent STANDBY and closed its connection, to the port it
     /// gave in CONNECT. QCMA waits a second more; the console must not need it.</summary>
-    public async Task ConnectBackAsync()
+    public async Task ConnectBackAsync(TimeSpan? limit = null)
     {
-        await ConnectAsync(await _standby.Task.WaitAsync(TimeSpan.FromMinutes(2)));
+        await ConnectAsync(await _standby.Task.WaitAsync(limit ?? TimeSpan.FromMinutes(2)));
     }
 
     /// <summary>The next thing the console asks for: its code and its parameters.</summary>
