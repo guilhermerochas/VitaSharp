@@ -1,4 +1,4 @@
-<!-- pair: development.md sha256=fd164e3a348eda44dd8d194e52f78362929efa1f06d68563992579e72efc83be -->
+<!-- pair: development.md sha256=bb6c1d087ab18ff9ead77b9d2b2f47b49aed8ea5498d0f57f02d429522b782b3 -->
 # Desenvolvimento
 
 [English](development.md) | **Português**
