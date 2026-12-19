@@ -24,7 +24,12 @@ internal static class ContentManagerLink
     private const string SocketName = "net mtp socket";
 
     /// <summary>The PTP/IP packet types whose operation, response or event code is kept.</summary>
-    private const uint CommandRequest = 6, CommandResponse = 7, InitCommandRequest = 1, Event = 8;
+    private const uint CommandRequest = 6, CommandResponse = 7, InitCommandRequest = 1, Event = 8, Cancel = 11;
+
+    /// <summary>The event the console cancels one of its own requests with.</summary>
+    private const ushort CancelTaskEvent = 0xC108;
+
+    private const int FirstUnprivilegedPort = 1024;
 
     private enum LinkState
     {
@@ -41,6 +46,9 @@ internal static class ContentManagerLink
     private static string s_operation = "none";
     private static string s_code = "none";
     private static string? s_event;
+    private static string? s_cancel;
+    private static string? s_cutOperation;
+    private static bool s_answered = true;
     private static int s_searchPort;
     private static string? s_refusedPort;
 
@@ -52,8 +60,9 @@ internal static class ContentManagerLink
     public static bool SystemApplicationInFront(VitaSystem vita) => vita.Foreground is { IsShell: false, IsSystemProgram: true };
 
     /// <summary>context.txt's line: the connection's state, the last operation, the last code and, once there was one, the
-    /// last event. The console asks the PC for a list or a file with an event (0xC105, 0xC107...), and the PC answers
-    /// with operations: an event with nothing after it is a PC that did not answer.</summary>
+    /// last event and the last cancel (by whom, and of which operation). A connection lost before an operation was
+    /// answered says which one. The console asks the PC for a list or a file with an event (0xC105, 0xC107...), and the PC
+    /// answers with operations: an event with nothing after it is a PC that did not answer.</summary>
     public static string ContextLine(bool realNetwork)
     {
         lock (s_lock)
@@ -62,10 +71,10 @@ internal static class ContentManagerLink
             {
                 LinkState.Searching => s_answers == 0 ? "searching, no PC answered" : "searching, PCs answered",
                 LinkState.Connected => "connected",
-                LinkState.Disconnected => "disconnected",
+                LinkState.Disconnected => s_cutOperation == null ? "disconnected" : $"disconnected in the middle of {s_cutOperation}",
                 _ => realNetwork ? "no PC" : "no PC (the network is off: --net=real turns it on)",
             };
-            return $"content manager: {state}; last operation {s_operation}, last code {s_code}{(s_event == null ? "" : $", last event {s_event}")}";
+            return $"content manager: {state}; last operation {s_operation}, last code {s_code}{(s_event == null ? "" : $", last event {s_event}")}{s_cancel}";
         }
     }
 
@@ -79,6 +88,9 @@ internal static class ContentManagerLink
             s_operation = "none";
             s_code = "none";
             s_event = null;
+            s_cancel = null;
+            s_cutOperation = null;
+            s_answered = true;
             s_searchPort = 0;
             s_refusedPort = null;
         }
@@ -98,10 +110,13 @@ internal static class ContentManagerLink
     {
         lock (s_lock)
         {
-            s_refusedPort = $"; port {port} refused by this computer ({error}: in use, reserved or not permitted)";
+            s_refusedPort = $"; port {port} refused by this computer ({error}: in use, reserved or not permitted; see the log)";
         }
 
-        Log.WarnOnce($"content-manager-port-{port}-{error}", $"content manager: this computer refused port {port} ({error}): no PC can connect to the console");
+        string advice = error == SocketError.AccessDenied && port < FirstUnprivilegedPort
+            ? $". On Linux a port below {FirstUnprivilegedPort} needs a permission: sudo sysctl net.ipv4.ip_unprivileged_port_start={port}. On Windows another program holds it, or the system reserves it"
+            : "";
+        Log.WarnOnce($"content-manager-port-{port}-{error}", $"content manager: this computer refused port {port} ({error}): no PC can connect to the console{advice}");
     }
 
     /// <summary>A port of the console opened.</summary>
@@ -229,6 +244,7 @@ internal static class ContentManagerLink
             tap.Closed = true;
             if (tap.PtpIp && s_state == LinkState.Connected)
             {
+                s_cutOperation = s_answered ? null : s_operation;
                 Enter(LinkState.Disconnected);
             }
             else if (socket.SocketType == SocketType.Dgram && s_state == LinkState.Searching)
@@ -243,16 +259,31 @@ internal static class ContentManagerLink
         switch (type)
         {
             case InitCommandRequest:
+                s_cancel = null;
+                s_cutOperation = null;
+                s_answered = true;
                 Enter(LinkState.Connected);
                 break;
             case CommandRequest:
                 s_operation = $"MTP 0x{code:X4}";
+                s_answered = false;
                 break;
             case CommandResponse:
                 s_code = $"0x{code:X4}";
+                s_answered = true;
                 break;
             case Event:
                 s_event = $"0x{code:X4}";
+                if (code == CancelTaskEvent)
+                {
+                    s_cancel = $", last cancel by the console ({s_operation})";
+                    Log.Info($"content manager: the console cancelled {s_operation}");
+                }
+
+                break;
+            case Cancel:
+                s_cancel = $", last cancel by the PC ({s_operation})";
+                Log.Info($"content manager: the PC cancelled {s_operation}");
                 break;
         }
     }
