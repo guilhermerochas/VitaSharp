@@ -88,7 +88,7 @@ public sealed partial class ContentManagerWifiTests
                     Respond(command, transaction);
                     break;
                 case MtpInitiator.SendObjectInfo:
-                    MtpObject description = MtpObject.FromDataset(sent);
+                    var description = MtpObject.FromDataset(sent);
                     if (description.Size > storage.Free)
                     {
                         Respond(command, transaction, MtpInitiator.StoreFull);
@@ -199,7 +199,7 @@ public sealed partial class ContentManagerWifiTests
     {
         using var pc = new ScriptedContentManagerPc();
         (int listener, int port) = Listen();
-        Task console = Task.Run(() =>
+        var console = Task.Run(() =>
         {
             (int command, int events) = AcceptPc(listener);
             consoleSide(command, events);

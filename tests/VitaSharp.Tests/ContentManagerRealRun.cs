@@ -62,7 +62,7 @@ public sealed partial class ContentManagerRealRun
         Prepare(data);
 
         using var pc = new ScriptedContentManagerPc(SearchPort);
-        Task pcSide = Task.Run(() => ServeAsync(pc, pcFolder));
+        var pcSide = Task.Run(() => ServeAsync(pc, pcFolder));
         using Process console = StartConsole(data, navigation, shots, logFile);
         try
         {
@@ -151,7 +151,7 @@ public sealed partial class ContentManagerRealRun
     /// <summary>A PC program of the user (QCMA) holds the same port: it is left alone, and this run does not start.</summary>
     private static void RequireFreePorts()
     {
-        IPGlobalProperties ports = IPGlobalProperties.GetIPGlobalProperties();
+        var ports = IPGlobalProperties.GetIPGlobalProperties();
         IPEndPoint[] connections = ports.GetActiveTcpListeners();
         Assert.False(connections.Concat(ports.GetActiveUdpListeners()).Any(listener => listener.Port == SearchPort),
             $"port {SearchPort} is in use (QCMA or another Content Manager program is open): close it and run again");

@@ -532,7 +532,7 @@ public sealed partial class ContentManagerWifiTests : IDisposable
             Assert.Equal([MtpInitiator.HostConnected], _served);
 
             Notify(events, MtpInitiator.EventImport, Import, 7, Folder);
-            MtpObject received = MtpObject.FromDataset(Serve(command, MtpInitiator.SendObjectInfo, [MtpInitiator.DefaultStorage, Folder, Handle]));
+            var received = MtpObject.FromDataset(Serve(command, MtpInitiator.SendObjectInfo, [MtpInitiator.DefaultStorage, Folder, Handle]));
             Assert.Equal([MtpInitiator.DefaultStorage, Folder], _served);
             Assert.Equal(description, received);
             byte[] content = Serve(command, MtpInitiator.SendObject, []);
@@ -871,7 +871,7 @@ public sealed partial class ContentManagerWifiTests : IDisposable
 
     private void WriteRegistry(int wifi, int airplane)
     {
-        Core.Firmware.Registry registry = Core.Firmware.Registry.For(_harness.Root);
+        var registry = Core.Firmware.Registry.For(_harness.Root);
         registry.Define("/CONFIG/NET/wifi_flag", Core.Firmware.Registry.KeyType.Int, 4);
         registry.Define("/CONFIG/SYSTEM/flight_mode", Core.Firmware.Registry.KeyType.Int, 4);
         if (wifi >= 0)

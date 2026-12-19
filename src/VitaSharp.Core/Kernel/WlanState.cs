@@ -222,7 +222,7 @@ public sealed class WlanState
         }
 
         _started = true;
-        Registry registry = Registry.For(fsRoot);
+        var registry = Registry.For(fsRoot);
         bool wifiWritten = registry.TryGetWrittenInt(WifiKey, out int wifi);
         bool airplaneWritten = registry.TryGetWrittenInt(AirplaneKey, out int airplane);
         _off = wifiWritten && wifi == 0;
