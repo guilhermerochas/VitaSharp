@@ -134,7 +134,9 @@ public sealed class ShaderCorpusTests
     }
 
     /// <summary>The table says which programs the direct path gives to the GLSL compiler, on which device and why. A
-    /// program with an instruction nobody implements is written all the same: the instruction is left out.</summary>
+    /// program with an instruction nobody implements is written all the same: the instruction is left out. So is the read of
+    /// three coordinates without symbols, which was given to the GLSL compiler: a cube read. The relaxed half precision
+    /// still needs it.</summary>
     [Fact]
     public void TheTableSaysWhichProgramsNeedGlslAndWhy()
     {
@@ -143,12 +145,19 @@ public sealed class ShaderCorpusTests
         Assert.Equal("", ShaderCorpusTable.Evaluate("TEST00001", Program([IllegalOpcode], true), s_compiles).NeedsGlsl);
         Assert.Equal(["PC", "Mali", "Qualcomm"], ShaderCorpusTable.DeviceProfiles.Select(profile => profile.Name));
 
-        // a sampler of a 2D texture read with three coordinates: no GLSL overload, so the direct path refuses it
-        GxpProgram refused = new(TextureReadPrograms.Fragment([TextureReadPrograms.Smp(dimensions: 3)], halves: false), 0x81000000);
-        string reason = ShaderGenerator.Generate(refused, new ShaderHints(Enumerable.Repeat(0x0C000000u, 16).ToArray(), [], 0), ShaderGenerator.CaptureDeviceOptions(), spirvDirect: true).GlslReason!;
-        Assert.NotNull(reason);
-        Assert.Equal(reason, ShaderCorpusTable.Evaluate("TEST00001", refused, s_compiles).NeedsGlsl);
-        Assert.Equal($"PC: {reason}; Mali: {reason}; Qualcomm: {reason}", ShaderCorpusTable.Evaluate("TEST00001", refused, s_compiles, ShaderCorpusTable.DeviceProfiles).NeedsGlsl);
+        // three coordinates and no symbols: a cube, on every device
+        GxpProgram cube = new(TextureReadPrograms.Fragment([TextureReadPrograms.Smp(dimensions: 3)], halves: false), 0x81000000);
+        GeneratedShader written = ShaderGenerator.Generate(cube, new ShaderHints(Enumerable.Repeat(0x0C000000u, 16).ToArray(), [], 0), ShaderGenerator.CaptureDeviceOptions(), spirvDirect: true);
+        Assert.NotNull(written.Spirv);
+        Assert.Null(written.GlslReason);
+        ShaderCorpusEntry own = ShaderCorpusTable.Evaluate("TEST00001", cube, s_compiles);
+        Assert.Equal((ShaderVerdict.Ok, "", ""), (own.Verdict, own.Detail, own.NeedsGlsl));
+        ShaderCorpusEntry everywhere = ShaderCorpusTable.Evaluate("TEST00001", cube, s_compiles, ShaderCorpusTable.DeviceProfiles);
+        Assert.Equal((ShaderVerdict.Ok, "", ""), (everywhere.Verdict, everywhere.Detail, everywhere.NeedsGlsl));
+
+        GxpProgram halves = new(TextureReadPrograms.Fragment([TextureReadPrograms.Smp()], halves: true), 0x81000000);
+        (string Name, ShaderGenerator.DeviceOptions Options)[] relaxed = [.. ShaderCorpusTable.DeviceProfiles.Select(profile => (profile.Name, profile.Options with { RelaxHalfPrecision = true }))];
+        Assert.Equal("PC: half precision; Mali: half precision; Qualcomm: half precision", ShaderCorpusTable.Evaluate("TEST00001", halves, s_compiles, relaxed).NeedsGlsl);
     }
 
     /// <summary>The column is counted in the summary and the report, and the tables written before it still read.</summary>

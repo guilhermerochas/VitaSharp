@@ -182,7 +182,7 @@ public sealed partial class SpirvDirectParityTests
     }
 
     /// <summary>The discards the generator adds for the far plane and the user clip planes; a discard has no meaning in a
-    /// vertex program, which stays GLSL.</summary>
+    /// vertex program, which is written without it, with a warning.</summary>
     [Fact]
     public void TheClipDiscardsAreWrittenAsValidSpirv()
     {
@@ -195,8 +195,10 @@ public sealed partial class SpirvDirectParityTests
         Assert.Contains("return v_FarClip < 0.0 || v_ClipPlanes0.x < 0.0 || v_ClipPlanes0.y < 0.0 || v_ClipPlanes0.z < 0.0 || v_ClipPlanes0.w < 0.0 || v_ClipPlanes1.x < 0.0;", planes.Glsl, StringComparison.Ordinal);
         AssertValid(planes);
         GeneratedShader vertex = ShaderGenerator.Generate(ShaderGlslSnapshotTests.CodeProgram([Kill()], fragment: false), plain, s_options, spirvDirect: true);
-        Assert.Null(vertex.Spirv);
-        Assert.NotNull(vertex.GlslReason);
+        AssertValid(vertex);
+        Assert.Null(vertex.GlslReason);
+        Assert.Contains("KILL in a vertex program (left out)", vertex.Warnings);
+        Assert.DoesNotContain((uint)SpirvOp.Kill, Opcodes(vertex.Spirv!));
     }
 
     private const string FlowScene = "control flow", FarPlaneScene = "far plane";

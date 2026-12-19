@@ -146,19 +146,22 @@ public sealed partial class SpirvDirectParityTests
         }
     }
 
-    /// <summary>What GLSL has no overload for keeps the GLSL.</summary>
+    /// <summary>What GLSL has no overload for was left to it, and lost: both reads are written now. Three coordinates without
+    /// symbols are a plain cube read; a cube read with two coordinates and gradients says what was made up.</summary>
     [Fact]
     public void TheOtherTextureReadsStayGlslWithTheirReason()
     {
-        static string? Reason(byte[] gxp)
+        static string Warnings(byte[] gxp)
         {
             GeneratedShader shader = ShaderGenerator.Generate(new GxpProgram(gxp, 0x81000000), Hints((uint)TexBase.U8U8U8U8), s_options, spirvDirect: true);
-            Assert.Null(shader.Spirv);
-            return shader.GlslReason;
+            AssertValid(shader);
+            Assert.Null(shader.GlslReason);
+            Assert.Contains(Interface(shader.Spirv!), line => line.StartsWith("TypeImage 3 ", StringComparison.Ordinal)); // a cube
+            return string.Join("; ", shader.Warnings);
         }
 
-        Assert.Equal("instruction SMP", Reason(Read(Smp(dimensions: 3))));
-        Assert.Equal("instruction SMP", Reason(Read(Smp(level: 3), cube: true)));
+        Assert.Equal("", Warnings(Read(Smp(dimensions: 3))));
+        Assert.Equal("cube sampled with 2D coords", Warnings(Read(Smp(level: 3), cube: true)));
     }
 
     [SoftwareVulkanFact]

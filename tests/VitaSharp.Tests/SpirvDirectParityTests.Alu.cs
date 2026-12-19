@@ -228,8 +228,9 @@ public sealed partial class SpirvDirectParityTests
         Assert.Equal(0, HleHarness.Call(gxm, "sceGxmFinish", workload.Ctx));
     }
 
-    /// <summary>A shader with two things that are not covered names both, whatever the order they come in (a 2D
-    /// texture read with three coordinates, which GLSL does not have either, and the relaxed half precision).</summary>
+    /// <summary>A shader with two things that are not covered names both, whatever the order they come in. A 2D texture read
+    /// with three coordinates is no longer one of them: it is a warning, with the same two orders, and the relaxed half
+    /// precision is the only reason left; without it the shader has its module.</summary>
     [Fact]
     public void EveryReasonForTheGlslIsReported()
     {
@@ -239,7 +240,24 @@ public sealed partial class SpirvDirectParityTests
         {
             GeneratedShader shader = Direct(TextureReadPrograms.Fragment(code, halves: true), TextureReadPrograms.Hints((uint)TexBase.U8U8U8U8), options);
             Assert.Null(shader.Spirv);
-            Assert.Equal("half precision + instruction SMP", shader.GlslReason);
+            Assert.Equal("half precision", shader.GlslReason);
+            Assert.Equal("SMP: 2D texture read with 3 coordinates (the third is not used)", string.Join("; ", shader.Warnings));
+            GeneratedShader full = Direct(TextureReadPrograms.Fragment(code, halves: true), TextureReadPrograms.Hints((uint)TexBase.U8U8U8U8), s_options);
+            AssertValid(full);
+            Assert.Null(full.GlslReason);
+            Assert.Equal(string.Join("; ", shader.Warnings), string.Join("; ", full.Warnings));
+        }
+
+        foreach (string[] reasons in new[] { new[] { "a debug output", "half precision" }, ["half precision", "a debug output"] })
+        {
+            var emitter = new SpirvEmitter();
+            foreach (string reason in reasons)
+            {
+                emitter.NotCovered(reason);
+            }
+
+            Assert.Equal("a debug output + half precision", emitter.Unsupported);
+            Assert.Null(emitter.Build(vertex: false, new Dictionary<Bank, int>()));
         }
     }
 }

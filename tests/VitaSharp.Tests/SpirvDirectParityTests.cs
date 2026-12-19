@@ -211,19 +211,33 @@ public sealed partial class SpirvDirectParityTests(GuestMemoryFixture fx)
         Assert.Equal(!uncheckedLoads, Opcodes(shader.Spirv!).Contains((uint)SpirvOp.ArrayLength));
     }
 
-    /// <summary>What is not covered keeps the GLSL and says why; without the option there is neither.</summary>
+    /// <summary>What needs the GLSL compiler (the relaxed half precision) keeps the GLSL and says why; without the option there is
+    /// neither. The read of three coordinates without symbols, which GLSL does not have and was left to it, is a cube read
+    /// with a module: only the sampler's declaration differs from the GLSL of the other path.</summary>
     [Fact]
     public void AnythingElseStaysGlslWithItsReason()
     {
-        // three coordinates into a 2D texture: GLSL has no such read
+        // three coordinates and no name: the GLSL of the other path declares a 2D texture, which has no such read
         GxpProgram sampling = new(TextureReadPrograms.Fragment([TextureReadPrograms.Smp(dimensions: 3)], halves: false), 0x81000000);
         ShaderHints hints = TextureReadPrograms.Hints((uint)TexBase.U8U8U8U8);
         GeneratedShader direct = ShaderGenerator.Generate(sampling, hints, s_options, spirvDirect: true);
-        Assert.Null(direct.Spirv);
-        Assert.Equal("instruction SMP", direct.GlslReason);
+        AssertValid(direct);
+        Assert.Null(direct.GlslReason);
+        Assert.Empty(direct.Warnings);
         GeneratedShader plain = ShaderGenerator.Generate(sampling, hints, s_options);
+        Assert.Null(plain.Spirv);
         Assert.Null(plain.GlslReason);
-        Assert.Equal(plain.Glsl, direct.Glsl);
+        Assert.Contains("uniform sampler2D ftex3;", plain.Glsl, StringComparison.Ordinal);
+        Assert.Equal(plain.Glsl.Replace("uniform sampler2D ftex3;", "uniform samplerCube ftex3;", StringComparison.Ordinal), direct.Glsl);
+
+        GxpProgram halves = new(TextureReadPrograms.Fragment([TextureReadPrograms.Smp()], halves: true), 0x81000000);
+        ShaderGenerator.DeviceOptions relaxed = s_options with { RelaxHalfPrecision = true };
+        GeneratedShader kept = ShaderGenerator.Generate(halves, hints, relaxed, spirvDirect: true);
+        Assert.Null(kept.Spirv);
+        Assert.Equal("half precision", kept.GlslReason);
+        GeneratedShader plainHalves = ShaderGenerator.Generate(halves, hints, relaxed);
+        Assert.Null(plainHalves.GlslReason);
+        Assert.Equal(plainHalves.Glsl, kept.Glsl);
         Assert.NotEqual(VulkanRenderer.CompilerKey(0, false), VulkanRenderer.CompilerKey(0, true));
     }
 
