@@ -1,5 +1,6 @@
 using System.Text.RegularExpressions;
 using VitaSharp.Core.Gxm.Shader;
+using Xunit.Abstractions;
 
 namespace VitaSharp.Tests;
 
