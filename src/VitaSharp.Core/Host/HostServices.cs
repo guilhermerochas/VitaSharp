@@ -272,6 +272,9 @@ public sealed class HostServices : IDisposable
     /// <summary>Where the controllers' vibration goes (the host's gamepads); null = dropped.</summary>
     public IControllerVibration? Vibration { get; set; }
 
+    /// <summary>The lights of the host's controllers; null = the host has none.</summary>
+    public IControllerLightBar? LightBar { get; set; }
+
     /// <summary>The host keyboard as a paired Bluetooth keyboard of the Vita (SceHid; the emulator option, off by
     /// default); null = no keyboard paired. Setting it connects or disconnects the device
     /// (<see cref="HidDevicesChanged"/>).</summary>

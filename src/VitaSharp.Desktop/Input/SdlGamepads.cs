@@ -13,7 +13,7 @@ namespace VitaSharp.Desktop.Input;
 public readonly record struct PadMotionSample(ulong TimestampUs, Vector3 Accel, Vector3 Gyro);
 
 /// <summary>A connected controller as seen by <see cref="SdlGamepads"/>.</summary>
-public sealed record PadInfo(int InstanceId, string Guid, string Name, ControllerKind Kind, bool IsGamepad, bool HasTouchpad, string Model, bool IsVirtual, bool HasMotion = false)
+public sealed record PadInfo(int InstanceId, string Guid, string Name, ControllerKind Kind, bool IsGamepad, bool HasTouchpad, string Model, bool IsVirtual, bool HasMotion = false, bool HasLight = false)
 {
     public string Label => $"{Name} ({ControllerClassifier.KindLabel(Kind)})";
 }
@@ -64,6 +64,9 @@ public sealed unsafe class SdlGamepads : IDisposable
     /// <summary>True once <see cref="Dispose"/> ran: the SDL thread is stopped and no state is sampled any more.</summary>
     public bool IsDisposed => Volatile.Read(ref _disposed) != 0;
     readonly string? _mappingFile;
+
+    /// <summary>The light callbacks SDL holds for the simulated controllers: kept alive with the backend.</summary>
+    readonly List<VvBBBIProc> _virtualLights = [];
 
     /// <summary>Raised (on the SDL thread) when a controller is connected or disconnected.</summary>
     public event Action? DevicesChanged;
@@ -495,6 +498,21 @@ public sealed unsafe class SdlGamepads : IDisposable
         });
     }
 
+    /// <summary>The colours SDL gives a DualShock 4 or DualSense by its player number (SetLedsForPlayerIndex in SDL's
+    /// SDL_hidapi_ps4.c and SDL_hidapi_ps5.c): blue, red, green, pink, orange, teal, white.</summary>
+    internal static readonly (byte Red, byte Green, byte Blue)[] PlayerLights = [(0, 0, 0x40), (0x40, 0, 0), (0, 0x40, 0), (0x20, 0, 0x20), (2, 1, 0), (0, 1, 1), (1, 1, 1)];
+
+    /// <summary>Gives a controller's light a colour; nothing on a controller without one.</summary>
+    public void SetLight(int instanceId, byte red, byte green, byte blue)
+    {
+    }
+
+    /// <summary>Gives a controller's light back its player's colour, if <see cref="SetLight"/> changed it. It also happens
+    /// when the backend closes.</summary>
+    public void RestoreLight(int instanceId)
+    {
+    }
+
     /// <summary>How long one rumble request lasts (the guest renews it while it wants the motors on).</summary>
     public const uint RumbleMilliseconds = 2000;
 
@@ -518,9 +536,10 @@ public sealed unsafe class SdlGamepads : IDisposable
     /// <summary>
     /// Attaches an SDL virtual game controller (it goes through the same detection, database mapping and polling as
     /// a real one). Returns a handle for <see cref="SetVirtual"/>; <paramref name="vendor"/>/<paramref name="product"/>
-    /// make it look like a given model (e.g. 0x054C/0x0CE6 for a DualSense).
+    /// make it look like a given model (e.g. 0x054C/0x0CE6 for a DualSense). With <paramref name="light"/> it has a light
+    /// bar, and each colour it is given is told there (on the SDL thread).
     /// </summary>
-    public VirtualPad? AttachVirtual(string name, ushort vendor = 0, ushort product = 0)
+    public VirtualPad? AttachVirtual(string name, ushort vendor = 0, ushort product = 0, Action<byte, byte, byte>? light = null)
     {
         if (!Available)
         {
@@ -543,6 +562,17 @@ public sealed unsafe class SdlGamepads : IDisposable
                 ProductId = product,
                 Name = nameBytes,
             };
+            if (light != null)
+            {
+                VvBBBIProc setLight = (_, red, green, blue) =>
+                {
+                    light(red, green, blue);
+                    return 0;
+                };
+                _virtualLights.Add(setLight);
+                desc.SetLED = new PfnVvBBBI(setLight);
+            }
+
             int index = sdl.JoystickAttachVirtualEx(&desc);
             if (index < 0)
             {
