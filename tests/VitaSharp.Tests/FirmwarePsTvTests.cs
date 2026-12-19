@@ -340,8 +340,8 @@ public sealed class FirmwarePsTvTests : IDisposable
         IoFileMgr loaded = booted.Module<IoFileMgr>();
         ((ISnapshotState)loaded).LoadState(new SnapshotReader(writer.Data.ToArray()) { Objects = booted.Emu.Kernel.Objects });
 
-        var stream = Assert.IsType<FileStream>(StreamOf(loaded, both));
-        var contents = new byte[700];
+        FileStream stream = Assert.IsType<FileStream>(StreamOf(loaded, both));
+        byte[] contents = new byte[700];
         stream.Position = 0;
         stream.ReadExactly(contents);
         Assert.Equal(Bytes(700, loadedOn == ConsoleModel.PsTv ? 13 : 10), contents);
