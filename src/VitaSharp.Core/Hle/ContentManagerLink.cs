@@ -24,7 +24,7 @@ internal static class ContentManagerLink
     private const string SocketName = "net mtp socket";
 
     /// <summary>The PTP/IP packet types whose operation, response or event code is kept.</summary>
-    private const uint CommandRequest = 6, CommandResponse = 7, InitCommandRequest = 1, Event = 8, Cancel = 11;
+    private const uint CommandRequest = 6, CommandResponse = 7, InitCommandRequest = 1, Event = 8, Data = 10, Cancel = 11, LastData = 12;
 
     /// <summary>The event the console cancels one of its own requests with.</summary>
     private const ushort CancelTaskEvent = 0xC108;
@@ -47,6 +47,7 @@ internal static class ContentManagerLink
     private static string s_code = "none";
     private static string? s_event;
     private static string? s_cancel;
+    private static readonly ContentManagerCopy s_copy = new();
     private static string? s_cutOperation;
     private static bool s_answered = true;
     private static int s_searchPort;
@@ -60,7 +61,7 @@ internal static class ContentManagerLink
     public static bool SystemApplicationInFront(VitaSystem vita) => vita.Foreground is { IsShell: false, IsSystemProgram: true };
 
     /// <summary>context.txt's line: the connection's state, the last operation, the last code and, once there was one, the
-    /// last event and the last cancel (by whom, and of which operation). A connection lost before an operation was
+    /// last event, the last cancel (by whom, and of which operation) and what is copied (its kind). A connection lost before an operation was
     /// answered says which one. The console asks the PC for a list or a file with an event (0xC105, 0xC107...), and the PC
     /// answers with operations: an event with nothing after it is a PC that did not answer.</summary>
     public static string ContextLine(bool realNetwork)
@@ -74,7 +75,7 @@ internal static class ContentManagerLink
                 LinkState.Disconnected => s_cutOperation == null ? "disconnected" : $"disconnected in the middle of {s_cutOperation}",
                 _ => realNetwork ? "no PC" : "no PC (the network is off: --net=real turns it on)",
             };
-            return $"content manager: {state}; last operation {s_operation}, last code {s_code}{(s_event == null ? "" : $", last event {s_event}")}{s_cancel}";
+            return $"content manager: {state}; last operation {s_operation}, last code {s_code}{(s_event == null ? "" : $", last event {s_event}")}{s_cancel}{s_copy.Describe()}";
         }
     }
 
@@ -91,6 +92,7 @@ internal static class ContentManagerLink
             s_cancel = null;
             s_cutOperation = null;
             s_answered = true;
+            s_copy.Reset();
             s_searchPort = 0;
             s_refusedPort = null;
         }
@@ -254,26 +256,39 @@ internal static class ContentManagerLink
         }
     }
 
-    private static void Packet(uint type, ushort code)
+    /// <summary>A packet that went through whole. <paramref name="start"/>: its first bytes, header included (at most
+    /// <see cref="PacketReader.KeptSize"/>).</summary>
+    private static void Packet(uint type, ReadOnlySpan<byte> start)
     {
+        // a request has the data phase before its code; then both have the transaction and the parameters
+        int codeOffset = type == CommandRequest ? HeaderSize + 4 : HeaderSize;
+        ushort code = start.Length >= codeOffset + 2 ? BinaryPrimitives.ReadUInt16LittleEndian(start[codeOffset..]) : (ushort)0;
+        int parameters = codeOffset + 6;
         switch (type)
         {
             case InitCommandRequest:
                 s_cancel = null;
                 s_cutOperation = null;
                 s_answered = true;
+                s_copy.Reset();
                 Enter(LinkState.Connected);
                 break;
             case CommandRequest:
                 s_operation = $"MTP 0x{code:X4}";
                 s_answered = false;
+                s_copy.Request(code, Parameter(start, parameters), Parameter(start, parameters + 4), Parameter(start, parameters + 8));
+                break;
+            case Data or LastData:
+                s_copy.Data(start[Math.Min(start.Length, HeaderSize + 4)..]);
                 break;
             case CommandResponse:
                 s_code = $"0x{code:X4}";
                 s_answered = true;
+                s_copy.Response(Parameter(start, parameters + 8));
                 break;
             case Event:
                 s_event = $"0x{code:X4}";
+                s_copy.Event(code, Parameter(start, parameters + 4));
                 if (code == CancelTaskEvent)
                 {
                     s_cancel = $", last cancel by the console ({s_operation})";
@@ -287,6 +302,10 @@ internal static class ContentManagerLink
                 break;
         }
     }
+
+    /// <summary>A 32-bit parameter of a packet; 0 when it has none there.</summary>
+    private static uint Parameter(ReadOnlySpan<byte> start, int offset) =>
+        start.Length >= offset + 4 ? BinaryPrimitives.ReadUInt32LittleEndian(start[offset..]) : 0;
 
     private static void Enter(LinkState state)
     {
@@ -305,16 +324,21 @@ internal static class ContentManagerLink
         public bool PtpIp, Closed;
     }
 
-    /// <summary>Follows a PTP/IP stream cut anywhere: each packet is its length (header included), its type and, for a
-    /// request, the data phase before the operation code; a response starts with its code.</summary>
+    private const int HeaderSize = 8;
+
+    private delegate void PacketHandler(uint type, ReadOnlySpan<byte> start);
+
+    /// <summary>Follows a PTP/IP stream cut anywhere: each packet is its length (header included), its type and its
+    /// content, of which only the start is kept.</summary>
     private sealed class PacketReader
     {
-        private const int HeaderSize = 8, RequestCodeOffset = 12, ResponseCodeOffset = 8, KeptSize = 14;
+        /// <summary>Enough for a file's description with a short name and for the handles of a folder of 120 entries.</summary>
+        public const int KeptSize = 512;
 
         private readonly byte[] _start = new byte[KeptSize];
         private uint _read;
 
-        public void Feed(ReadOnlySpan<byte> data, Action<uint, ushort> packet)
+        public void Feed(ReadOnlySpan<byte> data, PacketHandler packet)
         {
             while (data.Length > 0)
             {
@@ -340,9 +364,7 @@ internal static class ContentManagerLink
                 }
 
                 uint type = BinaryPrimitives.ReadUInt32LittleEndian(_start.AsSpan(4));
-                int codeOffset = type == CommandRequest ? RequestCodeOffset : ResponseCodeOffset;
-                ushort code = length >= codeOffset + 2 ? BinaryPrimitives.ReadUInt16LittleEndian(_start.AsSpan(codeOffset)) : (ushort)0;
-                packet(type, code);
+                packet(type, _start.AsSpan(0, (int)Math.Min(length, KeptSize)));
                 _read = 0;
             }
         }

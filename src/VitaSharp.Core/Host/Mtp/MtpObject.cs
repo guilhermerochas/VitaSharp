@@ -8,7 +8,13 @@ internal sealed record MtpObject(ushort Format, uint Size, string Name, uint Par
 {
     public const ushort Undefined = 0x3000, Folder = 0x3001, Jpeg = 0x3801, Mp3 = 0x3009, Mp4 = 0xB982;
 
-    private const int FormatOffset = 4, SizeOffset = 8, WidthOffset = 0x1A, HeightOffset = 0x1E, ParentOffset = 0x26, NameOffset = 0x34;
+    /// <summary>Where the name is in the dataset: its length in characters, its end included, then UTF-16.</summary>
+    public const int NameOffset = 0x34;
+
+    private const int FormatOffset = 4, SizeOffset = 8, WidthOffset = 0x1A, HeightOffset = 0x1E, ParentOffset = 0x26;
+
+    /// <summary>The format a dataset tells.</summary>
+    public static ushort FormatOf(ReadOnlySpan<byte> dataset) => BinaryPrimitives.ReadUInt16LittleEndian(dataset[FormatOffset..]);
 
     public byte[] ToDataset()
     {
@@ -30,7 +36,7 @@ internal sealed record MtpObject(ushort Format, uint Size, string Name, uint Par
     {
         int characters = Math.Max(0, dataset[NameOffset] - 1);
         return new MtpObject(
-            BinaryPrimitives.ReadUInt16LittleEndian(dataset[FormatOffset..]),
+            FormatOf(dataset),
             BinaryPrimitives.ReadUInt32LittleEndian(dataset[SizeOffset..]),
             Encoding.Unicode.GetString(dataset.Slice(NameOffset + 1, characters * 2)),
             BinaryPrimitives.ReadUInt32LittleEndian(dataset[ParentOffset..]),
