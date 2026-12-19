@@ -41,6 +41,8 @@ public sealed unsafe class SdlGamepads : IDisposable
         public readonly PadMotionSample[] Motion = new PadMotionSample[MotionCapacity];
         public int MotionHead, MotionCount;
         public ulong LastMotionUs;
+        /// <summary>The light has a colour <see cref="SetLight"/> gave it (SDL thread only).</summary>
+        public bool LightChanged;
     }
 
     /// <summary>Samples kept per controller (about 0.5 s at SDL's polling rate).</summary>
@@ -191,6 +193,7 @@ public sealed unsafe class SdlGamepads : IDisposable
 
         foreach (var d in _devices.Values)
         {
+            RestoreLight(d);
             Close(d);
         }
 
@@ -318,7 +321,8 @@ public sealed unsafe class SdlGamepads : IDisposable
         };
         return new Device
         {
-            Info = new PadInfo(id, guid, name, kind, isGamepad, touch, model, sdl.JoystickIsVirtual(index) == SdlBool.True, motion),
+            Info = new PadInfo(id, guid, name, kind, isGamepad, touch, model, sdl.JoystickIsVirtual(index) == SdlBool.True, motion,
+                gc != null && sdl.GameControllerHasLED(gc) == SdlBool.True),
             Controller = gc,
             Joystick = js,
         };
@@ -505,12 +509,40 @@ public sealed unsafe class SdlGamepads : IDisposable
     /// <summary>Gives a controller's light a colour; nothing on a controller without one.</summary>
     public void SetLight(int instanceId, byte red, byte green, byte blue)
     {
+        _commands.Enqueue(() =>
+        {
+            if (_devices.TryGetValue(instanceId, out Device? device) && device.Info.HasLight)
+            {
+                device.LightChanged = true;
+                _sdl!.GameControllerSetLED(device.Controller, red, green, blue);
+            }
+        });
     }
 
     /// <summary>Gives a controller's light back its player's colour, if <see cref="SetLight"/> changed it. It also happens
     /// when the backend closes.</summary>
     public void RestoreLight(int instanceId)
     {
+        _commands.Enqueue(() =>
+        {
+            if (_devices.TryGetValue(instanceId, out Device? device))
+            {
+                RestoreLight(device);
+            }
+        });
+    }
+
+    void RestoreLight(Device device)
+    {
+        if (!device.LightChanged)
+        {
+            return;
+        }
+
+        device.LightChanged = false;
+        int player = Math.Max(0, _sdl!.GameControllerGetPlayerIndex(device.Controller));
+        (byte red, byte green, byte blue) = PlayerLights[player % PlayerLights.Length];
+        _sdl.GameControllerSetLED(device.Controller, red, green, blue);
     }
 
     /// <summary>How long one rumble request lasts (the guest renews it while it wants the motors on).</summary>

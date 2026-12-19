@@ -1,4 +1,4 @@
-<!-- pair: user-guide.pt-BR.md sha256=e281ca5fc81825a8c098897cf199709650abc4e9111ca606cf3cb7d781e61c58 -->
+<!-- pair: user-guide.pt-BR.md sha256=fe5796dd235128b76fae5c137f27a19468b2bdb076226f342b8a15311a3e6929 -->
 # User guide
 
 **English** | [Português](user-guide.pt-BR.md)
@@ -174,10 +174,11 @@ More shader options for developers (compile at program load, shader workers, pip
 **Settings > Emulation > Model** (or `--model=pstv`, `VITASHARP_MODEL=pstv`) makes the emulated unit a PlayStation TV
 instead of the PS Vita handheld (PCH-1000, the default): games see a PS TV (several controllers supported), each
 connected controller is a player on ports 1-4 (the keyboard plays with the first controller) and their vibration
-reaches the controllers. A PS TV has no cameras and no motion
+reaches the controllers. A DualShock 4 or DualSense shows the light colour the game asks for, and has its own again when
+the game is paused or closed. A PS TV has no cameras and no motion
 sensor, so games see none and a controller's gyro does not reach them. The PS TV's own system files come with the firmware
 package: if the firmware was installed by an older version of VitaSharp, install it again to have them (the handheld
-model does not use them). HDMI settings and USB host are not emulated yet.
+model does not use them). The network answers as a PS TV on Wi-Fi.
 
 ## Microphone
 

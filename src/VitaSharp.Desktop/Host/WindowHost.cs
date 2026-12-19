@@ -1288,6 +1288,9 @@ public sealed unsafe class WindowHost : IPresentationSurface, IInputBackend, IMu
     /// <summary>The controllers' vibration (sceCtrlSetActuator on a PS TV).</summary>
     public IControllerVibration Vibration => _hostInput;
 
+    /// <summary>The controllers' lights (sceCtrlSetLightBar on a PS TV).</summary>
+    public IControllerLightBar LightBar => _hostInput;
+
     /// <summary>Controller gyroscope/accelerometer for SceMotion.</summary>
     public IMotionSource Motion => _hostInput;
 

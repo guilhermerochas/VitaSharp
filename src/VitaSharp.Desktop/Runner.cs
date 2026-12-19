@@ -573,6 +573,14 @@ public static class Runner
         emu.Host.Input = scripted ?? (IInputBackend)window;
         // a PS TV's controllers vibrate (sceCtrlSetActuator); a script has none
         emu.Host.Vibration = scripted == null ? window.Vibration : null;
+        // and show the colour of its light bar (sceCtrlSetLightBar); closing the controllers gives it back
+        if (scripted == null && emu.Options.Model == VitaSharp.Core.Hle.ConsoleModel.PsTv)
+        {
+            emu.Host.LightBar = window.LightBar;
+            var lightBars = new VitaSharp.Core.Host.ControllerLightBars(window.LightBar);
+            window.Tick += () => lightBars.Update(emu.Vita.Foreground, EmulationPause.IsUserPaused);
+        }
+
         // motion sensors: the controller's gyro (SDL), or the script's tilt steps
         emu.Host.Motion = scripted ?? window.Motion;
         emu.Host.Audio = audio;

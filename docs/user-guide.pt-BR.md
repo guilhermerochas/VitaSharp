@@ -1,4 +1,4 @@
-<!-- pair: user-guide.md sha256=a7afb38a5e16a27561858f87c0301c85098b61c7d847c323be180e3aba5c0fcc -->
+<!-- pair: user-guide.md sha256=6f9d6e22df184b091f65508d95897f00b1aa5a87efabd5a091c20f7ab4ef5199 -->
 # Guia do usuário
 
 [English](user-guide.md) | **Português**
@@ -176,10 +176,11 @@ pipeline): [`docs/development.pt-BR.md`](development.pt-BR.md#opções-de-desenv
 **Configurações > Emulação > Modelo** (ou `--model=pstv`, `VITASHARP_MODEL=pstv`) faz o aparelho emulado ser um
 PlayStation TV em vez do PS Vita portátil (PCH-1000, o padrão): os jogos veem um PS TV (vários controles suportados),
 cada controle conectado é um jogador nas portas 1-4 (o teclado joga junto com o primeiro controle) e a vibração chega
-aos controles. Um PS TV não tem câmeras nem sensor de movimento: os jogos não veem nenhum, e o giroscópio do controle
+aos controles. Um DualShock 4 ou DualSense mostra a cor de luz que o jogo pede, e volta à cor dele quando o jogo é
+pausado ou fechado. Um PS TV não tem câmeras nem sensor de movimento: os jogos não veem nenhum, e o giroscópio do controle
 não chega a eles. Os arquivos de sistema próprios do PS TV vêm no pacote do firmware: se ele foi instalado por
-uma versão antiga do VitaSharp, instale de novo para tê-los (o modelo portátil não os usa). Os ajustes de HDMI e o
-USB host ainda não são emulados.
+uma versão antiga do VitaSharp, instale de novo para tê-los (o modelo portátil não os usa). A rede responde
+como um PS TV no Wi-Fi.
 
 ## Microfone
 

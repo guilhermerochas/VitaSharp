@@ -334,6 +334,8 @@ public static class CaptureContext
         sb.AppendLine(Host.UsbMtpHost.CaptureLine(emu.Host.UsbHost));
         // the PS TV's USB host port (Host/UsbHostPort.cs): how many devices of each kind
         sb.AppendLine(Host.UsbHostPort.CaptureLine(emu.Host.UsbHostPort, emu.Options.Model));
+        // the colour the program asked for each port's light bar, and whether the controller there has one
+        sb.AppendLine(Host.ControllerLightBars.CaptureLine(emu));
         // the Vita's time zone and summer time against the host's (a clock an hour off is read from here)
         sb.AppendLine(Firmware.SystemTimeZone.ClockLine(Hle.Modules.AppUtil.SystemRegistry(emu)));
         // the firmware's modules this session knows, and whether they are the installed firmware's

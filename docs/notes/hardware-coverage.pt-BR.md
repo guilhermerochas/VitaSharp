@@ -1,4 +1,4 @@
-<!-- pair: hardware-coverage.md sha256=bc2b23e04a1e23b61465fca8e08966c43785da2e48d2d2d3ae44cd00979f5f9b -->
+<!-- pair: hardware-coverage.md sha256=b16a00d734d36c08d83929777fc5e327cdfaff07b4dc6aa628fb7584093cded5 -->
 # Cobertura do hardware (SoC e console do PS Vita)
 
 *English: [hardware-coverage.md](hardware-coverage.md).*
@@ -64,15 +64,15 @@ registrado, não é para emular); **ok** coberto.
 | Wi-Fi ad hoc | ad hoc do `SceNetPs`, `pspnet_adhoc`, `sceNetAdhocctl*`, Matching | desligado por padrão; com `--adhoc-lan=on` grupos ad hoc do PSP e PDP entre instâncias na rede local | **(b)**, 1ª parte feita |
 | Bluetooth | `SceBt`, `SceHid` | teclado e mouse: os do host, como dispositivos pareados (`--bt-keyboard-mouse=on`); sem fone, sem controles (`NoHardware.KernelServices.cs`) | **(b)** (fone; controles no item PS TV); teclado/mouse feitos |
 | Porta USB de dispositivo (conector multiuso) | `SceUdcd`, `usbstor*`, `SceUsbMtp`, `usbpspcm`, `usbdev_serial` | cabo desconectado (`0x10`); `VITASHARP_USB_HOST=mtp`: um PC emulado abre uma sessão MTP | **(b)** (Content Manager, armazenamento USB) |
-| Portas USB de host (PS TV) | `SceUsbd`, `SceUsbMass`, `SceUsbAudio`, `SceUsbEtherRtl/Smsc`, `SceUsbServ` | nada conectado por padrão; a porta aceita um microfone USB (`SceUsbAudioIn`, `Host/UsbHostPort.cs`), ainda não ligado ao do host. No sistema normal o 3.74 também aceita DualShock 3/4 por cabo (aqui, portas 1-4) e adaptadores Ethernet; armazenamento USB é só do modo de segurança (`SceUsbMass`) e nenhum driver aceita teclado USB | **(b)**, parte do modelo PS TV (ligar o microfone do host; Ethernet) |
+| Portas USB de host (PS TV) | `SceUsbd`, `SceUsbMass`, `SceUsbAudio`, `SceUsbEtherRtl/Smsc`, `SceUsbServ` | nada conectado por padrão; a porta aceita um microfone USB (`SceUsbAudioIn`, `Host/UsbHostPort.cs`), só por teste: o microfone do host não é oferecido ali. No sistema normal o 3.74 também aceita DualShock 3/4 por cabo (aqui, portas 1-4) e adaptadores Ethernet; armazenamento USB é só do modo de segurança (`SceUsbMass`) e nenhum driver aceita teclado USB | ok; a rede responde como um PS TV no Wi-Fi (seção abaixo) |
 | Slot do cartucho | `sdif` host 1, `gcauthmgr` | dump do cartucho servido por arquivos (`gro0:`/`grw0:`); a autenticação recusa | ok; autenticação (c) |
 | Cartão de memória, eMMC interno | `msif.skprx`, `sdif` host 0, `sdstor.skprx` | partições servidas por arquivos; acesso a setores com log por chamador; arquivos de imagem podem servir o eMMC e o cartão de memória (setores e partições do `sdstor0:`); sem eles o acesso cru falha (`0x803D0000`, `0x8032001A`) | **(b)** |
 | Syscon, energia, bateria, RTC, botões | `syscon.skprx`, `ScePower`, `rtc.skprx` | HLE com bateria, carregador, eventos, timers de ociosidade, botão de energia, alarmes | ok |
 | Saída de áudio, chip de codec, conector de fone | `SceAudio`, `SceCodec` (I2C 0x34), `SceHpremote` | dispositivo de áudio do host; ajustes do codec aceitos; nada no conector | ok |
 | Microfone | `SceAudioin`, `SceCodec` | captura do host (OpenAL Soft no desktop, `AudioRecord` no Android) reamostrada para a taxa da porta no ritmo de grain do guest; silêncio sem dispositivo | feito (era **(b)**) |
-| Controles além do embutido, vibração, light bar | `SceCtrl`, `SceDs3`, `SceHid`, `SceBt` | só a porta 0 (o controle embutido); `sceCtrlSetActuator`/`SetLightBar` ignorados (0; o console responde `0x80340021` à light bar); modelo PS TV: a light bar aceita as portas 1-4 e não mostra nada (portas de DualShock 3); `sceCtrlIsMultiControllerSupported` = 0 | **(b)**, parte do modelo PS TV |
+| Controles além do embutido, vibração, light bar | `SceCtrl`, `SceDs3`, `SceHid`, `SceBt` | só a porta 0 (o controle embutido); `sceCtrlSetActuator`/`SetLightBar` ignorados (0; o console responde `0x80340021` à light bar); modelo PS TV: as portas 1-4 são os controles do host, com vibração e a cor da light bar (`Host/ControllerLightBars.cs`, nos controles cuja luz o SDL muda); `sceCtrlIsMultiControllerSupported` = 0 | **(b)**, parte do modelo PS TV |
 | Interrupções, timers, GPIO, I2C, gerador de clock, registradores pervasive | `intrmgr`, `systimer`, `lowio`, `SceClockgen` | modelos em HLE; os timers do sistema geram interrupções em tempo de guest; GPIO/I2C sem dispositivos atrás | ok |
-| Modelo do console (PCH-1000 / PCH-1100 / PCH-2000 / VTE-1000 PS TV) | SceSblAIMgr, hardware info do syscon, `vs0` por modelo | PCH-1000 CEX ou o modelo PS TV (`ConsoleModel`; sub code 0x201, placa 0x70 no hardware info); a linha `model:` da captura F8 | **(b)** (dispositivos do PS TV; cartão interno do PCH-2000) |
+| Modelo do console (PCH-1000 / PCH-1100 / PCH-2000 / VTE-1000 PS TV) | SceSblAIMgr, hardware info do syscon, `vs0` por modelo | PCH-1000 CEX ou o modelo PS TV (`ConsoleModel`; sub code 0x201, placa 0x70 no hardware info); a linha `model:` da captura F8 | ok; PCH-1100 e PCH-2000 não são modelos aqui (seção abaixo) |
 
 ## Recursos do aparelho e do software do sistema (levantamento de 2026-12-03)
 
@@ -171,8 +171,17 @@ compatibilidade PSP". Impacto: todo título de PSP e PSone, homebrew de PSP, cam
   `ModelSystemFiles`); o modelo PS TV os lê por cima do `vs0`, o portátil nunca, e um firmware instalado antes disso
   precisa ser instalado de novo (a linha `model:` diz). Arquivos que só os pacotes do portátil acrescentam continuam
   visíveis no modelo PS TV. Falta: a conferência com um pacote real (shell e Configurações do PS TV), os dispositivos
-  do PS TV (toque "dummy"; os da câmera e do movimento estão feitos), USB host e Ethernet, a cor da light bar num
-  DualShock 4, os controles no Android.
+  do PS TV (toque "dummy": o mouse continua; os da câmera e do movimento estão feitos), os controles no Android.
+- **Light bar:** como no SceDs3, cada processo tem uma cor por porta, mostrada enquanto ele está na frente; sem ela o
+  DualShock 4 fica com a cor da porta (azul, vermelho, verde, rosa). O `sceCtrlSetLightBar` chega ao DualShock 4 ou
+  DualSense do host pelo SDL; um reset, uma pausa ou o fim do jogo devolvem a cor que o SDL dá àquele jogador, os
+  mesmos quatro tons. No Linux o SDL precisa de acesso ao hidraw do controle; sem isso o controle não tem luz aqui.
+- **Rede:** um PS TV também tem Wi-Fi, então o modelo responde como um PS TV no Wi-Fi. No cabo, o shell do console
+  responde ao `sceNetCtlInetGetInfo` com aparelho 1 (Wi-Fi é 0), o nome de configuração "Ethernet" e `0x80412109` para
+  BSSID, SSID, segurança, RSSI e canal (códigos 6 a 11).
+- **Outros modelos:** o PCH-1100 difere pelo modem 3G, cujo serviço acabou ("sem modem" é o que sobrou dele). O
+  PCH-2000 difere pelo LCD e pelo cartão interno, e os códigos de identidade dele não são conhecidos de uma unidade
+  real. Nenhum dos dois muda o que um jogo faz.
 - **Impacto:** multijogador local com vários controles (títulos que consultam `sceCtrlIsMultiControllerSupported` e
   leem as portas 1-4; quais títulos, a confirmar), vibração nos controles do host, o software de sistema do próprio
   PS TV e os ajustes dele (resolução HDMI, controles, Ethernet).

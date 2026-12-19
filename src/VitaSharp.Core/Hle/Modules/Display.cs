@@ -1001,18 +1001,54 @@ public sealed partial class Ctrl : HleModule
 
     /// <summary>
     /// (int port, r, g, b): the colour of a controller's light bar. SceCtrl 3.74 hands it to the controller driver: on a PS
-    /// TV SceDs3 (read in the module, study only) takes ports 1-4 (else 0x80340001) and answers 0, sending the colour only
-    /// to a DualShock 4. The ports here are DualShock 3 controllers, which have no light bar, and the host has no way to
-    /// set one: nothing is shown. A handheld has no driver and the console answers 0x80340021; here it stays 0.
+    /// TV SceDs3 (read in the module, study only) takes ports 1-4 (else 0x80340001) and answers 0; it keeps the colour for
+    /// the process and the port, with or without a controller there, and shows it on a DualShock 4 while the process is in
+    /// front. Here the front-end shows it on a controller with a light (<see cref="Host.ControllerLightBars"/>). A handheld
+    /// has no driver and the console answers 0x80340021; here it stays 0.
     /// </summary>
     [Hle]
-    int sceCtrlSetLightBar(int port, byte r, byte g, byte b) => LightBarResult(port);
+    int sceCtrlSetLightBar(int port, byte r, byte g, byte b) => KeepLightBar(port, LightBarAsked | (r << 16) | (g << 8) | b);
 
     /// <summary>(int port): back to the port's own colour; the checks of sceCtrlSetLightBar.</summary>
     [Hle]
-    int sceCtrlResetLightBar(int port) => LightBarResult(port);
+    int sceCtrlResetLightBar(int port) => KeepLightBar(port, 0);
 
-    private int LightBarResult(int port) => PsTv && port is < 1 or > 4 ? ERR_INVALID_ARG : 0;
+    /// <summary>Set in a port's entry while the program asks for a colour there (black is a colour too).</summary>
+    const int LightBarAsked = 1 << 24;
+
+    /// <summary>What the program asked of the light bar of ports 1-4 (a PS TV): <see cref="LightBarAsked"/> and 0xRRGGBB,
+    /// or 0 for the port's own colour.</summary>
+    [VitaSharp.Core.SaveState.SnapshotMissing] // states of builds before it: the ports' own colours
+    int[] _lightBars = new int[4];
+
+    int KeepLightBar(int port, int entry)
+    {
+        if (!PsTv)
+        {
+            return 0;
+        }
+
+        if (port is < 1 or > 4)
+        {
+            return ERR_INVALID_ARG;
+        }
+
+        if (_lightBars.Length < 4)
+        {
+            _lightBars = new int[4]; // a state of an earlier build has none
+        }
+
+        Volatile.Write(ref _lightBars[port - 1], entry);
+        return 0;
+    }
+
+    /// <summary>The colour (0xRRGGBB) the program asked for on port 1-4, -1 for the port's own.</summary>
+    internal int LightBarColour(int port)
+    {
+        int[] entries = _lightBars;
+        int entry = port <= entries.Length ? Volatile.Read(ref entries[port - 1]) : 0;
+        return entry == 0 ? -1 : entry & 0xFFFFFF;
+    }
     /// <summary>FW 3.74 SceCtrl asks SceSysroot for the model's capability: 1 on a PS TV, 0 on a handheld.</summary>
     [Hle] int sceCtrlIsMultiControllerSupported() => PsTv ? 1 : 0;
     [Hle] int sceCtrlSingleControllerMode(int mode) => 0;
