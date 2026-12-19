@@ -566,10 +566,51 @@ static void library_decode_mode(void)
                  (unsigned int)unknownBitResult, (unsigned int)unknownTypeResult, (unsigned int)resetResult);
 }
 
+/*
+ * The MPEG-4 part 2 decoder's codec type is 0x1002 (FW 3.74 SceAvcodec), its query's third word the bytes of the bitstream
+ * buffer (at most 0x17C000), its errors 0x806209xx. The same type is refused by the H.264 decoder and by the public library
+ * call, and H.264's own query answers as before. VitaSDK has the stub but no declaration.
+ */
+int sceM4vdecQueryDecoderMemSize(SceVideodecType codec, const uint32_t *query, uint32_t *memorySize);
+
+#define VIDEODEC_TYPE_HW_M4VDEC 0x1002
+#define VIDEODEC_TYPE_UNKNOWN 0x2001
+#define M4VDEC_ERROR_INVALID_PARAM 0x80620902
+#define M4VDEC_BITSTREAM_BYTES 0x38000
+#define M4VDEC_BITSTREAM_TOO_LARGE 0x17C001
+
+static void mpeg4_decoder_type(void)
+{
+    uint32_t query[3] = {1280, 720, M4VDEC_BITSTREAM_BYTES};
+    uint32_t memorySize = 0;
+    int acceptedResult = sceM4vdecQueryDecoderMemSize((SceVideodecType)VIDEODEC_TYPE_HW_M4VDEC, query, &memorySize);
+    uint32_t ignoredSize = 0;
+    int unknownResult = sceM4vdecQueryDecoderMemSize((SceVideodecType)VIDEODEC_TYPE_UNKNOWN, query, &ignoredSize);
+    int h264TypeResult = sceM4vdecQueryDecoderMemSize(SCE_VIDEODEC_TYPE_HW_AVCDEC, query, &ignoredSize);
+    query[2] = M4VDEC_BITSTREAM_TOO_LARGE;
+    int bitstreamResult = sceM4vdecQueryDecoderMemSize((SceVideodecType)VIDEODEC_TYPE_HW_M4VDEC, query, &ignoredSize);
+    result_check(AREA, "mpeg4_decoder_type",
+                 acceptedResult == 0 && memorySize > 0 && unknownResult == (int)M4VDEC_ERROR_INVALID_PARAM &&
+                     h264TypeResult == (int)M4VDEC_ERROR_INVALID_PARAM && bitstreamResult == (int)M4VDEC_ERROR_INVALID_PARAM,
+                 "0x1002 0x%08X (%s), 0x2001 0x%08X, 0x1001 0x%08X, large bitstream 0x%08X", (unsigned int)acceptedResult,
+                 memorySize > 0 ? "size given" : "no size", (unsigned int)unknownResult, (unsigned int)h264TypeResult,
+                 (unsigned int)bitstreamResult);
+
+    SceAvcdecQueryDecoderInfo h264Query = {.horizontal = 1280, .vertical = 720, .numOfRefFrames = 3};
+    SceAvcdecDecoderInfo h264Info = {0};
+    int h264Result = sceAvcdecQueryDecoderMemSize(SCE_VIDEODEC_TYPE_HW_AVCDEC, &h264Query, &h264Info);
+    int wrongTypeResult =
+        sceAvcdecQueryDecoderMemSize((SceVideodecType)VIDEODEC_TYPE_HW_M4VDEC, &h264Query, &h264Info);
+    result_check(AREA, "h264_decoder_type", h264Result == 0 && h264Info.frameMemSize > 0 && wrongTypeResult < 0,
+                 "0x1001 0x%08X (%s), 0x1002 0x%08X", (unsigned int)h264Result,
+                 h264Info.frameMemSize > 0 ? "size given" : "no size", (unsigned int)wrongTypeResult);
+}
+
 void test_video_run(void)
 {
     results_clear_area(AREA);
     library_decode_mode();
+    mpeg4_decoder_type();
     app_show_progress("Video", "sceAvPlayer: movie to its end, then skipped");
     int moduleResult = sceSysmoduleLoadModule(SCE_SYSMODULE_AVPLAYER);
     int loaded = sceSysmoduleIsLoaded(SCE_SYSMODULE_AVPLAYER);

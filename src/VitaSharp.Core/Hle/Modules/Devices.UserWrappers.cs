@@ -17,14 +17,14 @@ public sealed partial class Videodec
     [Hle("sceAvcdecDecodeWithWorkPicture")] int DecodeWithWorkUser(uint ctrl, uint au, uint array, uint work) => sceAvcdecDecodeThroughEntry(ctrl, au, array);
     [Hle("sceAvcdecDecodeSetUserDataSei1FieldMemSizeNongameapp")] int SetUserDataSeiMemSizeUser(uint ctrl, int size) => SetMode(ctrl, 5, size);
     [Hle("sceAvcdecGetSeiUserDataNongameapp")] int GetSeiUserDataUser(uint ctrl, uint data, uint info) => GetSeiUserDataThroughEntry(ctrl, data, info);
-    [Hle("sceAvcdecRegisterCallbackNongameapp")] int RegisterCallbackUser(uint ctrl, uint cb, uint arg) => RegisterCallbackThroughEntry(ctrl, cb, arg);
+    [Hle("sceAvcdecRegisterCallbackNongameapp")] int RegisterCallbackUser(uint ctrl, uint callback, uint events) => RegisterCallbackThroughEntry(ctrl, callback, events);
     [Hle("sceAvcdecSetRecoveryPointSEIMode")] int SetRecoveryPointSeiModeUser(uint codecType, int mode) => SetLibraryMode("sceAvcdecSetRecoveryPointSEIMode", codecType, 2, mode, 1);
-    [Hle("sceAvcdecUnregisterCallbackNongameapp")]
+    [Hle("sceAvcdecUnregisterCallbackNongameapp")] int UnregisterCallbackUser(uint ctrl) => UnregisterCallbackThroughEntry(ctrl);
     [Hle("sceAvcdecUnregisterCallbackWithCbidInternal")]
     [Hle("sceAvcdecUnregisterCallbackWithCbidNongameapp")]
-    int UnregisterCallbackUser(uint ctrl, uint cbid) => UnregisterCallbackThroughEntry(ctrl, cbid);
+    int UnregisterCallbackWithCbidUser(uint ctrl, uint cbid) => UnregisterCallbackWithCbidThroughEntry(ctrl, cbid);
     [Hle("sceM4vdecCreateDecoder")] int M4vCreateDecoderUser(uint codecType, uint ctrl, uint query) => M4vCreateDecoderThroughEntry(codecType, ctrl, query);
-    [Hle("sceM4vdecDecodeStop")] int M4vDecodeStopUser(uint ctrl, uint array) => sceAvcdecDecodeStopThroughEntry(ctrl, array);
+    [Hle("sceM4vdecDecodeStop")] int M4vDecodeStopUser(uint ctrl, uint array) => M4vDecodeStopThroughEntry(ctrl, array);
     [Hle("sceVideodecQueryInstanceNongameapp")] int QueryInstanceUser(uint query) => QueryInstanceThroughEntry(query);
 }
 

@@ -10,6 +10,7 @@ namespace VitaSharp.Core.Hle.Modules;
 /// RGBA/BGRA with colour-space conversion). Layouts: SceAvcdecCtrl {handle, frameBuf{p,size}} 12 bytes,
 /// SceAvcdecAu {pts, dts, es{p,size}} 24 bytes, SceAvcdecArrayPicture {numOfOutput, numOfElm, pPicture} and
 /// SceAvcdecPicture {size, frame (0x40 bytes, pPicture[2] at +0x38), info (pts at +0x58)} 100 bytes.
+/// MPEG-4 part 2 decoders (Videodec.Mpeg4.cs) share the decoder list and the output code.
 /// </summary>
 public sealed partial class Videodec : HleModule
 {
@@ -21,6 +22,8 @@ public sealed partial class Videodec : HleModule
     {
         public IVideoDecoder? Codec;
         public uint MaxWidth, MaxHeight;
+        /// <summary>An MPEG-4 part 2 decoder (sceM4vdecCreateDecoder); otherwise H.264.</summary>
+        public bool Mpeg4;
         public DecodedPicture? Last;
         /// <summary>A picture came out since the decoder was created or flushed (see Output's repeatIfLate).</summary>
         public bool Started;
@@ -59,7 +62,7 @@ public sealed partial class Videodec : HleModule
 
         public void Remember(ReadOnlySpan<byte> unit, long pts)
         {
-            if (StartsIdr(unit)) { ReplayBytes = 0; ReplayUnits.Clear(); ReplayValid = true; }
+            if (Mpeg4 ? StartsIntraVop(unit) : StartsIdr(unit)) { ReplayBytes = 0; ReplayUnits.Clear(); ReplayValid = true; }
             if (!ReplayValid) return;
             if (ReplayBytes + unit.Length > MaxReplayBytes) { ReplayValid = false; ReplayUnits.Clear(); ReplayBytes = 0; return; }
             if (Replay.Length < ReplayBytes + unit.Length) Array.Resize(ref Replay, Math.Max(ReplayBytes + unit.Length, Math.Max(256 << 10, Replay.Length * 2)));
@@ -119,8 +122,9 @@ public sealed partial class Videodec : HleModule
     [SnapshotMissing]
     string? _lastDeleted;
 
-    /// <summary>The F8 capture's lines: the H.264 decoders of every process, the codec behind each, the last call's result
-    /// and the time of the last unit sent and of the last picture out (where the playback stopped).</summary>
+    /// <summary>The F8 capture's lines: the H.264 and MPEG-4 decoders of every process, the codec behind each, the last
+    /// call's result, the time of the last unit sent and of the last picture out (where the playback stopped), and whether
+    /// the player registered a callback for the pictures.</summary>
     public static IEnumerable<string> CaptureLines(Kernel.VitaSystem system)
     {
         foreach (Emulator process in system.Processes)
@@ -130,7 +134,7 @@ public sealed partial class Videodec : HleModule
                 string[] live;
                 lock (module._decoders)
                 {
-                    live = module._decoders.Values.Select(static decoder => DecoderLine(decoder, "open")).ToArray();
+                    live = module._decoders.Select(entry => module.DecoderLine(entry.Key, entry.Value, "open")).ToArray();
                 }
 
                 foreach (string line in module._lastDeleted is { } deleted ? live.Append(deleted) : live)
@@ -146,11 +150,11 @@ public sealed partial class Videodec : HleModule
         }
     }
 
-    static string DecoderLine(Decoder decoder, string state)
+    string DecoderLine(uint handle, Decoder decoder, string state)
     {
         static string At(long pts) => pts == long.MinValue ? "none" : FormattableString.Invariant($"{pts / 90000.0:F2} s");
-        return $"H.264 {decoder.MaxWidth}x{decoder.MaxHeight} {state}, codec {decoder.Codec?.Name ?? "MISSING"}, {decoder.Calls} calls ({decoder.Empty} without a picture), "
-            + $"last result 0x{decoder.LastResult:X8}, last unit at {At(decoder.AuPts)}, last picture at {At(decoder.LastTakenPts)}";
+        return $"{(decoder.Mpeg4 ? "MPEG-4" : "H.264")} {decoder.MaxWidth}x{decoder.MaxHeight} {state}, codec {decoder.Codec?.Name ?? "MISSING"}, {decoder.Calls} calls ({decoder.Empty} without a picture), "
+            + $"last result 0x{decoder.LastResult:X8}, last unit at {At(decoder.AuPts)}, last picture at {At(decoder.LastTakenPts)}, {CallbackText(handle)}";
     }
 
     /// <summary>
@@ -163,33 +167,34 @@ public sealed partial class Videodec : HleModule
     DecodedPicture? _carryOver;
     uint _nextHandle = 1;
 
-    [Hle("sceVideodecInitLibraryInternal")]
-    [Hle("_sceVideodecInitLibraryInternal")]
+    /// <summary>The H.264 library (the only codec of the public calls; the Internal ones are in Videodec.Mpeg4.cs).</summary>
+    static int InitAvcLibrary(uint codecType) => codecType == TYPE_HW_AVCDEC ? 0 : ERR_INVALID_PARAM;
+
     [Hle("sceVideodecInitLibraryNongameapp")]
     [Hle("_sceVideodecInitLibraryNongameapp")]
     [Hle("_sceVideodecInitLibrary")]
-    [Hle] int sceVideodecInitLibrary(uint codecType, uint initInfo) => codecType == TYPE_HW_AVCDEC ? 0 : ERR_INVALID_PARAM;
-    [Hle("sceVideodecInitLibraryWithUnmapMemInternal")]
-    [Hle("_sceVideodecInitLibraryWithUnmapMemInternal")]
+    [Hle] int sceVideodecInitLibrary(uint codecType, uint initInfo) => InitAvcLibrary(codecType);
     [Hle("sceVideodecInitLibraryWithUnmapMemNongameapp")]
     [Hle("_sceVideodecInitLibraryWithUnmapMemNongameapp")]
     [Hle("_sceVideodecInitLibraryWithUnmapMem")]
-    [Hle] int sceVideodecInitLibraryWithUnmapMem(uint codecType, uint initInfo, uint memInfo) => codecType == TYPE_HW_AVCDEC ? 0 : ERR_INVALID_PARAM;
+    [Hle] int sceVideodecInitLibraryWithUnmapMem(uint codecType, uint initInfo, uint memInfo) => InitAvcLibrary(codecType);
     [Hle("_sceVideodecTermLibrary")]
     [Hle] int sceVideodecTermLibrary(uint codecType) => 0;
 
     /// <summary>Memory the codec library needs for its own state; the decoding happens host-side.</summary>
-    [Hle("sceVideodecQueryMemSizeInternal")]
-    [Hle("_sceVideodecQueryMemSizeInternal")]
+    const uint LibraryMemory = 0x40000;
+
     [Hle("sceVideodecQueryMemSizeNongameapp")]
     [Hle("_sceVideodecQueryMemSizeNongameapp")]
     [Hle("_sceVideodecQueryMemSize")]
     [Hle]
-    int sceVideodecQueryMemSize(uint codecType, uint initInfo, uint memInfo)
+    int sceVideodecQueryMemSize(uint codecType, uint initInfo, uint memInfo) => QueryAvcLibraryMemory(codecType, memInfo);
+
+    static int QueryAvcLibraryMemory(uint codecType, uint memInfo)
     {
         if (codecType != TYPE_HW_AVCDEC) return ERR_INVALID_PARAM;
         if (memInfo == 0) return ERR_INVALID_POINTER;
-        GuestMemory.W32(memInfo, 0x40000);
+        GuestMemory.W32(memInfo, LibraryMemory);
         return 0;
     }
 
@@ -254,11 +259,23 @@ public sealed partial class Videodec : HleModule
         var d = Find(ctrl, out int err);
         if (d == null) return err;
         if (au == 0 || array == 0) return ERR_INVALID_POINTER;
+        lock (d)
+        {
+            return DecodeUnit(d, au, array);
+        }
+    }
+
+    int DecodeUnit(Decoder d, uint au, uint array)
+    {
         long pts = ((long)GuestMemory.R32(au) << 32) | GuestMemory.R32(au + 4);
         uint es = GuestMemory.R32(au + 16), size = GuestMemory.R32(au + 20);
         long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
         long? stamp = null;
-        if (d.Codec != null && es != 0 && size != 0)
+        if (d.Mpeg4)
+        {
+            SendMpeg4(d, es, size, pts);
+        }
+        else if (d.Codec != null && es != 0 && size != 0)
         {
             var unit = GuestMemory.Span(es, (int)size);
             if (ParameterSets(unit) is { } ps) d.ParamSets = ps;
@@ -340,7 +357,7 @@ public sealed partial class Videodec : HleModule
         {
             uint picture = GuestMemory.R32(list + n * 4);
             if (picture == 0) return false;
-            WritePicture(picture, pic, stampPts);
+            WritePicture(picture, pic, stampPts, d.Mpeg4);
             if (d.Last != null && d.Last != pic) d.Codec!.Recycle(d.Last); // its planes were already written out
             d.Last = pic;
             d.Started = true;
@@ -382,14 +399,14 @@ public sealed partial class Videodec : HleModule
         bool repeatAllowed = d.Delivered >= 2 || !d.StreamReorders || s_fillRepeat;
         if (n == 0 && repeatIfLate && repeatAllowed && d.Started && d.Last != null && d.Codec is { Asynchronous: true } && capacity > 0 && GuestMemory.R32(list) is var first && first != 0)
         {
-            WritePicture(first, d.Last, stampPts);
+            WritePicture(first, d.Last, stampPts, d.Mpeg4);
             d.Repeats++;
             n = 1;
         }
         if (n == 0 && repeatIfLate && s_carryOver && !d.Started && (d.Last ?? _carryOver) is { } carried && d.Codec is { Asynchronous: true } && capacity > 0
             && GuestMemory.R32(list) is var firstPic && firstPic != 0)
         {
-            WritePicture(firstPic, carried, stampPts);
+            WritePicture(firstPic, carried, stampPts, d.Mpeg4);
             d.CarriedOver++;
             n = 1;
         }
@@ -404,12 +421,21 @@ public sealed partial class Videodec : HleModule
     {
         var d = Find(ctrl, out int err);
         if (d == null) return err;
-        d.Codec?.Flush();
-        d.Forget();
-        d.Started = false;
-        d.Delivered = 0;
-        d.AuPts = long.MinValue; d.AuReordered = false;
-        return array == 0 ? 0 : Output(d, array);
+        uint handle = GuestMemory.R32(ctrl);
+        int result, waiting;
+        lock (d)
+        {
+            d.Codec?.Flush();
+            d.Forget();
+            d.Started = false;
+            d.Delivered = 0;
+            d.AuPts = long.MinValue; d.AuReordered = false;
+            result = array == 0 ? 0 : Output(d, array);
+            waiting = QueuePictures(d, handle);
+        }
+
+        NotifyPictures(handle, waiting);
+        return result;
     }
 
     [Hle("_sceAvcdecDecodeFlush")]
@@ -418,13 +444,17 @@ public sealed partial class Videodec : HleModule
     {
         var d = Find(ctrl, out int err);
         if (d == null) return err;
-        foreach (var q in d.Ready) d.Codec?.Recycle(q);
-        d.Ready.Clear();
-        d.Codec?.Reset();
-        d.Forget();
-        d.Started = false;
-        d.Delivered = 0;
-        d.AuPts = long.MinValue; d.AuReordered = false;
+        lock (d)
+        {
+            foreach (var q in d.Ready) d.Codec?.Recycle(q);
+            d.Ready.Clear();
+            d.Codec?.Reset();
+            d.Forget();
+            d.Started = false;
+            d.Delivered = 0;
+            d.AuPts = long.MinValue; d.AuReordered = false;
+        }
+
         return 0;
     }
 
@@ -442,19 +472,30 @@ public sealed partial class Videodec : HleModule
     {
         if (ctrl == 0) return ERR_INVALID_POINTER;
         Decoder? d;
+        uint handle = GuestMemory.R32(ctrl);
         lock (_decoders)
-            if (!_decoders.Remove(GuestMemory.R32(ctrl), out d)) return ERR_INVALID_PARAM;
-        _lastDeleted = DecoderLine(d, "closed");
+        {
+            if (!_decoders.Remove(handle, out d)) return ERR_INVALID_PARAM;
+            _mpeg4Decoders.Remove(handle);
+        }
+
+        _lastDeleted = DecoderLine(handle, d, "closed");
+        RemoveCallbacks(handle, AnyCallback);
         if (d.Calls > 0)
             Log.Info($"sceAvcdec: decoder {d.Codec?.Name ?? "none"} deleted after {d.Calls} decode calls, {d.Repeats} pictures repeated, {d.Dropped} dropped, {d.Empty} calls without a picture ({d.CarriedOver} answered with the previous decoder's last picture), " +
                      $"{d.CallTicks * 1000.0 / System.Diagnostics.Stopwatch.Frequency / Math.Max(1, d.Calls):F1} ms per call over {(d.LastCall - d.FirstCall) * 1000.0 / System.Diagnostics.Stopwatch.Frequency:F0} ms, " +
                      $"slowest call {d.MaxCallTicks * 1000.0 / System.Diagnostics.Stopwatch.Frequency:F1} ms{(d.AuReordered ? ", units out of pts order" : "")}");
         if (d.Codec is { Asynchronous: true } && d.Last != null) _carryOver = d.Last; // kept out of the closed decoder's pool
-        d.Codec?.Dispose();
+        lock (d) // another thread may still be in a call on this decoder
+        {
+            d.Codec?.Dispose();
+            d.Codec = null;
+        }
+
         return 0;
     }
 
-    static void WritePicture(uint picture, DecodedPicture p, long? stampPts = null)
+    static void WritePicture(uint picture, DecodedPicture p, long? stampPts, bool mpeg4)
     {
         uint frame = picture + 4;
         uint pixelType = GuestMemory.R32(frame);
@@ -468,8 +509,9 @@ public sealed partial class Videodec : HleModule
         for (uint o = 24; o < 40; o += 4) GuestMemory.W32(frame + o, 0); // no cropping
         // info.pts (upper, lower)
         long outPts = stampPts ?? p.Pts;
-        GuestMemory.W32(picture + 0x5C, (uint)(outPts >> 32));
-        GuestMemory.W32(picture + 0x60, (uint)outPts);
+        uint ptsAt = picture + (mpeg4 ? Mpeg4PicturePtsOffset : 0x5C);
+        GuestMemory.W32(ptsAt, (uint)(outPts >> 32));
+        GuestMemory.W32(ptsAt + 4, (uint)outPts);
         if (dst == 0) return;
         int cw = (p.Width + 1) / 2;
         switch (pixelType & 0x38)

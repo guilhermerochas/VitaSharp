@@ -9,12 +9,9 @@ namespace VitaSharp.Core.Hle.Modules;
 // control block (0xC), the access unit (0x18; 0x30 for the NAL-unit forms), the picture array (0xC) or a picture
 // (0x64 AVC, 0x7C its Internal form, 0x5C MPEG-4) in and out. The Internal/Nongameapp forms are the system
 // applications' entries to the same decoder (they only differ in the memory the kernel takes the decoder from).
-// MPEG-4 part 2 (M4vdec, the Videos application's .mp4 files) decodes through FFmpeg like H.264.
+// MPEG-4 part 2 (M4vdec) is in Videodec.Mpeg4.cs, the picture callbacks in Videodec.Callbacks.cs.
 public sealed partial class Videodec
 {
-    const uint TYPE_HW_M4VDEC = 0x2001;
-
-    readonly Dictionary<uint, (uint Callback, uint Arg)> _callbacks = new();
     readonly Dictionary<int, int> _config = new();
 
     // ---- AVC: split decode (unit in, pictures out separately) and the system forms
@@ -36,12 +33,20 @@ public sealed partial class Videodec
             return ERR_INVALID_POINTER;
         }
 
-        Feed(d, au);
+        uint handle = GuestMemory.R32(ctrl);
+        int waiting;
+        lock (d)
+        {
+            Feed(d, au);
+            waiting = QueuePictures(d, handle);
+        }
+
         if (ready != 0)
         {
             GuestMemory.W32(ready, d.Codec != null ? 1u : 0u);
         }
 
+        NotifyPictures(handle, waiting);
         return 0;
     }
 
@@ -82,13 +87,16 @@ public sealed partial class Videodec
             return ERR_INVALID_POINTER;
         }
 
-        int r = Output(d, array);
-        if (more != 0)
+        lock (d)
         {
-            GuestMemory.W32(more, (uint)d.Ready.Count);
-        }
+            int r = Output(d, array);
+            if (more != 0)
+            {
+                GuestMemory.W32(more, (uint)d.Ready.Count);
+            }
 
-        return r;
+            return r;
+        }
     }
 
     /// <summary>(ctrl, array, workArray, timeout): the same with a work picture the hardware writes the reference
@@ -116,9 +124,8 @@ public sealed partial class Videodec
     /// <summary>SceAvcdecPicture's byte that tells a complete picture (bit 0), filled by the Internal form only.</summary>
     const uint PictureCompleteOffset = 0x59;
 
-    /// <summary>(ctrl, const SceAvcdecNalAu *au 0x30, ...): an access unit given as NAL units (Remote Play / PS4
-    /// Link streams). The block starts like SceAvcdecAu (pts, dts, es pointer and size): the NAL units of the unit,
-    /// Annex B or 4-byte length prefixed (converted to start codes).</summary>
+    /// <summary>(ctrl, const SceAvcdecNalAu *au 0x30, ...): an access unit given as NAL units (Remote Play, PS4 Link, the
+    /// Videos application's H.264 movies). <see cref="FeedNal"/> reads the block.</summary>
     [Hle("_sceAvcdecDecodeNalAu")]
     int DecodeNalAu(uint ctrl, uint au, uint array)
     {
@@ -133,8 +140,11 @@ public sealed partial class Videodec
             return ERR_INVALID_POINTER;
         }
 
-        FeedNal(d, au);
-        return Output(d, array, repeatIfLate: true);
+        lock (d)
+        {
+            int fed = FeedNal(d, au);
+            return fed != 0 ? fed : Output(d, array, repeatIfLate: true);
+        }
     }
 
     [Hle("_sceAvcdecDecodeNalAuWithWorkPicture")]
@@ -156,28 +166,117 @@ public sealed partial class Videodec
             return ERR_INVALID_POINTER;
         }
 
-        FeedNal(d, au);
+        uint handle = GuestMemory.R32(ctrl);
+        int waiting;
+        lock (d)
+        {
+            int fed = FeedNal(d, au);
+            if (fed != 0)
+            {
+                return fed;
+            }
+
+            waiting = QueuePictures(d, handle);
+        }
+
         if (ready != 0)
         {
             GuestMemory.W32(ready, d.Codec != null ? 1u : 0u);
         }
 
+        NotifyPictures(handle, waiting);
         return 0;
     }
 
-    void FeedNal(Decoder d, uint au)
+    /// <summary>
+    /// SceAvcdecNalAu (SceAvcodec and SceCodecEngineWrapper 3.74, read in the modules, study only): pts, dts, the SPS at
+    /// +0x10 and the PPS at +0x18 (pointer, size; no start code or length), the unit at +0x20 (pointer, size; NAL units
+    /// each behind a big-endian length), the bytes of that length at +0x28 (1, 2 or 4, else 0x80620002) and at +0x2C which
+    /// parameter sets are given (bit 0 the SPS, bit 1 the PPS). A block with no unit at +0x20 and no parameter sets is taken
+    /// as a plain SceAvcdecAu (the unit at +0x10), as these calls read every block before.
+    /// </summary>
+    int FeedNal(Decoder d, uint au)
     {
         long pts = ((long)GuestMemory.R32(au) << 32) | GuestMemory.R32(au + 4);
-        uint es = GuestMemory.R32(au + 16), size = GuestMemory.R32(au + 20);
-        if (d.Codec == null || es == 0 || size == 0)
+        uint unit = GuestMemory.R32(au + 0x20), unitSize = GuestMemory.R32(au + 0x24);
+        uint lengthBytes = GuestMemory.R32(au + 0x28), given = GuestMemory.R32(au + 0x2C);
+        byte[] stream;
+        if (unit == 0 && given == 0)
+        {
+            uint es = GuestMemory.R32(au + 16), size = GuestMemory.R32(au + 20);
+            if (d.Codec == null || es == 0 || size == 0)
+            {
+                return 0;
+            }
+
+            stream = ToAnnexB(GuestMemory.ReadSpan(es, (int)size));
+        }
+        else
+        {
+            if (lengthBytes is not (1 or 2 or 4))
+            {
+                return ERR_INVALID_PARAM;
+            }
+
+            if (d.Codec == null || unit == 0 || unitSize == 0)
+            {
+                return 0;
+            }
+
+            var annexB = new List<byte>((int)unitSize + 64);
+            if ((given & 1) != 0)
+            {
+                AppendNal(annexB, GuestMemory.R32(au + 0x10), GuestMemory.R32(au + 0x14));
+            }
+
+            if ((given & 2) != 0)
+            {
+                AppendNal(annexB, GuestMemory.R32(au + 0x18), GuestMemory.R32(au + 0x1C));
+            }
+
+            AppendNals(annexB, GuestMemory.ReadSpan(unit, (int)unitSize), (int)lengthBytes);
+            stream = annexB.ToArray();
+        }
+
+        d.Codec.Send(stream, pts);
+        d.AuPts = pts;
+        d.Calls++;
+        return 0;
+    }
+
+    static void AppendNal(List<byte> annexB, uint nal, uint size)
+    {
+        if (nal == 0 || size == 0)
         {
             return;
         }
 
-        var data = GuestMemory.ReadSpan(es, (int)size);
-        d.Codec.Send(ToAnnexB(data), pts);
-        d.AuPts = pts;
-        d.Calls++;
+        annexB.AddRange([0, 0, 0, 1]);
+        annexB.AddRange(GuestMemory.ReadSpan(nal, (int)size));
+    }
+
+    /// <summary>The NAL units of <paramref name="data"/>, each behind a big-endian length of <paramref name="lengthBytes"/>
+    /// bytes, with start codes instead; a length past the end stops there.</summary>
+    static void AppendNals(List<byte> annexB, ReadOnlySpan<byte> data, int lengthBytes)
+    {
+        while (data.Length > lengthBytes)
+        {
+            uint length = 0;
+            for (int index = 0; index < lengthBytes; index++)
+            {
+                length = length << 8 | data[index];
+            }
+
+            data = data[lengthBytes..];
+            if (length == 0 || length > data.Length)
+            {
+                return;
+            }
+
+            annexB.AddRange([0, 0, 0, 1]);
+            annexB.AddRange(data[..(int)length]);
+            data = data[(int)length..];
+        }
     }
 
     /// <summary>NAL units with 4-byte big-endian length prefixes become Annex B (00 00 00 01 start codes); data that
@@ -283,7 +382,7 @@ public sealed partial class Videodec
     int SetDecodeModeInternal(uint codecType, int mode)
     {
         const string Function = "sceAvcdecSetDecodeModeInternal";
-        if (codecType != TYPE_M4V_LIBRARY)
+        if (codecType != TYPE_HW_M4VDEC)
         {
             return SetLibraryMode(Function, codecType, 0, mode, ~0x71u);
         }
@@ -296,9 +395,6 @@ public sealed partial class Videodec
         KeepLibraryMode(codecType, 0, mode);
         return 0;
     }
-
-    /// <summary>SceAvcodec's library type of MPEG-4 part 2.</summary>
-    const uint TYPE_M4V_LIBRARY = 0x1002;
 
     /// <summary>(SceVideodecType type, int mode 0 or 1): an interlaced (field) stream.</summary>
     [Hle("sceAvcdecSetInterlacedStreamMode")]
@@ -360,45 +456,6 @@ public sealed partial class Videodec
 
         GuestMemory.W32(data, 0);
         return 0;
-    }
-
-    // ---- callbacks (the player is told when a picture is ready); the decode calls here answer at once
-    [Hle("sceAvcdecRegisterCallbackInternal")]
-    [Hle("_sceAvcdecRegisterCallbackInternal")]
-    [Hle("_sceAvcdecRegisterCallbackNongameapp")]
-    int RegisterCallback(uint ctrl, uint callback, uint arg)
-    {
-        var d = Find(ctrl, out int err);
-        if (d == null)
-        {
-            return err;
-        }
-
-        lock (_callbacks)
-        {
-            _callbacks[GuestMemory.R32(ctrl)] = (callback, arg);
-        }
-
-        return 0;
-    }
-
-    [Hle("sceAvcdecUnregisterCallbackInternal")]
-    [Hle("_sceAvcdecUnregisterCallbackInternal")]
-    [Hle("_sceAvcdecUnregisterCallbackNongameapp")]
-    [Hle("_sceAvcdecUnregisterCallbackWithCbidInternal")]
-    [Hle("_sceAvcdecUnregisterCallbackWithCbidNongameapp")]
-    int UnregisterCallback(uint ctrl, uint cbid)
-    {
-        var d = Find(ctrl, out int err);
-        if (d == null)
-        {
-            return err;
-        }
-
-        lock (_callbacks)
-        {
-            return _callbacks.Remove(GuestMemory.R32(ctrl)) ? 0 : ERR_INVALID_PARAM;
-        }
     }
 
     /// <summary>(int key, int value): a library-wide decoder setting, kept.</summary>
@@ -511,92 +568,4 @@ public sealed partial class Videodec
         GuestMemory.W32(df + 20, h);
         return 0;
     }
-
-    // ---- MPEG-4 part 2 (M4vdec): the same control/picture blocks as AVC
-    [Hle("sceM4vdecQueryDecoderMemSize")]
-    [Hle("_sceM4vdecQueryDecoderMemSize")]
-    [Hle("sceM4vdecQueryDecoderMemSizeInternal")]
-    [Hle("_sceM4vdecQueryDecoderMemSizeInternal")]
-    int M4vQueryDecoderMemSize(uint codecType, uint query, uint info)
-    {
-        if (codecType != TYPE_HW_M4VDEC)
-        {
-            return ERR_INVALID_PARAM;
-        }
-
-        if (query == 0 || info == 0)
-        {
-            return ERR_INVALID_POINTER;
-        }
-
-        if (!ValidQuery(query, out uint w, out uint h, out _))
-        {
-            return ERR_INVALID_PARAM;
-        }
-
-        GuestMemory.W32(info, (w * h * 3 / 2 * 2 + 0x3FFFF) & ~0x3FFFFu);
-        return 0;
-    }
-
-    [Hle("_sceM4vdecCreateDecoder")]
-    [Hle("sceM4vdecCreateDecoderInternal")]
-    [Hle("_sceM4vdecCreateDecoderInternal")]
-    int M4vCreateDecoder(uint codecType, uint ctrl, uint query)
-    {
-        if (codecType != TYPE_HW_M4VDEC)
-        {
-            return ERR_INVALID_PARAM;
-        }
-
-        if (ctrl == 0 || query == 0)
-        {
-            return ERR_INVALID_POINTER;
-        }
-
-        if (!ValidQuery(query, out uint w, out uint h, out _))
-        {
-            return ERR_INVALID_PARAM;
-        }
-
-        var d = new Decoder { Codec = FFmpegVideoDecoder.Create(FFmpeg.AutoGen.AVCodecID.AV_CODEC_ID_MPEG4, FFmpeg.AutoGen.AVHWDeviceType.AV_HWDEVICE_TYPE_NONE), MaxWidth = w, MaxHeight = h };
-        if (d.Codec == null)
-        {
-            Util.Log.WarnOnce("m4vdec-noffmpeg", "sceM4vdec: FFmpeg is unavailable, MPEG-4 videos will be black");
-        }
-
-        lock (_decoders)
-        {
-            uint handle = _nextHandle++;
-            _decoders[handle] = d;
-            GuestMemory.W32(ctrl, handle);
-        }
-        return 0;
-    }
-
-    [Hle("sceM4vdecDecode")]
-    [Hle("_sceM4vdecDecode")]
-    int M4vDecode(uint ctrl, uint au, uint array) => sceAvcdecDecodeThroughEntry(ctrl, au, array);
-
-    [Hle("sceM4vdecDecodeWithWorkPicture")]
-    [Hle("_sceM4vdecDecodeWithWorkPicture")]
-    int M4vDecodeWithWork(uint ctrl, uint au, uint array, uint work) => sceAvcdecDecodeThroughEntry(ctrl, au, array);
-
-    [Hle("_sceM4vdecDecodeStop")]
-    int M4vDecodeStop(uint ctrl, uint array) => sceAvcdecDecodeStopThroughEntry(ctrl, array);
-
-    [Hle("sceM4vdecDecodeStopWithWorkPicture")]
-    [Hle("_sceM4vdecDecodeStopWithWorkPicture")]
-    int M4vDecodeStopWithWork(uint ctrl, uint array, uint work) => sceAvcdecDecodeStopThroughEntry(ctrl, array);
-
-    [Hle("sceM4vdecDecodeFlush")]
-    [Hle("_sceM4vdecDecodeFlush")]
-    int M4vDecodeFlush(uint ctrl) => sceAvcdecDecodeFlushThroughEntry(ctrl);
-
-    [Hle("sceM4vdecDecodeAvailableSize")]
-    [Hle("_sceM4vdecDecodeAvailableSize")]
-    int M4vDecodeAvailableSize(uint ctrl) => sceAvcdecDecodeAvailableSizeThroughEntry(ctrl);
-
-    [Hle("sceM4vdecDeleteDecoder")]
-    [Hle("_sceM4vdecDeleteDecoder")]
-    int M4vDeleteDecoder(uint ctrl) => sceAvcdecDeleteDecoderThroughEntry(ctrl);
 }
