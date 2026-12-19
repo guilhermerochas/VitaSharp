@@ -127,6 +127,25 @@ public sealed unsafe partial class LibretroCoreTests : IDisposable
         Assert.Equal(48000, avInfo.Timing.SampleRate);
     }
 
+    /// <summary>retro_init itself gives the core's library to the FFmpeg loader: without it a core with FFmpeg inside takes the
+    /// folder's, or none. Here the core is in no native library, so what was there before is gone.</summary>
+    [Fact]
+    public void StartingTheCoreLooksForFFmpegInsideIt()
+    {
+        Func<string, nint>? before = FFmpegLoader.Inside;
+        Func<string, nint> another = static _ => 0;
+        FFmpegLoader.Inside = another;
+        try
+        {
+            Call("retro_init");
+            Assert.NotSame(another, FFmpegLoader.Inside);
+        }
+        finally
+        {
+            FFmpegLoader.Inside = before;
+        }
+    }
+
     /// <summary>The sizes the C compiler gives the structures on a 64-bit host.</summary>
     [Fact]
     public void StructuresHaveTheLayoutOfTheHeader()
