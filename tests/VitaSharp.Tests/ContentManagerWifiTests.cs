@@ -577,6 +577,158 @@ public sealed class ContentManagerWifiTests : IDisposable
         }
     }
 
+    /// <summary>The PC cancels a file it is receiving: the console, which looks for the cancel between its blocks, ends the
+    /// data with one empty byte and answers 0x201F (libmtp 3.74 0x8100B14C). The next copy works, and the capture tells who
+    /// cancelled.</summary>
+    [Fact]
+    public async Task AfterThePcCancelsACopyTheNextOneWorks()
+    {
+        (MtpObject description, byte[] song) = Generated(MtpObject.Mp3, "generated song.mp3", 400_003);
+        using var pc = new ScriptedContentManagerPc();
+        (int listener, int port) = Listen();
+        Task console = Task.Run(() =>
+        {
+            (int command, int _) = AcceptPc(listener);
+            (uint type, byte[] request) = ReadPacket(command);
+            Assert.Equal((6u, MtpInitiator.GetObject), (type, BinaryPrimitives.ReadUInt16LittleEndian(request.AsSpan(4))));
+            byte[] transaction = request[6..10];
+            Send(command, Packet(9, [.. transaction, .. BitConverter.GetBytes((ulong)song.Length)]));
+            Send(command, Packet(10, [.. transaction, .. song[..MtpInitiator.BlockSize]]));
+            (type, byte[] cancel) = ReadPacket(command);
+            Assert.Equal(11u, type);
+            Assert.Equal(transaction, cancel);
+            Send(command, Packet(10, [.. transaction, 0]));
+            Send(command, Packet(7, [.. BitConverter.GetBytes(MtpInitiator.TransactionCancelled), .. transaction]));
+            Serve(command, MtpInitiator.GetObjectInfo, [], description.ToDataset());
+            Serve(command, MtpInitiator.GetObject, [], song);
+        });
+        await BothSidesAsync(pc, console, PcSide());
+        Assert.Equal("content manager: connected; last operation MTP 0x1009, last code 0x2001, last cancel by the PC (MTP 0x1009)", Line);
+
+        async Task PcSide()
+        {
+            await pc.ConnectAsync(port);
+            (ushort code, byte[] part) = await pc.Initiator.OperationAsync(MtpInitiator.GetObject, [7], proceed: _ => Task.FromResult(false));
+            Assert.Equal(MtpInitiator.TransactionCancelled, code);
+            Assert.Equal(song[..MtpInitiator.BlockSize], part);
+            Assert.Equal(song, (await pc.ReceiveFileAsync(7)).Content);
+        }
+    }
+
+    /// <summary>The console cancels a file it is receiving: it asks with 0xC108 and answers the copy with 0x201F (libmtp
+    /// 3.74 0x8100C1C4); the PC stops sending and reports both requests. The next copy works.</summary>
+    [Fact]
+    public async Task AfterTheConsoleCancelsACopyTheNextOneWorks()
+    {
+        const uint Import = 1, Cancel = 2, Next = 3;
+        (MtpObject description, byte[] song) = Generated(MtpObject.Mp3, "generated song.mp3", 400_003);
+        using var pc = new ScriptedContentManagerPc();
+        (int listener, int port) = Listen();
+        Task console = Task.Run(() =>
+        {
+            (int command, int events) = AcceptPc(listener);
+            Notify(events, MtpInitiator.EventImport, Import, 7, 0);
+            Serve(command, MtpInitiator.SendObjectInfo, [MtpInitiator.DefaultStorage, 0, 0x100]);
+            (uint type, byte[] request) = ReadPacket(command);
+            Assert.Equal((6u, MtpInitiator.SendObject), (type, BinaryPrimitives.ReadUInt16LittleEndian(request.AsSpan(4))));
+            Assert.Equal(9u, ReadPacket(command).Type);
+            Assert.Equal(10u, ReadPacket(command).Type);
+            Notify(events, MtpInitiator.EventCancel, Cancel, Import);
+            Send(command, Packet(7, [.. BitConverter.GetBytes(MtpInitiator.TransactionCancelled), .. request[6..10]]));
+            Serve(command, MtpInitiator.ReportResult, []);
+            Assert.Equal([Import, MtpInitiator.GeneralError], _served);
+            Serve(command, MtpInitiator.ReportResult, []);
+            Assert.Equal([Cancel, MtpInitiator.Done], _served);
+
+            Notify(events, MtpInitiator.EventImport, Next, 7, 0);
+            Serve(command, MtpInitiator.SendObjectInfo, [MtpInitiator.DefaultStorage, 0, 0x101]);
+            Assert.Equal(song, Serve(command, MtpInitiator.SendObject, []));
+        });
+        await BothSidesAsync(pc, console, PcSide());
+        Assert.Equal("content manager: connected; last operation MTP 0x100D, last code 0x2001, last event 0xC107, last cancel by the console (MTP 0x100D)", Line);
+
+        async Task PcSide()
+        {
+            await pc.ConnectAsync(port);
+            Assert.Equal(MtpInitiator.EventImport, (await pc.ReadEventAsync()).Code);
+            uint[] cancel = [];
+            MtpException refused = await Assert.ThrowsAsync<MtpException>(() => pc.Initiator.SendFileAsync(0, description, song, WaitForTheCancel));
+            Assert.Equal(MtpInitiator.TransactionCancelled, refused.Code);
+            Assert.Equal([Cancel, Import], cancel);
+            await pc.Initiator.ReportAsync(Import, MtpInitiator.GeneralError);
+            await pc.Initiator.ReportAsync(Cancel, MtpInitiator.Done);
+            Assert.Equal(MtpInitiator.EventImport, (await pc.ReadEventAsync()).Code);
+            Assert.Equal(0x101u, await pc.SendFileAsync(0, description, song));
+
+            async Task<bool> WaitForTheCancel(long sent)
+            {
+                (ushort code, uint[] parameters) = await pc.ReadEventAsync();
+                Assert.Equal(MtpInitiator.EventCancel, code);
+                cancel = parameters;
+                return false;
+            }
+        }
+    }
+
+    /// <summary>The PC goes away between two blocks of a file: the console's receive ends instead of waiting, the capture
+    /// tells which operation was cut, and a new connection copies the file.</summary>
+    [Fact]
+    public async Task AfterThePcVanishesInTheMiddleOfACopyANewConnectionWorks()
+    {
+        (MtpObject description, byte[] song) = Generated(MtpObject.Mp3, "generated song.mp3", 400_003);
+        using var pc = new ScriptedContentManagerPc();
+        (int listener, int port) = Listen();
+        string lineAfterTheDrop = "";
+        Task console = Task.Run(() =>
+        {
+            (int command, int _) = AcceptPc(listener);
+            Serve(command, MtpInitiator.SendObjectInfo, [MtpInitiator.DefaultStorage, 0, 0x100]);
+            Assert.Equal(6u, ReadPacket(command).Type);
+            Assert.Equal(9u, ReadPacket(command).Type);
+            Assert.Equal(10u, ReadPacket(command).Type);
+            Assert.Empty(Receive(command, 8));
+            lineAfterTheDrop = Line;
+            (command, _) = AcceptPc(listener);
+            Serve(command, MtpInitiator.SendObjectInfo, [MtpInitiator.DefaultStorage, 0, 0x101]);
+            Assert.Equal(song, Serve(command, MtpInitiator.SendObject, []));
+        });
+        await BothSidesAsync(pc, console, PcSide());
+        Assert.Equal("content manager: disconnected in the middle of MTP 0x100D; last operation MTP 0x100D, last code 0x2001", lineAfterTheDrop);
+        Assert.Equal("content manager: connected; last operation MTP 0x100D, last code 0x2001", Line);
+
+        async Task PcSide()
+        {
+            await pc.ConnectAsync(port);
+            await Assert.ThrowsAnyAsync<Exception>(() => pc.Initiator.SendFileAsync(0, description, song, Vanish));
+            await pc.ConnectAsync(port);
+            Assert.Equal(0x101u, await pc.SendFileAsync(0, description, song));
+
+            Task<bool> Vanish(long sent)
+            {
+                pc.Vanish();
+                return Task.FromResult(false);
+            }
+        }
+    }
+
+    /// <summary>A port below 1024 (the Content Manager's is 999) needs a permission on Linux. The refusal is simulated; the
+    /// console's caller still gets the host's error.</summary>
+    [Fact]
+    public void ARefusedContentManagerPortIsExplained()
+    {
+        int port = 900;
+        List<string> warnings = LogCapture.Warnings(() =>
+        {
+            port++; // each warning is logged once: a repeated run needs a port of its own
+            ContentManagerLink.PortRefused(port, System.Net.Sockets.SocketError.AccessDenied);
+            ContentManagerLink.PortRefused(port, System.Net.Sockets.SocketError.AccessDenied);
+        });
+        string warning = Assert.Single(warnings, line => line.Contains($"port {port}", StringComparison.Ordinal));
+        Assert.Contains($"net.ipv4.ip_unprivileged_port_start={port}", warning);
+        Assert.Contains("see the log", ConsoleLine(_harness.Emu));
+        Assert.Equal(13, Core.Hle.Modules.Net.Errno(System.Net.Sockets.SocketError.AccessDenied));
+    }
+
     private static (MtpObject Description, byte[] Content) Generated(ushort format, string name, int size, uint width = 0, uint height = 0) =>
         (new MtpObject(format, (uint)size, name, 0, width, height), RandomNumberGenerator.GetBytes(size));
 
