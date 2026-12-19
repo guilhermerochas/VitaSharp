@@ -7,6 +7,7 @@ namespace VitaSharp.Tests;
 /// <summary>The capture of <see cref="LogCapture"/> must never hand back an incomplete list: a test of another class
 /// that takes the sink, swaps its own in without forwarding and gives the capture's sink back before the capture ends
 /// leaves the same sink in place, but the lines logged meanwhile went to the other sink.</summary>
+[Collection("guest")] // SwallowOneWarning assigns the sink itself
 public class LogCaptureTests
 {
     [Fact]
@@ -61,11 +62,14 @@ public class LogCaptureTests
     [Fact]
     public void TheSinkIsBackWhereItWasAfterTheCaptureEvenWhenItFails()
     {
-        ILogSink? before = Log.Sink;
-        Assert.Throws<InvalidOperationException>(() => LogCapture.Warnings(() => SwallowOneWarning("x")));
-        Assert.Same(before, Log.Sink);
-        LogCapture.Warnings(() => Log.Warn("y"));
-        Assert.Same(before, Log.Sink);
+        LogCapture.InTurn(() =>
+        {
+            ILogSink? before = Log.Sink;
+            Assert.Throws<InvalidOperationException>(() => LogCapture.Warnings(() => SwallowOneWarning("x")));
+            Assert.Same(before, Log.Sink);
+            LogCapture.Warnings(() => Log.Warn("y"));
+            Assert.Same(before, Log.Sink);
+        });
     }
 
     /// <summary>The order that failed beside other classes, forced: a capture is under way on another thread when the
