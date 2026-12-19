@@ -203,17 +203,17 @@ public sealed class C10ColourOperandTests(GuestMemoryFixture fx)
     [Fact]
     public void ReadingANeverWrittenPaRegisterIsFlaggedInTheShaderTable()
     {
-        ShaderCorpusEntry flagged = ShaderCorpusTable.Evaluate("TEST00000", new GxpProgram(ColourTimesTextureGxp([0xFD10000000000000ul, .. s_spriteCode]), 0x81000000), null);
+        ShaderCorpusEntry flagged = ShaderCorpusTable.Evaluate("TEST00000", new GxpProgram(ColourTimesTextureGxp([0xFD10000000000000ul, .. s_spriteCode]), 0x81000000));
         Assert.Equal(ShaderVerdict.TranslatorWarning, flagged.Verdict);
         Assert.Contains("reads pa64 (register never written", flagged.Detail, StringComparison.Ordinal);
         Assert.Contains("reads pa66 (register never written", flagged.Detail, StringComparison.Ordinal);
 
-        ShaderCorpusEntry sprite = ShaderCorpusTable.Evaluate("TEST00000", new GxpProgram(ColourTimesTextureGxp(s_spriteCode), 0x81000000), null);
+        ShaderCorpusEntry sprite = ShaderCorpusTable.Evaluate("TEST00000", new GxpProgram(ColourTimesTextureGxp(s_spriteCode), 0x81000000));
         Assert.Equal(ShaderVerdict.Ok, sprite.Verdict);
 
         // the workload's programs (inputs and texture reads in pa0..pa3, vertex attribute in pa0) stay without the warning
-        Assert.Equal(ShaderVerdict.Ok, ShaderCorpusTable.Evaluate("TEST00000", new GxpProgram(RendererTextureTests.SamplingFragmentGxp(), 0x81000000), null).Verdict);
-        Assert.Equal(ShaderVerdict.Ok, ShaderCorpusTable.Evaluate("TEST00000", new GxpProgram(RendererTextureTests.VertexGxp(), 0x81000000), null).Verdict);
+        Assert.Equal(ShaderVerdict.Ok, ShaderCorpusTable.Evaluate("TEST00000", new GxpProgram(RendererTextureTests.SamplingFragmentGxp(), 0x81000000)).Verdict);
+        Assert.Equal(ShaderVerdict.Ok, ShaderCorpusTable.Evaluate("TEST00000", new GxpProgram(RendererTextureTests.VertexGxp(), 0x81000000)).Verdict);
     }
 
     /// <summary>

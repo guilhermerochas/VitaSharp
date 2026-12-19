@@ -241,12 +241,12 @@ public sealed class InvalidTextureReadTests(GuestMemoryFixture fx)
         AssertValid("emitter", module);
     }
 
-    /// <summary>The F8 table (shaders.tsv) has the warning and no need of the GLSL compiler.</summary>
+    /// <summary>The F8 table (shaders.tsv) has the warning and a module.</summary>
     [Fact]
     public void TheCaptureTableHasTheWarning()
     {
-        ShaderCorpusEntry entry = ShaderCorpusTable.Evaluate("TEST00001", new GxpProgram(Read(Smp(dimensions: 4)), 0x81000000), null);
-        Assert.Equal((ShaderVerdict.TranslatorWarning, Reserved, ""), (entry.Verdict, entry.Detail, entry.NeedsGlsl));
+        ShaderCorpusEntry entry = ShaderCorpusTable.Evaluate("TEST00001", new GxpProgram(Read(Smp(dimensions: 4)), 0x81000000));
+        Assert.Equal((ShaderVerdict.TranslatorWarning, Reserved, ""), (entry.Verdict, entry.Detail, entry.NoModule));
     }
 
     /// <summary>SMP whose texture state is in r4-r7, copied there from sa0-sa3 (Silent Hill: Book of Memories' blur passes).</summary>

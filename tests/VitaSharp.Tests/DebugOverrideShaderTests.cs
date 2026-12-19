@@ -34,7 +34,7 @@ public sealed class DebugOverrideShaderTests(GuestMemoryFixture fx)
 
         Assert.True(run.ExitCode == 0, run.Output);
         Assert.Contains("GXP programs: 1, compiled 1, failed 0", run.Output, StringComparison.Ordinal);
-        Assert.Contains("modules: 1 by the translator", run.Output, StringComparison.Ordinal);
+        Assert.Contains("modules: 1 by the translator, 0 not translated", run.Output, StringComparison.Ordinal);
         byte[] changed = File.ReadAllBytes(Path.Combine(h.Root, "shadertest", $"{program.Hash:x16}.frag.spv"));
         _ = SpirvReader.Read(changed); // a whole module, not a cut one
         Assert.False(plain.AsSpan().SequenceEqual(changed), $"{name}={value} changed nothing");

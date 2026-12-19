@@ -104,8 +104,6 @@ internal sealed class CoreCapture : IDisposable
             DumpHeader = () => DumpHeader(emulator),
             Threads = () => SessionCapture.DescribeThreads(emulator),
             LogFile = CoreLogFile.FlushedPath,
-            // shaders.tsv: the GLSL of each program checked by a compiler of its own, made at the first capture
-            CompileShader = (glsl, vertex) => SpirvCheck().CompileError(glsl, vertex),
             Info = () => Info(emulator),
             StopHint = Loc.Get("CoreCaptureStopHint"),
             Status = status,
@@ -193,17 +191,6 @@ internal sealed class CoreCapture : IDisposable
     {
         double seconds = CoreOptions.IsOn(CoreOptions.PreRoll) ? DefaultPreRoll : _environmentPreRoll ?? 0;
         Capture.SetPreRoll(seconds);
-    }
-
-    private static readonly Lock s_spirvLock = new();
-    private static ShaderCompiler? s_spirv;
-
-    private static ShaderCompiler SpirvCheck()
-    {
-        lock (s_spirvLock)
-        {
-            return s_spirv ??= ShaderCompiler.ForChecks();
-        }
     }
 
     /// <summary>What the capture's report says of this run.</summary>

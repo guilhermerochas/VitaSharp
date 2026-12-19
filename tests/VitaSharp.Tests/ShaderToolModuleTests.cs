@@ -7,8 +7,7 @@ namespace VitaSharp.Tests;
 
 /// <summary>
 /// The developer tools that look at a shader's module (vitasharp-perf mali-cost and bench, the shadertest and shadercorpus
-/// commands) take the one the translator wrote, which the emulator draws with, and not another compiled from the GLSL; a
-/// program without one still goes through the GLSL compiler, and the tool says why.
+/// commands) take the one the translator wrote, which the emulator draws with; for a program without one the tool says why.
 /// </summary>
 [Collection("guest")]
 public sealed class ShaderToolModuleTests(GuestMemoryFixture fx)
@@ -19,77 +18,64 @@ public sealed class ShaderToolModuleTests(GuestMemoryFixture fx)
 
     private static GxpProgram Sampling() => new(RendererTextureTests.SamplingFragmentGxp(), 0x81000000);
 
-    /// <summary>A sampler of a 2D texture read with three coordinates: the translator writes no module for it.</summary>
-    private static GxpProgram Refused() => new(TextureReadPrograms.Fragment([TextureReadPrograms.Smp(dimensions: 3)], halves: false), 0x81000000);
+    /// <summary>A translation without a module: no program of the games gives one, so it is made here.</summary>
+    private static GeneratedShader Refused() => new() { IsVertex = false, Glsl = "", GlslReason = "a reason" };
 
     private static byte[] TranslatorsModule(GxpProgram program) =>
         ShaderGenerator.Generate(program, s_neutral, ShaderGenerator.CaptureDeviceOptions(), spirvDirect: true).Spirv!;
 
-    /// <summary>shadertest: the translator's module, and shaderc is not even asked.</summary>
+    /// <summary>shadertest: the translator's module.</summary>
     [Fact]
     public void TheToolsUseTheModuleOfTheTranslator()
     {
         GxpProgram program = Sampling();
-        using var compiler = new ShaderCompiler(null);
         byte[]? validated = null;
 
-        ShaderTest.Outcome outcome = ShaderTest.Check(ShaderTest.Translate(program), compiler, module =>
+        ShaderTest.Outcome outcome = ShaderTest.Check(ShaderTest.Translate(program), module =>
         {
             validated = module;
             return null;
         });
 
         Assert.True(outcome.Shader.Spirv != null, WrittenByTheTranslator);
-        Assert.Equal(TranslatorsModule(program), outcome.Module!);
-        Assert.Same(outcome.Module, validated);
+        Assert.Equal(TranslatorsModule(program), outcome.Shader.Spirv!);
+        Assert.Same(outcome.Shader.Spirv, validated);
         Assert.Null(outcome.Error);
-        Assert.False(compiler.UsedShaderc);
     }
 
     /// <summary>shadertest: what the validator says of the module is the program's error.</summary>
     [Fact]
     public void AModuleTheValidatorRefusesIsAFailure()
     {
-        using var compiler = new ShaderCompiler(null);
-        ShaderTest.Outcome outcome = ShaderTest.Check(ShaderTest.Translate(Sampling()), compiler, _ => "bad module");
+        ShaderTest.Outcome outcome = ShaderTest.Check(ShaderTest.Translate(Sampling()), _ => "bad module");
         Assert.Equal("bad module", outcome.Error);
-        Assert.NotNull(outcome.Module);
+        Assert.NotNull(outcome.Shader.Spirv);
     }
 
-    /// <summary>shadertest: a program without a module goes to the GLSL compiler as before, with the translator's reason.</summary>
-    [ShadercFact]
-    public void AProgramWithoutAModuleGoesToTheGlslCompilerWithItsReason()
+    /// <summary>shadertest: a program without a module fails with the translator's reason.</summary>
+    [Fact]
+    public void AProgramWithoutAModuleIsAFailureWithItsReason()
     {
-        using var compiler = new ShaderCompiler(null);
-        ShaderTest.Outcome outcome = ShaderTest.Check(ShaderTest.Translate(Refused()), compiler, null);
+        ShaderTest.Outcome outcome = ShaderTest.Check(Refused(), null);
         Assert.Null(outcome.Shader.Spirv);
-        Assert.False(string.IsNullOrEmpty(outcome.Shader.GlslReason), "no reason given");
-        Assert.True(compiler.UsedShaderc);
-        Assert.Equal(outcome.Module == null, outcome.Error != null);
+        Assert.Equal("not translated: a reason", outcome.Error);
     }
 
     [Fact]
     public void TheModulesAreCountedByWhoWroteThem()
     {
-        Assert.Equal("modules: 5 by the translator, 0 by the GLSL compiler", ShaderTest.ModulesLine(5, new Dictionary<string, int>()));
-        Assert.Equal("modules: 17 by the translator, 3 by the GLSL compiler (b 2, a 1)", ShaderTest.ModulesLine(17, new Dictionary<string, int> { ["a"] = 1, ["b"] = 2 }));
+        Assert.Equal("modules: 5 by the translator, 0 not translated", ShaderTest.ModulesLine(5, new Dictionary<string, int>()));
+        Assert.Equal("modules: 17 by the translator, 3 not translated (b 2, a 1)", ShaderTest.ModulesLine(17, new Dictionary<string, int> { ["a"] = 1, ["b"] = 2 }));
     }
 
-    /// <summary>shadercorpus: the verdict is the module's; the GLSL is compiled only for a program without one. Without a
-    /// check of the modules (the F8 capture) every program's GLSL still is.</summary>
+    /// <summary>shadercorpus and the F8 capture: the verdict is the module's. Without a check given, the structure of the module
+    /// is read, on every system.</summary>
     [Fact]
     public void TheCorpusJudgesTheModuleOfTheTranslator()
     {
-        int compiled = 0;
-        string? Compile(string glsl, bool vertex)
-        {
-            compiled++;
-            return "compiled";
-        }
-
         GxpProgram program = Sampling();
         byte[]? judged = null;
-        ShaderCorpusEntry valid = ShaderCorpusTable.Evaluate("TEST00001", program, Compile, ShaderCorpusTable.DeviceProfiles, module =>
+        ShaderCorpusEntry valid = ShaderCorpusTable.Evaluate("TEST00001", program, ShaderCorpusTable.DeviceProfiles, module =>
         {
             judged = module;
             return null;
@@ -97,16 +83,14 @@ public sealed class ShaderToolModuleTests(GuestMemoryFixture fx)
         Assert.True(judged != null, WrittenByTheTranslator);
         Assert.Equal(TranslatorsModule(program), judged!);
         Assert.Equal(ShaderVerdict.Ok, valid.Verdict);
-        Assert.Equal(0, compiled);
 
-        ShaderCorpusEntry invalid = ShaderCorpusTable.Evaluate("TEST00001", program, Compile, ShaderCorpusTable.DeviceProfiles, _ => "bad\nmodule");
+        ShaderCorpusEntry invalid = ShaderCorpusTable.Evaluate("TEST00001", program, ShaderCorpusTable.DeviceProfiles, _ => "bad\nmodule");
         Assert.Equal(ShaderVerdict.InvalidSpirv, invalid.Verdict);
         Assert.Equal("bad", invalid.Detail);
-        Assert.Equal(0, compiled);
 
-        Assert.Equal("compiled", ShaderCorpusTable.Evaluate("TEST00001", Refused(), Compile, ShaderCorpusTable.DeviceProfiles, _ => null).Detail);
-        Assert.Equal("compiled", ShaderCorpusTable.Evaluate("TEST00001", program, Compile).Detail);
-        Assert.Equal(2, compiled);
+        Assert.Equal(ShaderVerdict.Ok, ShaderCorpusTable.Evaluate("TEST00001", program).Verdict);
+        Assert.Null(ShaderCorpusTable.ModuleError(judged!));
+        Assert.StartsWith("bad module: ", ShaderCorpusTable.ModuleError([.. judged!, 0, 0, 0, 0]), StringComparison.Ordinal);
     }
 
     /// <summary>mali-cost and bench: the file is the module, named as malioc and the bench know a SPIR-V file; GLSL otherwise.</summary>

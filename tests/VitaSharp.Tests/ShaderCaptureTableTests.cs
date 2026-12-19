@@ -3,7 +3,6 @@ using VitaSharp.Core.Capture;
 using VitaSharp.Core.Gxm;
 using VitaSharp.Core.Gxm.Shader;
 using VitaSharp.Desktop;
-using VitaSharp.Renderer.Vulkan;
 
 namespace VitaSharp.Tests;
 
@@ -22,8 +21,6 @@ public sealed class ShaderCaptureTableTests : IDisposable
     private const ulong IndexWrite = 0x1A3B247670E1028A;
     /// <summary>An instruction of a reserved opcode group: the translator implements nothing for it.</summary>
     private const ulong IllegalOpcode = 0xB000000000000000;
-
-    private static readonly Func<string, bool, string?> s_compiles = (_, _) => null;
 
     private readonly string _dir = Path.Combine(Path.GetTempPath(), "vs_shadertsv_" + Guid.NewGuid().ToString("N"));
 
@@ -91,7 +88,7 @@ public sealed class ShaderCaptureTableTests : IDisposable
         (GxpProgram vertex, GxpProgram warning, GxpProgram unsupported) = RegisterSession();
         string path = Path.Combine(_dir, SessionCapture.ShadersFile);
 
-        string summary = SessionCapture.WriteShaders(path, "TEST00001", s_compiles, CancellationToken.None);
+        string summary = SessionCapture.WriteShaders(path, "TEST00001", CancellationToken.None);
 
         List<ShaderCorpusEntry> entries = ShaderCorpusTable.Read(path);
         Assert.Equal(3, entries.Count);
@@ -105,18 +102,16 @@ public sealed class ShaderCaptureTableTests : IDisposable
     }
 
     [Fact]
-    public void ProgramWhoseGlslFailsIsInvalidSpirvAndWithoutCompilerTheCheckIsSaid()
+    public void AProgramWhoseModuleIsNotValidIsInvalidSpirv()
     {
         RegisterSession();
         string path = Path.Combine(_dir, SessionCapture.ShadersFile);
 
-        SessionCapture.WriteShaders(path, "TEST00001", (_, vertex) => vertex ? "ERROR: shader.vert:1: 'x' : undeclared identifier\nmore" : null, CancellationToken.None);
-        ShaderCorpusEntry failed = ShaderCorpusTable.Read(path).Single(e => e.Stage == "vert");
-        Assert.Equal(ShaderVerdict.InvalidSpirv, failed.Verdict);
-        Assert.Equal("ERROR: shader.vert:1: 'x' : undeclared identifier", failed.Detail);
+        SessionCapture.WriteShaders(path, "TEST00001", CancellationToken.None, _ => "bad module: id 7 has no definition\nmore");
+        Assert.All(ShaderCorpusTable.Read(path), entry => Assert.Equal((ShaderVerdict.InvalidSpirv, "bad module: id 7 has no definition"), (entry.Verdict, entry.Detail)));
 
-        string uncheckedSummary = SessionCapture.WriteShaders(path, "", null, CancellationToken.None);
-        Assert.Contains("SPIR-V not checked", uncheckedSummary);
+        string summary = SessionCapture.WriteShaders(path, "", CancellationToken.None);
+        Assert.Contains("SPIR-V checked", summary);
         Assert.All(ShaderCorpusTable.Read(path), e => Assert.Equal("NOTITLE", e.Title));
     }
 
@@ -128,27 +123,10 @@ public sealed class ShaderCaptureTableTests : IDisposable
         using var cancelled = new CancellationTokenSource();
         cancelled.Cancel();
 
-        string summary = SessionCapture.WriteShaders(path, "TEST00001", s_compiles, cancelled.Token);
+        string summary = SessionCapture.WriteShaders(path, "TEST00001", cancelled.Token);
 
         Assert.Empty(ShaderCorpusTable.Read(path));
         Assert.Contains("cut short at 0 of 3", summary);
-    }
-
-    /// <summary>The capture's check compiler (the renderer's shaderc) accepts the translation, and its compilations stay
-    /// out of the process counters the input-wait monitor reads as "the game is loading shaders".</summary>
-    [ShadercFact]
-    public void RealCheckCompilerAcceptsTheTranslationAndIsNotCounted()
-    {
-        RegisterSession();
-        string path = Path.Combine(_dir, SessionCapture.ShadersFile);
-        using var compiler = ShaderCompiler.ForChecks();
-
-        SessionCapture.WriteShaders(path, "TEST00001", compiler.CompileError, CancellationToken.None);
-
-        Assert.Equal(ShaderVerdict.Ok, ShaderCorpusTable.Read(path).Single(e => e.Stage == "vert").Verdict);
-        Assert.False(compiler.CountsCompilations);
-        using var renderers = new ShaderCompiler(null);
-        Assert.True(renderers.CountsCompilations);
     }
 
     /// <summary>The capture's table compares directly with a corpus of the same title: what got worse, by program.</summary>
@@ -157,7 +135,7 @@ public sealed class ShaderCaptureTableTests : IDisposable
     {
         (GxpProgram vertex, GxpProgram warning, GxpProgram unsupported) = RegisterSession();
         string capture = Path.Combine(_dir, SessionCapture.ShadersFile);
-        SessionCapture.WriteShaders(capture, "TEST00001", s_compiles, CancellationToken.None);
+        SessionCapture.WriteShaders(capture, "TEST00001", CancellationToken.None);
         string corpus = Path.Combine(_dir, "corpus.tsv");
         ShaderCorpusTable.Write(corpus,
         [
@@ -181,7 +159,7 @@ public sealed class ShaderCaptureTableTests : IDisposable
     public void ReportHasAShadersSectionWithTheProgramsThatAreNotOk()
     {
         (_, GxpProgram warning, GxpProgram unsupported) = RegisterSession();
-        SessionCapture.WriteShaders(Path.Combine(_dir, SessionCapture.ShadersFile), "TEST00001", s_compiles, CancellationToken.None);
+        SessionCapture.WriteShaders(Path.Combine(_dir, SessionCapture.ShadersFile), "TEST00001", CancellationToken.None);
 
         string report = CaptureAnalyzer.Analyze(_dir, quiet: true);
 

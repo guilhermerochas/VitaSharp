@@ -1,6 +1,6 @@
 using System.Reflection;
-using VitaSharp.Core.Gxm.Shader;
 using VitaSharp.Core;
+using VitaSharp.Core.Gxm.Shader;
 using VitaSharp.Desktop;
 using VitaSharp.Libretro;
 using VitaSharp.Renderer.Vulkan;

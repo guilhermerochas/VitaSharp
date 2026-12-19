@@ -3,7 +3,6 @@ using System.Text;
 using VitaSharp.Core.Gxm.Shader;
 using VitaSharp.Core.Io;
 using VitaSharp.Core.Package;
-using VitaSharp.Renderer.Vulkan;
 using static VitaSharp.Core.Gxm.Shader.ShaderCorpusTable;
 
 namespace VitaSharp.Desktop;
@@ -33,13 +32,11 @@ public static class ShaderCorpus
     /// Every program of every title under <paramref name="fsRoot"/> (the emulated file system's root), in title then
     /// file order, one entry per (title, program). <paramref name="keepGxpDir"/>: also keep each distinct program as
     /// &lt;hash&gt;.gxp there (local only). <paramref name="log"/> gets one line per title. <paramref name="checkModule"/>:
-    /// the check of the translator's modules (null: taken as they are); <paramref name="compile"/> only gets the programs
-    /// without one.
+    /// the check of the translator's modules (null: <see cref="ModuleError"/>).
     /// </summary>
-    public static List<ShaderCorpusEntry> Scan(string fsRoot, Func<string, bool, string?> compile, string? keepGxpDir, Action<string> log,
+    public static List<ShaderCorpusEntry> Scan(string fsRoot, string? keepGxpDir, Action<string> log,
         Func<byte[], string?>? checkModule = null)
     {
-        checkModule ??= _ => null;
         var entries = new List<ShaderCorpusEntry>();
         foreach (FirmwareFolder source in Sources)
         {
@@ -64,7 +61,7 @@ public static class ShaderCorpus
                 List<GxpProgram> programs = GxpScanner.ScanDirectory(titleDir, klicensee, out GxpScanner.Stats stats);
                 foreach (GxpProgram program in programs)
                 {
-                    entries.Add(Evaluate(title, program, compile, DeviceProfiles, checkModule));
+                    entries.Add(Evaluate(title, program, DeviceProfiles, checkModule));
                     if (keepGxpDir != null)
                     {
                         Directory.CreateDirectory(keepGxpDir);
@@ -105,9 +102,8 @@ public static class ShaderCorpus
         string table = args.FirstOrDefault(a => a.StartsWith("--out=", StringComparison.Ordinal))?["--out=".Length..]
             ?? Path.Combine(DefaultFolder, stamp + ".tsv");
         string? keepGxp = args.Contains("--keep-gxp") ? Path.Combine(Path.GetDirectoryName(Path.GetFullPath(table))!, "gxp") : null;
-        using ShaderCompiler compiler = ShaderCompiler.ForChecks();
         Func<byte[], string?>? validate = SpirvValidator.Check();
-        List<ShaderCorpusEntry> entries = Scan(Program.FsRoot, compiler.CompileError, keepGxp, Console.WriteLine, validate);
+        List<ShaderCorpusEntry> entries = Scan(Program.FsRoot, keepGxp, Console.WriteLine, validate);
         Write(table, entries);
         List<string> summary = Summary(entries);
         string summaryPath = Path.ChangeExtension(table, ".summary.tsv");

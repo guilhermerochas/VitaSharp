@@ -26,9 +26,6 @@ public sealed class SessionCaptureOptions
     public Func<string>? Threads;
     /// <summary>Extra session.txt lines: build, renderer, window, settings.</summary>
     public Func<string>? Info;
-    /// <summary>The GLSL to SPIR-V check of shaders.tsv (GLSL, is vertex): null when it compiled, else the compiler's
-    /// error (the renderer's shaderc). Without it the programs' verdicts leave out invalid-spirv.</summary>
-    public Func<string, bool, string?>? CompileShader;
     /// <summary>The session log file (copied to log.txt at the stop).</summary>
     public Func<string?>? LogFile;
     /// <summary>Installs (or with null removes) the renderer's present tap (VulkanRendererOptions.PresentTap).</summary>
@@ -1687,7 +1684,7 @@ public sealed class SessionCapture : IPresentTap, IRandomHook, IDisposable
         Step(r, Hle.Modules.Compat.DiagnosticsFileName, () => File.WriteAllLines(Path.Combine(dir, Hle.Modules.Compat.DiagnosticsFileName), _emu.Hle.Modules.OfType<Hle.Modules.Compat>().FirstOrDefault()?.DiagnosticLines() ?? ["(no SceCompat in this process)"]));
         Step(r, Cpu.HotBlockSamples.FileName, () => File.WriteAllLines(Path.Combine(dir, Cpu.HotBlockSamples.FileName), Cpu.HotBlockSamples.Lines(_emu.Kernel.Threads.ToArray().Select(t => (t.Name, t.Core.HotBlocks)))));
         Step(r, "io_failures.txt", () => File.WriteAllLines(Path.Combine(dir, "io_failures.txt"), IoFailureLines(_emu.Hle.Modules.OfType<Hle.Modules.IoFileMgr>().FirstOrDefault())));
-        Step(r, ShadersFile, () => r.ShadersSummary = WriteShaders(Path.Combine(dir, ShadersFile), _emu.TitleId, _options.CompileShader, _hurry.Token));
+        Step(r, ShadersFile, () => r.ShadersSummary = WriteShaders(Path.Combine(dir, ShadersFile), _emu.TitleId, _hurry.Token));
         Step(r, "hle_errors.txt", () => File.WriteAllLines(Path.Combine(dir, "hle_errors.txt"), DebugMode.HleSummary().DefaultIfEmpty("(no HLE error returns or unimplemented calls recorded)").Concat(callSummary)));
         if (wavs.Count > 0)
         {
@@ -1783,9 +1780,9 @@ public sealed class SessionCapture : IPresentTap, IRandomHook, IDisposable
     /// (<see cref="Gxm.GxmProgramInfo.DistinctPrograms"/>) translated again with neutral hints and given its static
     /// verdict, as the <c>shadercorpus</c> command does over the installed titles, under the title ID, so
     /// <c>shadercorpus compare &lt;corpus&gt; shaders.tsv</c> works on it. Only hashes, verdicts and warnings, never a
-    /// program. Returns the session.txt line.
+    /// program. Returns the session.txt line. <paramref name="checkModule"/> (tests) replaces the check of the modules.
     /// </summary>
-    internal static string WriteShaders(string path, string? titleId, Func<string, bool, string?>? compile, CancellationToken cancel)
+    internal static string WriteShaders(string path, string? titleId, CancellationToken cancel, Func<byte[], string?>? checkModule = null)
     {
         var clock = Stopwatch.StartNew();
         string title = string.IsNullOrEmpty(titleId) ? "NOTITLE" : titleId;
@@ -1799,12 +1796,12 @@ public sealed class SessionCapture : IPresentTap, IRandomHook, IDisposable
                 break;
             }
 
-            entries.Add(Gxm.Shader.ShaderCorpusTable.Evaluate(title, program, compile));
+            entries.Add(Gxm.Shader.ShaderCorpusTable.Evaluate(title, program, checkModule: checkModule));
         }
 
         Gxm.Shader.ShaderCorpusTable.Write(path, entries);
         string cut = entries.Count < programs.Count ? $", cut short at {entries.Count} of {programs.Count} (the window was closing)" : "";
-        return FormattableString.Invariant($"{ShadersFile} {entries.Count} distinct programs ({Gxm.Shader.ShaderCorpusTable.Counts(entries)}), SPIR-V {(compile != null ? "checked" : "not checked")}, {clock.Elapsed.TotalMilliseconds:F0} ms{cut}");
+        return FormattableString.Invariant($"{ShadersFile} {entries.Count} distinct programs ({Gxm.Shader.ShaderCorpusTable.Counts(entries)}), SPIR-V checked, {clock.Elapsed.TotalMilliseconds:F0} ms{cut}");
     }
 
     /// <summary>One step of the save: a failure is logged and becomes an "error:" line of session.txt; the rest goes on.</summary>
