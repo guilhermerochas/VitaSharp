@@ -11,5 +11,8 @@ build/package/AppRun text eol=lf
 *.png binary
 # the renderer's built-in shaders (VitaSharp.Desktop builtin-shaders)
 *.spv binary
+# the shader references of the tests (build/shader-reference)
+tests/VitaSharp.Tests/Fixtures/ShaderReference/*.pack binary
+tests/VitaSharp.Tests/Fixtures/ShaderReference/*.tsv text eol=lf
 # awk programs run by the .sh scripts (build/testgame-bench.awk) keep LF endings too
 *.awk text eol=lf

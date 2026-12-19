@@ -413,7 +413,7 @@ public sealed unsafe partial class VulkanRenderer
             long tc = System.Diagnostics.Stopwatch.GetTimestamp();
             FrameLedger.Add(background ? FrameLedger.Cat.BgShaderTranslate : FrameLedger.Cat.ShaderTranslate, tc - tg);
             string? err = null;
-            byte[]? spv = gen.Spirv ?? _compiler.Compile(gen.Glsl, gen.IsVertex, out err, new ShadercNeed(program.Hash, gen.GlslReason ?? "direct SPIR-V off"));
+            byte[]? spv = _referenceSpirv?.Invoke(program, hints, gen) ?? gen.Spirv ?? _compiler.Compile(gen.Glsl, gen.IsVertex, out err, new ShadercNeed(program.Hash, gen.GlslReason ?? "direct SPIR-V off"));
             built = new ShaderBuildTimes(tg, tc, System.Diagnostics.Stopwatch.GetTimestamp());
             FrameLedger.Add(background ? FrameLedger.Cat.BgShaderCompile : FrameLedger.Cat.ShaderCompile, built.CompileEnd - tc);
             _shaderPath.CountShader(gen);

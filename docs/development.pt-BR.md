@@ -1,4 +1,4 @@
-<!-- pair: development.md sha256=18f41102725b588ae9d56353138f4d9cb4da1383f6f4493a0ab94ffdfcd1bfe9 -->
+<!-- pair: development.md sha256=96bab0afe5afe7db0ad23803c0455b40ab862a11abdfb128598e9c117d77886c -->
 # Desenvolvimento
 
 [English](development.md) | **Português**
@@ -53,6 +53,20 @@ enquanto isso:
 ```sh
 dotnet run --project src/VitaSharp.Desktop -c Release -- builtin-shaders src/VitaSharp.Renderer.Vulkan/Shaders
 ```
+
+Os testes que comparam os pixels da SPIR-V escrita pelo tradutor leem a referência de
+`tests/VitaSharp.Tests/Fixtures/ShaderReference`: módulos que o glslang escreveu uma vez, um `<família>.pack` (Brotli) e um
+`<família>.tsv` por família (a lista a revisar: programa, dicas, opções, SHA-256). O `FrozenShadersTests` falha quando um
+módulo falta, sobra, é de um programa antigo ou está danificado. Para um caso ou família novos, grave o que falta e faça o
+commit (precisa do shaderc e do driver Vulkan por software dos [requisitos dos testes](#requisitos-dos-testes); nunca no CI):
+
+```sh
+build/shader-reference.ps1 flow      # também .sh; sem família: todas
+```
+
+A gravação (`VITASHARP_SHADER_REFERENCE=record`) só acrescenta: um módulo que já existe e sai com outros bytes é erro. Um
+caso cujo comportamento é corrigido de propósito fica no `.tsv` como `retired`, com o motivo
+`generator N; Classe.Teste: por quê`, em que esse teste confere o valor calculado.
 
 Projetos em `src/`: `VitaSharp.Core` (CPU, HLE, kernel, memória; sem janela nem API gráfica), `VitaSharp.Gxm.Shader`
 (o tradutor de shaders: programas GXP/USSE do Vita para o GLSL compilado em SPIR-V, sem estado do emulador; usado pelo

@@ -553,6 +553,10 @@ public static class EnvVars
     /// queues) and checks that their total is the whole suite. Unset or empty: the whole suite.</summary>
     public const string TestShard = "VITASHARP_TEST_SHARD";
     public const string TestTrace = "VITASHARP_TEST_TRACE";
+    /// <summary>Tests: "record" makes the pixel comparisons with frozen shaders add the modules missing from
+    /// tests/VitaSharp.Tests/Fixtures/ShaderReference, compiled by shaderc from the GLSL (build/shader-reference sets it). A
+    /// module already there is never replaced, and the CI refuses it. Unset: the modules are only read.</summary>
+    public const string ShaderReference = "VITASHARP_SHADER_REFERENCE";
     /// <summary>Tests: the qemu-user version a run is emulated by (build/qemu-arm64 sets it, e.g. "10.0.2"). With it, the
     /// ARM64 host tests are skipped when that qemu runs stale code after a rewrite through the code arena's write mapping
     /// (qemu 7.2; HostCodeCoherence in the tests). Unset: never skipped for that, a stale run fails the suite.</summary>

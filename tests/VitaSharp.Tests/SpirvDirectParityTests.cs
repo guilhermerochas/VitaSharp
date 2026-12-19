@@ -250,7 +250,10 @@ public sealed partial class SpirvDirectParityTests(GuestMemoryFixture fx)
     private delegate void DrawFrame(HleHarness harness, RendererTextureTests.Workload workload, Gxm gxm, uint[] programs, int index, uint triangle, uint texture);
 
     /// <summary>Draws every scene of <paramref name="drawings"/>, one frame each.</summary>
-    private List<byte[]> Render(Drawing[] drawings, bool direct, out string report, string gpuQuirks = "") =>
+    /// <param name="adjust">changes the generator options of the device</param>
+    /// <param name="reference">the frozen modules to draw with instead of the renderer's own</param>
+    private List<byte[]> Render(Drawing[] drawings, bool direct, out string report, string gpuQuirks = "",
+        Func<ShaderGenerator.DeviceOptions, ShaderGenerator.DeviceOptions>? adjust = null, FrozenShaders.Scene? reference = null) =>
         RenderFrames(direct, out report, gpuQuirks, drawings.Length, (harness, workload, gxm) =>
         {
             uint passThrough = workload.Vp;
@@ -268,7 +271,19 @@ public sealed partial class SpirvDirectParityTests(GuestMemoryFixture fx)
                 uint fragment = drawing.InVertex ? workload.Fp : workload.CreateFragmentProgram(drawing.Gxp, 0);
                 RendererNearPlaneTests.Scene(harness, workload, gxm, (fragment, RendererNearPlaneTests.Triangle(harness, drawing.Z, drawing.Ws), texture));
             }
-        });
+        }, adjust, reference: reference);
+
+    /// <summary>Draws every scene with the frozen modules and with the translator's own, both with the generator options of
+    /// the modules and neither with a GLSL compiler (but for a recording).</summary>
+    private (List<byte[]> Frozen, List<byte[]> Direct) RenderBoth(Drawing[] drawings, FrozenShaders.Scene scene, string gpuQuirks = "")
+    {
+        List<byte[]> frozen = Render(drawings, direct: true, out string frozenReport, gpuQuirks, scene.Pin, scene);
+        List<byte[]> spirv = Render(drawings, direct: true, out string report, gpuQuirks, scene.Pin);
+        int shaders = drawings.Select(drawing => drawing.Gxp).Distinct().Count() + 1; // the programs and their vertex program
+        AssertDirect(frozenReport, shaders);
+        AssertDirect(report, shaders);
+        return (frozen, spirv);
+    }
 
     /// <summary>Draws one frame for each of the fragment <paramref name="programs"/>.</summary>
     /// <param name="draw">the frame of each program (null: a triangle with it)</param>
@@ -299,9 +314,10 @@ public sealed partial class SpirvDirectParityTests(GuestMemoryFixture fx)
     /// <param name="workersHeld">holds the shader workers until the frames are drawn (a slow machine)</param>
     /// <param name="gpuProfile">the device profile (null: the software GPU as it is)</param>
     /// <param name="resScale">the internal resolution (0: native)</param>
+    /// <param name="reference">the frozen modules to draw with instead of the renderer's own</param>
     private List<byte[]> RenderFrames(bool direct, out string report, string gpuQuirks, int frames, Action<HleHarness, RendererTextureTests.Workload, Gxm> drawAll,
         Func<ShaderGenerator.DeviceOptions, ShaderGenerator.DeviceOptions>? adjust = null, ManualResetEventSlim? workersHeld = null, string? gpuProfile = null,
-        float resScale = 0)
+        float resScale = 0, FrozenShaders.Scene? reference = null)
     {
         string folder = Path.Combine(Path.GetTempPath(), "vitasharp-spirvdirect-" + Guid.NewGuid().ToString("N"));
         try
@@ -318,6 +334,7 @@ public sealed partial class SpirvDirectParityTests(GuestMemoryFixture fx)
                 DumpFramesDir = folder,
                 DumpEvery = 1,
                 AdjustGeneratorOptions = adjust,
+                ReferenceSpirv = reference == null ? null : reference.Spirv,
             });
             if (workersHeld != null)
             {
