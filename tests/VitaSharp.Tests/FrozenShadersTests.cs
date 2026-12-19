@@ -16,6 +16,8 @@ public sealed class FrozenShadersTests : IDisposable
         ["flow"] = (SpirvDirectParityTests.FlowCases, 25),
         ["framebuffer"] = (SpirvDirectParityTests.FramebufferCases, 62),
         ["profiles"] = (SpirvDirectParityTests.ProfilesCases, 34),
+        ["base"] = (SpirvDirectParityTests.BaseCases, 0),
+        ["alu"] = (SpirvDirectParityTests.AluCases, 0),
     };
 
     private static readonly byte[] s_gxp = RendererTextureTests.VertexGxp();
@@ -45,7 +47,7 @@ public sealed class FrozenShadersTests : IDisposable
     [Fact]
     public void EveryFileBelongsToAFamily()
     {
-        string[] expected = [.. s_families.Keys.SelectMany(family => new[] { family + ".pack", family + ".tsv" }).Order(StringComparer.Ordinal)];
+        string[] expected = [.. s_families.Keys.SelectMany(family => new[] { family + ".pack", family + ".tsv" }).Concat(["base.programs.tsv", "alu.programs.tsv"]).Order(StringComparer.Ordinal)];
         string[] found = [.. Directory.GetFiles(FrozenShaders.Folder).Select(file => Path.GetFileName(file)).Order(StringComparer.Ordinal)];
         Assert.Equal(expected, found);
     }
