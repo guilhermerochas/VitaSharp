@@ -464,6 +464,7 @@ public sealed partial class ContentManagerWifiTests : IDisposable
             Generated(MtpObject.Mp4, "generated v\u00EDdeo.mp4", 1_500_007, 960, 544),
         ];
         using var pc = new ScriptedContentManagerPc();
+        string[] kinds = ["photo", "music", "video"];
         (int listener, int port) = Listen();
         var console = Task.Run(() =>
         {
@@ -491,7 +492,8 @@ public sealed partial class ContentManagerWifiTests : IDisposable
                 (ushort code, uint[] parameters) = await pc.ReadEventAsync();
                 Assert.Equal(ScriptedContentManagerPc.EventImport, code);
                 Assert.Equal(new[] { i + 1, i, 0u }, parameters);
-                Assert.EndsWith(", last event 0xC107", Line);
+                // Until this file's own copy starts, which waits for this side, the line keeps the file before.
+                Assert.EndsWith(i == 0 ? ", last event 0xC107" : $", last event 0xC107; last copy: {kinds[i - 1]} from the console", Line);
                 uint handle = await pc.SendFileAsync(parameters[2], files[i].Description, files[i].Content);
                 (MtpObject description, byte[] content) = await pc.ReceiveFileAsync(handle);
                 Assert.Equal(files[i].Description, description);
