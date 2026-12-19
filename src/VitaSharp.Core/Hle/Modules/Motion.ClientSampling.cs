@@ -17,9 +17,14 @@ public sealed partial class Sensors : ISnapshotTimers, IDisposable
     [SnapshotIgnore]
     private bool _driverSampling;
 
-    /// <summary>Tells the host which clients of this process sample now.</summary>
+    /// <summary>Tells the host which clients of this process sample now (on a PS TV none: no sensor to read).</summary>
     private void UpdateDemand()
     {
+        if (NoMotionSensor)
+        {
+            return;
+        }
+
         string? who = null;
         AddClient(ref who, _sampling, "the program");
         AddClient(ref who, _locationSampling, "the location service");

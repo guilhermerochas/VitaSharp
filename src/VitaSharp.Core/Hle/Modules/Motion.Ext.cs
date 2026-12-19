@@ -87,8 +87,14 @@ public sealed partial class Sensors
             return ERR_NOT_SAMPLING;
         }
 
-        Poll();
-        (Vector3 acceleration, Vector3 angularVelocity) = _device.CurrentMotion();
+        Vector3 acceleration = Vector3.Zero;
+        Vector3 angularVelocity = Vector3.Zero;
+        if (!NoMotionSensor)
+        {
+            Poll();
+            (acceleration, angularVelocity) = _device.CurrentMotion();
+        }
+
         (ushort x, ushort y, ushort z, ushort gyro) = PackState(acceleration, angularVelocity);
         GuestMemory.Write(state, x);
         GuestMemory.Write(state + 2, y);
@@ -195,8 +201,7 @@ public sealed partial class Sensors
             return ERR_OUT_OF_BOUNDS;
         }
 
-        Poll();
-        _device.WriteSensorStates(states, numRecords, NowUs);
+        WriteRawRecords(states, numRecords);
         return 0;
     }
 
@@ -213,8 +218,7 @@ public sealed partial class Sensors
             return ERR_NULL_PARAMETER;
         }
 
-        Poll();
-        _device.WriteState(state, NowUs, _magnetometer);
+        WriteMotionState(state);
         return 0;
     }
 }

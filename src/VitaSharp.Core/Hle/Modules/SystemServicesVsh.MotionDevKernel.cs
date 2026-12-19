@@ -43,6 +43,10 @@ public sealed partial class SystemServicesVsh
     /// <summary>The device state, AppMgr's word and NID_0808D77D's mode, for the tests.</summary>
     internal (int State, uint Word, int Mode) MotionKernelValues => (_motionState, _motionWord, _motionMode);
 
+    /// <summary>A PS TV loads SceMotionDevDummy (3.74) instead: no sensor firmware, no update mode; these entries are 0
+    /// without looking at an argument.</summary>
+    bool MotionDevIsDummy => Emu.Options.Model == ConsoleModel.PsTv;
+
     /// <summary>ksceMotionDevRegisterVirtualMotionDriver(driver): empty on 3.74; 0.</summary>
     [Hle(Nid = 0x7FD06731, Library = "SceMotionDevForDriver")]
     int ksceMotionDevRegisterVirtualMotionDriver(uint driver)
@@ -61,7 +65,7 @@ public sealed partial class SystemServicesVsh
     [Hle("NID_77BA3A04", Nid = 0x77BA3A04, Library = "SceMotionDevForDriver")]
     int MotionDevIsOldFirmware()
     {
-        return MotionFirmwareVersion < 0x2000 ? 1 : 0;
+        return !MotionDevIsDummy && MotionFirmwareVersion < 0x2000 ? 1 : 0;
     }
 
     /// <summary>NID_22CD6DCA (SceMotionDevForDriver)(uint value) (SceAppMgr): a word kept; 0.</summary>
@@ -89,6 +93,11 @@ public sealed partial class SystemServicesVsh
     [Hle("NID_FE6ECA41", Nid = 0xFE6ECA41, Library = "SceMotionDevForDriver")]
     int MotionDevIsActive(uint output)
     {
+        if (MotionDevIsDummy)
+        {
+            return 0;
+        }
+
         if (output == 0)
         {
             return MOTION_ERR_NULL;
@@ -130,6 +139,11 @@ public sealed partial class SystemServicesVsh
     [Hle("NID_FD1C528D", Nid = 0xFD1C528D, Library = "SceMotionDevForDriver", Default = true)]
     int MotionDevEnterUpdateMode()
     {
+        if (MotionDevIsDummy)
+        {
+            return 0;
+        }
+
         _motionState = MotionUpdating;
         return 0;
     }
@@ -139,6 +153,11 @@ public sealed partial class SystemServicesVsh
     [Hle("NID_A75976EE", Nid = 0xA75976EE, Library = "SceMotionDevForDriver", Default = true)]
     int MotionDevLeaveUpdateMode()
     {
+        if (MotionDevIsDummy)
+        {
+            return 0;
+        }
+
         if (_motionState != MotionUpdating)
         {
             return MOTION_ERR_NOT_UPDATING;
@@ -160,6 +179,11 @@ public sealed partial class SystemServicesVsh
     [Hle("NID_09918DAE", Nid = 0x09918DAE, Library = "SceMotionDevForDriver", Default = true)]
     int MotionDevWriteFirmware(uint context, uint image, uint size, int flags)
     {
+        if (MotionDevIsDummy)
+        {
+            return 0;
+        }
+
         if (context == 0 || image == 0 || size == 0)
         {
             return MOTION_ERR_NULL;
@@ -173,6 +197,11 @@ public sealed partial class SystemServicesVsh
     [Hle("NID_DB89D1BF", Nid = 0xDB89D1BF, Library = "SceMotionDevForDriver", Default = true)]
     int MotionDevWriteCalibration(uint first, uint second, uint third, int flags)
     {
+        if (MotionDevIsDummy)
+        {
+            return 0;
+        }
+
         if (first == 0 || second == 0 || third == 0)
         {
             return MOTION_ERR_NULL;

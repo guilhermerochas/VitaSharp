@@ -25,6 +25,40 @@ public sealed partial class Sensors : HleModule
     long NowUs => (long)Emu.Kernel.ProcessTimeUs;
     void Poll() => _device.Poll(Emu.Host.Motion, NowUs);
 
+    /// <summary>
+    /// The unit has no motion sensor of its own: a PS TV (<see cref="ConsoleModel.PsTv"/>) loads SceMotionDevDummy in
+    /// SceMotionDev's place (psp2config_dolce; bootimage 3.74, read in the module, study only). Its records hold no
+    /// sample, so SceMotion (driver_us 3.74) keeps the values it starts with (<see cref="MotionDevice.WriteNoSensorState"/>),
+    /// and the host's sensors are not read.
+    /// </summary>
+    private bool NoMotionSensor => Emu?.Options.Model == ConsoleModel.PsTv;
+
+    /// <summary>The fused state (SceMotionState) at <paramref name="state"/>.</summary>
+    private void WriteMotionState(uint state)
+    {
+        if (NoMotionSensor)
+        {
+            _device.WriteNoSensorState(state);
+            return;
+        }
+
+        Poll();
+        _device.WriteState(state, NowUs, _magnetometer);
+    }
+
+    /// <summary>The last <paramref name="numRecords"/> raw records (SceMotionSensorState) at <paramref name="states"/>.</summary>
+    private void WriteRawRecords(uint states, int numRecords)
+    {
+        if (NoMotionSensor)
+        {
+            GuestMemory.Fill(states, 0, (uint)numRecords * MotionDevice.SensorStateSize);
+            return;
+        }
+
+        Poll();
+        _device.WriteSensorStates(states, numRecords, NowUs);
+    }
+
     [Hle]
     int sceMotionStartSampling()
     {
@@ -131,7 +165,7 @@ public sealed partial class Sensors : HleModule
     {
         if (!_sampling) return ERR_NOT_SAMPLING;
         if (v == 0) return ERR_NULL_PARAMETER;
-        var b = _device.BasicOrientation;
+        var b = NoMotionSensor ? System.Numerics.Vector3.Zero : _device.BasicOrientation;
         GuestMemory.Write(v, b.X);
         GuestMemory.Write(v + 4, b.Y);
         GuestMemory.Write(v + 8, b.Z);
@@ -139,12 +173,17 @@ public sealed partial class Sensors : HleModule
     }
 
     /// <summary>SceMotionDeviceLocation (0x30): accelerometer and gyro positions in mm, OLED model (PCH-1000) values
-    /// from psp2/motion.h.</summary>
+    /// from psp2/motion.h; zeros on a PS TV (SceMotionDevDummy).</summary>
     [Hle]
     int sceMotionGetDeviceLocation(uint loc)
     {
         if (loc == 0) return ERR_NULL_PARAMETER;
         GuestMemory.Fill(loc, 0, 0x30);
+        if (NoMotionSensor)
+        {
+            return 0;
+        }
+
         float[] v = [-32, 12, -8, -33, 6, -8];
         for (int i = 0; i < v.Length; i++) GuestMemory.Write(loc + (uint)i * 4, v[i]);
         return 0;
@@ -173,8 +212,7 @@ public sealed partial class Sensors : HleModule
             return ERR_NULL_PARAMETER;
         }
 
-        Poll();
-        _device.WriteSensorStates(states, numRecords, NowUs);
+        WriteRawRecords(states, numRecords);
         return 0;
     }
 
@@ -198,8 +236,7 @@ public sealed partial class Sensors : HleModule
             return ERR_NULL_PARAMETER;
         }
 
-        Poll();
-        _device.WriteState(state, NowUs, _magnetometer);
+        WriteMotionState(state);
         return 0;
     }
 
@@ -233,8 +270,27 @@ public sealed partial class Sensors : HleModule
     /// <summary>(void *info): 0x2C bytes the driver read from the sensor chips at start (ids and versions).</summary>
     [Hle] int sceMotionDevGetDeviceInfo(uint info) { if (info == 0) return ERR_DEV_NULL; GuestMemory.Fill(info, 0, 0x2C); return 0; }
 
-    /// <summary>(void *calib): the 0x6C-byte gyro calibration record; empty without factory data.</summary>
-    [Hle] int sceMotionDevGetGyroCalibData(uint calib) { if (calib == 0) return ERR_DEV_NULL; GuestMemory.Fill(calib, 0, 0x6C); return 0; }
+    /// <summary>(void *calib): the 0x6C-byte gyro calibration record. SceMotionDev 3.74 clears it and then copies the
+    /// factory records it finds: empty without them. A PS TV's SceMotionDevDummy has 1.0 at +0x10, +0x24 and +0x38 (the
+    /// library divides by them).</summary>
+    [Hle]
+    int sceMotionDevGetGyroCalibData(uint calib)
+    {
+        if (calib == 0)
+        {
+            return ERR_DEV_NULL;
+        }
+
+        GuestMemory.Fill(calib, 0, 0x6C);
+        if (NoMotionSensor)
+        {
+            GuestMemory.Write(calib + 0x10, 1f);
+            GuestMemory.Write(calib + 0x24, 1f);
+            GuestMemory.Write(calib + 0x38, 1f);
+        }
+
+        return 0;
+    }
 
     /// <summary>The magnetometer calibration the shell's updater stored (FW 3.74 SceMotionDev keeps one: 12 words and a
     /// version that counts the updates, 0 = never calibrated).</summary>
@@ -250,7 +306,8 @@ public sealed partial class Sensors : HleModule
 
     /// <summary>
     /// (SceMotionDevMagnCalibData *calib 0x34): the current calibration, as FW 3.74 (SceMotionDev 0xAAB4B41F,
-    /// FUN_81006c68): NULL is 0x80360001, 0x80360105 until one was stored, else +0 the version and the 12 words.
+    /// FUN_81006c68): NULL is 0x80360001, 0x80360105 until one was stored, else +0 the version and the 12 words. On a
+    /// PS TV (SceMotionDevDummy) 0x34 zero bytes and 0.
     /// </summary>
     [Hle]
     int sceMotionDevGetCurrentMagnCalibData(uint calib)
@@ -258,6 +315,12 @@ public sealed partial class Sensors : HleModule
         if (calib == 0)
         {
             return ERR_DEV_NULL;
+        }
+
+        if (NoMotionSensor)
+        {
+            GuestMemory.Fill(calib, 0, MagnCalibBytes);
+            return 0;
         }
 
         if (_magnCalibVersion == 0)
@@ -278,7 +341,7 @@ public sealed partial class Sensors : HleModule
     /// (const SceMotionDevMagnCalibData *calib, uint *version): stores a new calibration, as FW 3.74 (SceMotionDev
     /// 0x787384FA, FUN_81006af8): a program that is no system program gets 0x80360002, a NULL argument 0x80360001;
     /// the 12 words after the record's first are kept (its own version word is ignored), the version counts up and is
-    /// written to <paramref name="version"/>.
+    /// written to <paramref name="version"/>. A PS TV (SceMotionDevDummy) keeps nothing: the version is 0.
     /// </summary>
     [Hle]
     int sceMotionDevUpdateMagnCalibData(uint calib, uint version)
@@ -293,6 +356,12 @@ public sealed partial class Sensors : HleModule
             return ERR_DEV_NULL;
         }
 
+        if (NoMotionSensor)
+        {
+            GuestMemory.W32(version, 0);
+            return 0;
+        }
+
         for (int i = 0; i < MagnCalibWords; i++)
         {
             _magnCalib[i] = GuestMemory.R32(calib + 4 + (uint)i * 4);
@@ -303,12 +372,23 @@ public sealed partial class Sensors : HleModule
         return 0;
     }
 
-    /// <summary>(u8 mode[8]): the measurement mode, 7 until the driver has been switched to another one.</summary>
+    /// <summary>(u8 mode[8]): the measurement mode, 7 until the driver has been switched to another one. A PS TV
+    /// (SceMotionDevDummy): system programs only (0x80360002, before the pointer), 8 zero bytes.</summary>
     [Hle]
     int sceMotionDevGetMeasMode(uint mode)
     {
+        if (NoMotionSensor && !Emu.Access.IsSystemProgram)
+        {
+            return ERR_DEV_SIZE;
+        }
+
         if (mode == 0) return ERR_DEV_NULL;
         GuestMemory.Fill(mode, 0, 8);
+        if (NoMotionSensor)
+        {
+            return 0;
+        }
+
         GuestMemory.Write(mode, (byte)7);
         return 0;
     }
@@ -359,6 +439,11 @@ public sealed partial class Sensors : HleModule
 
     internal string ContextLine()
     {
+        if (NoMotionSensor)
+        {
+            return $"motion: source none (PS TV), every value 0, sampling {(_sampling ? "on" : "off")}, magnetometer {(_magnetometer ? "on" : "off")}";
+        }
+
         (bool live, int readings, bool stable, System.Numerics.Vector3 field, uint samples) = _device.Status();
         var sb = new System.Text.StringBuilder();
         sb.Append(System.Globalization.CultureInfo.InvariantCulture,

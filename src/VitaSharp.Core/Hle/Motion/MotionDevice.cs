@@ -271,6 +271,33 @@ public sealed class MotionDevice
         }
     }
 
+    /// <summary>
+    /// SceMotionState of a unit without a motion sensor (a PS TV): what driver_us 3.74 starts with and never changes
+    /// while no sample comes. Acceleration, angular velocity, basic orientation, times and the field's stability are 0,
+    /// the NED matrix the identity; the orientation is the identity turned only by the program (sceMotionRotateYaw,
+    /// sceMotionReset).
+    /// </summary>
+    public void WriteNoSensorState(uint state)
+    {
+        lock (_lock)
+        {
+            GuestMemory.Fill(state, 0, StateSize);
+            Quaternion orientation = Fusion.Orientation;
+            GuestMemory.Write(state + 40, orientation.X);
+            GuestMemory.Write(state + 44, orientation.Y);
+            GuestMemory.Write(state + 48, orientation.Z);
+            GuestMemory.Write(state + 52, orientation.W);
+            Span<float> rotation = stackalloc float[16];
+            MotionFusion.ToMatrix(orientation, rotation);
+            for (int i = 0; i < 16; i++)
+            {
+                GuestMemory.Write(state + 56 + (uint)i * 4, rotation[i]);
+            }
+
+            WriteMatrix(state + 120, Matrix4x4.Identity);
+        }
+    }
+
     /// <summary>The historic at-rest state: lying flat (acceleration z = -1, basic orientation z = 1) with identity
     /// quaternion and matrices, as before motion sources existed (Vita3K's fallback is similar).</summary>
     static void WriteRestState(uint state, long nowUs)
