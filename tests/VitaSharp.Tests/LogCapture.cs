@@ -23,6 +23,16 @@ internal static class LogCapture
         }
     }
 
+    /// <summary>Runs <paramref name="action"/> with no capture of another thread under way, its own ones allowed: what
+    /// it reads from <see cref="Log.Sink"/> is never the sink of a capture about to end.</summary>
+    public static void InTurn(Action action)
+    {
+        lock (s_turn)
+        {
+            action();
+        }
+    }
+
     private static readonly object s_turn = new();
 
     private static List<string> LinesInTurn(LogLevel level, Action action)
