@@ -1,7 +1,6 @@
 using System.Reflection;
 using System.Runtime;
 using System.Runtime.InteropServices;
-using System.Runtime.Loader;
 using VitaSharp.Core.Capture;
 using VitaSharp.Core.Cpu;
 using VitaSharp.Core.Cpu.Native;
@@ -467,8 +466,7 @@ public sealed unsafe class NativeCrashRecordTests : IDisposable
     public void PrepareCompilesEverythingTheHandlerRunsWhenTheRingGoesRound()
     {
         const BindingFlags Any = BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public;
-        var context = new AssemblyLoadContext("ledger", isCollectible: false);
-        Type ledger = context.LoadFromAssemblyPath(typeof(HostFaultLedger).Assembly.Location).GetType(typeof(HostFaultLedger).FullName!)!;
+        Type ledger = CoreCopy.TypeOf(typeof(HostFaultLedger));
         Assert.NotEqual(typeof(HostFaultLedger), ledger);
         MethodInfo enterMethod = ledger.GetMethods(Any).Single(method => method.Name == "Enter" && method.GetParameters().Length == 5);
         var enter = (delegate*<byte*, CpuState*, ulong, uint, uint, void>)enterMethod.MethodHandle.GetFunctionPointer();
