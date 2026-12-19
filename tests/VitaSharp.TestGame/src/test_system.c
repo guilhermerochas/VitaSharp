@@ -1001,6 +1001,43 @@ static void check_commerce2_empty_store(void)
                  (unsigned int)isEmpty);
 }
 
+/* np_manager's account requests (stubs/firmware_stubs.yml). The system software makes the first two: whether the console
+ * has an account, and its sign-in id (0x44 bytes), password (0x24) and account id. The third is a game's. */
+int SceNpManager_B24FC028(int *isBound);
+int SceNpManager_DDF30B0E(char *signInId, char *password, uint64_t *accountId);
+int sceNpManagerGetNpId(void *npId);
+
+#define NP_SIGN_IN_ID_SIZE 0x44
+#define NP_PASSWORD_SIZE 0x24
+
+/*
+ * This run is signed out (the default PSN setting): no account, so the account's records are empty with no error (an
+ * error makes the shell delete its trophy data), and the neighbour, the NpId a game asks for, is refused as always. The
+ * signed-in answers are covered by PsnAccountTests.
+ */
+static void check_np_account_signed_out(void)
+{
+    static const char empty[NP_SIGN_IN_ID_SIZE];
+    char signInId[NP_SIGN_IN_ID_SIZE];
+    char password[NP_PASSWORD_SIZE];
+    uint8_t npId[NP_ID_SIZE];
+    int isBound = 0x55;
+    uint64_t accountId = 0x55;
+    memset(signInId, 0x55, sizeof(signInId));
+    memset(password, 0x55, sizeof(password));
+    memset(npId, 0, sizeof(npId));
+    int loaded = sceSysmoduleLoadModule(SCE_SYSMODULE_NP_BASIC); /* np_manager comes with it */
+    int bound = SceNpManager_B24FC028(&isBound);
+    int record = SceNpManager_DDF30B0E(signInId, password, &accountId);
+    bool isEmpty = memcmp(signInId, empty, sizeof(signInId)) == 0 && memcmp(password, empty, sizeof(password)) == 0;
+    int npIdResult = sceNpManagerGetNpId(npId);
+    result_check(AREA, "np_account_signed_out",
+                 bound == 0 && isBound == 0 && record == 0 && isEmpty && accountId == 0 &&
+                     npIdResult == (int)NP_ERROR_SIGNED_OUT,
+                 "load 0x%08X bound 0x%08X (%d) record 0x%08X %s NpId 0x%08X", (unsigned int)loaded, (unsigned int)bound,
+                 isBound, (unsigned int)record, isEmpty && accountId == 0 ? "empty" : "not empty", (unsigned int)npIdResult);
+}
+
 /* SceNpMessage (sysmodule 0x26, libSceNpMessage_stub): no public header; Init and Term take nothing. */
 int sceNpMessageInit(void);
 int sceNpMessageTerm(void);
@@ -1128,6 +1165,7 @@ void test_system_run(bool withDialogs)
         check_gamecard_slot_without_image();
         check_np_basic_friend_list();
         check_commerce2_empty_store();
+        check_np_account_signed_out();
         check_np_message();
         check_udcd_state_for_game();
         check_pvf_system_fonts();

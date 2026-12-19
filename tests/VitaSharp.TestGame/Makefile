@@ -76,7 +76,7 @@ LIBS := \
 	-L$(STUBS_DIR) -lSceMgVideo_stub -lSceMarlinHci_stub -lSceKernelForMono_stub -lSceLibG729_stub \
 	-L$(KMOD_STUBS_DIR) -lVsTestKmod_stub_weak \
 	-L$(UMOD_STUBS_DIR) -lVsTestUmod_stub_weak -lVsTestUmodAll_stub_weak -lVsTestUmodOther_stub_weak \
-	-lm
+	-lSceNpManager_stub -lm
 
 .PHONY: all clean
 
