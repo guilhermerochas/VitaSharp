@@ -1,3 +1,5 @@
+using VitaSharp.Core.Gxm.Shader;
+
 namespace VitaSharp.Tests;
 
 /// <summary>
@@ -56,6 +58,17 @@ public static class UsseEncoding
 [Collection("guest")]
 public sealed class TestShaderProgramTests
 {
+    /// <summary>The second output register, the program's texture coordinate 0.</summary>
+    private const string SecondOutput = "float4(o[1].x, o[1].y, o[1].z, o[1].w)";
+
+    private static string ValueOf(SpirvReader module, string place) => module.Describe(Assert.Single(module.StoresTo(place)).Operands[1]);
+
+    private static string[] Outputs(SpirvReader module) => [.. RegisterModules.VariableNames(module).Where(name => name.StartsWith("out", StringComparison.Ordinal))];
+
+    /// <summary>The program's only texture read, and the shape of its image (SPIR-V's Dim).</summary>
+    private static (string Read, uint Shape) TextureRead(SpirvReader module) =>
+        (module.Describe(Assert.Single(module.Find(SpirvOp.ImageSampleImplicitLod)).Result), Assert.Single(module.Find(SpirvOp.TypeImage)).Operands[1]);
+
     [Fact]
     public void EncoderRebuildsAGameInstruction()
     {
@@ -68,13 +81,14 @@ public sealed class TestShaderProgramTests
     [Fact]
     public void VertexProgramPassesTheVertexThrough()
     {
-        var p = new VitaSharp.Core.Gxm.Shader.GxpProgram(RendererTextureTests.VertexGxp(), 0x81000000);
+        var p = new GxpProgram(RendererTextureTests.VertexGxp(), 0x81000000);
         Assert.True(p.IsVertex);
-        string glsl = VitaSharp.Core.Gxm.Shader.ShaderGenerator.Generate(p, new VitaSharp.Core.Gxm.Shader.ShaderHints([], [(0, 4, 9)], 0, false, 0)).Glsl;
-        Assert.True(glsl.Contains("vec4 vpos = vec4(o[0].x, o[0].y, o[0].z, o[0].w);"), glsl);
-        Assert.True(glsl.Contains("v_TexCoord0 = vec4(o[1].x, o[1].y, o[1].z, o[1].w);"), glsl);
-        // both outputs are written from the primary attributes
-        Assert.True(glsl.Contains("layout(location = 0) in"), glsl); // the attribute feeds pa0
+        SpirvReader module = RegisterModules.Read(p, new ShaderHints([], [(0, 4, 9)], 0, false, 0));
+        Assert.Contains("float4(o[0].x, o[0].y, o[0].z, o[0].w)", RegisterModules.StoredValues(module)); // the position
+        Assert.Equal(SecondOutput, ValueOf(module, "out4"));
+        // both outputs are written from the primary attributes, which the attribute feeds
+        Assert.Contains("in0", RegisterModules.VariableNames(module));
+        Assert.Contains("in0.", module.SourceOf("out4"), StringComparison.Ordinal);
     }
 
     /// <summary>sceGxmShaderPatcherCreateFragmentProgramForGles: fragment TEXCOORDi reads the vertex program's
@@ -84,44 +98,41 @@ public sealed class TestShaderProgramTests
     [Fact]
     public void TexcoordRemapRoutesTheVertexCoordinatesToTheFragmentLocations()
     {
-        var p = new VitaSharp.Core.Gxm.Shader.GxpProgram(RendererTextureTests.VertexGxp(), 0x81000000);
-        var plain = new VitaSharp.Core.Gxm.Shader.ShaderHints([], [(0, 4, 9)], 0, false, 0);
+        var p = new GxpProgram(RendererTextureTests.VertexGxp(), 0x81000000);
+        var plain = new ShaderHints([], [(0, 4, 9)], 0, false, 0);
         // fragment TEXCOORD1 and TEXCOORD2 read the program's TEXCOORD0, fragment TEXCOORD0 its TEXCOORD3 (not written)
         ulong remap = VitaSharp.Core.Gxm.GxmTexcoordRemap.Pack([3, 0, 0, 3, 4, 5, 6, 7, 8, 9]);
-        string glsl = VitaSharp.Core.Gxm.Shader.ShaderGenerator.Generate(p, plain with { TexcoordRemap = remap }).Glsl;
-        Assert.True(glsl.Contains("v_TexCoord1 = vec4(o[1].x, o[1].y, o[1].z, o[1].w);"), glsl);
-        Assert.True(glsl.Contains("v_TexCoord2 = vec4(o[1].x, o[1].y, o[1].z, o[1].w);"), glsl);
-        Assert.False(glsl.Contains("v_TexCoord0 = vec4(o[1]"), glsl);
-        Assert.True(glsl.Contains("v_TexCoord0 = vec4(0.0);"), glsl);
-        Assert.True(glsl.Contains("layout(location = 4) out vec4 v_TexCoord0;"), glsl);
-        Assert.True(glsl.Contains("layout(location = 5) out vec4 v_TexCoord1;"), glsl);
+        SpirvReader module = RegisterModules.Read(p, plain with { TexcoordRemap = remap });
+        Assert.Equal(SecondOutput, ValueOf(module, "out5"));
+        Assert.Equal(SecondOutput, ValueOf(module, "out6"));
+        Assert.Equal("float4(0)", ValueOf(module, "out4"));
         // the fragment program reads TEXCOORD1 only (location 5): TEXCOORD2 is neither declared nor written
-        string masked = VitaSharp.Core.Gxm.Shader.ShaderGenerator.Generate(p, plain with { TexcoordRemap = remap, VaryingMask = 1u | (1u << 5) }).Glsl;
-        Assert.True(masked.Contains("v_TexCoord1 = vec4(o[1].x, o[1].y, o[1].z, o[1].w);"), masked);
-        Assert.False(masked.Contains("v_TexCoord2"), masked);
-        Assert.False(masked.Contains("v_TexCoord0"), masked);
+        SpirvReader masked = RegisterModules.Read(p, plain with { TexcoordRemap = remap, VaryingMask = 1u | (1u << 5) });
+        Assert.Equal(SecondOutput, ValueOf(masked, "out5"));
+        Assert.Equal(["out5"], Outputs(masked));
         // the identity (packed 0) is the plain translation, byte for byte
-        Assert.Equal(VitaSharp.Core.Gxm.Shader.ShaderGenerator.Generate(p, plain).Glsl,
-            VitaSharp.Core.Gxm.Shader.ShaderGenerator.Generate(p, plain with { TexcoordRemap = VitaSharp.Core.Gxm.GxmTexcoordRemap.Pack([0, 1, 2, 3, 4, 5, 6, 7, 8, 9]) }).Glsl);
+        GeneratedShader identity = RegisterModules.Translate(p, plain with { TexcoordRemap = VitaSharp.Core.Gxm.GxmTexcoordRemap.Pack([0, 1, 2, 3, 4, 5, 6, 7, 8, 9]) });
+        GeneratedShader unmapped = RegisterModules.Translate(p, plain);
+        Assert.NotNull(unmapped.Spirv);
+        Assert.Equal(unmapped.Spirv, identity.Spirv);
     }
 
     [Fact]
     public void FragmentProgramOutputsTheTexture()
     {
-        var p = new VitaSharp.Core.Gxm.Shader.GxpProgram(RendererTextureTests.SamplingFragmentGxp(), 0x81000000);
+        var p = new GxpProgram(RendererTextureTests.SamplingFragmentGxp(), 0x81000000);
         Assert.True(p.IsFragment);
-        string glsl = VitaSharp.Core.Gxm.Shader.ShaderGenerator.Generate(p, new VitaSharp.Core.Gxm.Shader.ShaderHints([0, 0, 0, 0x0C000000], [], 0, false, 0)).Glsl;
-        Assert.True(glsl.Contains("texture(ftex3, v_TexCoord0.xy)"), glsl);
-        Assert.True(glsl.Contains("out_color = vec4(pa[0].x, pa[0].y, pa[0].z, pa[0].w);"), glsl);
+        SpirvReader module = RegisterModules.Read(p, new ShaderHints([0, 0, 0, 0x0C000000], [], 0, false, 0));
+        Assert.Equal(("ImageSampleImplicitLod(set2.b3, float2(in4.x, in4.y))", 1u), TextureRead(module)); // 1: 2D
+        Assert.Equal("float4(pa[0].x, pa[0].y, pa[0].z, pa[0].w)", ValueOf(module, "out0"));
     }
 
     [Fact]
     public void CubeFragmentProgramSamplesThroughACubeSampler()
     {
-        var p = new VitaSharp.Core.Gxm.Shader.GxpProgram(RendererTextureTests.SamplingFragmentGxp(cube: true), 0x81000000);
+        var p = new GxpProgram(RendererTextureTests.SamplingFragmentGxp(cube: true), 0x81000000);
         Assert.Equal(1u << 3, p.CubeSamplers());
-        string glsl = VitaSharp.Core.Gxm.Shader.ShaderGenerator.Generate(p, new VitaSharp.Core.Gxm.Shader.ShaderHints([0, 0, 0, 0x0C000000], [], 0, false, 0)).Glsl;
-        Assert.True(glsl.Contains("samplerCube ftex3"), glsl);
-        Assert.True(glsl.Contains("texture(ftex3, v_TexCoord0.xyz)"), glsl);
+        SpirvReader module = RegisterModules.Read(p, new ShaderHints([0, 0, 0, 0x0C000000], [], 0, false, 0));
+        Assert.Equal(("ImageSampleImplicitLod(set2.b3, float3(in4.x, in4.y, in4.z))", 3u), TextureRead(module)); // 3: cube
     }
 }

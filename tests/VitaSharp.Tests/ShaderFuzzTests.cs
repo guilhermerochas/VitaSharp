@@ -71,7 +71,7 @@ public sealed class ShaderFuzzTests
     }
 
     private static GeneratedShader Translate(ulong word, bool fragment) =>
-        ShaderGenerator.Generate(Program(fragment ? [word] : [word, 0x6081000460600003, 0x50C9000A20200180], fragment),
+        RegisterModules.Translate(Program(fragment ? [word] : [word, 0x6081000460600003, 0x50C9000A20200180], fragment),
             new ShaderHints([], [], 0x00000000, false, 0));
 
     /// <summary>The fuzz programs that did not compile: a derivative in a vertex program (the USSE takes it across the
@@ -81,15 +81,18 @@ public sealed class ShaderFuzzTests
     public void StageAndRegisterLimitsFollowTheHardware()
     {
         const ulong Dsx = 0x0DBA30DF384131F5, Depthf = 0xFB7092E470237659, Index = 0x1A3B247670E1028A;
-        Assert.DoesNotContain("dFd", Translate(Dsx, false).Glsl);
-        Assert.Contains("dFd", Translate(Dsx, true).Glsl);
+        Assert.False(TakesDerivatives(Translate(Dsx, false)));
+        Assert.True(TakesDerivatives(Translate(Dsx, true)));
         GeneratedShader v = Translate(Depthf, false);
-        Assert.DoesNotContain("gl_FragDepth", v.Glsl);
+        Assert.DoesNotContain("FragDepth", RegisterModules.VariableNames(RegisterModules.Read(v)));
         Assert.Contains("DEPTHF in a vertex program (ignored)", v.Warnings);
-        Assert.Contains("gl_FragDepth", Translate(Depthf, true).Glsl);
+        Assert.NotEmpty(RegisterModules.Read(Translate(Depthf, true)).StoresTo("FragDepth"));
         GeneratedShader i = Translate(Index, true);
         Assert.Contains(i.Warnings, w => w.StartsWith("write to index register", StringComparison.Ordinal));
-        Assert.DoesNotContain("idx[5]", i.Glsl);
+        Assert.DoesNotContain(RegisterModules.Places(RegisterModules.Read(i)), place => place.StartsWith("idx[", StringComparison.Ordinal) && place is not ("idx[0]" or "idx[1]"));
+
+        static bool TakesDerivatives(GeneratedShader shader) =>
+            RegisterModules.Read(shader).Instructions.Any(instruction => instruction.Op is SpirvOp.DPdx or SpirvOp.DPdy);
     }
 
     [ShadercFact]
