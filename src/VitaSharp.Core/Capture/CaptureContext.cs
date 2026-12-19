@@ -417,6 +417,9 @@ public static class CaptureContext
         // the ad hoc medium and the game's ad hoc sockets (Hle/Modules/NetAdhoc.Lan.cs): instances heard, port, frames
         sb.AppendLine(Hle.Modules.NetAdhoc.ContextLine(emu));
 
+        // the Content Manager's Wi-Fi connection to a PC (Hle/ContentManagerLink.cs): state, last operation and code
+        sb.AppendLine(Hle.ContentManagerLink.ContextLine(Hle.NetConfig.Current.Real));
+
         // the syscon chip model (Kernel/SysconChip.cs): its state and the commands answered by the model and by the default
         sb.AppendLine(vitaSystem.Syscon.CaptureLine());
 

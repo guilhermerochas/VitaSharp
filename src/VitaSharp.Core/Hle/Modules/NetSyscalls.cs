@@ -75,7 +75,9 @@ public sealed partial class Net
     }
 
     /// <summary>(SceNetIfEntry *list, int max): one 0x140-byte record per interface (the kernel's if_list walk): +0
-    /// name, +0x20 index, +0x28 IPv4 address, +0x2C/+0x30 mask, +0x48 flags, +0x58/+0x5C MTU. Returns the count (lo0 only).</summary>
+    /// name, +0x20 index, +0x28 IPv4 address, +0x2C/+0x30 mask, +0x48 flags, +0x50 hardware address, +0x58/+0x5C MTU.
+    /// Returns the count: lo0, and wlan0 after it with the host's network (--net=real). The real libnet finds an
+    /// interface by name in this list.</summary>
     [Hle]
     int sceNetSyscallGetIfList(uint list, int max)
     {
@@ -92,7 +94,43 @@ public sealed partial class Net
             GuestMemory.W32(list + 0x58, 16384);
             GuestMemory.W32(list + 0x5C, 16384);
         }
-        return 1;
+
+        if (max < 2 || !Cfg.Real)
+        {
+            return 1;
+        }
+
+        WriteWlanEntry(list + IfEntrySize);
+        return 2;
+    }
+
+    /// <summary>The size of one interface record.</summary>
+    const uint IfEntrySize = 0x140;
+
+    /// <summary>wlan0's record (<see cref="sceNetSyscallGetIfList"/>): the host's IPv4 configuration, as sceNetCtl gives
+    /// it, and the emulated console's hardware address.</summary>
+    static void WriteWlanEntry(uint entry)
+    {
+        const uint UpBroadcastRunning = 0x43;
+        HostIpInfo host = HostIp();
+        GuestMemory.Fill(entry, 0, IfEntrySize);
+        GuestMemory.WriteCString(entry, IfNames[WlanInterface], 16);
+        GuestMemory.W32(entry + 0x20, 2);
+        WriteAddress(entry + 0x28, host.Ip);
+        WriteAddress(entry + 0x2C, host.Netmask);
+        WriteAddress(entry + 0x30, host.Netmask);
+        GuestMemory.W32(entry + 0x48, UpBroadcastRunning);
+        MacAddress.CopyTo(GuestMemory.Span(entry + 0x50, 6));
+        GuestMemory.W32(entry + 0x58, (uint)host.Mtu);
+        GuestMemory.W32(entry + 0x5C, (uint)host.Mtu);
+    }
+
+    static void WriteAddress(uint target, string address)
+    {
+        if (System.Net.IPAddress.TryParse(address, out System.Net.IPAddress? ip))
+        {
+            ip.TryWriteBytes(GuestMemory.Span(target, 4), out _);
+        }
     }
 
     /// <summary>
@@ -173,8 +211,8 @@ public sealed partial class Net
 
     /// <summary>libnet.suprx 3.74 NID_D886F498 (SceNet)(mac, flags): needs sceNetInit; a non-NULL mac and exactly one of
     /// flag bits 0 (eth0) and 1 (wlan0), else EINVAL. It looks the interface up (NID_235DE96C's search) and copies the
-    /// 6-byte hardware address of its record, 0 when the lookup does not fail. Only lo0 exists on this stack: the
-    /// interface is not found and the address stays the empty one.</summary>
+    /// 6-byte hardware address of its record, 0 when the lookup does not fail. An interface that is not there (eth0;
+    /// wlan0 without the host's network) leaves the empty address.</summary>
     [Hle("NID_D886F498", Nid = 0xD886F498, Library = "SceNet")]
     int NetInterfaceHardwareAddress(uint mac, uint flags)
     {
@@ -189,6 +227,11 @@ public sealed partial class Net
         }
 
         GuestMemory.Fill(mac, 0, 6);
+        if (flags == 2 && Cfg.Real)
+        {
+            MacAddress.CopyTo(GuestMemory.Span(mac, 6));
+        }
+
         return 0;
     }
 
@@ -199,10 +242,14 @@ public sealed partial class Net
     /// <summary>libnet's interface names, the index NID_235DE96C takes.</summary>
     static readonly string[] IfNames = ["lo0", "eth0", "eth1", "eth2", "wlan0", "wlan1", "wlan2", "bt0", "phone0", "pppoe0"];
 
+    /// <summary>wlan0 in <see cref="IfNames"/>.</summary>
+    const int WlanInterface = 4;
+
     /// <summary>libnet.suprx (FW 3.74) NID_235DE96C (int ifIndex, SceNetIfEntry *entry, int count): with ifIndex -1, the
     /// kernel's interface list itself (count entries, the number back). Otherwise whether interface IfNames[ifIndex]
     /// exists (1) or not (0), its 0x140-byte record copied to entry when one is given (then count must be 1: else
-    /// EINVAL). Only lo0 exists on a unit without a Wi-Fi chip, so PS3 Remote Play and PS4 Link see no wlan0.</summary>
+    /// EINVAL). lo0 always exists, wlan0 with the host's network (--net=real): libmtp takes the hardware address the PC
+    /// knows the console by from its record.</summary>
     [Hle("sceNetInternal_235DE96C", Nid = 0x235DE96C, Library = "SceNetInternal")]
     int sceNetInternalGetIfEntry(int ifIndex, uint entry, int count)
     {
@@ -210,6 +257,16 @@ public sealed partial class Net
         if (ifIndex == -1) { int r = sceNetSyscallGetIfListThroughEntry(entry, count); return r < 0 ? NetErr(unchecked((int)0x80410100) | -r) : r; }
         if (!(entry == 0 && count == 0) && (entry == 0 || count != 1)) return NetErr(EINVAL);
         if ((uint)ifIndex >= IfNames.Length) return 0; // libnet compares against "" (errno EINVAL): never found
+        if (ifIndex == WlanInterface && Cfg.Real)
+        {
+            if (entry != 0)
+            {
+                WriteWlanEntry(entry);
+            }
+
+            return 1;
+        }
+
         if (IfNames[ifIndex] != "lo0") return 0;
         if (entry != 0) sceNetSyscallGetIfListThroughEntry(entry, 1);
         return 1;

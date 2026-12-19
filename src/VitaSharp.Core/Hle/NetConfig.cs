@@ -47,6 +47,40 @@ public sealed class NetConfig
 
     static volatile NetConfig _current = Off;
 
+    /// <summary>Whether only this computer may be reached (an allow list of "localhost" or loopback addresses).</summary>
+    public bool LoopbackOnly => Allow != null && Allow.All(entry => IsLocalhost(entry) || (IPAddress.TryParse(entry, out IPAddress? address) && IPAddress.IsLoopback(address)));
+
+    static bool IsLocalhost(string host) => host.Equals("localhost", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>The IPv4 addresses the allow list names; the host names in it are not looked up.</summary>
+    public IEnumerable<IPAddress> AllowedAddresses()
+    {
+        foreach (string entry in Allow ?? [])
+        {
+            if (IsLocalhost(entry))
+            {
+                yield return IPAddress.Loopback;
+            }
+            else if (IPAddress.TryParse(entry, out IPAddress? address) && address.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork)
+            {
+                yield return address;
+            }
+        }
+    }
+
+    /// <summary>Whether an IPv4 address belongs to a private network (10/8, 172.16/12, 192.168/16, 169.254/16).</summary>
+    public static bool IsLocalNetwork(IPAddress address)
+    {
+        Span<byte> bytes = stackalloc byte[16];
+        if (!address.TryWriteBytes(bytes, out int length) || length != 4)
+        {
+            return false;
+        }
+
+        return bytes[0] == 10 || (bytes[0] == 172 && (bytes[1] & 0xF0) == 16) || (bytes[0] == 192 && bytes[1] == 168)
+            || (bytes[0] == 169 && bytes[1] == 254);
+    }
+
     /// <summary>The configuration the HLE modules use.</summary>
     public static NetConfig Current { get => _current; set => _current = value ?? Off; }
 

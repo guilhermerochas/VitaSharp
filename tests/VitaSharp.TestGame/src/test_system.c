@@ -37,6 +37,8 @@
 #define DEFAULT_ARM_CLOCK_MHZ 333
 #define NET_ERROR_BUSY 0x80410110
 #define NETCTL_ERROR_NOT_TERMINATED 0x80412102
+#define NETCTL_ERROR_NOT_CONNECTED 0x80412108
+#define INTERFACE_RECORD_SIZE 0x140
 
 /* VitaSDK ships the stubs of these two (libSceAppMgr_stub) but no declarations. */
 int sceAppMgrSuspendUntilActivated(void);
@@ -45,6 +47,9 @@ int sceAppMgrAppDataMountById(int id, const char *titleid, const char *mount_poi
 int sceAppMgrAppDataMount(int id, const char *mount_point);
 int sceAppMgrUmount(const char *mount_point);
 int _sceAppMgrTrophyMount(int id, SceUID pid, char *mount_point);
+
+/* libnet's interface lookup (stubs/firmware_stubs.yml): index, 0x140-byte record, 1. */
+int SceNetInternal_235DE96C(int index, void *entry, int count);
 
 static uint8_t g_netMemory[NET_MEMORY_SIZE];
 static SceWChar16 g_imeBuffer[SCE_IME_DIALOG_MAX_TEXT_LENGTH + 1];
@@ -388,6 +393,28 @@ static void check_adhoc_ptp_no_medium(void)
                  (unsigned int)sendResult, (unsigned int)closeResult);
 }
 
+/*
+ * The console's address is known with or without a connection; the IP configuration only with one. libnet's interface
+ * lookup always has lo0 and never eth0 on a handheld. wlan0 is reported: a console always has it, VitaSharp only with
+ * the host's network (--net=real), so a run with the network off must keep saying 0.
+ */
+static void check_network_interfaces(int state)
+{
+    static uint8_t entry[INTERFACE_RECORD_SIZE];
+    SceNetCtlInfo info;
+    memset(&info, 0, sizeof(info));
+    int addressResult = sceNetCtlInetGetInfo(SCE_NETCTL_INFO_GET_IP_ADDRESS, &info);
+    bool addressOk = state == 0 ? addressResult == (int)NETCTL_ERROR_NOT_CONNECTED : true;
+    result_check(AREA, "netctl_ip_only_when_connected", addressOk, "state %d, 0x%08X", state,
+                 (unsigned int)addressResult);
+    int loopback = SceNetInternal_235DE96C(0, entry, 1);
+    bool isLoopback = loopback == 1 && strcmp((const char *)entry, "lo0") == 0;
+    int ethernet = SceNetInternal_235DE96C(1, entry, 1);
+    int wireless = SceNetInternal_235DE96C(4, entry, 1);
+    result_check(AREA, "net_interfaces", isLoopback && ethernet == 0 && (wireless == 0 || wireless == 1),
+                 "lo0 %d, eth0 %d, wlan0 %d", loopback, ethernet, wireless);
+}
+
 static void check_network(void)
 {
     int loadResult = sceSysmoduleLoadModule(SCE_SYSMODULE_NET);
@@ -411,6 +438,7 @@ static void check_network(void)
     int stateResult = sceNetCtlInetGetState(&state);
     /* Any state is fine (no network is needed); the call must answer with a known one. */
     result_check(AREA, "netctl_inet_state", stateResult >= 0 && state >= 0 && state <= 3, "state %d", state);
+    check_network_interfaces(state);
     check_adhoc_ptp_no_medium();
     sceNetCtlTerm();
     sceNetTerm();

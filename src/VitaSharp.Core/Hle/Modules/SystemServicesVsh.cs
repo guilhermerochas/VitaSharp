@@ -1,5 +1,6 @@
 using VitaSharp.Core.Kernel;
 using VitaSharp.Core.Memory;
+using VitaSharp.Core.SaveState;
 using VitaSharp.Core.Util;
 
 namespace VitaSharp.Core.Hle.Modules;
@@ -196,12 +197,61 @@ public sealed partial class SystemServicesVsh : HleModule
         return devices;
     }
 
-    // SceWlan (bootimage SceWlanBt): the Wi-Fi configuration word; no Wi-Fi chip, the word is kept.
+    // SceWlan (bootimage SceWlanBt): the last request, the answer of a unit without a network.
     int _wlanConfig;
-    [Hle] int sceWlanGetConfiguration() => _wlanConfig;
+
+    /// <summary>With the host's network (--net=real): Wi-Fi turned off, airplane mode, and Wi-Fi to come back after it.</summary>
+    [SnapshotMissing]
+    bool _wlanOff;
+
+    [SnapshotMissing]
+    bool _wlanFlight;
+
+    [SnapshotMissing]
+    bool _wlanOnAfterFlight;
+
+    /// <summary>The driver's state bits: 0 Wi-Fi on, 1 airplane mode, 3 the Wi-Fi side of the chip running.</summary>
+    const int WlanStateOn = 1, WlanStateFlight = 2, WlanStateRunning = 8;
+
+    /// <summary>The driver's state word (SceWlanBt 3.74 0x8100981C). libmtp only pairs with a PC, and only connects to
+    /// one, with bit 0 or 2 set. Without the host's network the last request is kept.</summary>
+    [Hle]
+    int sceWlanGetConfiguration()
+    {
+        if (!NetConfig.Current.Real)
+        {
+            return _wlanConfig;
+        }
+
+        return (_wlanOff ? 0 : WlanStateOn | WlanStateRunning) | (_wlanFlight ? WlanStateFlight : 0);
+    }
+
+    /// <summary>Applies a request to the state (SceWlanBt 3.74 0x810098AC): 0 Wi-Fi off, 1 on, 3 airplane mode (Wi-Fi
+    /// off until 2 ends it, when it was on at the last request 3). The other requests do not touch these bits.</summary>
+    void ApplyWlanRequest(int request)
+    {
+        switch (request)
+        {
+            case 0:
+            case 1:
+                _wlanOff = request == 0;
+                _wlanOnAfterFlight = false;
+                break;
+            case 2:
+                _wlanFlight = false;
+                _wlanOff = _wlanOff && !_wlanOnAfterFlight;
+                _wlanOnAfterFlight = false;
+                break;
+            case 3:
+                _wlanOnAfterFlight = !_wlanOff;
+                _wlanFlight = true;
+                _wlanOff = true;
+                break;
+        }
+    }
 
     /// <summary>
-    /// (int mode): turns the Wi-Fi chip off (2) or on (3), among other modes. The driver applies it and reports the new
+    /// (int mode): Wi-Fi off (0) or on (1), airplane mode off (2) or on (3). The driver applies it and reports the new
     /// state to the registered callbacks (<see cref="sceWlanRegisterCallback"/>). Airplane mode in Settings and in the
     /// shell's quick menu (shell.self 3.74 0x8115A488) sets the mode and waits up to 20 s for that report; without it
     /// Settings showed "Please wait..." for 20 s and then failed (0x80108F01).
@@ -210,7 +260,8 @@ public sealed partial class SystemServicesVsh : HleModule
     int sceWlanSetConfiguration(int config)
     {
         _wlanConfig = config;
-        NotifyWlanCallbacks(_wlanConfig);
+        ApplyWlanRequest(config);
+        NotifyWlanCallbacks(sceWlanGetConfiguration());
         return 0;
     }
 

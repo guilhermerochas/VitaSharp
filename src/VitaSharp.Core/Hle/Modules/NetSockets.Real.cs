@@ -113,8 +113,21 @@ public sealed partial class Net
         if (lenPtr != 0) GuestMemory.W32(lenPtr, 16);
     }
 
-    static string Describe(EndPoint? ep, NetConfig cfg) =>
-        ep is IPEndPoint ip && cfg.NameOf(ip.Address) is { } name ? $"{ip} ({name})" : ep?.ToString() ?? "?";
+    /// <summary>A destination for the log (F8 captures carry it): an address of the user's own network is not told.</summary>
+    static string Describe(EndPoint? ep, NetConfig cfg)
+    {
+        if (ep is not IPEndPoint ip)
+        {
+            return ep?.ToString() ?? "?";
+        }
+
+        if (cfg.NameOf(ip.Address) is { } name)
+        {
+            return $"{ip} ({name})";
+        }
+
+        return NetConfig.IsLocalNetwork(ip.Address) ? $"a device of the local network, port {ip.Port}" : ip.ToString();
+    }
 
     // ------------------------------------------------------------------ socket creation
 
@@ -148,8 +161,13 @@ public sealed partial class Net
         }
     }
 
-    static void CloseHost(NetSocket s)
+    void CloseHost(NetSocket s)
     {
+        if (s.Host != null && IsContentManagerSocket(s))
+        {
+            ContentManagerLink.Closed(s.Host);
+        }
+
         try { s.Host?.Dispose(); } catch (ObjectDisposedException) { }
     }
 
@@ -244,12 +262,71 @@ public sealed partial class Net
         }
     }
 
+    // ------------------------------------------------------------------ the Content Manager's sockets
+
+    /// <summary>One of the sockets the shell's MTP library opens. Every rule of this section is for them alone: the
+    /// sockets of games and of the other system software keep theirs.</summary>
+    bool IsContentManagerSocket(NetSocket so) => Emu is { IsShell: true } && ContentManagerLink.Owns(so.Name);
+
+    /// <summary>The shell's MTP library opens no port and sends nothing to the network while a game or the home screen is
+    /// on the display. A connection already made goes on.</summary>
+    bool ContentManagerBlocked(NetSocket so)
+    {
+        if (!IsContentManagerSocket(so) || ContentManagerLink.SystemApplicationInFront(Emu.Vita))
+        {
+            return false;
+        }
+
+        Cfg.LogBlocked("the Content Manager", "no system application is on the display");
+        return true;
+    }
+
+    /// <summary>With only this PC allowed, gives an unbound socket of the Content Manager a loopback address before the
+    /// host gives it one on every interface (the first datagram, or a listen without a bind).</summary>
+    void KeepOnLoopback(NetSocket so)
+    {
+        if (IsContentManagerSocket(so) && Cfg.LoopbackOnly && !so.Host!.IsBound)
+        {
+            so.Host.Bind(new IPEndPoint(IPAddress.Loopback, 0));
+        }
+    }
+
+    /// <summary>The Content Manager's search with an allow list: the broadcast reaches the listed addresses and nobody
+    /// else. Like a broadcast, it does not fail when nobody is there.</summary>
+    int SendToAllowed(NetSocket so, ReadOnlySpan<byte> data, int port)
+    {
+        foreach (IPAddress address in Cfg.AllowedAddresses())
+        {
+            try
+            {
+                KeepOnLoopback(so);
+                so.Host!.SendTo(data, SocketFlags.None, new IPEndPoint(address, port));
+            }
+            catch (SocketException e)
+            {
+                Log.Debug($"sceNetSendto: broadcast not delivered: {e.SocketErrorCode}");
+            }
+        }
+
+        return data.Length;
+    }
+
     // ------------------------------------------------------------------ bind / listen / accept / connect
 
     int RealBind(NetSocket so, uint addr, uint len)
     {
+        if (ContentManagerBlocked(so))
+        {
+            return NetErr(Code(E_NETUNREACH));
+        }
+
         var ep = ReadSockaddr(addr, len);
         if (ep == null) return NetErr(Code(E_AFNOSUPPORT));
+        if (IsContentManagerSocket(so) && Cfg.LoopbackOnly)
+        {
+            ep.Address = IPAddress.Loopback; // nobody else may be reached: no port is opened on the network either
+        }
+
         try
         {
             so.Host!.Bind(ep);
@@ -261,16 +338,33 @@ public sealed partial class Net
             Log.Debug($"sceNetBind({so.Name}, {ep}): {e.SocketErrorCode}");
             return SockErr(e.SocketErrorCode);
         }
+        catch (ObjectDisposedException)
+        {
+            return NetErr(Code(E_INVAL)); // closed by the accept below
+        }
     }
 
     int RealListen(NetSocket so, int backlog)
     {
+        if (ContentManagerBlocked(so))
+        {
+            return NetErr(Code(E_NETUNREACH));
+        }
+
         try
         {
+            KeepOnLoopback(so);
             so.Host!.Listen(Math.Max(backlog, 1));
             return 0;
         }
-        catch (SocketException e) { return SockErr(e.SocketErrorCode); }
+        catch (SocketException e)
+        {
+            return SockErr(e.SocketErrorCode);
+        }
+        catch (ObjectDisposedException)
+        {
+            return NetErr(Code(E_INVAL)); // closed by the accept below
+        }
     }
 
     int RealAccept(NetSocket so, uint addr, uint len)
@@ -279,6 +373,12 @@ public sealed partial class Net
         while (true)
         {
             if (so.AbortRecvSticky) return NetErr(EINTR);
+            if (ContentManagerBlocked(so))
+            {
+                h.Dispose(); // the application was left: the port it opened closes
+                return NetErr(Code(E_NETUNREACH));
+            }
+
             if (Ready(h, SelectMode.SelectRead))
             {
                 Socket c;
@@ -286,6 +386,18 @@ public sealed partial class Net
                 catch (SocketException e) when (e.SocketErrorCode == SocketError.WouldBlock) { continue; }
                 catch (SocketException e) { return SockErr(e.SocketErrorCode); }
                 catch (InvalidOperationException) { return NetErr(Code(E_INVAL)); } // not listening
+                if (IsContentManagerSocket(so))
+                {
+                    if (c.RemoteEndPoint is IPEndPoint peer && !Cfg.PermitsAddress(peer.Address, out string refusal))
+                    {
+                        Cfg.LogBlocked("a connection to the Content Manager", refusal);
+                        c.Dispose();
+                        continue;
+                    }
+
+                    ContentManagerLink.Accepted(c);
+                }
+
                 c.Blocking = false;
                 var ns = new NetSocket { Id = _nextSock++, Name = so.Name, Domain = so.Domain, Type = so.Type, Protocol = so.Protocol, Host = c, Nbio = so.Nbio, StreamConnected = true };
                 _sockets[ns.Id] = ns;
@@ -300,6 +412,11 @@ public sealed partial class Net
 
     int RealConnect(NetSocket so, uint addr, uint len)
     {
+        if (ContentManagerBlocked(so))
+        {
+            return NetErr(Code(E_NETUNREACH));
+        }
+
         var ep = ReadSockaddr(addr, len);
         if (ep == null) return NetErr(Code(E_AFNOSUPPORT));
         var cfg = Cfg;
@@ -381,6 +498,11 @@ public sealed partial class Net
         var cfg = Cfg;
         if (to != null && h.SocketType != SocketType.Stream)
         {
+            if (ContentManagerBlocked(so))
+            {
+                return NetErr(Code(E_NETUNREACH));
+            }
+
             if (!cfg.PermitsAddress(to.Address, out string why))
             {
                 cfg.LogBlocked($"datagram to {Describe(to, cfg)}", why);
@@ -388,6 +510,16 @@ public sealed partial class Net
             }
             cfg.LogContact($"UDP traffic to {Describe(to, cfg)}");
         }
+
+        if (IsContentManagerSocket(so))
+        {
+            ContentManagerLink.Sent(h, data);
+            if (to != null && to.Address.Equals(IPAddress.Broadcast) && cfg.Allow != null && h.SocketType == SocketType.Dgram)
+            {
+                return SendToAllowed(so, data, to.Port);
+            }
+        }
+
         bool nb = so.Nbio || (flags & MSG_DONTWAIT) != 0;
         var hf = HostFlags(flags);
         int sent = 0;
@@ -400,8 +532,17 @@ public sealed partial class Net
             SocketError err;
             if (to != null && h.SocketType != SocketType.Stream)
             {
-                try { n = h.SendTo(buf, hf, to); err = SocketError.Success; }
-                catch (SocketException e) { n = 0; err = e.SocketErrorCode; }
+                try
+                {
+                    KeepOnLoopback(so);
+                    n = h.SendTo(buf, hf, to);
+                    err = SocketError.Success;
+                }
+                catch (SocketException e)
+                {
+                    n = 0;
+                    err = e.SocketErrorCode;
+                }
             }
             else n = h.Send(buf, sent, buf.Length - sent, hf, out err);
             if (err == SocketError.Success)
@@ -425,6 +566,18 @@ public sealed partial class Net
         var tmp = new byte[Math.Min(len, 1u << 20)];
         int n = RealReceiveCore(so, tmp, flags, from, fromlen);
         if (n > 0) tmp.AsSpan(0, n).CopyTo(GuestMemory.Span(buf, n));
+        if (so.Host is { } host && (flags & MSG_PEEK) == 0 && IsContentManagerSocket(so))
+        {
+            if (n > 0)
+            {
+                ContentManagerLink.Received(host, tmp.AsSpan(0, n));
+            }
+            else if (len > 0 && n != EAGAIN && n != EINTR)
+            {
+                ContentManagerLink.Closed(host); // the PC closed the connection, or it was lost
+            }
+        }
+
         return n;
     }
 

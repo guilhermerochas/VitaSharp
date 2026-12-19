@@ -570,7 +570,7 @@ public sealed partial class Net
 
     /// <summary>NID_8157DE3E (int *indexes, int max, uint flags): the libnet indexes of the interfaces in the kernel's
     /// list, in the list's order; flags bit 0 also counts lo0 and pppoe0 (indexes 0 and 9), without it only 1..8.
-    /// indexes non-NULL and max &gt; 0, else EINVAL. Only lo0 exists here.</summary>
+    /// indexes non-NULL and max &gt; 0, else EINVAL.</summary>
     [Hle("NID_8157DE3E", Nid = 0x8157DE3E, Library = "SceNetInternal")]
     int NetInternalListInterfaces(uint indexes, int max, uint flags)
     {
@@ -608,8 +608,11 @@ public sealed partial class Net
         return found;
     }
 
-    /// <summary>The kernel's interface list in order (<see cref="sceNetSyscallGetIfList"/>): the loopback only.</summary>
-    static readonly string[] KernelInterfaces = ["lo0"];
+    static readonly string[] s_loopbackOnly = ["lo0"], s_loopbackAndWlan = ["lo0", "wlan0"];
+
+    /// <summary>The kernel's interface list in order (<see cref="sceNetSyscallGetIfList"/>): the loopback, and wlan0 with
+    /// the host's network.</summary>
+    string[] KernelInterfaces => Cfg.Real ? s_loopbackAndWlan : s_loopbackOnly;
 
     /// <summary>
     /// NID_EE94BA15 (int ifIndex, uint *delta, int one, history *history): the interface's 17 statistics words since

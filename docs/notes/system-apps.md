@@ -360,6 +360,11 @@ Found in this round (not fixed):
   starts, `IsConnected` is 0, `WaitConnect(port, 1 s)` times out with 0x80028005 as the device loop expects, transfers fail,
   and SceUdcd reports the cable unplugged. Content Manager shows its menu; nothing can be copied (no PC/PS3 is ever there).
   Seen, not looked at: the MTP service logs `isCurrentActiveApp: sceAppMgrGetStatusByAppId failed 0x80802012`.
+- Content Manager over Wi-Fi (Copy Content > PC > Wi-Fi, `--net=real`; seen on 3 December 2026 with a prototype, headless
+  shell and a scripted PC, not repeated since): the app lists the PC that answers on port 9309, pairs with its 8-digit code
+  and connects; the PC then opens both connections to port 999 before it sends anything, and the app leaves
+  "Connecting..." when the PC sends SendHostStatus (0x952A). It then asks to sign up for PSN (the account is off).
+  Copying a file was not reached.
 - (Fixed) Email (NPXS10072) "database from another PS Vita" (C2-14818-2) was not an ID mismatch: the app writes
   ux0:email/app/email_param.ini first (on a Vita that fails while ux0:email does not exist), then checks ux0:email and
   ux0:email/app/email_id.dat. `sceIoOpen` with O_CREAT made the missing folders, so the app found ux0:email without its

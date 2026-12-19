@@ -1,0 +1,241 @@
+using System.Buffers.Binary;
+using System.Globalization;
+using System.Net.Sockets;
+using System.Runtime.CompilerServices;
+using System.Text;
+using VitaSharp.Core.Kernel;
+using VitaSharp.Core.Util;
+
+namespace VitaSharp.Core.Hle;
+
+/// <summary>
+/// What the firmware's Content Manager connection over Wi-Fi is doing, read from the bytes that pass through its
+/// sockets: the protocol itself runs in libmtp (vs0:vsh/common/libmtp.suprx), on the emulated network. The steps are
+/// text requests answered with a status code (SRCH3 looks for PCs, SHOWPIN and REGISTER pair, CONNECT and STANDBY
+/// start the link), then the PC opens two PTP/IP connections to the console and sends MTP operations.
+/// For the log and the F8 capture only: never an address, a device or PC name, an id or a pairing code.
+/// </summary>
+internal static class ContentManagerLink
+{
+    /// <summary>The name libmtp gives each of its sockets. A comparison by name because it is fixed by the firmware and is
+    /// the only thing that tells them from the shell's other sockets (the Remote Play server's also listen).</summary>
+    private const string SocketName = "net mtp socket";
+
+    /// <summary>The PTP/IP packet types whose operation, response or event code is kept.</summary>
+    private const uint CommandRequest = 6, CommandResponse = 7, InitCommandRequest = 1;
+
+    private enum LinkState
+    {
+        None,
+        Searching,
+        Connected,
+        Disconnected,
+    }
+
+    private static readonly object s_lock = new();
+    private static readonly ConditionalWeakTable<Socket, Tap> s_taps = new();
+    private static LinkState s_state;
+    private static int s_answers;
+    private static string s_operation = "none";
+    private static string s_code = "none";
+
+    /// <summary>Whether a socket of the shell is one of libmtp's.</summary>
+    public static bool Owns(string socketName) => socketName == SocketName;
+
+    /// <summary>Whether the application on the display is one of the system software's (run from vs0:), as the Content
+    /// Manager is: neither a game nor the home screen.</summary>
+    public static bool SystemApplicationInFront(VitaSystem vita) => vita.Foreground is { IsShell: false, IsSystemProgram: true };
+
+    /// <summary>context.txt's line: the connection's state, the last operation and the last code.</summary>
+    public static string ContextLine(bool realNetwork)
+    {
+        lock (s_lock)
+        {
+            string state = s_state switch
+            {
+                LinkState.Searching => s_answers == 0 ? "searching, no PC answered" : "searching, PCs answered",
+                LinkState.Connected => "connected",
+                LinkState.Disconnected => "disconnected",
+                _ => realNetwork ? "no PC" : "no PC (the network is off: --net=real turns it on)",
+            };
+            return $"content manager: {state}; last operation {s_operation}, last code {s_code}";
+        }
+    }
+
+    /// <summary>Back to "no PC" (a new session, or a test).</summary>
+    public static void Reset()
+    {
+        lock (s_lock)
+        {
+            s_state = LinkState.None;
+            s_answers = 0;
+            s_operation = "none";
+            s_code = "none";
+        }
+    }
+
+    /// <summary>The PC opened a connection to the console's PTP/IP port.</summary>
+    public static void Accepted(Socket socket)
+    {
+        s_taps.GetOrCreateValue(socket).PtpIp = true;
+    }
+
+    /// <summary>Bytes the console sends.</summary>
+    public static void Sent(Socket socket, ReadOnlySpan<byte> data)
+    {
+        Tap tap = s_taps.GetOrCreateValue(socket);
+        lock (s_lock)
+        {
+            if (tap.PtpIp)
+            {
+                tap.Outgoing.Feed(data, Packet);
+                return;
+            }
+
+            int space = data.IndexOf((byte)' ');
+            if (space is < 1 or > 16)
+            {
+                return;
+            }
+
+            s_operation = Encoding.ASCII.GetString(data[..space]);
+            if (socket.SocketType == SocketType.Dgram)
+            {
+                Enter(LinkState.Searching);
+            }
+        }
+    }
+
+    /// <summary>Bytes the console received.</summary>
+    public static void Received(Socket socket, ReadOnlySpan<byte> data)
+    {
+        Tap tap = s_taps.GetOrCreateValue(socket);
+        lock (s_lock)
+        {
+            if (tap.PtpIp)
+            {
+                tap.Incoming.Feed(data, Packet);
+                return;
+            }
+
+            ReadOnlySpan<byte> protocol = "HTTP/1.1 "u8;
+            if (!data.StartsWith(protocol) || data.Length < protocol.Length + 3
+                || !int.TryParse(data.Slice(protocol.Length, 3), NumberStyles.None, CultureInfo.InvariantCulture, out int status))
+            {
+                return;
+            }
+
+            s_code = status.ToString(CultureInfo.InvariantCulture);
+            if (socket.SocketType == SocketType.Dgram)
+            {
+                s_answers++;
+                return;
+            }
+
+            Log.Info($"content manager: {s_operation} answered {s_code}");
+        }
+    }
+
+    /// <summary>One of libmtp's sockets closed, here or at the PC.</summary>
+    public static void Closed(Socket socket)
+    {
+        if (!s_taps.TryGetValue(socket, out Tap? tap))
+        {
+            return;
+        }
+
+        lock (s_lock)
+        {
+            if (tap.Closed)
+            {
+                return;
+            }
+
+            tap.Closed = true;
+            if (tap.PtpIp && s_state == LinkState.Connected)
+            {
+                Enter(LinkState.Disconnected);
+            }
+            else if (socket.SocketType == SocketType.Dgram && s_state == LinkState.Searching)
+            {
+                Enter(LinkState.None);
+            }
+        }
+    }
+
+    private static void Packet(uint type, ushort code)
+    {
+        switch (type)
+        {
+            case InitCommandRequest:
+                Enter(LinkState.Connected);
+                break;
+            case CommandRequest:
+                s_operation = $"MTP 0x{code:X4}";
+                break;
+            case CommandResponse:
+                s_code = $"0x{code:X4}";
+                break;
+        }
+    }
+
+    private static void Enter(LinkState state)
+    {
+        if (s_state == state)
+        {
+            return;
+        }
+
+        s_state = state;
+        Log.Info(state == LinkState.None ? "content manager: search ended" : $"content manager: {state.ToString().ToLowerInvariant()}");
+    }
+
+    private sealed class Tap
+    {
+        public readonly PacketReader Incoming = new(), Outgoing = new();
+        public bool PtpIp, Closed;
+    }
+
+    /// <summary>Follows a PTP/IP stream cut anywhere: each packet is its length (header included), its type and, for a
+    /// request, the data phase before the operation code; a response starts with its code.</summary>
+    private sealed class PacketReader
+    {
+        private const int HeaderSize = 8, RequestCodeOffset = 12, ResponseCodeOffset = 8, KeptSize = 14;
+
+        private readonly byte[] _start = new byte[KeptSize];
+        private uint _read;
+
+        public void Feed(ReadOnlySpan<byte> data, Action<uint, ushort> packet)
+        {
+            while (data.Length > 0)
+            {
+                if (_read < HeaderSize)
+                {
+                    _start[_read++] = data[0];
+                    data = data[1..];
+                    if (_read < HeaderSize)
+                    {
+                        continue;
+                    }
+                }
+
+                uint length = Math.Max(BinaryPrimitives.ReadUInt32LittleEndian(_start), HeaderSize);
+                int taken = (int)Math.Min(length - _read, (uint)data.Length);
+                int kept = Math.Min(taken, Math.Max(0, KeptSize - (int)Math.Min(_read, KeptSize)));
+                data[..kept].CopyTo(_start.AsSpan((int)Math.Min(_read, KeptSize)));
+                _read += (uint)taken;
+                data = data[taken..];
+                if (_read < length)
+                {
+                    continue;
+                }
+
+                uint type = BinaryPrimitives.ReadUInt32LittleEndian(_start.AsSpan(4));
+                int codeOffset = type == CommandRequest ? RequestCodeOffset : ResponseCodeOffset;
+                ushort code = length >= codeOffset + 2 ? BinaryPrimitives.ReadUInt16LittleEndian(_start.AsSpan(codeOffset)) : (ushort)0;
+                packet(type, code);
+                _read = 0;
+            }
+        }
+    }
+}
