@@ -72,19 +72,19 @@ public sealed class ShaderGeneratorDeviceOptionsTests
         }
     }
 
-    /// <summary>A generation with options reads them for the whole translation (GLSL and the option word it is cached
+    /// <summary>A generation with options reads them for the whole translation (the module and the option word it is cached
     /// by), and the process defaults read the same before and after.</summary>
     [Fact]
     public void AGenerationWithOptionsReadsThemAndChangesNothingProcessWide()
     {
         ShaderGenerator.DeviceOptions defaults = ShaderGenerator.CaptureDeviceOptions();
         ShaderGenerator.DeviceOptions discard = defaults with { FarPlane = ShaderGenerator.FarPlaneClip.Discard };
-        GeneratedShader scoped = ShaderGenerator.Generate(MaliDeviceTests.Program(false), s_hints, discard);
-        Assert.Contains("v_FarClip = gl_Position.w - gl_Position.z;", scoped.Glsl);
+        GeneratedShader scoped = ShaderGenerator.Generate(MaliDeviceTests.Program(false), s_hints, discard, spirvDirect: true);
+        Assert.Equal(["0", SpirvModules.FarDistance], SpirvModules.Read(scoped).ValuesOf("out14"));
         Assert.Equal((ulong)ShaderGenerator.FarPlaneClip.Discard << 2, scoped.OptionValues & ShaderOptions.FarPlane);
         Assert.Equal(defaults, ShaderGenerator.CaptureDeviceOptions());
-        GeneratedShader plain = ShaderGenerator.Generate(MaliDeviceTests.Program(false), s_hints);
-        Assert.DoesNotContain("v_FarClip", plain.Glsl);
+        GeneratedShader plain = ShaderGenerator.Generate(MaliDeviceTests.Program(false), s_hints, ShaderGenerator.CaptureDeviceOptions(), spirvDirect: true);
+        Assert.DoesNotContain("out14", SpirvModules.Read(plain).Variables().Keys);
         Assert.Equal((ulong)defaults.FarPlane << 2, plain.OptionValues & ShaderOptions.FarPlane);
     }
 
@@ -105,7 +105,7 @@ public sealed class ShaderGeneratorDeviceOptionsTests
             start.SignalAndWait();
             for (int i = 0; i < 200; i++)
             {
-                bool hasDiscard = ShaderGenerator.Generate(program, s_hints, options).Glsl.Contains("v_FarClip", StringComparison.Ordinal);
+                bool hasDiscard = SpirvModules.Read(program, s_hints, options).Variables().ContainsKey("out14");
                 if (hasDiscard != expectDiscard)
                 {
                     Interlocked.Increment(ref mixed);
