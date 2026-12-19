@@ -20,8 +20,9 @@ public sealed class GlobalRegisterPixelTests
     /// <summary>VPCK.U8 sa0.y byte 0 = byte 1 of G43 (secondary instruction 0).</summary>
     private const ulong PackTileXY = 0x40C3000660203581;
     private const string PackPattern = "01000pppsnuydercaaaaffftttmmmmbbkkllgggggggoohiijjqqqqqqvwwwwwwx";
-    private const string TileXY = "((uvec2(gl_FragCoord.xy / rinfo.res_multiplier).x / 16u) & 0xFFu | "
-        + "((uvec2(gl_FragCoord.xy / rinfo.res_multiplier).y / 16u) & 0xFFu) << 8)";
+    private const string PixelX = "ConvertFToU(FDiv(FragCoord.x, rinfo[5]))", PixelY = "ConvertFToU(FDiv(FragCoord.y, rinfo[5]))"; // 5: res_multiplier
+    private const string QuadrantX = $"BitwiseAnd({PixelX}, 15u)", TileY = $"BitwiseAnd({PixelY}, 15u)";
+    private const string TileXY = $"BitwiseOr(BitwiseAnd(ShiftRightLogical({PixelX}, 4u), 255u), ShiftLeftLogical(BitwiseAnd(ShiftRightLogical({PixelY}, 4u), 255u), 8u))";
 
     /// <summary>The same I32MAD2 with its third source register field (q) set to the special register
     /// <paramref name="special"/> (0x40 | global register number).</summary>
@@ -61,7 +62,20 @@ public sealed class GlobalRegisterPixelTests
         return new GxpProgram(d, 0x81000000);
     }
 
-    private static string MainOf(GeneratedShader shader) => shader.Glsl.Split("void main")[1];
+    private static GeneratedShader Translate(GxpProgram program) => RegisterModules.Translate(program, s_hints);
+
+    /// <summary>The stored values that come from the fragment's position.</summary>
+    private static string[] PixelValues(GeneratedShader shader) =>
+        [.. RegisterModules.StoredValues(RegisterModules.Read(shader)).Where(value => value.Contains("FragCoord", StringComparison.Ordinal))];
+
+    /// <summary>What the I32MAD2s of a program add to their products.</summary>
+    private static string[] Addends(GeneratedShader shader)
+    {
+        SpirvReader module = RegisterModules.Read(shader);
+        return [.. module.Find(SpirvOp.IAdd).Where(add => module.Definition(add.Operands[0]).Op == SpirvOp.IMul).Select(add => module.Describe(add.Operands[1]))];
+    }
+
+    private static bool ReadsThePosition(GeneratedShader shader) => RegisterModules.VariableNames(RegisterModules.Read(shader)).Contains("FragCoord");
 
     /// <summary>Runs <paramref name="body"/> with the pixel-position option set to <paramref name="on"/>
     /// (VITASHARP_GLOBAL_PIXEL=0 is off), then puts the default back.</summary>
@@ -82,11 +96,9 @@ public sealed class GlobalRegisterPixelTests
     [Fact]
     public void ThePixelInsideTheTileComesFromTheFragmentPosition()
     {
-        GeneratedShader shader = ShaderGenerator.Generate(Program([MadPlusQuadrantX, MadPlusTileY], []), s_hints);
-        string main = MainOf(shader);
+        GeneratedShader shader = Translate(Program([MadPlusQuadrantX, MadPlusTileY], []));
         Assert.DoesNotContain(shader.Warnings, w => w.Contains("Global register 23") || w.Contains("Global register 24"));
-        Assert.Contains("(uvec2(gl_FragCoord.xy / rinfo.res_multiplier).x & 15u)", main);
-        Assert.Contains("(uvec2(gl_FragCoord.xy / rinfo.res_multiplier).y & 15u)", main);
+        Assert.Equal([QuadrantX, TileY], Addends(shader));
     }
 
     /// <summary>A signed integer instruction (I32MAD2 with its signed bit, pattern field 'i' = bit 41) reads the same
@@ -94,8 +106,7 @@ public sealed class GlobalRegisterPixelTests
     [Fact]
     public void ASignedInstructionReadsThePixelOffsetAsAnInt()
     {
-        GeneratedShader shader = ShaderGenerator.Generate(Program([MadPlusQuadrantX | 1ul << 41], []), s_hints);
-        Assert.Contains("int((uvec2(gl_FragCoord.xy / rinfo.res_multiplier).x & 15u))", MainOf(shader));
+        Assert.Equal([$"Bitcast<int>({QuadrantX})"], Addends(Translate(Program([MadPlusQuadrantX | 1ul << 41], []))));
     }
 
     /// <summary>The tile (G43) read by the secondary program is the tile of the pixel, not a secondary attribute
@@ -103,10 +114,11 @@ public sealed class GlobalRegisterPixelTests
     [Fact]
     public void TheSecondaryProgramReadsTheTileOfThePixel()
     {
-        GeneratedShader shader = ShaderGenerator.Generate(Program([MadPlusQuadrantX], [PackTileXY]), s_hints);
-        string main = MainOf(shader);
-        Assert.DoesNotContain("sa[10].w", main);
-        Assert.Contains("(uvec2(gl_FragCoord.xy / rinfo.res_multiplier).y / 16u) & 0xFFu) << 8", main);
+        GeneratedShader shader = Translate(Program([MadPlusQuadrantX], [PackTileXY]));
+        Assert.DoesNotContain("sa[10].w", RegisterModules.Places(RegisterModules.Read(shader)));
+        // the byte the secondary program packs is the tile's y; the primary program's pixel offset is not touched
+        Assert.Equal($"BitFieldUExtract({TileXY}, 8, 8)", PixelValues(shader)[0]);
+        Assert.Equal([QuadrantX], Addends(shader));
     }
 
     /// <summary>The encoder above writes the game's instruction (but for its destination, sa1).</summary>
@@ -133,16 +145,17 @@ public sealed class GlobalRegisterPixelTests
     [InlineData(4u, 1u, "bitfieldExtract(int({0}), 16, 16)")]
     public void APackReadsTheComponentItsSwizzleSelects(uint sourceType, uint component, string expected)
     {
-        GeneratedShader shader = ShaderGenerator.Generate(Program([PackGlobal(43, sourceType, component)], []), s_hints);
-        Assert.Contains(string.Format(System.Globalization.CultureInfo.InvariantCulture, expected, TileXY), MainOf(shader));
+        string extraction = expected.Replace("bitfieldExtract(int({0})", "BitFieldSExtract(Bitcast<int>({0})", StringComparison.Ordinal)
+            .Replace("bitfieldExtract(", "BitFieldUExtract(", StringComparison.Ordinal);
+        Assert.Equal([extraction.Replace("{0}", TileXY, StringComparison.Ordinal)], PixelValues(Translate(Program([PackGlobal(43, sourceType, component)], []))));
     }
 
     /// <summary>A pack of two components takes one byte for each: the tile's y and x, in the order asked.</summary>
     [Fact]
     public void APackOfTwoComponentsReadsTwoBytes()
     {
-        string main = MainOf(ShaderGenerator.Generate(Program([PackGlobal(43, 0, 1, 0, 0b11)], []), s_hints));
-        Assert.Contains($"uvec2(bitfieldExtract({TileXY}, 8, 8), bitfieldExtract({TileXY}, 0, 8))", main);
+        string[] values = PixelValues(Translate(Program([PackGlobal(43, 0, 1, 0, 0b11)], [])));
+        Assert.Equal([$"uint2(BitFieldUExtract({TileXY}, 8, 8), BitFieldUExtract({TileXY}, 0, 8))"], values);
     }
 
     /// <summary>A 16-bit component past the register's 32 bits (its z or w): not known on the console; it reads the
@@ -150,8 +163,8 @@ public sealed class GlobalRegisterPixelTests
     [Fact]
     public void AComponentPastTheRegisterIsReported()
     {
-        GeneratedShader past = ShaderGenerator.Generate(Program([PackGlobal(43, 3, 2)], []), s_hints);
-        Assert.Contains($"bitfieldExtract({TileXY}, 0, 16)", MainOf(past));
+        GeneratedShader past = Translate(Program([PackGlobal(43, 3, 2)], []));
+        Assert.Equal([$"BitFieldUExtract({TileXY}, 0, 16)"], PixelValues(past));
         Assert.Contains(past.Warnings, w => w.Contains("Global register 43") && w.Contains("past its 32 bits"));
         GeneratedShader inside = ShaderGenerator.Generate(Program([PackGlobal(43, 3, 1)], []), s_hints);
         Assert.DoesNotContain(inside.Warnings, w => w.Contains("Global register 43"));
@@ -161,9 +174,9 @@ public sealed class GlobalRegisterPixelTests
     [Fact]
     public void A32BitInstructionReadsTheWholeRegister()
     {
-        GeneratedShader shader = ShaderGenerator.Generate(Program([MadPlusSpecial(0x40 | 43)], []), s_hints);
-        Assert.Contains(TileXY, MainOf(shader));
-        Assert.DoesNotContain("bitfieldExtract(" + TileXY, MainOf(shader));
+        GeneratedShader shader = Translate(Program([MadPlusSpecial(0x40 | 43)], []));
+        Assert.Equal([TileXY], Addends(shader));
+        Assert.DoesNotContain(PixelValues(shader), value => value.Contains("BitField", StringComparison.Ordinal));
     }
 
     /// <summary>A shader pack written while every pack read byte 0 (option bit 12) does not keep serving those shaders:
@@ -202,7 +215,7 @@ public sealed class GlobalRegisterPixelTests
     }
 
     /// <summary>Neighbour: a fragment program without G23/G24/G43 does not read the option (its pack key is unchanged)
-    /// and its GLSL is the same with the option on or off (off = the translation before the change).</summary>
+    /// and its module is the same with the option on or off (off = the translation before the change).</summary>
     [Theory]
     [InlineData(0x40 | 21)]
     [InlineData(0x40 | 16)]
@@ -210,10 +223,11 @@ public sealed class GlobalRegisterPixelTests
     public void AProgramWithoutThePixelRegistersKeepsItsTranslation(uint special)
     {
         GxpProgram program = Program([MadPlusSpecial(special), MadPlusSpecial(special)], []);
-        GeneratedShader on = WithPixelPositions(true, () => ShaderGenerator.Generate(program, s_hints));
-        GeneratedShader off = WithPixelPositions(false, () => ShaderGenerator.Generate(program, s_hints));
+        GeneratedShader on = WithPixelPositions(true, () => Translate(program));
+        GeneratedShader off = WithPixelPositions(false, () => Translate(program));
         Assert.Equal(0ul, on.OptionsRead & ShaderOptions.PixelPositionRegisters);
-        Assert.Equal(off.Glsl, on.Glsl);
+        Assert.True(on.Spirv != null && off.Spirv != null, $"by GLSL: {on.GlslReason ?? off.GlslReason}");
+        Assert.Equal(off.Spirv, on.Spirv);
     }
 
     /// <summary>VITASHARP_GLOBAL_PIXEL=0 (the A/B): the registers read 0 again, with their warning, in both programs;
@@ -222,12 +236,12 @@ public sealed class GlobalRegisterPixelTests
     public void WithTheOptionOffThePixelRegistersReadZero()
     {
         GxpProgram program = Program([MadPlusQuadrantX, MadPlusTileY], [PackTileXY]);
-        GeneratedShader off = WithPixelPositions(false, () => ShaderGenerator.Generate(program, s_hints));
-        string main = MainOf(off);
-        Assert.DoesNotContain("gl_FragCoord", main);
+        GeneratedShader off = WithPixelPositions(false, () => Translate(program));
+        Assert.False(ReadsThePosition(off));
+        Assert.Equal(["0u", "0u"], Addends(off));
         Assert.Contains(off.Warnings, w => w.Contains("Global register 23"));
         Assert.Contains(off.Warnings, w => w.Contains("Global register 24"));
-        Assert.Contains("sa[10].w", main);
+        Assert.Contains("sa[10].w", RegisterModules.Places(RegisterModules.Read(off)));
         Assert.NotEqual(0ul, off.OptionsRead & ShaderOptions.PixelPositionRegisters);
         Assert.Equal(0ul, off.OptionValues & ShaderOptions.PixelPositionRegisters);
         Assert.Equal("G23 QUADRANTX = 0 (no value), G24 TILEY = 0 (no value)", GlobalRegisters.Describe(off));
@@ -237,17 +251,18 @@ public sealed class GlobalRegisterPixelTests
     [Fact]
     public void TheFacingRegisterIsUnchanged()
     {
-        GeneratedShader shader = ShaderGenerator.Generate(Program([MadPlusSpecial(0x40 | 16)], []), s_hints);
-        Assert.Contains("(gl_FrontFacing && rinfo.face_cull > 0.5)", MainOf(shader));
-        Assert.DoesNotContain("gl_FragCoord", MainOf(shader));
+        GeneratedShader shader = Translate(Program([MadPlusSpecial(0x40 | 16)], []));
+        Assert.Equal(["Select(LogicalAnd(FrontFacing, FOrdGreaterThan(rinfo[8], 0.5)), 1u, 0u)"], Addends(shader)); // 8: face_cull
+        Assert.False(ReadsThePosition(shader));
     }
 
     /// <summary>Neighbour: a global register with no value here still reads 0 with its warning.</summary>
     [Fact]
     public void OtherGlobalRegistersStillReadZero()
     {
-        GeneratedShader shader = ShaderGenerator.Generate(Program([MadPlusSpecial(0x40 | 21)], []), s_hints);
+        GeneratedShader shader = Translate(Program([MadPlusSpecial(0x40 | 21)], []));
         Assert.Contains(shader.Warnings, w => w.Contains("Global register 21"));
-        Assert.DoesNotContain("gl_FragCoord", MainOf(shader));
+        Assert.Equal(["0u"], Addends(shader));
+        Assert.False(ReadsThePosition(shader));
     }
 }
