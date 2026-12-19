@@ -327,13 +327,23 @@ public sealed partial class UsseTranslator
 
     // ===================================================================== SOP (colour combine)
 
-    private static string BlendOp(int op, string l, string r) => op switch
+    private Val BlendOp(int op, Val left, Val right)
     {
-        0 => $"({l} + {r})",
-        1 => $"({l} - {r})",
-        2 => $"min({l}, {r})",
-        _ => $"max({l}, {r})",
-    };
+        ShaderOp blend = op switch
+        {
+            0 => ShaderOp.Add,
+            1 => ShaderOp.Subtract,
+            2 => ShaderOp.Min,
+            _ => ShaderOp.Max,
+        };
+        return _emitter.Apply(blend, 'f', left.N, left, right);
+    }
+
+    private Val Multiply(Val left, Val right) => _emitter.Apply(ShaderOp.Multiply, 'f', left.N, left, right);
+
+    /// <summary>1 - value, in each component, when the instruction asks for the complement of a factor.</summary>
+    private Val ComplementIf(bool complement, Val value) =>
+        complement ? _emitter.Apply(ShaderOp.Subtract, 'f', value.N, SplatLiteral(1f, value.N), value) : value;
 
     private void Sop2(UsseInst i)
     {
@@ -359,51 +369,27 @@ public sealed partial class UsseTranslator
             Val c2 = Bind(ToFloat(Load(src2, 0b0111, o2), src2.Type, true));
             Val a1 = Bind(ToFloat(Load(src1, 0b1000, o1), src1.Type, true));
             Val a2 = Bind(ToFloat(Load(src2, 0b1000, o2), src2.Type, true));
-            string sc1 = c1.E, sa1 = a1.E;
-            if (i.Bit('u'))
+            Val sc1 = ComplementIf(i.Bit('u'), c1), sa1 = ComplementIf(i.Bit('u'), a1);
+            Val CSel(uint s) => s switch
             {
-                sc1 = $"(vec3(1.0) - {c1})";
-                sa1 = $"(1.0 - {a1})";
-            }
-            string CSel(uint s) => s switch
-            {
-                0 => "vec3(0.0)",
+                0 => SplatLiteral(0f, 3),
                 1 => sc1,
-                2 => c2.E,
-                3 => $"vec3({sa1})",
-                _ => $"vec3({a2})"
+                2 => c2,
+                3 => _emitter.Splat(sa1, 3),
+                _ => _emitter.Splat(a2, 3),
             };
-            string ASel(uint s) => s switch
+            Val ASel(uint s) => s switch
             {
-                0 => "0.0",
+                0 => Literal(0f),
                 1 => sa1,
-                _ => a2.E
+                _ => a2,
             };
-            string fl = CSel(csel1), fr = CSel(csel2), al = ASel(asel1), ar = ASel(asel2);
-            if (i.Bit('c'))
-            {
-                fl = $"(vec3(1.0) - {fl})";
-            }
-
-            if (i.Bit('m'))
-            {
-                fr = $"(vec3(1.0) - {fr})";
-            }
-
-            if (i.Bit('f'))
-            {
-                al = $"(1.0 - {al})";
-            }
-
-            if (i.Bit('i'))
-            {
-                ar = $"(1.0 - {ar})";
-            }
-
-            string color = BlendOp(cop, $"({fl} * {sc1})", $"({fr} * {c2})");
-            string alpha = BlendOp(aop, $"({al} * {sa1})", $"({ar} * {a2})");
-            StoreColour(dest, new Val(color, 'f', 3), 0b0111, RepeatOffset(dest, r, RepeatMode.Slmsi));
-            StoreColour(dest, new Val(alpha, 'f', 1), 0b1000, RepeatOffset(dest, r, RepeatMode.Slmsi));
+            Val fl = ComplementIf(i.Bit('c'), CSel(csel1)), fr = ComplementIf(i.Bit('m'), CSel(csel2));
+            Val al = ComplementIf(i.Bit('f'), ASel(asel1)), ar = ComplementIf(i.Bit('i'), ASel(asel2));
+            Val color = BlendOp(cop, Multiply(fl, sc1), Multiply(fr, c2));
+            Val alpha = BlendOp(aop, Multiply(al, sa1), Multiply(ar, a2));
+            StoreColour(dest, color, 0b0111, RepeatOffset(dest, r, RepeatMode.Slmsi));
+            StoreColour(dest, alpha, 0b1000, RepeatOffset(dest, r, RepeatMode.Slmsi));
         }
     }
 
@@ -417,61 +403,50 @@ public sealed partial class UsseTranslator
         ColourOperandFormat(ref src2);
         ColourOperandFormat(ref dest);
         uint sel1 = i['l'], sel2 = i['f'];
-        static string? Sel(uint s, string a, string b) => s switch
-        {
-            0 => "vec4(0.0)",
-            2 => a,
-            3 => $"{a}.wwww",
-            6 => b,
-            7 => $"{b}.wwww",
-            _ => null
-        };
         Val s1 = Bind(ToFloat(Load(src1, 0b1111), src1.Type, true));
         Val s2 = Bind(ToFloat(Load(src2, 0b1111), src2.Type, true));
-        string? op1 = Sel(sel1, s1.E, s2.E);
-        string? op2 = Sel(sel2, s1.E, s2.E);
-        if (op1 == null || op2 == null)
+        Val? Sel(uint s) => s switch
+        {
+            0 => SplatLiteral(0f, 4),
+            2 => s1,
+            3 => _emitter.Swizzle(s1, "wwww"),
+            6 => s2,
+            7 => _emitter.Swizzle(s2, "wwww"),
+            _ => null
+        };
+        if (Sel(sel1) is not { } op1 || Sel(sel2) is not { } op2)
         {
             Warnings.Add("sop2m selector");
             return;
         }
-        if (i.Bit('m'))
-        {
-            op1 = $"(vec4(1.0) - {op1})";
-        }
 
-        if (i.Bit('o'))
-        {
-            op2 = $"(vec4(1.0) - {op2})";
-        }
-
-        string t1 = Bind(new Val($"({op1} * {s1})", 'f', 4)).E, t2 = Bind(new Val($"({op2} * {s2})", 'f', 4)).E;
+        Val t1 = Bind(Multiply(ComplementIf(i.Bit('m'), op1), s1)), t2 = Bind(Multiply(ComplementIf(i.Bit('o'), op2), s2));
         int cop = (int)i['c'], aop = (int)i['a'];
-        string res = Bind(new Val(BlendOp(cop, t1, t2), 'f', 4)).E;
+        Val res = Bind(BlendOp(cop, t1, t2));
         int wmask = (int)i['w'];
         wmask = ((wmask & 0b1110) >> 1) | ((wmask & 1) << 3);
         if ((wmask & 0b1000) != 0)
         {
-            Line($"{res}.w = {BlendOp(aop, $"{t1}.w", $"{t2}.w")};");
+            _emitter.Assign(Comp(res, 3), BlendOp(aop, Comp(t1, 3), Comp(t2, 3)));
         }
 
         // Store takes the value's components in order for the written ones: a mask with a gap or without x passes only
         // those (the text program of Front Wars writes alpha alone; with the whole vector its alpha got the red result).
         // A mask from x on (x, xy, xyz, xyzw: the RGB-only SOP2M of other titles) takes the same components either way.
-        Val written = new(res, 'f', 4);
+        Val written = res;
         bool fromX = (wmask & (wmask + 1)) == 0;
         if (wmask != 0 && !fromX)
         {
-            var parts = new List<string>();
+            var parts = new List<Val>();
             for (int c = 0; c < 4; c++)
             {
                 if ((wmask & (1 << c)) != 0)
                 {
-                    parts.Add($"{res}.{"xyzw"[c]}");
+                    parts.Add(Comp(res, c));
                 }
             }
 
-            written = parts.Count == 1 ? new Val(parts[0], 'f', 1) : new Val($"vec{parts.Count}({string.Join(", ", parts)})", 'f', parts.Count);
+            written = _emitter.Compose(parts, 'f');
         }
 
         StoreColour(dest, written, wmask);
@@ -500,61 +475,47 @@ public sealed partial class UsseTranslator
         Val a0 = Bind(ToFloat(Load(src0, 0b1000), src0.Type, true));
         Val a1 = Bind(ToFloat(Load(src1, 0b1000), src1.Type, true));
         Val a2 = Bind(ToFloat(Load(src2, 0b1000), src2.Type, true));
-        string? CSel(uint s) => s switch
+        Val? CSel(uint s) => s switch
         {
-            0 => "vec3(0.0)",
-            2 => c1.E,
-            3 => $"vec3({a1})",
-            4 => c0.E,
-            5 => $"vec3({a0})",
-            6 => c2.E,
-            7 => $"vec3({a2})",
+            0 => SplatLiteral(0f, 3),
+            2 => c1,
+            3 => _emitter.Splat(a1, 3),
+            4 => c0,
+            5 => _emitter.Splat(a0, 3),
+            6 => c2,
+            7 => _emitter.Splat(a2, 3),
             _ => null
         };
-        string ASel1(uint s) => s switch
+        Val ASel1(uint s) => s switch
         {
-            0 => "0.0",
-            1 => a0.E,
-            2 => a1.E,
-            _ => a2.E
+            0 => Literal(0f),
+            1 => a0,
+            2 => a1,
+            _ => a2
         };
-        string? ASel2(uint s) => s switch
+        Val? ASel2(uint s) => s switch
         {
-            0 => "0.0",
-            2 or 3 => a1.E,
-            4 or 5 => a0.E,
-            6 or 7 => a2.E,
+            0 => Literal(0f),
+            2 or 3 => a1,
+            4 or 5 => a0,
+            6 or 7 => a2,
             _ => null
         };
-        string? fl = CSel(csel1);
-        string? fr = CSel(csel2);
-        string al = ASel1(asel1);
-        string? ar = ASel2(csel2);
-        if (fl == null || fr == null || ar == null)
+        if (CSel(csel1) is not { } fl || CSel(csel2) is not { } fr || ASel2(csel2) is not { } ar)
         {
             Warnings.Add("sop3 selector");
             return;
         }
-        if (i.Bit('c'))
-        {
-            fl = $"(vec3(1.0) - {fl})";
-        }
 
-        if (i.Bit('m'))
-        {
-            fr = $"(vec3(1.0) - {fr})";
-            ar = $"(1.0 - {ar})";
-        }
-        if (i.Bit('a'))
-        {
-            al = $"(1.0 - {al})";
-        }
-
+        fl = ComplementIf(i.Bit('c'), fl);
+        fr = ComplementIf(i.Bit('m'), fr);
+        ar = ComplementIf(i.Bit('m'), ar);
+        Val al = ComplementIf(i.Bit('a'), ASel1(asel1));
         int cop = (int)i['o'], aop = (int)i['g'];
-        string color = cop == 0 ? $"(({fl} * {c1}) + ({fr} * {c2}))" : $"(({fl} * {c1}) - ({fr} * {c2}))";
-        string alpha = aop == 0 ? $"(({al} * {a1}) + ({ar} * {a2}))" : $"(({al} * {a1}) - ({ar} * {a2}))";
-        StoreColour(dest, new Val(color, 'f', 3), 0b0111);
-        StoreColour(dest, new Val(alpha, 'f', 1), 0b1000);
+        Val color = _emitter.Apply(cop == 0 ? ShaderOp.Add : ShaderOp.Subtract, 'f', 3, Multiply(fl, c1), Multiply(fr, c2));
+        Val alpha = _emitter.Apply(aop == 0 ? ShaderOp.Add : ShaderOp.Subtract, 'f', 1, Multiply(al, a1), Multiply(ar, a2));
+        StoreColour(dest, color, 0b0111);
+        StoreColour(dest, alpha, 0b1000);
     }
 
     // ===================================================================== integer multiply-add

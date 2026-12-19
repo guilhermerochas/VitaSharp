@@ -452,7 +452,7 @@ void main() {
             PPushConstantRanges = &pushRange,
         };
         _vk.CreatePipelineLayout(_dev, in layoutInfo, null, out _rotatedLayout).Ok("rotated present pipeline layout");
-        _rotatedFs = CompileBuiltin(RotatedPresentFs, false);
+        _rotatedFs = CreateBuiltinModule(BuiltinShaders.PresentRotated);
 
         byte* entry = stackalloc byte[5] { (byte)'m', (byte)'a', (byte)'i', (byte)'n', 0 };
         PipelineShaderStageCreateInfo* stages = stackalloc PipelineShaderStageCreateInfo[2];

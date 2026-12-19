@@ -58,6 +58,8 @@ void test_graphics_face_run(void);
 void test_graphics_c10_run(void);
 /* Untextured fragment arithmetic (test_graphics_alu.c), run by test_graphics_run. */
 void test_graphics_alu_run(void);
+/* Colour instructions SOP2, SOP2M and SOP3 (test_graphics_sop.c), run by test_graphics_run. */
+void test_graphics_sop_run(void);
 /* Pixel-position global registers G23/G24/G43 (test_graphics_global.c), run by test_graphics_run. */
 void test_graphics_global_run(void);
 /* A stencil plane a fragment program stores to (test_graphics_stencilmem.c), run by test_graphics_run. */
@@ -76,6 +78,9 @@ void test_graphics_threads_run(void);
 /* The per-draw binding setters (streams, uniform buffers, textures) between draws and their refused calls
  * (test_graphics_bindings.c), run by test_graphics_run. */
 void test_graphics_bindings_run(void);
+/* A target read as a texture of bytes and a texture read at the point coordinate (test_graphics_reads.c), run by
+ * test_graphics_run. */
+void test_graphics_reads_run(void);
 /* Fragment programs released and created again every frame (test_graphics_programs.c), run by test_graphics_run. */
 void test_graphics_programs_run(void);
 /* A picture measured by the CPU, frame by frame (test_exposure.c): the area "exposure" of the automatic run. */

@@ -4,7 +4,6 @@ using VitaSharp.Core.Gpu;
 using VitaSharp.Core.Memory;
 using VitaSharp.Core.Util;
 using Buffer = Silk.NET.Vulkan.Buffer;
-using ShaderKind = Silk.NET.Shaderc.ShaderKind;
 
 namespace VitaSharp.Renderer.Vulkan;
 
@@ -1224,8 +1223,7 @@ void main()
                 PPushConstantRanges = &pushRange,
             };
             _vk.CreatePipelineLayout(_dev, in layoutInfo, null, out _stencilScalePipelineLayout).Ok("stencil scale pipeline layout");
-            byte[] spirv = _compiler.CompileBuiltin(StencilScaleGlsl, ShaderKind.ComputeShader, out string? error) ?? throw new InvalidOperationException($"stencil scale shader: {error}");
-            _stencilScaleModule = CreateShaderModule(spirv);
+            _stencilScaleModule = CreateBuiltinModule(BuiltinShaders.StencilScale);
             byte* entry = stackalloc byte[5] { (byte)'m', (byte)'a', (byte)'i', (byte)'n', 0 };
             var pipelineInfo = new ComputePipelineCreateInfo
             {

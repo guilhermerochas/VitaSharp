@@ -63,6 +63,54 @@ public sealed class ShaderGlslSnapshotTests
         ["version cases"] = "1D15F418A1DED0C0",
     };
 
+    /// <summary>The same groups by the SPIR-V the translator writes itself.</summary>
+    private static readonly Dictionary<string, string> s_recordedSpirv = new(StringComparer.Ordinal)
+    {
+        ["opcode 00"] = "3C0DDD2D488BD951",
+        ["opcode 01"] = "2A1D2E443980AD67",
+        ["opcode 02"] = "E7C6620B1A62F392",
+        ["opcode 03"] = "8CAA183D5C4449CC",
+        ["opcode 04"] = "C33086235D13631F",
+        ["opcode 05"] = "979E292B5607953B",
+        ["opcode 06"] = "072E68DE0EB639E7",
+        ["opcode 07"] = "6CEE06BF6E8A1170",
+        ["opcode 08"] = "4E9456CF17404891",
+        ["opcode 09"] = "9652116C0D2012C7",
+        ["opcode 10"] = "3C291FC2D85E5F75",
+        ["opcode 11"] = "CDCC7079FEE89A11",
+        ["opcode 12"] = "4BBB1795CAD59406",
+        ["opcode 13"] = "5D34E826C63A07FB",
+        ["opcode 14"] = "0076527CC2BEFBCA",
+        ["opcode 15"] = "E37352AEF69748E4",
+        ["opcode 16"] = "49F7979E221ED46E",
+        ["opcode 17"] = "E9095645A11F246F",
+        ["opcode 18"] = "81199428BBA4AE0C",
+        ["opcode 19"] = "33B4296E11B88905",
+        ["opcode 20"] = "E4EF65C642E15033",
+        ["opcode 21"] = "ED98D8F02F7B4268",
+        ["opcode 22"] = "30D5B98D1C5B5C5F",
+        ["opcode 23"] = "000E8602365293CB",
+        ["opcode 24"] = "3E4E234CAEF70D0A",
+        ["opcode 25"] = "168EB2C0B2347881",
+        ["opcode 26"] = "79D4E7045B4285BB",
+        ["opcode 27"] = "FFE5650B5D028128",
+        ["opcode 28"] = "EAED8876CBCE7A4B",
+        ["opcode 29"] = "990C369B0E203B1D",
+        ["opcode 30"] = "604354EF272E2736",
+        ["opcode 31"] = "C0214BE2EA4A15AC",
+        ["memory and index registers"] = "EDDFE1B9EDF12BDC",
+        ["memory and index registers, phone options"] = "385DE261943329FA",
+        ["memory and index registers, switch helpers"] = "AB0C424E78E63656",
+        ["phone options"] = "5CD73DACDD00A45A",
+        ["pixel reads and colour outputs"] = "3C043DBD973C1996",
+        ["program inputs"] = "F63FD1C3D52DDE58",
+        ["program inputs options"] = "5C49904DCEAC3A7F",
+        ["sequences"] = "A551404A1D6DF43A",
+        ["switch helpers"] = "107E7CF664435420",
+        ["texture reads"] = "A73F192A1E554B7A",
+        ["version cases"] = "6FC4F17ACE325C88",
+    };
+
     internal static GxpProgram CodeProgram(ulong[] code, bool fragment)
     {
         byte[] data = new byte[0x100 + code.Length * 8];
@@ -137,7 +185,7 @@ public sealed class ShaderGlslSnapshotTests
         }
     }
 
-    private static string Translate(GxpProgram program, ShaderHints hints, in ShaderGenerator.DeviceOptions options)
+    private static string Translate(GxpProgram program, ShaderHints hints, ShaderGenerator.DeviceOptions options)
     {
         try
         {
@@ -150,7 +198,21 @@ public sealed class ShaderGlslSnapshotTests
         }
     }
 
-    private static Dictionary<string, string> Hashes()
+    /// <summary>The module's own hash, or why the program is left to the GLSL compiler.</summary>
+    private static string TranslateToSpirv(GxpProgram program, ShaderHints hints, ShaderGenerator.DeviceOptions options)
+    {
+        try
+        {
+            GeneratedShader shader = ShaderGenerator.Generate(program, hints, options, spirvDirect: true);
+            return shader.Spirv is { } spirv ? XxHash64.HashToUInt64(spirv).ToString("X16") : "refused: " + shader.GlslReason;
+        }
+        catch (Exception e) when (e is not OutOfMemoryException)
+        {
+            return "throws " + e.GetType().Name;
+        }
+    }
+
+    private static Dictionary<string, string> Hashes(Func<GxpProgram, ShaderHints, ShaderGenerator.DeviceOptions, string> translate)
     {
         ShaderGenerator.DeviceOptions plain = new(true, false, ShaderGenerator.FarPlaneClip.ClipDistance, true, true, false, false, false, false);
         ShaderGenerator.DeviceOptions switches = plain with { LowerDynamicIndexing = true, FarPlane = ShaderGenerator.FarPlaneClip.Discard };
@@ -169,21 +231,21 @@ public sealed class ShaderGlslSnapshotTests
 
         foreach ((string group, GxpProgram program, ShaderHints hints) in Programs())
         {
-            Add(group, Translate(program, hints, plain));
+            Add(group, translate(program, hints, plain));
             if (group is not ("texture reads" or "pixel reads and colour outputs" or "program inputs")) // recorded after these: their hashes stay
             {
-                Add("switch helpers", Translate(program, hints, switches));
-                Add("phone options", Translate(program, hints, phone));
+                Add("switch helpers", translate(program, hints, switches));
+                Add("phone options", translate(program, hints, phone));
             }
             else if (group == "program inputs")
             {
-                Add("program inputs options", Translate(program, hints, switches));
-                Add("program inputs options", Translate(program, hints, phone));
+                Add("program inputs options", translate(program, hints, switches));
+                Add("program inputs options", translate(program, hints, phone));
             }
             else if (group != "texture reads")
             {
-                Add(group, Translate(program, hints, switches));
-                Add(group, Translate(program, hints, phone));
+                Add(group, translate(program, hints, switches));
+                Add(group, translate(program, hints, phone));
             }
         }
 
@@ -192,9 +254,9 @@ public sealed class ShaderGlslSnapshotTests
         {
             GxpProgram program = new(gxp, 0x81000000);
             ShaderHints hints = new([], [], 0, false, 0);
-            Add("memory and index registers", Translate(program, hints, plain));
-            Add("memory and index registers, switch helpers", Translate(program, hints, switches));
-            Add("memory and index registers, phone options", Translate(program, hints, phone));
+            Add("memory and index registers", translate(program, hints, plain));
+            Add("memory and index registers, switch helpers", translate(program, hints, switches));
+            Add("memory and index registers, phone options", translate(program, hints, phone));
         }
 
         return hashes.ToDictionary(e => e.Key, e => e.Value.GetCurrentHashAsUInt64().ToString("X16"));
@@ -204,8 +266,16 @@ public sealed class ShaderGlslSnapshotTests
     public void TheGlslOfEverySyntheticProgramIsUnchanged()
     {
         Assert.False(ShaderGenerator.DebugOverridesActive, "VITASHARP_DEBUG_FS / debug overrides change the GLSL: run without them");
-        Dictionary<string, string> hashes = Hashes();
+        Dictionary<string, string> hashes = Hashes(Translate);
         string[] changed = [.. hashes.Where(e => s_recorded.GetValueOrDefault(e.Key) != e.Value).Select(e => $"        [\"{e.Key}\"] = \"{e.Value}\",")];
         Assert.True(changed.Length == 0 && hashes.Count == s_recorded.Count, "the GLSL of these groups changed:\n" + string.Join('\n', changed));
+    }
+
+    [Fact]
+    public void TheSpirvOfEveryProgramKeepsItsRecordedHash()
+    {
+        Dictionary<string, string> hashes = Hashes(TranslateToSpirv);
+        string[] changed = [.. hashes.Where(e => s_recordedSpirv.GetValueOrDefault(e.Key) != e.Value).Select(e => $"        [\"{e.Key}\"] = \"{e.Value}\",")];
+        Assert.True(changed.Length == 0 && hashes.Count == s_recordedSpirv.Count, "the SPIR-V of these groups changed:\n" + string.Join('\n', changed));
     }
 }

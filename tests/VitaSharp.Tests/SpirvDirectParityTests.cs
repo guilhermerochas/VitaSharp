@@ -162,12 +162,12 @@ public sealed partial class SpirvDirectParityTests(GuestMemoryFixture fx)
     [Fact]
     public void AnythingElseStaysGlslWithItsReason()
     {
-        // a texture that reads a render target of another format converts it in a GLSL function
-        GxpProgram sampling = new(RendererTextureTests.SamplingFragmentGxp(), 0x81000000);
-        ShaderHints hints = new([0, 0, 0, (uint)TexBase.U8U8U8U8 | ShaderGenerator.RtReinterpretHint(2, 2)], [], 0, false, 0);
+        // three coordinates into a 2D texture: GLSL has no such read
+        GxpProgram sampling = new(TextureReadPrograms.Fragment([TextureReadPrograms.Smp(dimensions: 3)], halves: false), 0x81000000);
+        ShaderHints hints = TextureReadPrograms.Hints((uint)TexBase.U8U8U8U8);
         GeneratedShader direct = ShaderGenerator.Generate(sampling, hints, s_options, spirvDirect: true);
         Assert.Null(direct.Spirv);
-        Assert.Equal(UsseTranslator.AliasRead, direct.GlslReason);
+        Assert.Equal("instruction SMP", direct.GlslReason);
         GeneratedShader plain = ShaderGenerator.Generate(sampling, hints, s_options);
         Assert.Null(plain.GlslReason);
         Assert.Equal(plain.Glsl, direct.Glsl);
@@ -250,7 +250,10 @@ public sealed partial class SpirvDirectParityTests(GuestMemoryFixture fx)
     private delegate void DrawFrame(HleHarness harness, RendererTextureTests.Workload workload, Gxm gxm, uint[] programs, int index, uint triangle, uint texture);
 
     /// <summary>Draws every scene of <paramref name="drawings"/>, one frame each.</summary>
-    private List<byte[]> Render(Drawing[] drawings, bool direct, out string report, string gpuQuirks = "") =>
+    /// <param name="adjust">changes the generator options of the device</param>
+    /// <param name="reference">the frozen modules to draw with instead of the renderer's own</param>
+    private List<byte[]> Render(Drawing[] drawings, bool direct, out string report, string gpuQuirks = "",
+        Func<ShaderGenerator.DeviceOptions, ShaderGenerator.DeviceOptions>? adjust = null, FrozenShaders.Scene? reference = null) =>
         RenderFrames(direct, out report, gpuQuirks, drawings.Length, (harness, workload, gxm) =>
         {
             uint passThrough = workload.Vp;
@@ -268,7 +271,19 @@ public sealed partial class SpirvDirectParityTests(GuestMemoryFixture fx)
                 uint fragment = drawing.InVertex ? workload.Fp : workload.CreateFragmentProgram(drawing.Gxp, 0);
                 RendererNearPlaneTests.Scene(harness, workload, gxm, (fragment, RendererNearPlaneTests.Triangle(harness, drawing.Z, drawing.Ws), texture));
             }
-        });
+        }, adjust, reference: reference);
+
+    /// <summary>Draws every scene with the frozen modules and with the translator's own, both with the generator options of
+    /// the modules and neither with a GLSL compiler (but for a recording).</summary>
+    private (List<byte[]> Frozen, List<byte[]> Direct) RenderBoth(Drawing[] drawings, FrozenShaders.Scene scene, string gpuQuirks = "")
+    {
+        List<byte[]> frozen = Render(drawings, direct: true, out string frozenReport, gpuQuirks, scene.Pin, scene);
+        List<byte[]> spirv = Render(drawings, direct: true, out string report, gpuQuirks, scene.Pin);
+        int shaders = drawings.Select(drawing => drawing.Gxp).Distinct().Count() + 1; // the programs and their vertex program
+        AssertDirect(frozenReport, shaders);
+        AssertDirect(report, shaders);
+        return (frozen, spirv);
+    }
 
     /// <summary>Draws one frame for each of the fragment <paramref name="programs"/>.</summary>
     /// <param name="draw">the frame of each program (null: a triangle with it)</param>
@@ -297,8 +312,12 @@ public sealed partial class SpirvDirectParityTests(GuestMemoryFixture fx)
     /// uniform buffer holding four factors.</summary>
     /// <param name="adjust">changes the generator options of the device</param>
     /// <param name="workersHeld">holds the shader workers until the frames are drawn (a slow machine)</param>
+    /// <param name="gpuProfile">the device profile (null: the software GPU as it is)</param>
+    /// <param name="resScale">the internal resolution (0: native)</param>
+    /// <param name="reference">the frozen modules to draw with instead of the renderer's own</param>
     private List<byte[]> RenderFrames(bool direct, out string report, string gpuQuirks, int frames, Action<HleHarness, RendererTextureTests.Workload, Gxm> drawAll,
-        Func<ShaderGenerator.DeviceOptions, ShaderGenerator.DeviceOptions>? adjust = null, ManualResetEventSlim? workersHeld = null)
+        Func<ShaderGenerator.DeviceOptions, ShaderGenerator.DeviceOptions>? adjust = null, ManualResetEventSlim? workersHeld = null, string? gpuProfile = null,
+        float resScale = 0, FrozenShaders.Scene? reference = null)
     {
         string folder = Path.Combine(Path.GetTempPath(), "vitasharp-spirvdirect-" + Guid.NewGuid().ToString("N"));
         try
@@ -310,9 +329,12 @@ public sealed partial class SpirvDirectParityTests(GuestMemoryFixture fx)
                 AsyncPipelines = false,
                 SpirvDirect = direct,
                 GpuQuirks = gpuQuirks,
+                GpuProfile = gpuProfile,
+                ResScale = resScale,
                 DumpFramesDir = folder,
                 DumpEvery = 1,
                 AdjustGeneratorOptions = adjust,
+                ReferenceSpirv = reference == null ? null : reference.Spirv,
             });
             if (workersHeld != null)
             {
@@ -364,6 +386,16 @@ public sealed partial class SpirvDirectParityTests(GuestMemoryFixture fx)
 
     /// <summary>spirv-val (SPIRV-Tools, in the Vulkan SDK) from VULKAN_SDK or PATH, or null: the modules are then only
     /// checked by the driver.</summary>
+    /// <summary>Without spirv-val the module checks say nothing: the CI's Linux and macOS jobs install it.</summary>
+    [Fact]
+    public void TheCiHasAValidator()
+    {
+        if (FFmpegRequirement.IsCi(Environment.GetEnvironmentVariable("CI")) && !OperatingSystem.IsWindows())
+        {
+            Assert.True(Validator() != null, "spirv-val not found (Linux: apt install spirv-tools; macOS: brew install spirv-tools)");
+        }
+    }
+
     private static string? Validator()
     {
         string name = OperatingSystem.IsWindows() ? "spirv-val.exe" : "spirv-val";

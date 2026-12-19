@@ -133,6 +133,55 @@ public sealed class ShaderCorpusTests
         }
     }
 
+    /// <summary>The table says which programs the direct path gives to the GLSL compiler, on which device and why. A
+    /// program with an instruction nobody implements is written all the same: the instruction is left out.</summary>
+    [Fact]
+    public void TheTableSaysWhichProgramsNeedGlslAndWhy()
+    {
+        ShaderCorpusEntry plain = ShaderCorpusTable.Evaluate("TEST00001", Program(s_position, false), s_compiles, ShaderCorpusTable.DeviceProfiles);
+        Assert.Equal("", plain.NeedsGlsl);
+        Assert.Equal("", ShaderCorpusTable.Evaluate("TEST00001", Program([IllegalOpcode], true), s_compiles).NeedsGlsl);
+        Assert.Equal(["PC", "Mali", "Qualcomm"], ShaderCorpusTable.DeviceProfiles.Select(profile => profile.Name));
+
+        // a sampler of a 2D texture read with three coordinates: no GLSL overload, so the direct path refuses it
+        GxpProgram refused = new(TextureReadPrograms.Fragment([TextureReadPrograms.Smp(dimensions: 3)], halves: false), 0x81000000);
+        string reason = ShaderGenerator.Generate(refused, new ShaderHints(Enumerable.Repeat(0x0C000000u, 16).ToArray(), [], 0), ShaderGenerator.CaptureDeviceOptions(), spirvDirect: true).GlslReason!;
+        Assert.NotNull(reason);
+        Assert.Equal(reason, ShaderCorpusTable.Evaluate("TEST00001", refused, s_compiles).NeedsGlsl);
+        Assert.Equal($"PC: {reason}; Mali: {reason}; Qualcomm: {reason}", ShaderCorpusTable.Evaluate("TEST00001", refused, s_compiles, ShaderCorpusTable.DeviceProfiles).NeedsGlsl);
+    }
+
+    /// <summary>The column is counted in the summary and the report, and the tables written before it still read.</summary>
+    [Fact]
+    public void TheProgramsThatNeedGlslAreCountedAndOldTablesStillRead()
+    {
+        ShaderCorpusEntry[] entries =
+        [
+            new("TEST00001", 1, "vert", ShaderVerdict.Ok, ""),
+            new("TEST00001", 2, "frag", ShaderVerdict.Ok, "", "a reason"),
+            new("TEST00002", 3, "frag", ShaderVerdict.TranslatorWarning, "w", "another"),
+            new("TEST00002", 2, "frag", ShaderVerdict.Ok, "", "a reason"),
+        ];
+        string expected = "need the GLSL compiler: 3 of 4 programs (a reason 2, another 1)";
+        Assert.Equal(expected, ShaderCorpusTable.Summary(entries)[^1]);
+        Assert.Equal("need the GLSL compiler: 0 of 1 programs", ShaderCorpusTable.Summary(entries[..1])[^1]);
+
+        string path = Path.Combine(Path.GetTempPath(), "vitasharp-shadercorpus-" + Guid.NewGuid().ToString("N") + ".tsv");
+        try
+        {
+            ShaderCorpusTable.Write(path, entries);
+            Assert.Equal(entries, ShaderCorpusTable.Read(path));
+            Assert.Contains("  " + expected, ShaderCorpusTable.ReportSection(path));
+
+            File.WriteAllText(path, "title\thash\tstage\tverdict\tdetail\nTEST00001\t0000000000000001\tvert\tok\tb\n");
+            Assert.Equal([new ShaderCorpusEntry("TEST00001", 1, "vert", ShaderVerdict.Ok, "b")], ShaderCorpusTable.Read(path));
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
     [Fact]
     public void DetailWithTabsAndLineBreaksStaysInOneCell()
     {

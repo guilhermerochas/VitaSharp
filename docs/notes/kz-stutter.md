@@ -33,7 +33,7 @@ loading frames that are present warm too (boot, menu transitions, level load: gp
 - shaderc optimisation level defaults to Zero (`VITASHARP_SHADERC_OPT=perf|size|zero`); the level is part of the
   .spv disk cache name. spirv-opt was ~85% of the GLSL->SPIR-V time; O0 SPIR-V costs the driver ~20% more per
   pipeline.
-- `VITASHARP_SHADER_SPIRV_DIRECT=1` (default 0): the translator writes the SPIR-V of the shaders it fully covers,
+- `VITASHARP_SHADER_SPIRV_DIRECT` (default 1; on Android 0): the translator writes the SPIR-V of the shaders it fully covers,
   without shaderc; the rest goes through GLSL, and the log and the F8 report count both and say why. The path is part
   of the shader pack key.
   The `shader path` line names, for each shader left to GLSL, everything that keeps it there ("instruction VLDST +
@@ -43,7 +43,7 @@ loading frames that are present warm too (boot, menu transitions, level load: gp
   colour outputs. Still GLSL: textures (SMP), memory (VLDST), framebuffer fetch, index registers, C10 and the pixel
   position registers.
 - The shaderc library is loaded by the first shader that is really compiled (or by the warm-up at renderer start, which
-  only runs without `VITASHARP_SHADER_SPIRV_DIRECT=1`). The `[shadercache] session` line and the F8 report's "Shader
+  only runs with `VITASHARP_SHADER_SPIRV_DIRECT=0`). The `[shadercache] session` line and the F8 report's "Shader
   times" line say whether the process loaded it, when, and the first shader that needed it ("shaderc library: ...").
 - Per-thread shaderc compilers (the old global lock serialised all compiles).
 - Prefetch (`VulkanRenderer.AsyncShaders.cs`): `IGpuBackend.Prefetch` runs on the submitting thread for every

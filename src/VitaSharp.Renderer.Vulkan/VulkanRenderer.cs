@@ -71,8 +71,11 @@ public sealed class VulkanRendererOptions
     /// one option on the software device without touching the process defaults.</summary>
     public Func<Core.Gxm.Shader.ShaderGenerator.DeviceOptions, Core.Gxm.Shader.ShaderGenerator.DeviceOptions>? AdjustGeneratorOptions;
     /// <summary>Write the SPIR-V of the shaders the translator fully covers without shaderc (null =
-    /// VITASHARP_SHADER_SPIRV_DIRECT, off by default).</summary>
+    /// VITASHARP_SHADER_SPIRV_DIRECT, on by default except on Android).</summary>
     public bool? SpirvDirect;
+    /// <summary>Tests: the SPIR-V to draw a translated shader with instead of the renderer's own (a null answer keeps the
+    /// renderer's). Called on the thread that translates it, also a shader worker. Null outside the tests.</summary>
+    internal Func<Core.Gxm.Shader.GxpProgram, Core.Gxm.Shader.ShaderHints, Core.Gxm.Shader.GeneratedShader, byte[]?>? ReferenceSpirv { get; set; }
     /// <summary>GPU time per rendering (VulkanRenderer.PassTime.cs; null = VITASHARP_GPU_PASS_TIME, else the build's
     /// default: on in developer builds).</summary>
     public bool? PassTime;
@@ -369,7 +372,8 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
             _generatorOptions = adjust(_generatorOptions);
         }
 
-        _spirvDirect = options.SpirvDirect ?? Environment.GetEnvironmentVariable(EnvVars.ShaderSpirvDirect)?.Trim() == "1";
+        _spirvDirect = options.SpirvDirect ?? WritesSpirv(Environment.GetEnvironmentVariable(EnvVars.ShaderSpirvDirect), OperatingSystem.IsAndroid());
+        _referenceSpirv = options.ReferenceSpirv;
         // the GXM HLE packs the uniform data in the layout this renderer binds: publish it, put back by Dispose
         _savedSplitUniformSlots = Core.Gxm.Shader.ShaderGenerator.SplitUniformSlots;
         Core.Gxm.Shader.ShaderGenerator.SplitUniformSlots = _generatorOptions.SplitUniformSlots;
@@ -3268,6 +3272,9 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
     private readonly Core.Gxm.Shader.ShaderGenerator.DeviceOptions _generatorOptions;
 
     private readonly bool _spirvDirect;
+
+    /// <summary><see cref="VulkanRendererOptions.ReferenceSpirv"/>: null outside the tests.</summary>
+    private readonly Func<Core.Gxm.Shader.GxpProgram, Core.Gxm.Shader.ShaderHints, Core.Gxm.Shader.GeneratedShader, byte[]?>? _referenceSpirv;
 
     /// <summary>The GXM HLE's uniform layout before this renderer published its own: put back by Dispose.</summary>
     private readonly bool _savedSplitUniformSlots;

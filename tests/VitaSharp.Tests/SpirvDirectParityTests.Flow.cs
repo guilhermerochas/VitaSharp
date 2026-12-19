@@ -1,6 +1,5 @@
 using System.Buffers.Binary;
 using VitaSharp.Core.Gxm.Shader;
-using VitaSharp.Renderer.Vulkan;
 
 namespace VitaSharp.Tests;
 
@@ -177,10 +176,8 @@ public sealed partial class SpirvDirectParityTests
         uint[] endings = [252 /* OpKill */, 4416 /* OpTerminateInvocation */, 5380 /* OpDemoteToHelperInvocation */];
         GeneratedShader shader = Direct(FlowGxp(s_flowPrograms["conditional discard"].Code), new ShaderHints([], [], 0, false, 0), s_options);
         AssertValid(shader);
-        using var compiler = new ShaderCompiler(null);
-        byte[]? compiled = compiler.Compile(shader.Glsl, vertex: false, out string? error);
-        Assert.True(compiled != null, error);
-        Assert.Equal(endings.Where(Opcodes(compiled!).Contains), endings.Where(Opcodes(shader.Spirv!).Contains));
+        byte[] frozen = FrozenShaders.Load("flow").Module(FlowScene, "conditional discard");
+        Assert.Equal(endings.Where(Opcodes(frozen).Contains), endings.Where(Opcodes(shader.Spirv!).Contains));
         Assert.Contains(252u, Opcodes(shader.Spirv!));
     }
 
@@ -202,36 +199,73 @@ public sealed partial class SpirvDirectParityTests
         Assert.NotNull(vertex.GlslReason);
     }
 
+    private const string FlowScene = "control flow", FarPlaneScene = "far plane";
+    private const string FarPlaneCase = "far plane discard";
+
+    private static readonly byte[] s_farPlaneGxp = FlowGxp([s_colourIsCoordinate, s_output]);
+
+    /// <summary>The programs whose frozen modules are the family "flow".</summary>
+    internal static FrozenShaders.Case[] FlowCases =>
+    [
+        .. s_flowPrograms.Select(program => new FrozenShaders.Case(FlowScene, program.Key, FlowGxp(program.Value.Code))),
+        new(FlowScene, FrozenShaders.VertexCase, RendererTextureTests.VertexGxp()),
+        new(FarPlaneScene, FarPlaneCase, s_farPlaneGxp),
+        new(FarPlaneScene, FrozenShaders.VertexCase, RendererTextureTests.VertexGxp()),
+    ];
+
+    private static FrozenShaders.Scene FlowReference(string scene, in ShaderGenerator.DeviceOptions options) =>
+        FrozenShaders.Load("flow").SceneOf(scene, FlowCases, options, FrozenShaders.RecordsNow ? FrozenShaders.Compile : null);
+
     [SoftwareVulkanFact]
-    public void ControlFlowDrawsThePixelsOfTheGlsl()
+    [Trait("ShaderReference", "flow")]
+    public void TheDirectModulesDrawThePixelsOfTheFrozenModules()
     {
         using IDisposable driver = SoftwareVulkan.Use();
         string[] names = [.. s_flowPrograms.Keys];
         Drawing[] programs = [.. names.Select(name => Drawing.Of(FlowGxp(s_flowPrograms[name].Code)))];
-        List<byte[]> glsl = Render(programs, direct: false, out _), spirv = Render(programs, direct: true, out string report);
-        AssertDirect(report, programs.Length + 1);
-        string[] different = [.. names.Where((_, i) => !glsl[i].SequenceEqual(spirv[i]))];
+        FrozenShaders.Scene scene = FlowReference(FlowScene, s_options);
+        (List<byte[]> frozen, List<byte[]> spirv) = RenderBoth(programs, scene);
+        Assert.Empty(scene.Problems());
+        string[] different = [.. names.Where((_, i) => !frozen[i].SequenceEqual(spirv[i]))];
         Assert.True(different.Length == 0, $"other pixels: {string.Join(", ", different)}");
-        string[] pictures = [.. glsl.Select(image => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(image)))];
-        string described = string.Join('\n', names.Select((name, i) => $"{pictures[i][..8]} {glsl[i].Distinct().Count()} {name}"));
+        string[] pictures = [.. frozen.Select(image => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(image)))];
+        string described = string.Join('\n', names.Select((name, i) => $"{pictures[i][..8]} {frozen[i].Distinct().Count()} {name}"));
         // the loops and the discards that depend on the pixel are each a picture of their own
         string[] flow = [.. names.TakeWhile(name => name != "test of nothing")];
         Assert.True(pictures.Take(flow.Length).Distinct().Count() == flow.Length, described);
         Assert.True(pictures.Distinct().Count() >= flow.Length + 4, described);
+        scene.Keep();
+    }
+
+    /// <summary>The comparison sees a module in the place of another: the two cases that swapped theirs, and only they, differ.</summary>
+    [SoftwareVulkanFact]
+    public void TheModuleOfAnotherCaseDrawsOtherPixels()
+    {
+        using IDisposable driver = SoftwareVulkan.Use();
+        string[] names = ["conditional break", "nested loops", "conditional discard"];
+        Drawing[] programs = [.. names.Select(name => Drawing.Of(FlowGxp(s_flowPrograms[name].Code)))];
+        var swapped = FrozenShaders.Load("flow");
+        swapped.Swap(FlowScene, names[0], names[2]);
+        FrozenShaders.Case[] cases = [.. FlowCases.Where(one => one.Name == FrozenShaders.VertexCase || names.Contains(one.Name))];
+        FrozenShaders.Scene scene = swapped.SceneOf(FlowScene, cases, s_options, compile: null);
+        (List<byte[]> frozen, List<byte[]> spirv) = RenderBoth(programs, scene);
+        Assert.DoesNotContain(scene.Problems(), problem => !problem.StartsWith("left over", StringComparison.Ordinal)); // the cases not drawn here
+        Assert.Equal([names[0], names[2]], names.Where((_, i) => !frozen[i].SequenceEqual(spirv[i])));
     }
 
     /// <summary>The far plane as a discard: the corner of the triangle with a w below its z is cut.</summary>
     [SoftwareVulkanFact]
-    public void TheFarPlaneDiscardDrawsThePixelsOfTheGlsl()
+    [Trait("ShaderReference", "flow")]
+    public void TheFarPlaneDiscardDrawsThePixelsOfTheFrozenModules()
     {
         using IDisposable driver = SoftwareVulkan.Use();
-        byte[] program = FlowGxp([s_colourIsCoordinate, s_output]);
-        Drawing[] cut = [Drawing.Of(program, firstW: 0.25f)];
-        List<byte[]> whole = Render([Drawing.Of(program)], direct: false, out _, "+FarPlaneDiscard");
-        List<byte[]> glsl = Render(cut, direct: false, out _, "+FarPlaneDiscard");
-        List<byte[]> spirv = Render(cut, direct: true, out string report, "+FarPlaneDiscard");
-        AssertDirect(report, 1, "1 by GLSL: vertex outputs 1"); // the vertex program writes the far plane as text
-        Assert.False(whole[0].SequenceEqual(glsl[0]), "nothing was cut");
-        Assert.True(glsl[0].SequenceEqual(spirv[0]), "other pixels");
+        Drawing[] wholeAndCut = [Drawing.Of(s_farPlaneGxp), Drawing.Of(s_farPlaneGxp, firstW: 0.25f)];
+        FrozenShaders.Scene scene = FlowReference(FarPlaneScene, s_options with { FarPlane = ShaderGenerator.FarPlaneClip.Discard });
+        (List<byte[]> frozen, List<byte[]> spirv) = RenderBoth(wholeAndCut, scene, "+FarPlaneDiscard"); // the vertex program writes the far plane too
+        Assert.Empty(scene.Problems());
+        Assert.False(frozen[0].SequenceEqual(frozen[1]), "nothing was cut");
+        Assert.True(frozen[0].SequenceEqual(spirv[0]), "other pixels in the whole triangle");
+        Assert.True(frozen[1].SequenceEqual(spirv[1]), "other pixels");
+        scene.Keep();
     }
 }

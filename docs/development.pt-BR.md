@@ -1,4 +1,4 @@
-<!-- pair: development.md sha256=a6ea814da551b8ceb310c6471e10a6efe0704918eef733f5346bacc11348bbf0 -->
+<!-- pair: development.md sha256=96bab0afe5afe7db0ad23803c0455b40ab862a11abdfb128598e9c117d77886c -->
 # Desenvolvimento
 
 [English](development.md) | **Português**
@@ -53,6 +53,20 @@ enquanto isso:
 ```sh
 dotnet run --project src/VitaSharp.Desktop -c Release -- builtin-shaders src/VitaSharp.Renderer.Vulkan/Shaders
 ```
+
+Os testes que comparam os pixels da SPIR-V escrita pelo tradutor leem a referência de
+`tests/VitaSharp.Tests/Fixtures/ShaderReference`: módulos que o glslang escreveu uma vez, um `<família>.pack` (Brotli) e um
+`<família>.tsv` por família (a lista a revisar: programa, dicas, opções, SHA-256). O `FrozenShadersTests` falha quando um
+módulo falta, sobra, é de um programa antigo ou está danificado. Para um caso ou família novos, grave o que falta e faça o
+commit (precisa do shaderc e do driver Vulkan por software dos [requisitos dos testes](#requisitos-dos-testes); nunca no CI):
+
+```sh
+build/shader-reference.ps1 flow      # também .sh; sem família: todas
+```
+
+A gravação (`VITASHARP_SHADER_REFERENCE=record`) só acrescenta: um módulo que já existe e sai com outros bytes é erro. Um
+caso cujo comportamento é corrigido de propósito fica no `.tsv` como `retired`, com o motivo
+`generator N; Classe.Teste: por quê`, em que esse teste confere o valor calculado.
 
 Projetos em `src/`: `VitaSharp.Core` (CPU, HLE, kernel, memória; sem janela nem API gráfica), `VitaSharp.Gxm.Shader`
 (o tradutor de shaders: programas GXP/USSE do Vita para o GLSL compilado em SPIR-V, sem estado do emulador; usado pelo
@@ -198,6 +212,7 @@ O que o `dotnet test tests/VitaSharp.Tests` precisa em cada sistema; um teste se
 | SDK | .NET 10 SDK | .NET 10 SDK | .NET 10 SDK |
 | Dispositivo Vulkan (testes do renderizador, dos dumps da GPU e dos jogos rodando) | o lavapipe do Mesa (Vulkan 1.4, o mesmo do CI do Linux): descompacte a pasta `x64` de uma versão do [mesa-dist-win](https://github.com/pal1000/mesa-dist-win/releases) (`vulkan_lvp.dll` + `lvp_icd.x86_64.json`) em `%LOCALAPPDATA%\VitaSharpTools\mesa\<versão>\x64`; sem ele, ou quando o carregador do sistema `vulkan-1.dll` não pode usá-lo, o SwiftShader que vem com o Microsoft Edge ou o Google Chrome (os dois achados sozinhos) | o lavapipe de um Mesa mais novo que o 22.3 (o CI tem o 25.2): `sudo apt install mesa-vulkan-drivers libvulkan1` (Fedora: `mesa-vulkan-drivers vulkan-loader`; Debian 12: `sudo apt install -t bookworm-backports mesa-vulkan-drivers`, o 22.3 dele derruba os testes de textura) | o MoltenVK: o Vulkan SDK da LunarG, ou `brew install molten-vk vulkan-loader` |
 | shaderc (testes do renderizador e de compilação de shaders; o renderizador também precisa dele) | vem do pacote Silk.NET.Shaderc.Native | vem do pacote (achado em `runtimes/linux-x64` também onde a busca do Silk.NET não acha, como no Ubuntu); quando essa cópia não carrega: `sudo apt install libshaderc-dev` (Fedora, Arch: `shaderc`; carregado como `libshaderc.so.1`) | vem do pacote, senão o `brew install shaderc` do Homebrew |
+| spirv-val (o `SpirvDirectParityTests` confere os módulos que o tradutor de shaders escreve; sem ele só os pixels são comparados) | o [Vulkan SDK](https://vulkan.lunarg.com/) (`VULKAN_SDK`) ou o `spirv-val.exe` no PATH | `sudo apt install spirv-tools` | `brew install spirv-tools` |
 | Uma janela do desktop (testes do overlay do jogo) | sempre | uma tela X11 ou Wayland; sem tela: `xvfb-run dotnet test tests/VitaSharp.Tests` (`sudo apt install xvfb`) | pulados: o AppKit só cria janelas na thread principal, e os testes rodam em threads de trabalho |
 | Texto CJK na entrada de texto do desktop (fonte reserva do painel do IME; casos CJK do `ImeTextInputTests`) | as fontes do sistema (Microsoft YaHei, Meiryo, Malgun Gothic) | `sudo apt install fonts-noto-cjk` | as fontes do sistema (PingFang, Hiragino, Apple SD Gothic Neo) |
 | OCR (`screen-text`, `ScreenTextTests`, o texto da tela no relatório do F8) | o Windows.Media.Ocr do sistema (Windows 10/11, pelo Windows PowerShell 5.1) com um idioma de OCR instalado (Configurações > Hora e idioma > Idioma; japonês para menus em japonês) | `sudo apt install tesseract-ocr` (`tesseract-ocr-jpn` para japonês) | `brew install tesseract` (`tesseract-lang` para japonês) |

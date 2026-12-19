@@ -7,7 +7,7 @@ namespace VitaSharp.Tests;
 
 /// <summary>
 /// The persistent shader caches (shader pack, loose .spv files) are keyed by <see cref="ShaderGenerator.GeneratorVersion"/>:
-/// a change to the translator that alters the GLSL of an existing program without a bump leaves the old modules in
+/// a change to the translator that alters the GLSL or the SPIR-V of an existing program without a bump leaves the old modules in
 /// every user's cache, and the emulator keeps running the old translation. This guard translates a fixed set of
 /// synthetic programs (every USSE opcode group with operand fields from a fixed seed, in both stages, and the sampling
 /// programs with each texture class, surface format and shader variant) and compares the hash of the output with the
@@ -25,6 +25,10 @@ public sealed class ShaderGeneratorVersionTests
     private const string RecordedHash = "B908DE7BBF52DD21";
     /// <summary>The same programs without clip distances (<see cref="ShaderGenerator.FarPlaneClip.Hardware"/>).</summary>
     private const string RecordedHardwareHash = "3988C94EC357DC8F";
+
+    /// <summary>The <see cref="SpirvHash"/> of <see cref="RecordedVersion"/>, on a PC and without clip distances.</summary>
+    private const string RecordedSpirvHash = "190CDCCA22AAA574";
+    private const string RecordedHardwareSpirvHash = "D3A347DAC9670ACE";
 
     private static GxpProgram CodeProgram(ulong[] code, bool fragment, uint address)
     {
@@ -138,6 +142,28 @@ public sealed class ShaderGeneratorVersionTests
         return System.IO.Hashing.XxHash64.HashToUInt64(Encoding.UTF8.GetBytes(normalized)).ToString("X16", CultureInfo.InvariantCulture);
     }
 
+    /// <summary>The modules the translator writes itself for every case (a program it leaves to the GLSL compiler counts as
+    /// refused: its module comes from the GLSL, which has its own hash), hashed.</summary>
+    private static string SpirvHash(ShaderGenerator.FarPlaneClip farPlane)
+    {
+        var options = new ShaderGenerator.DeviceOptions(true, false, farPlane, true, true, false, false, false, false);
+        var hash = new System.IO.Hashing.XxHash64();
+        foreach ((string name, GxpProgram program, ShaderHints hints) in Cases())
+        {
+            hash.Append(Encoding.UTF8.GetBytes(name));
+            try
+            {
+                hash.Append(ShaderGenerator.Generate(program, hints, options, spirvDirect: true).Spirv ?? "refused"u8.ToArray());
+            }
+            catch (Exception e)
+            {
+                hash.Append(Encoding.UTF8.GetBytes("throws " + e.GetType().Name));
+            }
+        }
+
+        return hash.GetCurrentHashAsUInt64().ToString("X16", CultureInfo.InvariantCulture);
+    }
+
     /// <summary>The same translation written on Windows (CRLF) and on Linux/macOS (LF) hashes the same.</summary>
     [Fact]
     public void HashDoesNotDependOnTheHostLineBreaks()
@@ -176,6 +202,18 @@ public sealed class ShaderGeneratorVersionTests
         {
             ShaderGenerator.FarPlane = saved;
         }
+    }
+
+    /// <summary>A change to the SPIR-V the translator writes, with the GLSL as it was, leaves old modules in every user's
+    /// cache as well.</summary>
+    [Theory]
+    [InlineData(ShaderGenerator.FarPlaneClip.ClipDistance, RecordedSpirvHash)]
+    [InlineData(ShaderGenerator.FarPlaneClip.Hardware, RecordedHardwareSpirvHash)]
+    public void SpirvChangesOnlyWithAGeneratorVersionBump(ShaderGenerator.FarPlaneClip farPlane, string recorded)
+    {
+        string hash = SpirvHash(farPlane);
+        Assert.True(hash == recorded, $"the SPIR-V of the synthetic programs changed ({farPlane}: hash {hash}, recorded {recorded} for version {RecordedVersion}): "
+            + "if the change is intended, bump ShaderGenerator.GeneratorVersion and record its new value and the hash");
     }
 
     /// <summary>The translation does not depend on the host's culture (the caches are shared by machines and the

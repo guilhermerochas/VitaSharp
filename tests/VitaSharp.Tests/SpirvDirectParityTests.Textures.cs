@@ -113,23 +113,19 @@ public sealed partial class SpirvDirectParityTests
         }
     }
 
-    /// <summary>What GLSL has no overload for, and what still needs a helper function or a built-in, keeps the GLSL.</summary>
+    /// <summary>What GLSL has no overload for keeps the GLSL.</summary>
     [Fact]
     public void TheOtherTextureReadsStayGlslWithTheirReason()
     {
-        static string? Reason(byte[] gxp, uint format = (uint)TexBase.U8U8U8U8)
+        static string? Reason(byte[] gxp)
         {
-            GeneratedShader shader = ShaderGenerator.Generate(new GxpProgram(gxp, 0x81000000), Hints(format), s_options, spirvDirect: true);
+            GeneratedShader shader = ShaderGenerator.Generate(new GxpProgram(gxp, 0x81000000), Hints((uint)TexBase.U8U8U8U8), s_options, spirvDirect: true);
             Assert.Null(shader.Spirv);
             return shader.GlslReason;
         }
 
         Assert.Equal("instruction SMP", Reason(Read(Smp(dimensions: 3))));
         Assert.Equal("instruction SMP", Reason(Read(Smp(level: 3), cube: true)));
-        Assert.Equal("texture read at the point coordinate", Reason(Fragment([], halves: false, input: 0xF400)));
-        uint alias = (uint)TexBase.U8U8U8U8 | ShaderGenerator.RtReinterpretHint(2, 2);
-        Assert.Equal(UsseTranslator.AliasRead, Reason(Read(Smp()), alias));
-        Assert.Equal(UsseTranslator.AliasRead, Reason(Fragment([], halves: false, input: 0xF000), alias));
     }
 
     [SoftwareVulkanFact]

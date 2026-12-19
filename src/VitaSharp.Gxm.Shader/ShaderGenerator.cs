@@ -382,9 +382,6 @@ public static class ShaderGenerator
     private static PixelImage InterlockImage(ShaderHints hints, GeneratedShader result) =>
         PixelImage.Storage(InterlockStorageFormat(hints.ColorFormat, result.FetchesRawWords), hints.InterlockSamples);
 
-    /// <summary>Why the interlock shader of a surface with gamma needs the GLSL compiler.</summary>
-    private const string InterlockGamma = "pixel interlock on a surface with gamma";
-
     /// <summary>sRGB decode/encode of an <see cref="ShaderHints.InterlockSrgb"/> shader (the IEC 61966-2-1 curves the
     /// attachment applies; alpha is linear).</summary>
     private const string InterlockSrgbHelpers = """
@@ -402,6 +399,36 @@ public static class ShaderGenerator
             return vec4(mix(hi, lo, lessThanEqual(l, vec3(0.0031308))), c.a);
         }
         """;
+
+    /// <summary>interlockSrgbToLinear of <see cref="InterlockSrgbHelpers"/>.</summary>
+    private static Val SrgbToLinear(UsseTranslator translator, Val colour)
+    {
+        IShaderEmitter emitter = translator.Emitter;
+        Val encoded = emitter.Swizzle(colour, "xyz");
+        Val low = emitter.Apply(ShaderOp.Divide, 'f', 3, encoded, translator.SplatLiteral(12.92f, 3));
+        Val shifted = emitter.Apply(ShaderOp.Add, 'f', 3, encoded, translator.SplatLiteral(0.055f, 3));
+        Val scaled = emitter.Apply(ShaderOp.Divide, 'f', 3, shifted, translator.SplatLiteral(1.055f, 3));
+        Val high = emitter.Apply(ShaderOp.Power, 'f', 3, scaled, translator.SplatLiteral(2.4f, 3));
+        Val isLow = emitter.Apply(ShaderOp.LessOrEqual, 'b', 3, encoded, translator.SplatLiteral(0.04045f, 3));
+        return WithAlpha(emitter, emitter.Apply(ShaderOp.Select, 'f', 3, isLow, low, high), colour).As($"interlockSrgbToLinear({colour})");
+    }
+
+    /// <summary>interlockLinearToSrgb of <see cref="InterlockSrgbHelpers"/>.</summary>
+    private static Val LinearToSrgb(UsseTranslator translator, Val colour)
+    {
+        IShaderEmitter emitter = translator.Emitter;
+        Val linear = emitter.Apply(ShaderOp.Clamp, 'f', 3, emitter.Swizzle(colour, "xyz"), translator.SplatLiteral(0f, 3), translator.SplatLiteral(1f, 3));
+        Val low = emitter.Apply(ShaderOp.Multiply, 'f', 3, linear, translator.SplatLiteral(12.92f, 3));
+        Val power = emitter.Apply(ShaderOp.Power, 'f', 3, linear, translator.SplatLiteral((float)(1.0 / 2.4), 3));
+        Val scaled = emitter.Apply(ShaderOp.Multiply, 'f', 3, translator.SplatLiteral(1.055f, 3), power);
+        Val high = emitter.Apply(ShaderOp.Subtract, 'f', 3, scaled, translator.SplatLiteral(0.055f, 3));
+        Val isLow = emitter.Apply(ShaderOp.LessOrEqual, 'b', 3, linear, translator.SplatLiteral(0.0031308f, 3));
+        return WithAlpha(emitter, emitter.Apply(ShaderOp.Select, 'f', 3, isLow, low, high), colour).As($"interlockLinearToSrgb({colour})");
+    }
+
+    /// <summary>The three components of <paramref name="rgb"/> and the alpha of <paramref name="colour"/>.</summary>
+    private static Val WithAlpha(IShaderEmitter emitter, Val rgb, Val colour) =>
+        emitter.Compose([emitter.Component(rgb, 0), emitter.Component(rgb, 1), emitter.Component(rgb, 2), emitter.Component(colour, 3)], 'f');
 
     /// <summary>Set 0 binding of the position range buffer of <see cref="ShaderHints.PositionRange"/> vertex shaders
     /// (after the split uniform slots 5-8), its words per draw (min/max of z, of w and of z/w, as
@@ -469,7 +496,12 @@ public static class ShaderGenerator
 
     /// <summary>The varying component that carries clip distance <paramref name="index"/> of a
     /// <see cref="ShaderHints.FragmentClip"/> shader.</summary>
-    private static string ClipVarying(int index) => $"v_ClipPlanes{index / 4}.{"xyzw"[index % 4]}";
+    private static Val ClipVarying(IShaderEmitter emitter, int index, bool vertex)
+    {
+        string name = $"v_ClipPlanes{index / 4}";
+        int location = s_clipVaryingLocations[index / 4];
+        return emitter.Component(vertex ? emitter.Output(name, location) : emitter.Input(name, location, 'f', 4, centroid: false), index % 4);
+    }
 
     /// <summary>Declares the clip distance varyings (whole vec4: both stages declare the same).</summary>
     private static void DeclareClipVaryings(StringBuilder decl, uint fragmentClip, bool vertex)
@@ -1240,6 +1272,11 @@ float packC10(vec3 c) {
             string? rtFetch = !vertex && !cube && (fmt & RtReinterpretFlag) != 0 ? $"rtfetch_{stagePrefix}{unit}" : null;
             s = new UsseTranslator.SamplerUse($"{stagePrefix}{unit}", unit, cube, GxmFormats.TextureComponentType(fmt), GxmFormats.TextureComponentCount(fmt), rtFetch);
             samplerVars[unit] = s;
+            if (rtFetch != null)
+            {
+                t.ReinterpretHints[unit] = fmt & RtReinterpretBits;
+            }
+
             result.Textures.Add((unit, cube));
             return s;
         }
@@ -1384,13 +1421,13 @@ float packC10(vec3 c) {
                         {
                             // a split slot: its own binding, selected by the address flag
                             long baseAddr = SplitFlag(bb.Split) + u.Base;
-                            t.Store(reg, t.Emitter.Constant(baseAddr.ToString(), 'i', (uint)baseAddr), 1);
+                            t.Store(reg, t.Emitter.Constant(baseAddr.ToString(), 'i', (uint)baseAddr, isName: baseAddr >= 0), 1);
                             t.ConstantPointerWords.Add(reg.Num);
                         }
                         else
                         {
                             int baseAddr = (found ? bb.Base : 0) + (int)u.Base;
-                            t.Store(reg, t.Emitter.Constant(baseAddr.ToString(), 'i', (uint)baseAddr), 1);
+                            t.Store(reg, t.Emitter.Constant(baseAddr.ToString(), 'i', (uint)baseAddr, isName: baseAddr >= 0), 1);
                             t.ConstantPointerWords.Add(reg.Num);
                         }
                     }
@@ -1516,7 +1553,8 @@ float packC10(vec3 c) {
         {
             if (hints.FragmentClip != 0)
             {
-                EmitFragmentClip(hints.FragmentClip, t, decl);
+                Val clipped = EmitFragmentClip(hints.FragmentClip, t, decl);
+                direct?.DropStoresWhere(clipped);
             }
 
             EmitFragmentFinalize(program, hints, t, decl, result);
@@ -1535,7 +1573,7 @@ float packC10(vec3 c) {
         {
             t.Emitter.Context = "colour output";
             Val colour = result.RawColorBits != 0 ? t.Emitter.Global("out_raw", 'u', 4)
-                : hints.InterlockSrgb ? t.Emitter.Text("interlockLinearToSrgb(out_color)", 'f', 4, InterlockGamma)
+                : hints.InterlockSrgb ? LinearToSrgb(t, t.Emitter.Global("out_color", 'f', 4))
                 : t.Emitter.Global("out_color", 'f', 4);
             t.Emitter.EndPixelInterlock(InterlockImage(hints, result), colour);
         }
@@ -1555,11 +1593,6 @@ float packC10(vec3 c) {
                 decl.Clear().Append(text.Replace(mapped, $"layout(std430, set = 0, binding = {(vertex ? 2 : 3)}) restrict buffer MappedData"));
                 // the program runs for the fragments the user clip planes cut, until the discard: they store nothing
                 string inside = clipsFragments ? "if (clippedFragment()) return; " : "";
-                if (clipsFragments)
-                {
-                    direct?.NotCovered("memory store in a clipped fragment");
-                }
-
                 decl.AppendLine($"void storeMemory(int addr, float v) {{ {inside}if ((addr & 0x{MappedFlag:X}) != 0) {{ uint j = uint(addr & 0x{MappedFlag - 1:X}) >> 2; " +
                                 "if (j < uint(mem.length())) mem[j] = floatBitsToUint(v); } }");
                 // 16- and 8-bit stores (VLDST INT16/INT8) replace their bytes of the little-endian word and keep the
@@ -2071,9 +2104,7 @@ float packC10(vec3 c) {
                 Val v;
                 if ((inputId & 0x40000000) != 0)
                 {
-                    Val point = emitter.BuiltIn(ShaderBuiltIn.PointCoord);
-                    v = emitter.Compose([emitter.Component(point, 0), emitter.Component(point, 1), usseTranslator.Literal(0f), usseTranslator.Literal(1f)], 'f')
-                        .As("vec4(gl_PointCoord, 0.0, 1.0)");
+                    v = PointCoordinate(usseTranslator);
                 }
                 else if (inputId == 0xD000)
                 {
@@ -2102,7 +2133,7 @@ float packC10(vec3 c) {
                 Val stored = v;
                 if (numComp < 4)
                 {
-                    stored = emitter.Compose([.. Enumerable.Range(0, numComp).Select(k => emitter.Component(v, k))], 'f').As($"{Paren(v.E)}.{"xyzw"[..numComp]}");
+                    stored = emitter.Compose([.. Enumerable.Range(0, numComp).Select(k => emitter.Component(v, k))], 'f').As($"{Paren(v.E)}.{"xyzw"[..numComp]}", v.IsName);
                 }
 
                 if (GxpProgram.IsInteger(dtype))
@@ -2152,8 +2183,7 @@ float packC10(vec3 c) {
             Val coord;
             if (q.CoordIndex == 10)
             {
-                emitter.Context = "texture read at the point coordinate";
-                coord = new Val("vec4(gl_PointCoord, 0.0, 1.0)", 'f', 4);
+                coord = PointCoordinate(usseTranslator);
             }
             else
             {
@@ -2168,8 +2198,14 @@ float packC10(vec3 c) {
             }
             else if (q.S.RtFetch != null)
             {
-                emitter.Context = UsseTranslator.AliasRead;
-                val = new Val(q.ProdPos >= 0 ? $"{q.S.RtFetch}({coord}.xy / {coord}.{"xyzw"[q.ProdPos]})" : $"{q.S.RtFetch}({coord}.xy)", 'f', 4);
+                Val uv = emitter.Swizzle(coord, "xy");
+                if (q.ProdPos >= 0)
+                {
+                    Val divisor = emitter.Component(coord, q.ProdPos);
+                    uv = emitter.Apply(ShaderOp.Divide, 'f', 2, uv, emitter.Splat(divisor, 2)).As($"{uv} / {coord}.{"xyzw"[q.ProdPos]}");
+                }
+
+                val = usseTranslator.ReinterpretedTexel(q.S, uv);
             }
             else if (q.ProdPos >= 0)
             {
@@ -2228,7 +2264,7 @@ float packC10(vec3 c) {
                 else if (hints.InterlockSrgb)
                 {
                     decl.AppendLine(InterlockSrgbHelpers);
-                    src = emitter.Text($"interlockSrgbToLinear({pixel})", 'f', 4, InterlockGamma);
+                    src = SrgbToLinear(usseTranslator, pixel);
                 }
                 else
                 {
@@ -2346,6 +2382,15 @@ float packC10(vec3 c) {
 
             emitter.Assign(emitter.Word(Bank.Output, 1), emitter.Apply(ShaderOp.UintBitsToFloat, 'f', 1, word));
         }
+    }
+
+    /// <summary>The fragment's place in its point, as a texture coordinate.</summary>
+    private static Val PointCoordinate(UsseTranslator translator)
+    {
+        IShaderEmitter emitter = translator.Emitter;
+        Val point = emitter.BuiltIn(ShaderBuiltIn.PointCoord);
+        return emitter.Compose([emitter.Component(point, 0), emitter.Component(point, 1), translator.Literal(0f), translator.Literal(1f)], 'f')
+            .As("vec4(gl_PointCoord, 0.0, 1.0)");
     }
 
     /// <summary>Declares an image of the fragment's pixel and reads it, per sample when it is multisampled.</summary>
@@ -2922,12 +2967,13 @@ float packC10(vec3 c) {
     /// <summary><see cref="ShaderHints.FragmentClip"/>: the fragment is dropped where a clip distance is negative.
     /// After the program, so the derivatives of its texture reads stay in uniform control flow, and before
     /// the colour leaves (an interlock shader stores it itself).</summary>
-    private static void EmitFragmentClip(uint fragmentClip, UsseTranslator usseTranslator, StringBuilder decl)
+    /// <returns>whether the fragment is cut</returns>
+    private static Val EmitFragmentClip(uint fragmentClip, UsseTranslator usseTranslator, StringBuilder decl)
     {
         DeclareClipVaryings(decl, fragmentClip, vertex: false);
         IShaderEmitter emitter = usseTranslator.Emitter;
         IEnumerable<Val> distances = Enumerable.Range(0, ClipPlaneCount(fragmentClip))
-            .Select(i => emitter.Component(emitter.Input($"v_ClipPlanes{i / 4}", s_clipVaryingLocations[i / 4], 'f', 4, centroid: false), i % 4));
+            .Select(i => ClipVarying(emitter, i, vertex: false));
         if ((fragmentClip & FragmentClipFar) != 0)
         {
             decl.AppendLine("layout(location = 14) in float v_FarClip;");
@@ -2937,7 +2983,9 @@ float packC10(vec3 c) {
         Val[] outside = [.. distances.Select(distance => Outside(usseTranslator, distance))];
         decl.AppendLine($"bool clippedFragment() {{ return {string.Join(" || ", outside)}; }}");
         emitter.Context = "clip plane discard";
-        emitter.Discard(outside.Aggregate((first, second) => emitter.Apply(ShaderOp.Or, 'b', 1, first, second)).As("clippedFragment()"));
+        Val clipped = outside.Aggregate((first, second) => emitter.Apply(ShaderOp.Or, 'b', 1, first, second)).As("clippedFragment()");
+        emitter.Discard(clipped);
+        return clipped;
     }
 
     private static Val FarClipInput(IShaderEmitter emitter) => emitter.Input("v_FarClip", 14, 'f', 1, centroid: false);
@@ -3045,10 +3093,11 @@ float packC10(vec3 c) {
             decl.AppendLine($"layout(location = {loc}) out vec4 {name};");
         }
         bool passesFarPlane = FarPlane == FarPlaneClip.Discard || (fragmentClip & FragmentClipFar) != 0;
+        Val farClip = emitter.Output("v_FarClip", 14, count: 1);
         if (passesFarPlane)
         {
             decl.AppendLine("layout(location = 14) out float v_FarClip;");
-            usseTranslator.Line("v_FarClip = 0.0;");
+            emitter.Assign(farClip, usseTranslator.Literal(0f));
         }
         var written = new HashSet<string>();
         int num = 0;
@@ -3096,7 +3145,7 @@ float packC10(vec3 c) {
                 }
                 else if (passesFarPlane)
                 {
-                    usseTranslator.Line($"v_FarClip = {farDistance};");
+                    emitter.Assign(farClip, farDistance);
                 }
 
                 if (measuresPositionRange)
@@ -3185,7 +3234,7 @@ float packC10(vec3 c) {
                 o.Bank = Bank.Output;
                 o.Num = num + i;
                 o.Type = DataType.F32;
-                usseTranslator.Line(i < planeCount ? $"{ClipVarying(i)} = {usseTranslator.Load(o, 1).E};" : $"{ClipVarying(i)} = 0.0;");
+                emitter.Assign(ClipVarying(emitter, i, vertex: true), i < planeCount ? usseTranslator.Load(o, 1) : usseTranslator.Literal(0f));
             }
         }
 
@@ -3217,12 +3266,32 @@ float packC10(vec3 c) {
         decl.AppendLine($"layout(std430, set = 0, binding = {PositionRangeBinding}) restrict buffer PositionRange {{ uint pos_range[]; }} posr;");
         decl.AppendLine("uint posr_order(float v) { uint b = floatBitsToUint(v); return (b & 0x80000000u) != 0u ? ~b : b | 0x80000000u; }");
         // the draw's slot of the frame's buffer is its push-constant draw id (VulkanRenderer.ClipZw.cs)
-        usseTranslator.Line($"uint posr_slot = min(uint(rinfo.draw_id), {PositionRangeSlots - 1}u) * {PositionRangeWords}u;");
-        string[] values = ["gl_Position.z", "gl_Position.w", "gl_Position.z / gl_Position.w"];
+        IShaderEmitter emitter = usseTranslator.Emitter;
+        Val Number(uint value) => ShaderGenerator.Number(emitter, 'u', (int)value);
+        Val draw = emitter.Apply(ShaderOp.Min, 'u', 1, emitter.Convert(emitter.RenderInfo(RenderInfoField.DrawId), 'u'), Number(PositionRangeSlots - 1));
+        Val first = emitter.Apply(ShaderOp.Multiply, 'u', 1, draw, Number(PositionRangeWords));
+        Val slot = emitter.Declare(first.As($"min(uint(rinfo.draw_id), {PositionRangeSlots - 1}u) * {PositionRangeWords}u"), "posr_slot");
+        Val position = emitter.BuiltIn(ShaderBuiltIn.Position);
+        Val z = emitter.Component(position, 2), w = emitter.Component(position, 3);
+        Val[] values = [z, w, emitter.Apply(ShaderOp.Divide, 'f', 1, z, w).As("gl_Position.z / gl_Position.w")];
         for (int i = 0; i < values.Length; i++)
         {
-            usseTranslator.Line($"atomicMin(posr.pos_range[posr_slot + {i * 2}u], posr_order({values[i]}));");
-            usseTranslator.Line($"atomicMax(posr.pos_range[posr_slot + {i * 2 + 1}u], posr_order({values[i]}));");
+            Val ordered = OrderedBits(emitter, values[i]);
+            for (int word = i * 2; word <= i * 2 + 1; word++)
+            {
+                Val index = emitter.Apply(ShaderOp.Add, 'u', 1, slot, Number((uint)word)).As($"posr_slot + {word}u");
+                emitter.StoreExtreme("posr.pos_range", PositionRangeBinding, index, ordered, highest: word % 2 != 0);
+            }
         }
+    }
+
+    /// <summary><see cref="PositionRangeBuffer.OrderedBits"/> (the GLSL's posr_order).</summary>
+    private static Val OrderedBits(IShaderEmitter emitter, Val value)
+    {
+        Val bits = emitter.Apply(ShaderOp.FloatBitsToUint, 'u', 1, value);
+        Val sign = emitter.Constant("0x80000000u", 'u', 0x80000000);
+        Val negative = emitter.Apply(ShaderOp.NotEqual, 'b', 1, emitter.Apply(ShaderOp.And, 'u', 1, bits, sign), emitter.Constant("0u", 'u', 0));
+        Val ordered = emitter.Apply(ShaderOp.Select, 'u', 1, negative, emitter.Apply(ShaderOp.Complement, 'u', 1, bits), emitter.Apply(ShaderOp.Or, 'u', 1, bits, sign));
+        return ordered.As($"posr_order({value})");
     }
 }

@@ -185,7 +185,7 @@ Folder contents:
 | `replay/` | debug mode only: `frame_<present>.png` for each of the last ~128 presented frames (480x272), `sheet_<first>-<last>.png` contact sheets of 30 frames (6 per row, oldest top left; red border = the trigger frame, yellow = a frame over a per-frame threshold), `replay.txt` (below) |
 | `drawring/` | debug mode only: `frame_<present>.txt`, the draw list of each of the last 128 presented frames (one per `replay/` image, same format as draws.txt), `index.txt` and `diff.txt` (see "Draw ring" below) |
 | `draws.txt` | every `[scene] begin` (render target, GXM MSAA mode, downscale, depth surface) and `[draw]` of the frame, in order |
-| `shaders/` | GLSL of every program drawn, `<gxp hash>_<hint key>.vert/.frag` (shaders loaded from the shader pack are re-translated for this, nothing is recompiled) |
+| `shaders/` | GLSL of every program drawn, `<gxp hash>_<hint key>.vert/.frag` (shaders loaded from the shader pack are re-translated for this, nothing is recompiled), and the SPIR-V module the draw ran next to it, `.vert.spv/.frag.spv` (`spirv-dis` reads it) |
 | `targets/` | every render target as `rt_<addr>_<w>x<h>.png` (replaced targets with `_<fmt>`), plus `targets.txt` |
 | `textures/` | every texture sampled in the frame as PNG plus `textures.txt` |
 | `frames.txt` | the last 120 presented frames (rolling summary, below) |

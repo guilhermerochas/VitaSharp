@@ -52,7 +52,7 @@ public sealed class ShaderCompilerLoadTests : IDisposable
             Assert.Equal(compiled, compiler.Compile(glsl, vertex: true, out _));
             foreach (BuiltinShader shader in BuiltinShaders.All())
             {
-                Assert.NotNull(compiler.CompileBuiltin(shader.Glsl, shader.Kind, out _));
+                Assert.NotEmpty(BuiltinShaders.Load(shader, compiler.OptLevel));
             }
 
             Assert.Equal(OptimizationLevel.Zero, compiler.OptLevel);
@@ -62,6 +62,30 @@ public sealed class ShaderCompilerLoadTests : IDisposable
         {
             TempFolder.DeleteQuietly(cache);
         }
+    }
+
+    /// <summary>A built-in shader is its name: every one, at every level, gives its embedded module also when its GLSL was
+    /// edited and the files not written again, and a name without a module is an error that says so. Neither asks for a
+    /// compiler.</summary>
+    [Fact]
+    public void EveryBuiltinShaderIsFoundByNameWithoutACompiler()
+    {
+        foreach (OptimizationLevel level in BuiltinShaders.Levels)
+        {
+            foreach (BuiltinShader shader in BuiltinShaders.All())
+            {
+                byte[] spirv = BuiltinShaders.Load(shader, level);
+                Assert.Equal(0x07230203u, BitConverter.ToUInt32(spirv));
+                Assert.Equal(spirv, BuiltinShaders.Load(shader with { Glsl = shader.Glsl + "\n// edited\n" }, level));
+                Assert.True(_loads == 0, $"{shader.Name} at {level}: an edited GLSL was compiled by shaderc");
+            }
+
+            BuiltinShader unknown = BuiltinShaders.All()[0] with { Name = "no-such-shader" };
+            InvalidOperationException error = Assert.Throws<InvalidOperationException>(() => BuiltinShaders.Load(unknown, level));
+            Assert.Contains("no-such-shader", error.Message, StringComparison.Ordinal);
+        }
+
+        Assert.Equal(0, _loads);
     }
 
     /// <summary>Threads that need the library at the same moment share one load, and each gets its SPIR-V.</summary>
@@ -101,7 +125,7 @@ public sealed class ShaderCompilerLoadTests : IDisposable
         ShadercLoader.Inside = _ => throw new FileNotFoundException(MissingMessage);
         using var compiler = new ShaderCompiler(null);
         BuiltinShader builtin = BuiltinShaders.All()[0];
-        Assert.NotNull(compiler.CompileBuiltin(builtin.Glsl, builtin.Kind, out _));
+        Assert.NotEmpty(BuiltinShaders.Load(builtin, compiler.OptLevel));
         for (int attempt = 0; attempt < 2; attempt++)
         {
             Assert.Equal(MissingMessage, Assert.Throws<FileNotFoundException>(() => compiler.Compile(Glsl(0), vertex: true, out _)).Message);

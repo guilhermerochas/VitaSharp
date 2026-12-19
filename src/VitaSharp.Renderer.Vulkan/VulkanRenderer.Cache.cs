@@ -616,6 +616,32 @@ public sealed unsafe partial class VulkanRenderer
         return false;
     }
 
+    /// <summary>Whether the translator writes the SPIR-V itself: VITASHARP_SHADER_SPIRV_DIRECT (1 or 0), else on a computer
+    /// and not on the phone, whose GPU has not run a game with these modules yet.</summary>
+    internal static bool WritesSpirv(string? setting, bool phone) => setting?.Trim() switch
+    {
+        "1" or "on" => true,
+        "0" or "off" => false,
+        _ => !phone,
+    };
+
+    /// <summary>The SPIR-V the shader pack has for a program under the current options, or null (the F8 capture's copy of a
+    /// shader loaded from the pack).</summary>
+    private byte[]? PackedSpirv(GxpProgram program, ulong hintKey, Func<ShaderHints> hints)
+    {
+        bool vertex = program.IsVertex;
+        if (_shaderPack is not { } pack
+            || CurrentShaderKey(pack, program.Hash, hintKey, vertex, out _, vertex ? null : PixelRegisterCheck(program.Hash, program, hints)) is not { } key
+            || pack.TryRead(key) is not { } record || record.Length < ShaderRecordOptionsSize + 3)
+        {
+            return null;
+        }
+
+        int inputs = BinaryPrimitives.ReadUInt16LittleEndian(record.AsSpan(ShaderRecordOptionsSize + 1)) & 0x0FFF;
+        int offset = ShaderRecordOptionsSize + 3 + inputs * InputRecordSize;
+        return offset < record.Length ? record[offset..] : null;
+    }
+
     /// <summary>Module + metadata from the shader pack, or null (not stored, corrupted, or no pack).
     /// <paramref name="program"/>/<paramref name="hints"/>: for the pixel-register check of a record that predates it
     /// (else the program comes from programs.pack, with default hints).</summary>

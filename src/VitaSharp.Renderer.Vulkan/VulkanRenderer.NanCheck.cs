@@ -5,7 +5,6 @@ using VitaSharp.Core.Gpu;
 using VitaSharp.Core.Gxm.Shader;
 using VitaSharp.Core.Util;
 using Buffer = Silk.NET.Vulkan.Buffer;
-using ShaderKind = Silk.NET.Shaderc.ShaderKind;
 
 namespace VitaSharp.Renderer.Vulkan;
 
@@ -188,8 +187,7 @@ void main() {
             var pcr = new PushConstantRange(ShaderStageFlags.ComputeBit, 0, (uint)sizeof(NanPush));
             var pli = new PipelineLayoutCreateInfo { SType = StructureType.PipelineLayoutCreateInfo, SetLayoutCount = 1, PSetLayouts = &layout, PushConstantRangeCount = 1, PPushConstantRanges = &pcr };
             _vk.CreatePipelineLayout(_dev, in pli, null, out _nanPipelineLayout).Ok("nan pipeline layout");
-            byte[] spv = _compiler.CompileBuiltin(NanScanGlsl, ShaderKind.ComputeShader, out string? err) ?? throw new InvalidOperationException($"NaN scan shader: {err}");
-            _nanModule = CreateShaderModule(spv);
+            _nanModule = CreateBuiltinModule(BuiltinShaders.NanScan);
             byte* entry = stackalloc byte[5] { (byte)'m', (byte)'a', (byte)'i', (byte)'n', 0 };
             var cpi = new ComputePipelineCreateInfo
             {

@@ -19,6 +19,7 @@ internal sealed partial class SpirvEmitter
         bool valid = op switch
         {
             ShaderOp.QuerySize => true,
+            ShaderOp.FetchTexel => !sampler.IsCube && args[0] is { N: 2, K: 'i' },
             ShaderOp.SampleProjected => !Vertex && !sampler.IsCube && args[0].N == 3,
             ShaderOp.SampleBias or ShaderOp.QueryLod => !Vertex && args[0].N == coordinates,
             ShaderOp.SampleGradients => args[0].N == coordinates && args[1].N == coordinates && args[2].N == coordinates,
@@ -79,6 +80,7 @@ internal sealed partial class SpirvEmitter
             ShaderOp.SampleProjected => _module.Emit(SpirvOp.ImageSampleProjImplicitLod, type, sampler, a[0]),
             ShaderOp.SampleGather => _module.Emit(SpirvOp.ImageGather, type, sampler, a[0], Index(read.Index)),
             ShaderOp.QueryLod => _module.Emit(SpirvOp.ImageQueryLod, type, sampler, a[0]),
+            ShaderOp.FetchTexel => _module.Emit(SpirvOp.ImageFetch, type, _module.Emit(SpirvOp.Image, _module.ImageType(cube), sampler), a[0], Lod, a[1]),
             _ => _module.Emit(SpirvOp.ImageQuerySizeLod, type, _module.Emit(SpirvOp.Image, _module.ImageType(cube), sampler), a[0]),
         };
     }

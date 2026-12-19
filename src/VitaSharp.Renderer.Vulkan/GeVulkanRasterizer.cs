@@ -349,8 +349,8 @@ public sealed unsafe class GeVulkanRasterizer : IGeRasterizer, IDisposable
         _setLayout = CreateSetLayout();
         _descriptorPool = CreateDescriptorPool();
         _pipelineLayout = CreatePipelineLayout();
-        _vertexModule = CreateModule(compiler, VertexShader, vertex: true);
-        _fragmentModule = CreateModule(compiler, FragmentShader, vertex: false);
+        _vertexModule = CreateModule(BuiltinShaders.GeDrawVertex);
+        _fragmentModule = CreateModule(BuiltinShaders.GeDrawFragment);
 
         (_uploadRing, _uploadRingMemory, _uploadRingMapped) = _core.CreateHostBuffer(UploadRingSize, BufferUsageFlags.TransferSrcBit, MemCat.UploadRing, _reclaim);
         EnsureVertexBuffer(1UL << 20); // before anything is recorded: growing it later submits the batch first
@@ -1422,8 +1422,8 @@ public sealed unsafe class GeVulkanRasterizer : IGeRasterizer, IDisposable
             PPushConstantRanges = &range,
         };
         _vk.CreatePipelineLayout(_device, in pipelineLayoutInfo, null, out _mergeLayout).Ok("GE merge pipeline layout");
-        _mergeVertexModule = CreateModule(_compiler, MergeVertexShader, vertex: true);
-        _mergeFragmentModule = CreateModule(_compiler, MergeFragmentShader, vertex: false);
+        _mergeVertexModule = CreateModule(BuiltinShaders.GeMergeVertex);
+        _mergeFragmentModule = CreateModule(BuiltinShaders.GeMergeFragment);
 
         byte* entry = (byte*)SilkMarshal.StringToPtr("main");
         try
@@ -2075,9 +2075,9 @@ public sealed unsafe class GeVulkanRasterizer : IGeRasterizer, IDisposable
         return layout;
     }
 
-    private ShaderModule CreateModule(ShaderCompiler compiler, string glsl, bool vertex)
+    private ShaderModule CreateModule(BuiltinShader shader)
     {
-        byte[] spirv = compiler.CompileBuiltin(glsl, vertex, out string? error) ?? throw new InvalidOperationException($"GE shader: {error}");
+        byte[] spirv = BuiltinShaders.Load(shader, _compiler.OptLevel);
         fixed (byte* code = spirv)
         {
             ShaderModuleCreateInfo info = new() { SType = StructureType.ShaderModuleCreateInfo, CodeSize = (nuint)spirv.Length, PCode = (uint*)code };

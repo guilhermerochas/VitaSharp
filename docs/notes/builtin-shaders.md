@@ -1,0 +1,22 @@
+# The renderer's own shaders
+
+The shaders that are not translated from a game (MSAA load, depth pack/unpack/resample, rotated present, NaN scan,
+stencil scale, the GE rasterizer, the GPU bench's discard) are SPIR-V files embedded in `VitaSharp.Renderer.Vulkan`
+(`Shaders/<name>.<stage>.<level>.spv`; level `o0`, `os` or `o3`, the three that `--shaderc-opt` can ask for).
+
+- The renderer finds a module by its name and stage (`BuiltinShaders.Load`). A name without a module is an error that
+  gives the file's name; nothing is compiled at run time, and shaderc is never loaded for them.
+- Two sets of parameters with the same GLSL share a name: the 2X depth pack in a 4-sample image uses the modules of the
+  2-sample one.
+- The session line and the F8 report say `built-in shaders: N from the embedded SPIR-V, M missing`.
+
+After a change to the GLSL of one, or a new one in `BuiltinShaders.Variants`, write the files again and commit them:
+
+```sh
+build/builtin-shaders.ps1     # Windows
+build/builtin-shaders.sh      # Linux, macOS
+```
+
+`Shaders/sources.tsv` records the hash of the GLSL each module was written from (line ends do not count).
+`BuiltinShadersTests` fails while a source and its recorded hash differ, naming the shader; with shaderc on the machine it
+also compiles every source and compares the bytes.

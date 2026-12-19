@@ -12,7 +12,9 @@ internal sealed class GlslEmitter : IShaderEmitter
     public int Depth { get; set; } = 1;
     public string Context { get; set; } = "";
 
-    public Val Constant(string glsl, char kind, uint bits) => new(glsl, kind, 1);
+    private static Val Name(string glsl, char kind, int count) => new(glsl, kind, count) { IsName = true };
+
+    public Val Constant(string glsl, char kind, uint bits, bool isName = true) => new(glsl, kind, 1) { IsName = isName };
 
     public Val Apply(ShaderOp op, char kind, int count, params ReadOnlySpan<Val> args)
     {
@@ -34,6 +36,10 @@ internal sealed class GlslEmitter : IShaderEmitter
             ShaderOp.Dot => $"dot({a}, {b})",
             ShaderOp.Min => $"min({a}, {b})",
             ShaderOp.Max => $"max({a}, {b})",
+            ShaderOp.Clamp => $"clamp({a}, {b}, {c})",
+            ShaderOp.Power => $"pow({a}, {b})",
+            ShaderOp.Floor => $"floor({a})",
+            ShaderOp.Remainder => $"({a} % {b})",
             ShaderOp.Fract => $"fract({a})",
             ShaderOp.Round => $"round({a})",
             ShaderOp.SubtractFloor => $"({a} - floor({b}))",
@@ -80,7 +86,7 @@ internal sealed class GlslEmitter : IShaderEmitter
     public Val Splat(Val scalar, int count) => count == 1 ? scalar : Call(scalar.E, scalar.K, count);
 
     public Val Compose(IReadOnlyList<Val> components, char kind) =>
-        components.Count == 1 ? new Val(components[0].E, kind, 1) : Call(string.Join(", ", components.Select(component => component.E)), kind, components.Count);
+        components.Count == 1 ? new Val(components[0].E, kind, 1) { IsName = components[0].IsName } : Call(string.Join(", ", components.Select(component => component.E)), kind, components.Count);
 
     private static Val Call(string arguments, char kind, int count)
     {
@@ -90,34 +96,34 @@ internal sealed class GlslEmitter : IShaderEmitter
 
     public Val Component(Val value, int index) => value.N == 1
         ? value
-        : new Val($"{(UsseTranslator.IsSimple(value.E) ? value.E : $"({value.E})")}.{ShaderEmitterText.Components[Math.Min(index, value.N - 1)]}", value.K, 1);
+        : new Val($"{(value.IsName ? value.E : $"({value.E})")}.{ShaderEmitterText.Components[Math.Min(index, value.N - 1)]}", value.K, 1) { IsName = value.IsName };
 
-    public Val Word(Bank bank, int word) => new($"{ShaderEmitterText.BankName(bank)}[{word >> 2}].{ShaderEmitterText.Components[word & 3]}", 'f', 1);
+    public Val Word(Bank bank, int word) => Name($"{ShaderEmitterText.BankName(bank)}[{word >> 2}].{ShaderEmitterText.Components[word & 3]}", 'f', 1);
 
-    public Val Predicate(int index) => new($"p[{index}]", 'b', 1);
+    public Val Predicate(int index) => Name($"p[{index}]", 'b', 1);
 
-    public Val Input(string name, int location, char kind, int count, bool centroid) => new(name, kind, count);
+    public Val Input(string name, int location, char kind, int count, bool centroid) => Name(name, kind, count);
 
-    public Val Output(string name, int location, char kind = 'f', int count = 4) => new(name, kind, count);
+    public Val Output(string name, int location, char kind = 'f', int count = 4) => Name(name, kind, count);
 
-    public Val Global(string name, char kind, int count) => new(name, kind, count);
+    public Val Global(string name, char kind, int count) => Name(name, kind, count);
 
     public Val BuiltIn(ShaderBuiltIn builtIn) => builtIn switch
     {
-        ShaderBuiltIn.Position => new Val("gl_Position", 'f', 4),
-        ShaderBuiltIn.PointSize => new Val("gl_PointSize", 'f', 1),
-        ShaderBuiltIn.FragCoord => new Val("gl_FragCoord", 'f', 4),
-        ShaderBuiltIn.SampleId => new Val("gl_SampleID", 'i', 1),
-        ShaderBuiltIn.PointCoord => new Val("gl_PointCoord", 'f', 2),
-        ShaderBuiltIn.FrontFacing => new Val("gl_FrontFacing", 'b', 1),
-        ShaderBuiltIn.FragDepth => new Val("gl_FragDepth", 'f', 1),
-        ShaderBuiltIn.VertexIndex => new Val("gl_VertexIndex", 'i', 1),
-        _ => new Val("gl_InstanceIndex", 'i', 1),
+        ShaderBuiltIn.Position => Name("gl_Position", 'f', 4),
+        ShaderBuiltIn.PointSize => Name("gl_PointSize", 'f', 1),
+        ShaderBuiltIn.FragCoord => Name("gl_FragCoord", 'f', 4),
+        ShaderBuiltIn.SampleId => Name("gl_SampleID", 'i', 1),
+        ShaderBuiltIn.PointCoord => Name("gl_PointCoord", 'f', 2),
+        ShaderBuiltIn.FrontFacing => Name("gl_FrontFacing", 'b', 1),
+        ShaderBuiltIn.FragDepth => Name("gl_FragDepth", 'f', 1),
+        ShaderBuiltIn.VertexIndex => Name("gl_VertexIndex", 'i', 1),
+        _ => Name("gl_InstanceIndex", 'i', 1),
     };
 
-    public Val ClipDistance(int index) => new($"gl_ClipDistance[{index.ToString(CultureInfo.InvariantCulture)}]", 'f', 1);
+    public Val ClipDistance(int index) => Name($"gl_ClipDistance[{index.ToString(CultureInfo.InvariantCulture)}]", 'f', 1);
 
-    public Val RenderInfo(RenderInfoField field) => new(field switch
+    public Val RenderInfo(RenderInfoField field) => Name(field switch
     {
         RenderInfoField.ViewportFlag => "rinfo.viewport_flag",
         RenderInfoField.ScreenWidth => "rinfo.screen_width",
@@ -140,6 +146,7 @@ internal sealed class GlslEmitter : IShaderEmitter
             ShaderOp.SampleGather => ("textureGather", 'f', 4),
             ShaderOp.QueryLod => ("textureQueryLod", 'f', 2),
             ShaderOp.QuerySize => ("textureSize", 'i', 2),
+            ShaderOp.FetchTexel => ("texelFetch", 'f', 4),
             _ => ("texture", 'f', 4),
         };
         string arguments = string.Join(", ", args.ToArray());
@@ -165,11 +172,15 @@ internal sealed class GlslEmitter : IShaderEmitter
     public void EndPixelInterlock(PixelImage image, Val colour) =>
         _text.AppendLine($"imageStore({image.Name}, ivec2(gl_FragCoord.xy){(image.Multisampled ? ", gl_SampleID" : "")}, {colour});").AppendLine("endInvocationInterlockARB();");
 
-    public Val BufferWord(string glsl, int binding, int word) => new(glsl, 'u', 1);
+    public Val BufferWord(string glsl, int binding, int word) => Name(glsl, 'u', 1);
 
-    public Val IndexRegister(int index) => new($"idx[{index}]", 'i', 1);
+    public Val IndexRegister(int index) => Name($"idx[{index}]", 'i', 1);
 
     public Val WordAt(Bank bank, Val word) => new($"{ShaderEmitterText.BankName(bank)}[({word.E}) >> 2][({word.E}) & 3]", 'f', 1);
+
+    public Val WordBySwitch(Bank bank, Val word) => new($"dynR_{ShaderEmitterText.BankName(bank)}({word.E})", 'f', 1);
+
+    public void AssignBySwitch(Bank bank, Val word, Val value) => Raw($"dynW_{ShaderEmitterText.BankName(bank)}({word.E}, {value.E});");
 
     public Val ThreadWord(Val index) => new($"thread_buffer[{index.E}]", 'f', 1);
 
@@ -180,10 +191,13 @@ internal sealed class GlslEmitter : IShaderEmitter
     public void StoreMemory(Val address, Val value, int bits) =>
         Raw($"{bits switch { 16 => "storeMemory16", 8 => "storeMemory8", _ => "storeMemory" }}({address.E}, {value.E});");
 
+    public void StoreExtreme(string glsl, int binding, Val index, Val value, bool highest) =>
+        Raw($"{(highest ? "atomicMax" : "atomicMin")}({glsl}[{index.E}], {value.E});");
+
     public Val Declare(Val value, string name)
     {
         Raw($"{value.GlslType} {name} = {value.E};");
-        return new Val(name, value.K, value.N);
+        return Name(name, value.K, value.N);
     }
 
     public void Assign(Val target, Val value) => Raw($"{target.E} = {value.E};");

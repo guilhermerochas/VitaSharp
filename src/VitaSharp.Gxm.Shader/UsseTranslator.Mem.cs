@@ -9,8 +9,47 @@ public sealed partial class UsseTranslator
 
     private static readonly DataType[] s_smpDestFmt = [DataType.Unk, DataType.Unk, DataType.F16, DataType.F32];
 
-    /// <summary>Why a shader that reads through <see cref="ShaderGenerator.RtFetchHelper"/> needs the GLSL compiler.</summary>
-    internal const string AliasRead = "texture read of a scaled render target alias";
+    /// <summary>By texture unit, the <see cref="ShaderGenerator.RtReinterpretHint"/> of the textures read through
+    /// <see cref="ReinterpretedTexel"/>.</summary>
+    internal readonly Dictionary<uint, uint> ReinterpretHints = [];
+
+    /// <summary>A read at <paramref name="uv"/> through the function <see cref="ShaderGenerator.RtFetchHelper"/> writes: the
+    /// same operations, one for each of its statements (there is why), with its names.</summary>
+    internal Val ReinterpretedTexel(SamplerUse sampler, Val uv)
+    {
+        uint hint = ReinterpretHints[sampler.Index];
+        int scale = (int)Math.Max(1, hint & 0xF), ratio = (int)Math.Max(1, (hint >> 4) & 0xF);
+        Val Pair(Val value) => _emitter.Splat(value, 2);
+        Val Float(ShaderOp op, Val left, Val right) => _emitter.Apply(op, 'f', 2, left, right);
+        Val Int(ShaderOp op, Val left, Val right) => _emitter.Apply(op, 'i', 1, left, right);
+        Val FloorToInt(Val value) => _emitter.Convert(_emitter.Apply(ShaderOp.Floor, 'f', 2, value), 'i');
+
+        Val zero = Pair(Literal(0)), one = Pair(Literal(1)), half = SplatLiteral(0.5f, 2);
+        Val size = _emitter.Sample(ShaderOp.QuerySize, sampler, 0, Literal(0)).As("sz", isName: true);
+        Val nativeSize = _emitter.Convert(_emitter.Apply(ShaderOp.Divide, 'i', 2, size, Pair(Literal(scale))), 'f').As("nsz", isName: true);
+        Val place = Float(ShaderOp.Multiply, uv, nativeSize).As("p", isName: true);
+        Val multiplier = Pair(_emitter.RenderInfo(RenderInfoField.ResMultiplier)).As("m", isName: true);
+        Val pixel = Float(ShaderOp.Divide, _emitter.Swizzle(_emitter.BuiltIn(ShaderBuiltIn.FragCoord), "xy"), multiplier);
+        Val offset = Float(ShaderOp.Subtract, _emitter.Apply(ShaderOp.Fract, 'f', 2, pixel), half).As("d", isName: true);
+        Val across = Float(ShaderOp.Multiply, _emitter.Apply(ShaderOp.DerivativeX, 'f', 2, place), Pair(Comp(offset, 0)));
+        Val down = Float(ShaderOp.Multiply, _emitter.Apply(ShaderOp.DerivativeY, 'f', 2, place), Pair(Comp(offset, 1)));
+        Val centre = Float(ShaderOp.Subtract, place, Float(ShaderOp.Multiply, Float(ShaderOp.Add, across, down), multiplier)).As("pc", isName: true);
+        Val lastNative = _emitter.Apply(ShaderOp.Subtract, 'i', 2, _emitter.Convert(nativeSize, 'i'), one);
+        Val texel = _emitter.Apply(ShaderOp.Clamp, 'i', 2, FloorToInt(centre), zero, lastNative).As("t", isName: true);
+        if (scale != 1)
+        {
+            Val texelsPerPixel = _emitter.Compose([Literal((float)ratio), Literal(1f)], 'f');
+            Val inside = Float(ShaderOp.Divide, Float(ShaderOp.Subtract, place, centre), texelsPerPixel).As("ds", isName: true);
+            Val copy = FloorToInt(Float(ShaderOp.Multiply, Float(ShaderOp.Add, inside, half), SplatLiteral(scale, 2)));
+            Val sub = _emitter.Apply(ShaderOp.Clamp, 'i', 2, copy, zero, Pair(Literal(scale - 1))).As("sub", isName: true);
+            Val column = Int(ShaderOp.Add, Int(ShaderOp.Multiply, Int(ShaderOp.Divide, Comp(texel, 0), Literal(ratio)), Literal(scale)), Comp(sub, 0));
+            Val x = Int(ShaderOp.Add, Int(ShaderOp.Multiply, column, Literal(ratio)), Int(ShaderOp.Remainder, Comp(texel, 0), Literal(ratio)));
+            Val y = Int(ShaderOp.Add, Int(ShaderOp.Multiply, Comp(texel, 1), Literal(scale)), Comp(sub, 1));
+            texel = _emitter.Apply(ShaderOp.Clamp, 'i', 2, _emitter.Compose([x, y], 'i'), zero, _emitter.Apply(ShaderOp.Subtract, 'i', 2, size, one));
+        }
+
+        return _emitter.Sample(ShaderOp.FetchTexel, sampler, 0, texel, Literal(0)).As($"{sampler.RtFetch}({uv})");
+    }
 
     /// <summary>A texture fetch (port of do_fetch_texture).</summary>
     private Val FetchTexture(SamplerUse samplerUse, Val coords, DataType destType, int lodMode, Val extra1, Val extra2, int gatherComp = -1)
@@ -19,8 +58,7 @@ public sealed partial class UsseTranslator
         // a reinterpreted render target above native: one texel at the native mapping (ShaderGenerator.RtFetchHelper)
         if (samplerUse.RtFetch != null && gatherComp < 0 && !samplerUse.IsCube)
         {
-            _emitter.Context = AliasRead;
-            v = new Val($"{samplerUse.RtFetch}(({coords}).xy)", 'f', 4);
+            v = ReinterpretedTexel(samplerUse, _emitter.Swizzle(coords, "xy").As($"({coords}).xy"));
         }
         else if (gatherComp >= 0)
         {
@@ -336,7 +374,7 @@ public sealed partial class UsseTranslator
                     UsesVectorLoads = true;
                     for (int c = 0; c < 4; c++)
                     {
-                        Store(toStore, _emitter.Component(quad, c).As($"{quad}.{"xyzw"[c]}"), 1);
+                        Store(toStore, _emitter.Component(quad, c).As($"{quad}.{"xyzw"[c]}", quad.IsName), 1);
                         toStore.Num += 1;
                     }
                 }

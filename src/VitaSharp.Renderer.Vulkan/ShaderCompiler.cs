@@ -41,6 +41,14 @@ public sealed unsafe class ShaderCompiler : IDisposable
     /// <summary>Shaders really compiled by shaderc, their total time (stopwatch ticks), and disk cache hits.</summary>
     public static long Compiled, CompileTicks, DiskHits;
 
+    /// <summary>Shaders the game had to wait for in this process: compiled by shaderc or written as SPIR-V by the translator.</summary>
+    public static long Built => Interlocked.Read(ref Compiled) + Interlocked.Read(ref s_written);
+
+    private static long s_written;
+
+    /// <summary>The translator wrote a shader of the game as SPIR-V (<see cref="Built"/>).</summary>
+    internal static void CountWritten() => Interlocked.Increment(ref s_written);
+
     public ShaderCompiler(string? cacheDir, OptimizationLevel optLevel = OptimizationLevel.Zero)
     {
         OptLevel = optLevel;
@@ -154,26 +162,7 @@ public sealed unsafe class ShaderCompiler : IDisposable
     public byte[]? Compile(string glsl, bool vertex, out string? error, ShadercNeed need = default) =>
         Compile(glsl, vertex ? ShaderKind.VertexShader : ShaderKind.FragmentShader, out error, need);
 
-    /// <summary><see cref="CompileBuiltin(string, ShaderKind, out string?)"/> of a vertex or fragment shader.</summary>
-    public byte[]? CompileBuiltin(string glsl, bool vertex, out string? error) =>
-        CompileBuiltin(glsl, vertex ? ShaderKind.VertexShader : ShaderKind.FragmentShader, out error);
-
-    /// <summary>One of the renderer's own shaders: the SPIR-V embedded for it (<see cref="BuiltinShaders"/>), else compiled
-    /// here.</summary>
-    public byte[]? CompileBuiltin(string glsl, ShaderKind kind, out string? error)
-    {
-        if (BuiltinShaders.Find(glsl, kind, OptLevel) is { } embedded)
-        {
-            BuiltinShaders.CountEmbedded();
-            error = null;
-            return embedded;
-        }
-
-        BuiltinShaders.CountCompiled(glsl, kind, OptLevel);
-        return Compile(glsl, kind, out error, new ShadercNeed(0, "built-in shader"));
-    }
-
-    /// <summary>This compiler compiled something (false: every request was answered by a cache or the embedded SPIR-V).</summary>
+    /// <summary>This compiler compiled something (false: every request was answered by a cache).</summary>
     internal bool UsedShaderc => _compilers.Values.Count > 0;
 
     /// <summary>Any stage.</summary>
