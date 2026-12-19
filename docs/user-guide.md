@@ -1,4 +1,4 @@
-<!-- pair: user-guide.pt-BR.md sha256=046bab561a9f9722a3596afdc2cf6635295822a79ed151bae9afc5923428b46c -->
+<!-- pair: user-guide.pt-BR.md sha256=8d7d916581db6e96dcab333be7d6f2745df112a575faf992f2c72550122ec644 -->
 # User guide
 
 **English** | [Português](user-guide.pt-BR.md)
@@ -241,9 +241,9 @@ real QCMA is still to be confirmed.
 5. Stay in the Content Manager until the copy ends: its connection closes when you leave it.
 
 With QCMA on another PC, its firewall must allow port 9309 in (UDP and TCP) and this PC's must allow port 999 in
-(TCP). On Linux, opening port 999 needs permission. If the PC is not found, press F8 on that screen: the
-`content manager console:` line of `context.txt` tells the Wi-Fi state, whether a program of this PC listens on port
-9309 and whether a port was refused.
+(TCP). On Linux, opening port 999 needs a permission: the log gives the command. If the PC is not found, press F8 on
+that screen: the `content manager console:` line of `context.txt` tells the Wi-Fi state, whether a program of this PC
+listens on port 9309 and whether a port was refused.
 
 ## Kernel plugins
 

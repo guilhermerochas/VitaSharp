@@ -371,8 +371,11 @@ Found in this round (not fixed):
   six fields libmtp asks for (0x81012F8E), wireless version 1000000 (the only one it accepts, 0x810098AE) and protocol
   1900010. QCMA holds port 9309 (UDP and TCP); the console only sends to it, so both fit in one PC. QCMA connects to
   port 999 of the address the requests came from, not of one the console tells. It refuses a wrong code with 610
-  (the tests' PC: 605) and accepts CONNECT with 210. The search also goes to 127.0.0.1, so it does not depend on a
+  (what libmtp reads as "invalid pin") and accepts CONNECT with 210; the tests' PC does the same. The search also goes to 127.0.0.1, so it does not depend on a
   broadcast coming back to the same PC.
+- The PC's MTP side is `Host/Mtp/MtpInitiator.cs`, over a transport (PTP/IP in the tests; USB still to come). A copy ends
+  three ways besides the normal one: the PC cancels (PTP/IP packet 0x0B with the transaction), the console cancels (event
+  0xC108, then response 0x201F) or the connection falls. The F8 line `content manager:` tells which, and the operation.
 - The Wi-Fi state (`Kernel/WlanState.cs`) is one for the system and starts from /CONFIG/NET/wifi_flag and
   /CONFIG/SYSTEM/flight_mode (only with `--net=real`): airplane mode turned on in Settings holds in the Content Manager.
 - (Fixed) Email (NPXS10072) "database from another PS Vita" (C2-14818-2) was not an ID mismatch: the app writes

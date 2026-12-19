@@ -1,4 +1,4 @@
-<!-- pair: user-guide.md sha256=662cbe59a6aba481561db9967ae6eb81084b99b34b3cac76a6114f5adda92d48 -->
+<!-- pair: user-guide.md sha256=5899caad5485e8e19eb1fafde4eefae98668f1972efa0eedf86538538b5fd647 -->
 # Guia do usuário
 
 [English](user-guide.md) | **Português**
@@ -245,9 +245,9 @@ dos dois programas; falta confirmar uma cópia inteira com o QCMA real.
 5. Fique no Gerenciador de Conteúdo até a cópia acabar: a conexão fecha quando você sai dele.
 
 Com o QCMA em outro PC, o firewall dele precisa liberar a entrada na porta 9309 (UDP e TCP) e o deste PC, a entrada na
-porta 999 (TCP). No Linux, abrir a porta 999 exige permissão. Se o PC não aparecer, aperte F8 nessa tela: a linha
-`content manager console:` do `context.txt` diz o estado do Wi-Fi, se algum programa deste PC escuta na porta 9309 e se
-uma porta foi recusada.
+porta 999 (TCP). No Linux, abrir a porta 999 exige uma permissão: o log dá o comando. Se o PC não aparecer, aperte F8
+nessa tela: a linha `content manager console:` do `context.txt` diz o estado do Wi-Fi, se algum programa deste PC escuta
+na porta 9309 e se uma porta foi recusada.
 
 ## Plugins do kernel
 
