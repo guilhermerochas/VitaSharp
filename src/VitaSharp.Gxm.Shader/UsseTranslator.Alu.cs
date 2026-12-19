@@ -650,7 +650,7 @@ public sealed partial class UsseTranslator
                     return _emitter.Apply(ShaderOp.SubtractFloor, 'f', a.N, a, b);
                 }
             }
-            return new Val("0.0", 'f', 1);
+            return new Val("0.0", 'f', 1) { IsName = true };
         }
 
         Val r1 = Bind(DoOp(op1, Srcs(l1, info1), mask1, info1));

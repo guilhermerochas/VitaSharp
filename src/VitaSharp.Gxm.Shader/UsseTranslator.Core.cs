@@ -48,6 +48,10 @@ public readonly record struct Val(string E, char K, int N)
     /// attribute word or a constant (<see cref="UsseTranslator.PositionSources"/>); null when not known.</summary>
     public ValueSource?[]? Sources { get; init; }
 
+    /// <summary>A variable, a register word, a plain number or components of one: naming it again costs nothing, so a value
+    /// used more than once needs no variable of its own.</summary>
+    public bool IsName { get; init; }
+
     /// <summary>The operation behind the text, or null when the value is only GLSL.</summary>
     internal ShaderExpression? Node { get; init; }
 
@@ -449,11 +453,15 @@ public sealed partial class UsseTranslator
         return s;
     }
 
-    public Val Literal(float value) => _emitter.Constant(F(value), 'f', BitConverter.SingleToUInt32Bits(value));
+    public Val Literal(float value) => _emitter.Constant(F(value), 'f', BitConverter.SingleToUInt32Bits(value), IsPlainNumber(value));
 
-    private Val Literal(int value) => _emitter.Constant(value.ToString(CultureInfo.InvariantCulture), 'i', (uint)value);
+    /// <summary>Whether <see cref="F"/> writes <paramref name="value"/> with digits and a point alone: no sign, no exponent (below
+    /// 0.0001 and from 1E+09 on) and not by its bits (-0, NaN, the infinities and the denormals).</summary>
+    private static bool IsPlainNumber(float value) => BitConverter.SingleToUInt32Bits(value) == 0 || value is >= 0.0001f and < 1E+09f;
 
-    private Val Literal(uint value) => _emitter.Constant(value.ToString(CultureInfo.InvariantCulture) + "u", 'u', value);
+    internal Val Literal(int value) => _emitter.Constant(value.ToString(CultureInfo.InvariantCulture), 'i', (uint)value, isName: value >= 0);
+
+    internal Val Literal(uint value) => _emitter.Constant(value.ToString(CultureInfo.InvariantCulture) + "u", 'u', value);
 
     private Val Zero(char kind) => kind switch
     {
@@ -465,9 +473,7 @@ public sealed partial class UsseTranslator
     /// <summary><paramref name="value"/> in each of <paramref name="count"/> float components.</summary>
     public Val SplatLiteral(float value, int count) => _emitter.Splat(Literal(value), count);
 
-    private Val Bind(Val v) => IsSimple(v.E) ? v : _emitter.Declare(v, Tmp()) with { Sources = v.Sources };
-
-    internal static bool IsSimple(string e) => e.Length < 24 && e.All(c => char.IsLetterOrDigit(c) || c is '_' or '.' or '[' or ']');
+    private Val Bind(Val v) => v.IsName ? v : _emitter.Declare(v, Tmp()) with { Sources = v.Sources };
 
     // ------------------------------------------------------------------ register banks
 
@@ -759,7 +765,7 @@ public sealed partial class UsseTranslator
                 {
                     uint[] table = s == 1 ? UsseConstants.F32Bank1 : UsseConstants.F32Bank0;
                     uint raw = op.Num < table.Length ? table[op.Num] : 0;
-                    cs.Add(_emitter.Constant(kind == 'f' ? $"uintBitsToFloat({raw}u)" : kind == 'u' ? $"{raw}u" : $"int({raw}u)", kind, raw));
+                    cs.Add(_emitter.Constant(kind == 'f' ? $"uintBitsToFloat({raw}u)" : kind == 'u' ? $"{raw}u" : $"int({raw}u)", kind, raw, isName: kind == 'u'));
                     constSources.Add(op.Type == DataType.F32 ? ValueSource.Const(BitConverter.UInt32BitsToSingle(raw)) : null);
                 }
                 else
@@ -844,7 +850,7 @@ public sealed partial class UsseTranslator
             };
             (Val one, Val zero) = kind switch
             {
-                'f' => (_emitter.Constant("uintBitsToFloat(0x3C003C00u)", 'f', 0x3C003C00), Literal(0f)), // half 1.0 in both halves, a normal float32
+                'f' => (_emitter.Constant("uintBitsToFloat(0x3C003C00u)", 'f', 0x3C003C00, isName: false), Literal(0f)), // half 1.0 in both halves, a normal float32
                 'i' => (Literal(1), Literal(0)),
                 _ => (Literal(1u), Literal(0u)),
             };

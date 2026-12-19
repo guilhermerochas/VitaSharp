@@ -16,7 +16,9 @@ public interface IShaderEmitter
     /// <summary>What is being translated, the reason reported when the shader needs GLSL.</summary>
     string Context { get; set; }
 
-    Val Constant(string glsl, char kind, uint bits);
+    /// <param name="isName">the GLSL is a plain number or word (<see cref="Val.IsName"/>), not one with a sign, an exponent or a
+    /// conversion</param>
+    Val Constant(string glsl, char kind, uint bits, bool isName = true);
 
     /// <summary>One operator of <see cref="ShaderOp"/> (<see cref="ShaderOp.Abs"/> and after).</summary>
     Val Apply(ShaderOp op, char kind, int count, params ReadOnlySpan<Val> args);
@@ -175,8 +177,9 @@ internal static class ShaderEmitterText
 
     /// <summary>GLSL's <c>value.components</c>.</summary>
     public static Val Swizzle(this IShaderEmitter emitter, Val value, string components) =>
-        emitter.Compose([.. components.Select(component => emitter.Component(value, Components.IndexOf(component)))], value.K).As($"{value}.{components}");
+        emitter.Compose([.. components.Select(component => emitter.Component(value, Components.IndexOf(component)))], value.K).As($"{value}.{components}", value.IsName);
 
     /// <summary>The same value with the GLSL text the shader always had, where it differs from the operators' own.</summary>
-    public static Val As(this Val value, string glsl) => value with { E = glsl };
+    /// <param name="isName">the text is still a name or components of one (<see cref="Val.IsName"/>)</param>
+    public static Val As(this Val value, string glsl, bool isName = false) => value with { E = glsl, IsName = isName };
 }

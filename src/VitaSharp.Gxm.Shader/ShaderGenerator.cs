@@ -1421,13 +1421,13 @@ float packC10(vec3 c) {
                         {
                             // a split slot: its own binding, selected by the address flag
                             long baseAddr = SplitFlag(bb.Split) + u.Base;
-                            t.Store(reg, t.Emitter.Constant(baseAddr.ToString(), 'i', (uint)baseAddr), 1);
+                            t.Store(reg, t.Emitter.Constant(baseAddr.ToString(), 'i', (uint)baseAddr, isName: baseAddr >= 0), 1);
                             t.ConstantPointerWords.Add(reg.Num);
                         }
                         else
                         {
                             int baseAddr = (found ? bb.Base : 0) + (int)u.Base;
-                            t.Store(reg, t.Emitter.Constant(baseAddr.ToString(), 'i', (uint)baseAddr), 1);
+                            t.Store(reg, t.Emitter.Constant(baseAddr.ToString(), 'i', (uint)baseAddr, isName: baseAddr >= 0), 1);
                             t.ConstantPointerWords.Add(reg.Num);
                         }
                     }
@@ -2133,7 +2133,7 @@ float packC10(vec3 c) {
                 Val stored = v;
                 if (numComp < 4)
                 {
-                    stored = emitter.Compose([.. Enumerable.Range(0, numComp).Select(k => emitter.Component(v, k))], 'f').As($"{Paren(v.E)}.{"xyzw"[..numComp]}");
+                    stored = emitter.Compose([.. Enumerable.Range(0, numComp).Select(k => emitter.Component(v, k))], 'f').As($"{Paren(v.E)}.{"xyzw"[..numComp]}", v.IsName);
                 }
 
                 if (GxpProgram.IsInteger(dtype))

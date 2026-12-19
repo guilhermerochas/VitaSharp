@@ -109,7 +109,7 @@ internal sealed partial class SpirvEmitter : IShaderEmitter
         return nodes;
     }
 
-    public Val Constant(string glsl, char kind, uint bits) => With(_glsl.Constant(glsl, kind, bits), ShaderOp.Constant, [], bits);
+    public Val Constant(string glsl, char kind, uint bits, bool isName = true) => With(_glsl.Constant(glsl, kind, bits, isName), ShaderOp.Constant, [], bits);
 
     public Val Apply(ShaderOp op, char kind, int count, params ReadOnlySpan<Val> args)
     {

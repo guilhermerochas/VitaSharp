@@ -19,6 +19,9 @@
  *   alu_depth          a depth of 0.25 written by the program: the later draw at 0.75 fails its depth test
  *   alu_index_word     the third of three words, picked with an index register of 2 by a 32-bit operand
  *   alu_index_pair     the third of three register pairs, picked with the same index by a 64-bit operand
+ *   alu_overwritten_source  r0..r1 = max(r0..r1.yzxw, -35456), one instruction that writes the registers it reads, with a
+ *                      negative constant: yellow (white when the first component is read after it was written, or when the
+ *                      constant loses its sign)
  *
  * The programs are the precompiled vita2d color_f with its code replaced, as in test_graphics_c10.c.
  */
@@ -56,6 +59,7 @@ static AluProgram g_depthProgram;
 static AluProgram g_behindProgram;
 static AluProgram g_indexWordProgram;
 static AluProgram g_indexPairProgram;
+static AluProgram g_overwrittenProgram;
 
 static uint32_t read32(const uint8_t *bytes, uint32_t offset)
 {
@@ -240,10 +244,15 @@ void test_graphics_alu_run(void)
         0x10C4478801369001ull, 0x10C0478820D20000ull, 0xFC20000000600002ull,
         0x50C9000A20200180ull, 0x10C1478A00121002ull, 0x3884042285000000ull,
     };
+    /* r0..r1 = pa0..pa1 * (0, 1, 1, 1), V16NMAD r0..r1 = max(r0..r1.yzxw, constant 20 = -35456), pa0..pa1 = r0..r1, the
+     * same VMOV */
+    static const uint64_t OVERWRITTEN_CODE[] = {
+        0x10C4478820360000ull, 0x10A507801008E014ull, 0x10C0478A00121000ull, 0x3884042285000000ull,
+    };
     static const char *const CHECKS[] = {
         "alu_multiply", "alu_min",         "flow_loop", "flow_discard", "flow_discard_kept",
         "alu_bitwise",  "alu_integer_mad", "alu_mask",  "alu_select",   "alu_depth",
-        "alu_index_word", "alu_index_pair",
+        "alu_index_word", "alu_index_pair", "alu_overwritten_source",
     };
     Offscreen target;
     if (!gfx_offscreen_create_format(&target, ALU_SIZE, ALU_SIZE, SCE_GXM_COLOR_FORMAT_A8B8G8R8, 4))
@@ -272,5 +281,7 @@ void test_graphics_alu_run(void)
     check_case(&target, CHECKS[10], NULL, &g_indexWordProgram, INDEX_WORD_CODE, (int)ARRAY_COUNT(INDEX_WORD_CODE), 0xFF000000u);
     check_case(&target, CHECKS[11], NULL, &g_indexPairProgram, INDEX_PAIR_CODE, (int)ARRAY_COUNT(INDEX_PAIR_CODE),
                RGBA(255, 255, 255, 255));
+    check_case(&target, CHECKS[12], NULL, &g_overwrittenProgram, OVERWRITTEN_CODE, (int)ARRAY_COUNT(OVERWRITTEN_CODE),
+               RGBA(255, 255, 0, 255));
     gfx_offscreen_destroy(&target);
 }
