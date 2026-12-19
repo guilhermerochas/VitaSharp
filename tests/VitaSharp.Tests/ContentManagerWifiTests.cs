@@ -7,6 +7,7 @@ using VitaSharp.Core;
 using VitaSharp.Core.Hle;
 using VitaSharp.Core.Hle.Modules;
 using VitaSharp.Core.Io;
+using VitaSharp.Core.Kernel;
 using VitaSharp.Core.Memory;
 
 namespace VitaSharp.Tests;
@@ -521,19 +522,165 @@ public sealed class ContentManagerWifiTests : IDisposable
         Core.Capture.CaptureContext.Describe(emulator, "start").Split('\n').Select(line => line.TrimEnd('\r')),
         line => line.StartsWith("content manager console:", StringComparison.Ordinal));
 
-    /// <summary>The F8 capture tells the Wi-Fi state the connection needs: the shell's, where libmtp runs, also with the
-    /// application's capture.</summary>
+    /// <summary>The F8 capture tells the Wi-Fi state the connection needs and where it comes from: the shell's, where
+    /// libmtp runs, also with the application's capture.</summary>
     [Fact]
     public void TheCaptureTellsTheWifiState()
     {
-        SystemServicesVsh services = _harness.Module<SystemServicesVsh>();
-        Assert.Equal("content manager console: Wi-Fi on", ConsoleLine(_harness.Emu));
-        Assert.Equal(0, HleHarness.Call(services, "sceWlanSetConfiguration", 0));
-        Assert.Equal("content manager console: Wi-Fi off", ConsoleLine(_application));
-        Assert.Equal(0, HleHarness.Call(services, "sceWlanSetConfiguration", 3));
-        Assert.Equal("content manager console: Wi-Fi off (airplane mode)", ConsoleLine(_harness.Emu));
+        Assert.Equal("content manager console: Wi-Fi on; state: the default, nothing in the registry", ConsoleLine(_harness.Emu));
+        Assert.Equal(0, Configure(_harness.Emu, 0));
+        Assert.Equal($"content manager console: Wi-Fi off; state: request 0 of process 0x{_harness.Emu.Pid:X}", ConsoleLine(_application));
+        Assert.Equal(0, Configure(_application, 3));
+        Assert.Equal($"content manager console: Wi-Fi off (airplane mode); state: request 3 of process 0x{_application.Pid:X}", ConsoleLine(_harness.Emu));
         NetConfig.Current = NetConfig.Off;
         Assert.Equal("content manager console: no network (--net=real turns it on)", ConsoleLine(_harness.Emu));
+    }
+
+    private static SystemServicesVsh ServicesOf(Emulator process) => process.Hle.Modules.OfType<SystemServicesVsh>().Single();
+
+    private static int Configure(Emulator process, int request)
+    {
+        using (ProcessScope.Enter(process.Pid))
+        {
+            return HleHarness.Call(ServicesOf(process), "sceWlanSetConfiguration", request);
+        }
+    }
+
+    private static int StateOf(Emulator process) => HleHarness.Call(ServicesOf(process), "sceWlanGetConfiguration");
+
+    /// <summary>One Wi-Fi chip, one state: airplane mode turned on in Settings is what the shell's MTP library reads, and
+    /// the shell's callback hears of it (SceWlanBt 3.74 0x81000A00).</summary>
+    [Fact]
+    public void AirplaneModeOfOneProcessIsSeenByAnother()
+    {
+        const int On = 9, Flight = 2;
+        _harness.OnGuest(_ =>
+        {
+            int callback = HleHarness.Call(_harness.Module<ThreadMgr>(), "sceKernelCreateCallback", "wlan", 0u, 0x81000001u, 0u);
+            Assert.Equal(0, HleHarness.Call(ServicesOf(_harness.Emu), "sceWlanRegisterCallback", callback));
+            Callback notified = _harness.Emu.Kernel.Objects.Get<Callback>(callback)!;
+            Assert.Equal(0, Configure(_application, 3));
+            Assert.Equal(Flight, StateOf(_harness.Emu));
+            Assert.Equal((1, Flight), (notified.NotifyCount, notified.NotifyArg));
+            Assert.Equal(0, Configure(_harness.Emu, 2));
+            Assert.Equal(On, StateOf(_application));
+            Assert.Equal((2, On), (notified.NotifyCount, notified.NotifyArg));
+        });
+    }
+
+    /// <summary>The driver has two callback slots for the whole system (0x810007DC); a process that ends gives its own
+    /// back.</summary>
+    [Fact]
+    public void TheTwoWifiCallbackSlotsAreTheSystems()
+    {
+        const int NoSlot = unchecked((int)0x80418005);
+        ConstructorInfo constructor = typeof(Emulator).GetConstructors(BindingFlags.Instance | BindingFlags.NonPublic)
+            .Single(c => c.GetParameters().Length == 2 && c.GetParameters()[0].ParameterType == typeof(Emulator));
+        using var third = (Emulator)constructor.Invoke([_harness.Emu, null]);
+        Assert.Equal(0, Register(_harness.Emu));
+        Assert.Equal(0, Register(_application));
+        Assert.Equal(NoSlot, Register(third));
+        _application.Terminate("ended by the test");
+        Assert.Equal(0, Register(third));
+
+        static int Register(Emulator process)
+        {
+            using (ProcessScope.Enter(process.Pid))
+            {
+                return HleHarness.Call(ServicesOf(process), "sceWlanRegisterCallback", 0x40010001);
+            }
+        }
+    }
+
+    /// <summary>The driver starts from the registry (SceWlanBt 3.74 0x81008388): the Wi-Fi switch and airplane mode of the
+    /// last session hold, and ending airplane mode brings back a Wi-Fi that was on. -1: never written.</summary>
+    [Theory]
+    [InlineData(-1, 1, 2, 9)]
+    [InlineData(1, 1, 2, 9)]
+    [InlineData(0, 1, 2, 0)]
+    [InlineData(0, 0, 0, 0)]
+    [InlineData(1, 0, 9, 9)]
+    public void TheWifiStateStartsFromTheRegistry(int wifi, int airplane, int atStart, int afterAirplane)
+    {
+        WriteRegistry(wifi, airplane);
+        Assert.Equal(atStart, StateOf(_harness.Emu));
+        Assert.Contains("; state: the registry", ConsoleLine(_harness.Emu));
+        Assert.Equal(0, Configure(_harness.Emu, 2));
+        Assert.Equal(afterAirplane, StateOf(_application));
+    }
+
+    /// <summary>The neighbour: without the host's network neither the registry nor another process changes the word.</summary>
+    [Fact]
+    public void WithoutTheHostNetworkEachProcessKeepsItsLastRequestAsBefore()
+    {
+        NetConfig.Current = NetConfig.Off;
+        WriteRegistry(0, 1);
+        Assert.Equal(0, StateOf(_harness.Emu));
+        Assert.Equal(0, Configure(_application, 3));
+        Assert.Equal(3, StateOf(_application));
+        Assert.Equal(0, StateOf(_harness.Emu));
+    }
+
+    private void WriteRegistry(int wifi, int airplane)
+    {
+        Core.Firmware.Registry registry = Core.Firmware.Registry.For(_harness.Root);
+        registry.Define("/CONFIG/NET/wifi_flag", Core.Firmware.Registry.KeyType.Int, 4);
+        registry.Define("/CONFIG/SYSTEM/flight_mode", Core.Firmware.Registry.KeyType.Int, 4);
+        if (wifi >= 0)
+        {
+            Assert.True(registry.SetInt("/CONFIG/NET", "wifi_flag", wifi));
+        }
+
+        Assert.True(registry.SetInt("/CONFIG/SYSTEM", "flight_mode", airplane));
+    }
+
+    /// <summary>The F8 capture says why a search found nobody: no program of this computer listens on the port, or one does
+    /// and has not answered.</summary>
+    [Fact]
+    public void TheCaptureTellsWhyTheSearchFoundNobody()
+    {
+        using var silent = new System.Net.Sockets.UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
+        int port = ((IPEndPoint)silent.Client.LocalEndPoint!).Port;
+        int search = CallNet("sceNetSocket", LibmtpSocket, 2, 2, 0);
+        byte[] request = "SRCH3 * HTTP/1.1\r\n\r\n"u8.ToArray();
+        Assert.Equal(request.Length, CallNet("sceNetSendto", search, Bytes(request), (uint)request.Length, 0, Address(IPAddress.Broadcast, port), 16u));
+        Assert.EndsWith($"; search: a program of this computer listens on port {port} and has not answered", ConsoleLine(_harness.Emu));
+        silent.Dispose();
+        Assert.EndsWith($"; search: no program of this computer listens on port {port}", ConsoleLine(_harness.Emu));
+        Assert.Equal(0, CallNet("sceNetSocketClose", search));
+        Assert.DoesNotContain("; search:", ConsoleLine(_harness.Emu));
+    }
+
+    /// <summary>The PC connects to a port the console opens (999): when the host refuses it, the F8 capture says so until
+    /// it opens.</summary>
+    [Fact]
+    public void TheCaptureTellsThatTheConsolesPortWasRefused()
+    {
+        using var holder = new System.Net.Sockets.Socket(System.Net.Sockets.AddressFamily.InterNetwork, System.Net.Sockets.SocketType.Stream, System.Net.Sockets.ProtocolType.Tcp);
+        holder.ExclusiveAddressUse = true;
+        holder.Bind(new IPEndPoint(IPAddress.Loopback, 0));
+        holder.Listen(1);
+        int port = ((IPEndPoint)holder.LocalEndPoint!).Port;
+        int listener = CallNet("sceNetSocket", LibmtpSocket, 2, 1, 0);
+        Assert.True(CallNet("sceNetBind", listener, Address(IPAddress.Any, port), 16u) < 0);
+        Assert.Contains($"; port {port} refused by this computer (", ConsoleLine(_harness.Emu));
+        Assert.Equal(0, CallNet("sceNetBind", listener, Address(IPAddress.Any, 0), 16u));
+        Assert.DoesNotContain("refused", ConsoleLine(_harness.Emu));
+    }
+
+    /// <summary>The search goes to the whole network and also straight to this computer: a PC program running next to the
+    /// emulator is found with no network connected (libmtp keeps one entry per PC id, 0x8100A54C). With an allow list it
+    /// goes to the listed addresses only. Checked without sending: a test never writes to the network.</summary>
+    [Fact]
+    public void TheSearchAlsoGoesToThisComputer()
+    {
+        MethodInfo? addresses = typeof(NetConfig).GetMethod("SearchAddresses", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+        Assert.True(addresses != null, "the search only goes to the broadcast address");
+        Assert.Equal("255.255.255.255 127.0.0.1", Destinations(new NetConfig(NetMode.Real)));
+        Assert.Equal("127.0.0.1", Destinations(s_localOnly));
+        Assert.Equal("192.0.2.1", Destinations(new NetConfig(NetMode.Real, ["192.0.2.1"])));
+
+        string Destinations(NetConfig config) => string.Join(' ', (IEnumerable<IPAddress>)addresses!.Invoke(config, null)!);
     }
 
     /// <summary>A name that comes from the PC never reaches a file outside the console's own folders.</summary>
