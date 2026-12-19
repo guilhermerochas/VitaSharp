@@ -85,8 +85,16 @@ public sealed partial class Sensors : HleModule
         return 0;
     }
 
-    /// <summary>The current attitude becomes the origin (tilt from gravity, heading zero).</summary>
-    [Hle] int sceMotionReset() { _device.Reset(); return 0; }
+    /// <summary>The current attitude becomes the origin (tilt from gravity, heading zero): the library writes a fixed
+    /// orientation (driver_us 3.74, SceMotion 0x0FD2CDA2). On a unit with a sensor gravity then tilts it, which the
+    /// device does at once; a PS TV has no sample, so it stays the identity.</summary>
+    [Hle]
+    int sceMotionReset()
+    {
+        _device.Reset(hasSensor: !NoMotionSensor);
+        return 0;
+    }
+
     // driver_us 3.74: the switch goes to the sensor driver (SceMotionDev) and is kept for GetMagnetometerState. With it
     // on and the host source's magnetometer giving a stable field, sceMotionGetState reports the NED matrix and STABLE
     // (MotionDevice.WriteState); without one, UNSTABLE and the NED matrix = the rotation matrix, as before

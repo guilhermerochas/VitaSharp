@@ -117,7 +117,15 @@ public sealed class MotionDevice
         }
     }
 
-    public void Reset() { lock (_lock) Fusion.Reset(); }
+    /// <param name="hasSensor">False on a unit without a motion sensor: there is no gravity to take the tilt from.</param>
+    public void Reset(bool hasSensor = true)
+    {
+        lock (_lock)
+        {
+            Fusion.Reset(hasSensor);
+        }
+    }
+
     public void RotateYaw(float radians) { lock (_lock) Fusion.RotateYaw(radians); }
 
     /// <summary>Basic orientation as of the last update (at rest: lying flat, screen up).</summary>
