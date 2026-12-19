@@ -95,7 +95,11 @@ public class NativeColorOutputTests
         foreach (string component in new[] { "x", "y" })
         {
             AssertNeverPackedAsHalves(module, $"o[0].{component}");
-            Assert.Equal(module.Reader.SourceOf($"pa[0].{component}", depth: 100), module.Reader.SourceOf($"o[0].{component}", depth: 100));
+            // each half of the word is inserted as it is in the source, with no conversion on the way
+            string bits = $"Bitcast<uint>({module.Reader.SourceOf($"pa[0].{component}", depth: 100)})";
+            string low = $"BitFieldInsert(Bitcast<uint>(o[0].{component}), BitFieldUExtract({bits}, 0, 16), 0, 16)";
+            string both = $"Bitcast<float>(BitFieldInsert({low}, BitFieldUExtract({bits}, 16, 16), 16, 16))";
+            Assert.Equal(both, module.Reader.SourceOf($"o[0].{component}", depth: 100));
         }
     }
 
