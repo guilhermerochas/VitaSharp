@@ -77,9 +77,30 @@ public sealed partial class SystemServicesVsh
     [SnapshotMissing]
     uint _hdmiControllerSetting;
 
+    /// <summary>The mode bits of a monitor, as the transmitter's monitor information block has them (the bits SceAVConfig
+    /// 3.74 tests).</summary>
+    /// <param name="Modes60">+0x1C: bit 0 480p, bit 2 720p 60, bit 3 1080i 60.</param>
+    /// <param name="Modes50">+0x24: bit 1 576p, bit 2 720p 50, bit 3 1080i 50.</param>
+    /// <param name="Modes1080p">+0x2C: bit 0 1080p 24, bit 1 1080p 60.</param>
+    internal readonly record struct HdmiMonitorModes(byte Modes60, byte Modes50, byte Modes1080p)
+    {
+        /// <summary>The host window: a monitor that accepts every mode of the module's table.</summary>
+        public static HdmiMonitorModes Every => new(0x0D, 0x0E, 0x03);
+    }
+
+    /// <summary>The monitor on the PS TV model's HDMI port (null: none): the host's, not part of a state.</summary>
+    [SnapshotIgnore]
+    HdmiMonitorModes? _hdmiMonitor = HdmiMonitorModes.Every;
+
     /// <summary>A monitor is on the HDMI port: the PS TV model's output is the host window, a monitor that accepts
     /// every video and audio mode of the module's table. The handheld has no transmitter.</summary>
-    bool HdmiMonitorPresent => Emu.Options.Model == ConsoleModel.PsTv;
+    internal bool HdmiMonitorPresent => Emu.Options.Model == ConsoleModel.PsTv && _hdmiMonitor != null;
+
+    /// <summary>Puts another monitor (null: none) on the HDMI port, for the tests.</summary>
+    internal void ConnectHdmiMonitor(HdmiMonitorModes? monitor)
+    {
+        _hdmiMonitor = monitor;
+    }
 
     /// <summary>The callbacks, the video mode code and the plain settings, for the tests.</summary>
     internal (uint[] Callbacks, ushort VideoMode, uint Output, uint Display, uint Mode, uint Controller) HdmiKernelValues =>
@@ -108,14 +129,14 @@ public sealed partial class SystemServicesVsh
     internal int ReadHdmiMonitorInfo(Span<byte> block)
     {
         block[..HdmiMonitorInfoSize].Clear();
-        if (!HdmiMonitorPresent)
+        if (!HdmiMonitorPresent || _hdmiMonitor is not { } monitor)
         {
             return HDMI_ERR_NO_MONITOR;
         }
 
-        block[0x1C] = 0x0D;
-        block[0x24] = 0x0E;
-        block[0x2C] = 0x03;
+        block[0x1C] = monitor.Modes60;
+        block[0x24] = monitor.Modes50;
+        block[0x2C] = monitor.Modes1080p;
         return 0;
     }
 
