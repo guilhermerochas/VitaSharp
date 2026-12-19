@@ -162,26 +162,7 @@ public sealed unsafe class ShaderCompiler : IDisposable
     public byte[]? Compile(string glsl, bool vertex, out string? error, ShadercNeed need = default) =>
         Compile(glsl, vertex ? ShaderKind.VertexShader : ShaderKind.FragmentShader, out error, need);
 
-    /// <summary><see cref="CompileBuiltin(string, ShaderKind, out string?)"/> of a vertex or fragment shader.</summary>
-    public byte[]? CompileBuiltin(string glsl, bool vertex, out string? error) =>
-        CompileBuiltin(glsl, vertex ? ShaderKind.VertexShader : ShaderKind.FragmentShader, out error);
-
-    /// <summary>One of the renderer's own shaders: the SPIR-V embedded for it (<see cref="BuiltinShaders"/>), else compiled
-    /// here.</summary>
-    public byte[]? CompileBuiltin(string glsl, ShaderKind kind, out string? error)
-    {
-        if (BuiltinShaders.Find(glsl, kind, OptLevel) is { } embedded)
-        {
-            BuiltinShaders.CountEmbedded();
-            error = null;
-            return embedded;
-        }
-
-        BuiltinShaders.CountCompiled(glsl, kind, OptLevel);
-        return Compile(glsl, kind, out error, new ShadercNeed(0, "built-in shader"));
-    }
-
-    /// <summary>This compiler compiled something (false: every request was answered by a cache or the embedded SPIR-V).</summary>
+    /// <summary>This compiler compiled something (false: every request was answered by a cache).</summary>
     internal bool UsedShaderc => _compilers.Values.Count > 0;
 
     /// <summary>Any stage.</summary>

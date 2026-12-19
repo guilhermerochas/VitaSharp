@@ -782,11 +782,7 @@ layout(location = 0) out uvec4 o;
 void main() { o = texelFetch(src, ivec2(gl_FragCoord.xy), 0); }
 """;
 
-    private ShaderModule CompileBuiltin(string glsl, bool vertex)
-    {
-        byte[] spv = _compiler.CompileBuiltin(glsl, vertex, out string? err) ?? throw new InvalidOperationException($"built-in shader: {err}");
-        return CreateShaderModule(spv);
-    }
+    private ShaderModule CreateBuiltinModule(BuiltinShader shader) => CreateShaderModule(BuiltinShaders.Load(shader, _compiler.OptLevel));
 
     /// <summary>Layout of the built-in full-screen passes (one combined image sampler) and their shared shaders.</summary>
     /// <summary>Guards the lazy creation of the load layout and shaders: a shader worker may build an MSAA load pipeline
@@ -807,9 +803,9 @@ void main() { o = texelFetch(src, ivec2(gl_FragCoord.xy), 0); }
             _vk.CreateDescriptorSetLayout(_dev, in ci, null, out _msLoadSetLayout).Ok("load set layout");
             DescriptorSetLayout descriptorSetLayout = _msLoadSetLayout;
             var pli = new PipelineLayoutCreateInfo { SType = StructureType.PipelineLayoutCreateInfo, SetLayoutCount = 1, PSetLayouts = &descriptorSetLayout };
-            _msLoadVs = CompileBuiltin(LoadVs, true);
-            _msLoadFsFloat = CompileBuiltin(LoadFsFloat, false);
-            _msLoadFsUint = CompileBuiltin(LoadFsUint, false);
+            _msLoadVs = CreateBuiltinModule(BuiltinShaders.MsaaLoadVertex);
+            _msLoadFsFloat = CreateBuiltinModule(BuiltinShaders.MsaaLoadFloat);
+            _msLoadFsUint = CreateBuiltinModule(BuiltinShaders.MsaaLoadUint);
             // the layout last: it is what the check above reads
             _vk.CreatePipelineLayout(_dev, in pli, null, out _msLoadLayout).Ok("load pipeline layout");
             return _msLoadSetLayout;

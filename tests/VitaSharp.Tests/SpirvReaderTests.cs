@@ -257,7 +257,7 @@ public sealed class SpirvReaderTests
         Assert.NotEmpty(files);
         foreach (string file in files)
         {
-            SpirvReader reader = SpirvReader.Read(File.ReadAllBytes(file));
+            var reader = SpirvReader.Read(File.ReadAllBytes(file));
             Assert.NotEqual(0u, reader.Generator);
             foreach (SpirvInstruction store in reader.Find(SpirvOp.Store))
             {
@@ -353,7 +353,7 @@ public sealed partial class SpirvDirectParityTests
         ];
         foreach (byte[] module in modules)
         {
-            SpirvReader reader = SpirvReader.Read(module);
+            var reader = SpirvReader.Read(module);
             HashSet<uint> opcodes = Opcodes(module);
             Assert.Equal(opcodes.Order(), reader.Instructions.Select(instruction => (uint)instruction.Op).Distinct().Order());
             foreach (uint opcode in opcodes)

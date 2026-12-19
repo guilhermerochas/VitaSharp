@@ -380,7 +380,7 @@ void main() {
 
         long builtinStart = System.Diagnostics.Stopwatch.GetTimestamp();
         EnsureLoadLayout();
-        ShaderModule fs = _depthUnpackFs[layout] = CompileBuiltin(DepthUnpackFs(layout), false);
+        ShaderModule fs = _depthUnpackFs[layout] = CreateBuiltinModule(BuiltinShaders.DepthUnpack(layout));
         byte* entry = stackalloc byte[5] { (byte)'m', (byte)'a', (byte)'i', (byte)'n', 0 };
         PipelineShaderStageCreateInfo* stages = stackalloc PipelineShaderStageCreateInfo[2];
         stages[0] = new PipelineShaderStageCreateInfo { SType = StructureType.PipelineShaderStageCreateInfo, Stage = ShaderStageFlags.VertexBit, Module = _msLoadVs, PName = entry };
@@ -538,7 +538,7 @@ void main() {
 
         long builtinStart = System.Diagnostics.Stopwatch.GetTimestamp();
         EnsureLoadLayout();
-        ShaderModule fragmentShader = CompileBuiltin(DepthPackFs(layout, sample), false);
+        ShaderModule fragmentShader = CreateBuiltinModule(BuiltinShaders.DepthPack(layout, sample));
         Pipeline pipeline = CreateDepthPassPipeline(fragmentShader, samples, 1u << sample);
         _depthPackPipelines[(layout, sample)] = (pipeline, fragmentShader);
         NoteBuiltinPipeline(builtinStart, "depth pack");
@@ -710,7 +710,7 @@ void main() {
 
         long builtinStart = System.Diagnostics.Stopwatch.GetTimestamp();
         EnsureLoadLayout();
-        ShaderModule fragmentShader = CompileBuiltin(DepthResampleFs(ratioX, ratioY), false);
+        ShaderModule fragmentShader = CreateBuiltinModule(BuiltinShaders.DepthResample(ratioX, ratioY));
         Pipeline pipeline = CreateDepthPassPipeline(fragmentShader, SampleCountFlags.Count1Bit, 1u);
         _depthResamplePipelines[(ratioX, ratioY)] = (pipeline, fragmentShader);
         NoteBuiltinPipeline(builtinStart, "depth resample");
