@@ -26,7 +26,7 @@ public sealed class RendererClipZwTests(GuestMemoryFixture fx, ITestOutputHelper
     /// <summary>The far-plane case (z = 1.5, w = 1: z/w past 1) and the Zero Time Dilemma case (z = -0.5, w = 1: in
     /// front of the near plane) of RendererNearPlaneTests, at zOffset 0 and zScale 1 (clip z = vertex z): the line
     /// gives each draw the z, w and z/w its three vertices had.</summary>
-    [SoftwareVulkanFact]
+    [GlslPathFact]
     public void TheClipZwLineHasTheRangeOfEachMeasuredDraw() => AssertRanges(direct: false);
 
     /// <summary>The same ranges with the shaders written straight as SPIR-V: the capture does not load the GLSL compiler.</summary>
@@ -92,6 +92,15 @@ public sealed class RendererClipZwTests(GuestMemoryFixture fx, ITestOutputHelper
     [Trait("Category", "Slow")]
     public void TheMeasuringRunHasNoValidationError()
     {
+        AssertNoValidationError(direct: true);
+        if (ShadercAvailability.SkipReason == null)
+        {
+            AssertNoValidationError(direct: false);
+        }
+    }
+
+    private void AssertNoValidationError(bool direct)
+    {
         using IDisposable driver = SoftwareVulkan.UseThroughLoader();
         string? savedMode = Environment.GetEnvironmentVariable(EnvVars.VkValidation);
         Environment.SetEnvironmentVariable(EnvVars.VkValidation, "sync");
@@ -101,7 +110,7 @@ public sealed class RendererClipZwTests(GuestMemoryFixture fx, ITestOutputHelper
         (string? line, long measured, bool, string?) result;
         try
         {
-            result = Run("clipzw-valid", clipStats: true, allDraws: true, validation: true);
+            result = Run("clipzw-valid", clipStats: true, allDraws: true, validation: true, direct: direct);
         }
         finally
         {
@@ -162,7 +171,7 @@ public sealed class RendererClipZwTests(GuestMemoryFixture fx, ITestOutputHelper
 
     /// <summary>The run's "[clip-zw]" line and measured draws, whether the device counts pipeline statistics, and its
     /// "[clip]" line (the window flushed at the end, or the notice of a device without statistics).</summary>
-    private (string? Line, long Measured, bool Statistics, string? ClipLine) Run(string tag, bool clipStats, bool allDraws, bool validation = false, bool direct = false)
+    private (string? Line, long Measured, bool Statistics, string? ClipLine) Run(string tag, bool clipStats, bool allDraws, bool validation = false, bool direct = true)
     {
         VulkanRenderer renderer = new(new VulkanRendererOptions
         {

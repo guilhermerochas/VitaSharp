@@ -12,6 +12,7 @@ namespace VitaSharp.Tests;
 public sealed class ShaderCompilerLoadTests : IDisposable
 {
     private const string MissingMessage = "no shaderc in this test";
+    private readonly Func<string, nint>? _insideBefore = ShadercLoader.Inside;
     private int _loads;
 
     public ShaderCompilerLoadTests()
@@ -30,7 +31,7 @@ public sealed class ShaderCompilerLoadTests : IDisposable
 
     public void Dispose()
     {
-        ShadercLoader.Inside = null;
+        ShadercLoader.Inside = _insideBefore;
     }
 
     [ShadercFact]

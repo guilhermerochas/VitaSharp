@@ -1,6 +1,8 @@
+using System.Reflection;
 using System.Runtime.InteropServices;
 using VitaSharp.Core.Util;
 using VitaSharp.Renderer.Vulkan;
+using Xunit.Sdk;
 
 namespace VitaSharp.Tests;
 
@@ -521,7 +523,7 @@ public static class SoftwareVulkan
 
 /// <summary>[Fact] of a hidden-window run in a child process (<see cref="DesktopProcess"/> with <c>systemLoader</c>):
 /// skipped when the child cannot get the software Vulkan driver through the system loader
-/// (<see cref="SoftwareVulkan.SystemLoaderSkipReason"/>), shaderc does not load, no desktop window can be created
+/// (<see cref="SoftwareVulkan.SystemLoaderSkipReason"/>), no desktop window can be created
 /// (<see cref="WindowAvailability"/>: Linux without a display), or on macOS, where the window and its MoltenVK surface
 /// are not covered by the tests.</summary>
 public sealed class HiddenWindowVulkanFactAttribute : FactAttribute
@@ -538,20 +540,20 @@ public sealed class HiddenWindowVulkanFactAttribute : FactAttribute
             display = "the window run is tested on Windows and on Linux with a display, not on this OS";
         }
 
-        if ((display ?? SoftwareVulkan.SystemLoaderSkipReason ?? ShadercAvailability.SkipReason) is { } reason)
+        if ((display ?? SoftwareVulkan.SystemLoaderSkipReason) is { } reason)
         {
             Skip = reason;
         }
     }
 }
 
-/// <summary>[Fact] skipped when no software Vulkan driver is installed, or shaderc (which the renderer compiles every
-/// shader with) cannot be loaded.</summary>
+/// <summary>[Fact] skipped when no software Vulkan driver is installed. The renderer writes its shaders as SPIR-V itself, so
+/// shaderc is not needed; a test of its GLSL path has <see cref="GlslPathFactAttribute"/>.</summary>
 public sealed class SoftwareVulkanFactAttribute : FactAttribute
 {
     public SoftwareVulkanFactAttribute()
     {
-        if ((SoftwareVulkan.SkipReason ?? ShadercAvailability.SkipReason) is { } r)
+        if (SoftwareVulkan.SkipReason is { } r)
         {
             Skip = r;
         }
@@ -564,7 +566,7 @@ public sealed class SoftwareVulkanHeadlessFactAttribute : FactAttribute
 {
     public SoftwareVulkanHeadlessFactAttribute()
     {
-        if ((SoftwareVulkan.SkipReason ?? ShadercAvailability.SkipReason ?? SoftwareVulkan.HeadlessSurfaceSkipReason) is { } r)
+        if ((SoftwareVulkan.SkipReason ?? SoftwareVulkan.HeadlessSurfaceSkipReason) is { } r)
         {
             Skip = r;
         }
@@ -577,21 +579,73 @@ public sealed class SoftwareVulkanInterlockFactAttribute : FactAttribute
 {
     public SoftwareVulkanInterlockFactAttribute()
     {
-        if ((SoftwareVulkan.SkipReason ?? ShadercAvailability.SkipReason ?? SoftwareVulkan.PixelInterlockSkipReason) is { } r)
+        if ((SoftwareVulkan.SkipReason ?? SoftwareVulkan.PixelInterlockSkipReason) is { } r)
         {
             Skip = r;
         }
     }
 }
 
-/// <summary>[Theory] skipped when no software Vulkan driver is installed, or shaderc cannot be loaded.</summary>
+/// <summary>[Theory] skipped when no software Vulkan driver is installed; a row of the renderer's GLSL path has
+/// <see cref="GlslPathInlineDataAttribute"/>.</summary>
 public sealed class SoftwareVulkanTheoryAttribute : TheoryAttribute
 {
     public SoftwareVulkanTheoryAttribute()
     {
-        if ((SoftwareVulkan.SkipReason ?? ShadercAvailability.SkipReason) is { } r)
+        if (SoftwareVulkan.SkipReason is { } r)
         {
             Skip = r;
         }
     }
+}
+
+/// <summary>The renderer's GLSL path (<see cref="VulkanRendererOptions.SpirvDirect"/> false, the phone's default): shaderc
+/// compiles every shader. Only the tests that draw through it on purpose need the library.</summary>
+internal static class GlslPath
+{
+    /// <summary>Why a test of the GLSL path cannot run because of shaderc, or null.</summary>
+    public static string? SkipReason =>
+        ShadercAvailability.SkipReason is { } reason ? "this test draws through the renderer's GLSL path, which needs shaderc: " + reason : null;
+}
+
+/// <summary>[Fact] of the renderer's GLSL path: skipped as <see cref="SoftwareVulkanFactAttribute"/>, and without shaderc.</summary>
+public sealed class GlslPathFactAttribute : FactAttribute
+{
+    public GlslPathFactAttribute()
+    {
+        if ((SoftwareVulkan.SkipReason ?? GlslPath.SkipReason) is { } reason)
+        {
+            Skip = reason;
+        }
+    }
+}
+
+/// <summary>[Theory] whose rows all draw through the renderer's GLSL path: skipped as <see cref="GlslPathFactAttribute"/>.</summary>
+public sealed class GlslPathTheoryAttribute : TheoryAttribute
+{
+    public GlslPathTheoryAttribute()
+    {
+        if ((SoftwareVulkan.SkipReason ?? GlslPath.SkipReason) is { } reason)
+        {
+            Skip = reason;
+        }
+    }
+}
+
+/// <summary>[InlineData] of the one row of a theory that draws through the renderer's GLSL path: without shaderc only that
+/// row is skipped.</summary>
+public sealed class GlslPathInlineDataAttribute : DataAttribute
+{
+    private readonly object[] _values;
+
+    public GlslPathInlineDataAttribute(params object[] values)
+    {
+        _values = values;
+        if (GlslPath.SkipReason is { } reason)
+        {
+            Skip = reason;
+        }
+    }
+
+    public override IEnumerable<object[]> GetData(MethodInfo testMethod) => [_values];
 }

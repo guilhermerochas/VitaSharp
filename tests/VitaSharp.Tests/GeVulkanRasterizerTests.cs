@@ -34,7 +34,7 @@ public class GeVulkanRasterizerTests : IDisposable
     protected GeVulkanRasterizerTests(string? gpuProfile, string? gpuQuirks)
     {
         _engine = new GeEngine(_memory);
-        if (SoftwareVulkan.SkipReason != null || ShadercAvailability.SkipReason != null)
+        if (SoftwareVulkan.SkipReason != null)
         {
             return;
         }

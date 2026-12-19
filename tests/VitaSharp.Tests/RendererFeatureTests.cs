@@ -33,7 +33,7 @@ public sealed class RendererFeatureTests(GuestMemoryFixture fx)
     /// the SPIR-V. The GLSL compiler leaves its modules as loose files in the cache folder; the translator's own modules
     /// go to the pack of the title.</summary>
     [SoftwareVulkanTheory]
-    [InlineData(false)]
+    [GlslPathInlineData(false)]
     [InlineData(true)]
     public void MsaaModesResolutionScaleAndAsyncShaders(bool direct)
     {
@@ -140,7 +140,7 @@ public sealed class RendererFeatureTests(GuestMemoryFixture fx)
     /// next session the same bytes from the shader pack, whichever path made them.</summary>
     [SoftwareVulkanTheory]
     [InlineData(true)]
-    [InlineData(false)]
+    [GlslPathInlineData(false)]
     public void TheCaptureHasTheModuleOfEveryProgramDrawn(bool direct)
     {
         using IDisposable driver = SoftwareVulkan.Use();

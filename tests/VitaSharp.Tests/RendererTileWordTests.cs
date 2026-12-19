@@ -158,7 +158,7 @@ public sealed class RendererTileWordTests(GuestMemoryFixture fx)
     /// <param name="msaa">VITASHARP_MSAA: off (one-sample scene), native (real MSAA), ss (supersampled)</param>
     /// <param name="msaaFetch">VITASHARP_MSAA_FETCH: null (input attachment) or copy</param>
     /// <param name="gpuQuirks">null: the device's; +TileBased: the tile-based renderings of mobile GPUs</param>
-    [SoftwareVulkanTheory]
+    [GlslPathTheory]
     [InlineData("off", null, null)]
     [InlineData("off", null, "+TileBased")]
     [InlineData("native", null, null)]

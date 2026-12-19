@@ -64,11 +64,11 @@ public sealed class RendererOverlappingFetchTests(GuestMemoryFixture fx, ITestOu
     /// (interlock or rasterization order), the copy from before the draw where it reports that, and goes through
     /// interlock on a device with the features the case needs.
     /// </summary>
-    [SoftwareVulkanTheory]
+    [GlslPathTheory]
     [MemberData(nameof(Cases))]
     public void OverlappingPrimitivesOfOneDrawReadWhatTheEarlierOnesWrote(string caseName) => AssertOrdered(caseName, direct: false);
 
-    /// <summary>The same with the SPIR-V the translator writes itself (the surface with gamma falls back to GLSL).</summary>
+    /// <summary>The same with the SPIR-V the translator writes itself.</summary>
     [SoftwareVulkanTheory]
     [MemberData(nameof(Cases))]
     public void OverlappingPrimitivesAreOrderedInTheDirectModules(string caseName) => AssertOrdered(caseName, direct: true);
@@ -304,7 +304,7 @@ public sealed class RendererOverlappingFetchTests(GuestMemoryFixture fx, ITestOu
     public void ARectangleOfTwoTrianglesIsReadOncePerCopy(string caseName)
     {
         Case c = ByName(caseName);
-        (Result one, Result two) = WithWorkload(c, direct: false, (harness, gxm, workload, renderer, program) =>
+        (Result one, Result two) = WithWorkload(c, direct: true, (harness, gxm, workload, renderer, program) =>
         {
             uint rectangle = harness.Alloc(64);
             float[] corners = [-1, 1, 0.5f, 1, 1, 1, 0.5f, 1, -1, -1, 0.5f, 1, 1, -1, 0.5f, 1];

@@ -28,7 +28,7 @@ public sealed class RendererPresentRotationSwapchainTests(GuestMemoryFixture fix
     {
         public HeadlessTheoryAttribute()
         {
-            if ((SoftwareVulkan.SkipReason ?? ShadercAvailability.SkipReason ?? SoftwareVulkan.HeadlessSurfaceSkipReason) is { } reason)
+            if ((SoftwareVulkan.SkipReason ?? SoftwareVulkan.HeadlessSurfaceSkipReason) is { } reason)
             {
                 Skip = reason;
             }

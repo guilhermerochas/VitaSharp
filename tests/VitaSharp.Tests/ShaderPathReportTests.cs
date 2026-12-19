@@ -17,10 +17,10 @@ public sealed partial class ShaderPathReportTests(GuestMemoryFixture fx)
     [GeneratedRegex(@"shader path: glsl; translate ([\d.]+) ms \(([\d.]+)/shader\), shaderc ([\d.]+) ms \(([\d.]+)/shader\), (\d+) shaders, driver pipelines ([\d.]+) ms \(all threads\); frames stalled >= 16\.7 ms by a new shader: \d+")]
     private static partial Regex ShaderPathText();
 
-    [SoftwareVulkanFact]
+    [GlslPathFact]
     public void TheSessionLineAndTheCaptureSplitTheGpuThreadsShaders() => CheckSplit(async: false);
 
-    [SoftwareVulkanFact]
+    [GlslPathFact]
     public void TheSessionLineAndTheCaptureSplitTheWorkersShaders() => CheckSplit(async: true);
 
     /// <summary>On a computer the translator writes the shaders without a setting; 0 gives them to shaderc, and the phone
@@ -40,7 +40,7 @@ public sealed partial class ShaderPathReportTests(GuestMemoryFixture fx)
     /// <summary>Shaders written without shaderc are loading work too: the detector of a game that waits for input and the
     /// phone's start screen count them.</summary>
     [SoftwareVulkanTheory]
-    [InlineData(false)]
+    [GlslPathInlineData(false)]
     [InlineData(true)]
     public void EveryShaderBuiltCountsAsLoadingWork(bool direct)
     {

@@ -94,7 +94,7 @@ public sealed class RendererFetchRoundTripTests(GuestMemoryFixture fx)
     /// access where the device has it, else the fetch pass's copy: a float copy, or the unsigned view for raw words), the
     /// fetch-pass copy forced (rasterization order masked), and a 4X multisampled scene (the multisampled copy).
     /// </summary>
-    [SoftwareVulkanTheory]
+    [GlslPathTheory]
     [InlineData(null, (ushort)0)]
     [InlineData("-RasterizationOrderColor", (ushort)0)]
     [InlineData(null, (ushort)2)]
@@ -275,7 +275,7 @@ public sealed class RendererFetchRoundTripTests(GuestMemoryFixture fx)
     private List<string> Run(string? gpuQuirks, ushort multisample, bool fragmentEnabled, Pair[]? pairs = null) =>
         Run(gpuQuirks, multisample, fragmentEnabled, pairs, out _);
 
-    private List<string> Run(string? gpuQuirks, ushort multisample, bool fragmentEnabled, Pair[]? pairs, out int foreignRawRenderings, bool direct = false)
+    private List<string> Run(string? gpuQuirks, ushort multisample, bool fragmentEnabled, Pair[]? pairs, out int foreignRawRenderings, bool direct = true)
     {
         using IDisposable driver = SoftwareVulkan.Use();
         var failures = new List<string>();
