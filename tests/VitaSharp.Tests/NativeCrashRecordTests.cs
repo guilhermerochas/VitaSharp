@@ -1,4 +1,7 @@
+using System.Reflection;
+using System.Runtime;
 using System.Runtime.InteropServices;
+using System.Runtime.Loader;
 using VitaSharp.Core.Capture;
 using VitaSharp.Core.Cpu;
 using VitaSharp.Core.Cpu.Native;
@@ -378,6 +381,115 @@ public sealed unsafe class NativeCrashRecordTests : IDisposable
         }
         finally
         {
+            NativeMemory.Free(memory);
+        }
+    }
+
+    /// <summary>
+    /// A thread stalled between counting its change and writing it while 16 others wrote theirs (the ring went round):
+    /// its late write must not replace the newer entry of the same slot, or the F8 lines lose the newest change and the
+    /// next start reads the wrong "last change never went on" (the CI Coverage run saw 16 lines instead of 17).
+    /// </summary>
+    [Fact]
+    public void AStalledWriterNeverOverwritesANewerEntry()
+    {
+        byte* memory = (byte*)NativeMemory.AllocZeroed(HostFaultLedger.Bytes);
+        CpuState* state = CpuState.Allocate();
+        try
+        {
+            CpuState.SetThread(state, "stalled", 1);
+            uint stalled = HostFaultLedger.Claim(memory);
+            for (int i = 0; i < HostFaultLedger.EntryCount; i++)
+            {
+                HostFaultLedger.Enter(memory, state, 0, 0x1000u + (uint)i, 0);
+            }
+
+            HostFaultLedger.Fill(memory, stalled, state, 0xBAD0, 0xBAD4, 0, wentOn: true);
+
+            ReadOnlySpan<byte> ledger = new(memory, HostFaultLedger.Bytes);
+            List<string> lines = HostFaultLedger.Lines(ledger);
+            Assert.Equal(1 + HostFaultLedger.EntryCount, lines.Count);
+            Assert.StartsWith($"  #{1 + HostFaultLedger.EntryCount} ", lines[^1]);
+            Assert.Contains("0x0000100F", lines[^1]);
+            Assert.DoesNotContain(lines, line => line.Contains("0x0000BAD4"));
+            Assert.True(HostFaultLedger.LastNeverWentOn(ledger));
+        }
+        finally
+        {
+            CpuState.Free(state);
+            NativeMemory.Free(memory);
+        }
+    }
+
+    /// <summary>
+    /// The same stall when the thread completes its entry once it went on (<see cref="HostFaultLedger.Taken"/>): the
+    /// guest pc and "went on" of an older change must not land on the newer entry that took the slot.
+    /// </summary>
+    [Fact]
+    public void AStalledCompletionNeverChangesANewerEntry()
+    {
+        byte* memory = (byte*)NativeMemory.AllocZeroed(HostFaultLedger.Bytes);
+        CpuState* state = CpuState.Allocate();
+        try
+        {
+            CpuState.SetThread(state, "stalled", 1);
+            HostFaultLedger.Enter(memory, state, 0, 0xBAD4, 0);
+            uint stalled = state->AbortFault;
+            Assert.True(HostFaultLedger.Reopen(memory, stalled));
+            for (int i = 0; i < HostFaultLedger.EntryCount; i++)
+            {
+                HostFaultLedger.Enter(memory, state, 0, 0x1000u + (uint)i, 0);
+            }
+
+            HostFaultLedger.Complete(memory, stalled, 0xBAD0);
+
+            ReadOnlySpan<byte> ledger = new(memory, HostFaultLedger.Bytes);
+            List<string> lines = HostFaultLedger.Lines(ledger);
+            Assert.Equal(1 + HostFaultLedger.EntryCount, lines.Count);
+            Assert.StartsWith($"  #{1 + HostFaultLedger.EntryCount} ", lines[^1]);
+            Assert.DoesNotContain("0x0000BAD0", lines[^1]);
+            Assert.EndsWith("(the block's pc: the thread had NOT gone on yet)", lines[^1]);
+            Assert.True(HostFaultLedger.LastNeverWentOn(ledger));
+        }
+        finally
+        {
+            CpuState.Free(state);
+            NativeMemory.Free(memory);
+        }
+    }
+
+    /// <summary>
+    /// The handler writes the ledger inside the exception, where nothing may be compiled: after
+    /// <see cref="HostFaultLedger.Prepare"/> no change compiles a method, not even the first one that takes a slot used
+    /// before (the 17th). A copy of the assembly of its own, as another test may have run the code already.
+    /// </summary>
+    [Fact]
+    public void PrepareCompilesEverythingTheHandlerRunsWhenTheRingGoesRound()
+    {
+        const BindingFlags Any = BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public;
+        var context = new AssemblyLoadContext("ledger", isCollectible: false);
+        Type ledger = context.LoadFromAssemblyPath(typeof(HostFaultLedger).Assembly.Location).GetType(typeof(HostFaultLedger).FullName!)!;
+        Assert.NotEqual(typeof(HostFaultLedger), ledger);
+        MethodInfo enterMethod = ledger.GetMethods(Any).Single(method => method.Name == "Enter" && method.GetParameters().Length == 5);
+        var enter = (delegate*<byte*, CpuState*, ulong, uint, uint, void>)enterMethod.MethodHandle.GetFunctionPointer();
+        byte* memory = (byte*)NativeMemory.AllocZeroed(HostFaultLedger.Bytes);
+        CpuState* state = CpuState.Allocate();
+        try
+        {
+            ledger.GetMethod("Prepare", Any)!.Invoke(null, null);
+            long before = JitInfo.GetCompiledMethodCount(currentThread: true);
+            before = JitInfo.GetCompiledMethodCount(currentThread: true);
+            for (int i = 0; i < 2 * HostFaultLedger.EntryCount; i++)
+            {
+                enter(memory, state, 0, 0x1000u + (uint)i, 0);
+            }
+
+            Assert.Equal(before, JitInfo.GetCompiledMethodCount(currentThread: true));
+            Assert.Equal(2u * HostFaultLedger.EntryCount, state->AbortFault);
+        }
+        finally
+        {
+            CpuState.Free(state);
             NativeMemory.Free(memory);
         }
     }

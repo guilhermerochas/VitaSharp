@@ -31,7 +31,8 @@ namespace VitaSharp.Desktop;
 /// T is seconds ("12.5") or presented frames ("f1200"); len uses the same unit (default 0.25 s / 8 frames).
 /// Frame timing is deterministic whatever the emulation speed (turbo runs). "f1200+3" is 3 seconds of wall time after
 /// frame 1200 was presented (len in seconds): steps that must happen while the emulation is paused, when no frame
-/// comes. A key step on the pause hotkey (P by default) pauses or resumes the emulation once, when it starts, and one
+/// comes. In a window run those seconds are the window loop's (<see cref="WindowTick"/>): a stop of the window thread
+/// counts as one update of at most 1/60 s, so a step the window reads (the save state picker) is never skipped. A key step on the pause hotkey (P by default) pauses or resumes the emulation once, when it starts, and one
 /// on F10 takes a diagnostic capture, one on F11 toggles fullscreen, one on F8 / Ctrl+F8 starts or stops "Gravar tudo" /
 /// the GPU dump (window runs), one on F5 / F6 / F7 (Shift+F5 / Shift+F7) is the save state key (window runs: F6 opens the picker) and one on F1 / F2 / F3 (Shift+F1 / Shift+F2 / Shift+F3: back) changes the internal resolution / frame
 /// rate mode / MSAA mode (<see cref="GraphicsHotkeys"/>) (<see cref="TakeHostKeys"/>), e.g. "key@f300:P,key@f300+3:F10,key@f300+5:P"
@@ -164,6 +165,48 @@ sealed class ScriptedInput : IInputBackend, IMotionSource
         }
     }
 
+    /// <summary>Longest time one update of the window loop adds to the clock of "fN+S" steps (one 60 Hz frame).</summary>
+    public const double MaxWindowUpdateSeconds = 1.0 / 60;
+
+    /// <summary>The clock of "fN+S" steps in a window run, seconds (NaN: no window update yet, the script clock).</summary>
+    double _windowClock = double.NaN;
+    /// <summary>The script clock at the last window update (window thread only).</summary>
+    double _lastWindowUpdateAt;
+
+    /// <summary>
+    /// One update of the window loop (window runs: <see cref="Host.WindowHost.Tick"/>, on the window thread). From the
+    /// first one on, "fN+S" steps count time on the window loop's clock: it follows the script clock but adds at most
+    /// <see cref="MaxWindowUpdateSeconds"/> per update. The window loop reads those steps (the save state picker polls
+    /// the controller once per update and needs an update with nothing pressed, then one with the button): a stop of the
+    /// window thread (1320 ms on a 2-core CI runner with software Vulkan) used to let a 0.3 s step start and end with no
+    /// update in between, so the picker never closed and the paused game never reached its next frame step. Steps in
+    /// seconds from the start and steps in frames keep their clocks.
+    /// </summary>
+    internal void WindowTick()
+    {
+        double now = _seconds();
+        double clock = Volatile.Read(ref _windowClock);
+        if (double.IsNaN(clock))
+        {
+            // the first update starts at the script clock: frames seen before it keep their place
+            clock = now;
+        }
+        else
+        {
+            clock += Math.Clamp(now - _lastWindowUpdateAt, 0, MaxWindowUpdateSeconds);
+        }
+
+        _lastWindowUpdateAt = now;
+        Volatile.Write(ref _windowClock, clock);
+    }
+
+    /// <summary>The clock of "fN+S" steps: the window loop's in a window run, the script clock otherwise.</summary>
+    double AfterFrameClock()
+    {
+        double window = Volatile.Read(ref _windowClock);
+        return double.IsNaN(window) ? _seconds() : window;
+    }
+
     /// <summary>Where the step's timeline is now and where it starts, in the step's unit.</summary>
     (double Now, double Start) Timeline(Step s)
     {
@@ -172,7 +215,7 @@ sealed class ScriptedInput : IInputBackend, IMotionSource
             return (s.Frames ? VitaSharp.Core.Hle.Modules.Display.FramesPresented : _seconds(), s.Start);
         }
 
-        double wall = _seconds();
+        double wall = AfterFrameClock();
         double seen;
         lock (_frameSeenAt)
         {

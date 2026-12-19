@@ -562,6 +562,13 @@ public static class Runner
         using var audio = Environment.GetEnvironmentVariable(EnvVars.HiddenWindow) == "1" ? null : OpenAlAudio.TryCreate(Opt(options, "--audio-device"));
         // scripted input also works in a window (automated checks of the windowed path: swapchain, LoadExec)
         var scripted = Opt(options, "--input") is { } windowScript ? new ScriptedInput(windowScript) : null;
+        if (scripted != null)
+        {
+            // "fN+S" steps count the window loop's time (a stopped window thread does not skip a step the overlays
+            // read); subscribed before the overlays, so each update reads the clock it has just advanced
+            window.Tick += scripted.WindowTick;
+        }
+
         emu.Host.Input = scripted ?? (IInputBackend)window;
         // a PS TV's controllers vibrate (sceCtrlSetActuator); a script has none
         emu.Host.Vibration = scripted == null ? window.Vibration : null;

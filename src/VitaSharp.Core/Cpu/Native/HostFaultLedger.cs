@@ -34,8 +34,13 @@ public static unsafe class HostFaultLedger
 
     internal const int EntriesOffset = 64, EntryBytes = 64;
 
-    // an entry: its number (from 1; written last, 0 while it is written), the address, the fault status, the guest pc,
-    // whether the thread went on, the host thread's id, the thread's name (UTF-8, zero padded)
+    // an entry: its number (from 1; written last; 0 when never used, the mark ~number while it is written: a thread takes
+    // the slot with a compare-exchange and never takes it from a newer change, so a thread stalled while the ring went
+    // round cannot replace the newer entry), the address, the fault status, the guest pc, whether the thread went on, the
+    // host thread's id, the thread's name (UTF-8, zero padded). Readers show an entry only when its word is the number they
+    // look for. Fields can still mix when a newer change takes a slot while an older thread is in the middle of writing
+    // it (a sequence lock would cost more in the handler); the number of every entry stays right.
+    // Note: the word is read by NativeCrashRecord (next start) with no change of format.
     internal const int OffNumber = 0, OffAddress = 4, OffStatus = 8, OffPc = 12, OffWentOn = 16, OffThreadId = 20,
         OffName = 32;
 
@@ -64,6 +69,10 @@ public static unsafe class HostFaultLedger
         new Span<byte>(scratch, Bytes).Clear();
         CpuState state = default;
         Enter(scratch, &state, hostPc: 0, address: 0, status: 0);
+        // the next change takes the same slot: one that held an older change goes another way than an empty one. No loop
+        // here: the JIT would optimise this method at once, with the methods inlined and not compiled on their own
+        *(long*)scratch = EntryCount;
+        Enter(scratch, &state, hostPc: 0, address: 0, status: 0);
     }
 
     /// <summary>The fault handler is about to resume the thread of <paramref name="state"/> at another address.</summary>
@@ -81,9 +90,44 @@ public static unsafe class HostFaultLedger
 
     private static uint Write(byte* memory, CpuState* state, uint pc, uint address, uint status, bool wentOn)
     {
+        uint number = Claim(memory);
+        Fill(memory, number, state, pc, address, status, wentOn);
+        return number;
+    }
+
+    /// <summary>Counts a change and takes its entry for writing (the first half of <see cref="Write"/>): the entry's
+    /// number word becomes the mark ~number, unless the slot already holds a newer change (the ring went round while this
+    /// thread was stalled), which keeps it.</summary>
+    internal static uint Claim(byte* memory)
+    {
         uint number = (uint)Interlocked.Increment(ref *(long*)memory);
+        ref uint word = ref *(uint*)(EntryOf(memory, number) + OffNumber);
+        while (true)
+        {
+            uint current = Volatile.Read(ref word);
+            if (current != 0 && OrderOf(current) >= number)
+            {
+                return number; // a newer change has the slot: this one keeps only its count
+            }
+
+            if (Interlocked.CompareExchange(ref word, ~number, current) == current)
+            {
+                return number;
+            }
+        }
+    }
+
+    /// <summary>Writes the entry of change <paramref name="number"/> and publishes it (the second half of
+    /// <see cref="Write"/>), only while the slot is still its own.</summary>
+    internal static void Fill(byte* memory, uint number, CpuState* state, uint pc, uint address, uint status, bool wentOn)
+    {
         byte* entry = EntryOf(memory, number);
-        Volatile.Write(ref *(uint*)(entry + OffNumber), 0);
+        ref uint word = ref *(uint*)(entry + OffNumber);
+        if (Volatile.Read(ref word) != ~number)
+        {
+            return;
+        }
+
         *(uint*)(entry + OffAddress) = address;
         *(uint*)(entry + OffStatus) = status;
         *(uint*)(entry + OffPc) = pc;
@@ -94,8 +138,15 @@ public static unsafe class HostFaultLedger
             ((ulong*)(entry + OffName))[i] = state->ThreadName[i];
         }
 
-        Volatile.Write(ref *(uint*)(entry + OffNumber), number);
-        return number;
+        // fails when a newer change took the slot meanwhile: it writes every field again before publishing
+        Interlocked.CompareExchange(ref word, number, ~number);
+    }
+
+    /// <summary>The change a number word stands for: a published number, or the mark ~number of one being written
+    /// (numbers stay under 2^31: two billion host faults in one session).</summary>
+    private static uint OrderOf(uint word)
+    {
+        return (word & 0x8000_0000u) != 0 ? ~word : word;
     }
 
     private static byte* EntryOf(byte* memory, uint number)
@@ -118,14 +169,9 @@ public static unsafe class HostFaultLedger
         {
             number = Write(s_memory, state, state->SvcPc, state->AbortAddr, state->AbortStatus, wentOn: true);
         }
-        else
+        else if (Reopen(s_memory, number))
         {
-            byte* entry = EntryOf(s_memory, number);
-            if (Volatile.Read(ref *(uint*)(entry + OffNumber)) == number)
-            {
-                *(uint*)(entry + OffPc) = state->SvcPc;
-                *(uint*)(entry + OffWentOn) = 1;
-            }
+            Complete(s_memory, number, state->SvcPc);
         }
 
         if (IsMilestone(number))
@@ -133,6 +179,30 @@ public static unsafe class HostFaultLedger
             string last = Describe(state->SvcPc, state->AbortAddr, state->AbortStatus, NameOf(new ReadOnlySpan<byte>(state->ThreadName, CpuState.ThreadNameBytes)), state->HostThreadId);
             Log.Info($"Data aborts through host faults: {number} in this session; this one: {last}");
         }
+    }
+
+    /// <summary>Takes back the published entry of change <paramref name="number"/> for writing (the first half of
+    /// completing it in <see cref="Taken"/>): false when a newer change has the slot.</summary>
+    internal static bool Reopen(byte* memory, uint number)
+    {
+        ref uint word = ref *(uint*)(EntryOf(memory, number) + OffNumber);
+        return Interlocked.CompareExchange(ref word, ~number, number) == number;
+    }
+
+    /// <summary>The thread of change <paramref name="number"/> went on at guest pc <paramref name="pc"/> (the second half
+    /// of completing it in <see cref="Taken"/>): written and published again only while the slot is still its own.</summary>
+    internal static void Complete(byte* memory, uint number, uint pc)
+    {
+        byte* entry = EntryOf(memory, number);
+        ref uint word = ref *(uint*)(entry + OffNumber);
+        if (Volatile.Read(ref word) != ~number)
+        {
+            return;
+        }
+
+        *(uint*)(entry + OffPc) = pc;
+        *(uint*)(entry + OffWentOn) = 1;
+        Interlocked.CompareExchange(ref word, number, ~number);
     }
 
     /// <summary>1, 10, 100, ...</summary>

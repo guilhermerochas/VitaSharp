@@ -33,6 +33,10 @@ public sealed class SaveStateOverlay : ITextCapture
     readonly Func<int, string> _pathOf;
     readonly object _lock = new();
     bool _open, _saveTab = true, _padArmed, _dirty;
+    /// <summary>When the picker opened (Stopwatch timestamp) and the window updates that read the controller since then:
+    /// the close line of the log (F8) says how long it stayed open and whether the controller was read at all.</summary>
+    long _openedAt;
+    int _openUpdates;
     int _selected = 1;
     VitaButtons _prevPad;
     /// <summary>Slot the question is about (-1: none), the question and its selected answer (0 yes, 1 no).</summary>
@@ -93,6 +97,11 @@ public sealed class SaveStateOverlay : ITextCapture
             _ask = Question.None;
             _open = true;
             _padArmed = false;
+            if (!wasOpen)
+            {
+                _openedAt = System.Diagnostics.Stopwatch.GetTimestamp();
+                _openUpdates = 0;
+            }
         }
         Log.Info($"Save state picker: open on slot {slot} ({slots.Count(s => s.Exists)} saved)");
         _window.TextCapture = this;
@@ -157,6 +166,10 @@ public sealed class SaveStateOverlay : ITextCapture
 
     public void Close()
     {
+        double openMs;
+        int updates;
+        bool armed;
+        VitaButtons lastPad;
         lock (_lock)
         {
             if (!_open)
@@ -164,6 +177,10 @@ public sealed class SaveStateOverlay : ITextCapture
                 return;
             }
 
+            openMs = System.Diagnostics.Stopwatch.GetElapsedTime(_openedAt).TotalMilliseconds;
+            updates = _openUpdates;
+            armed = _padArmed;
+            lastPad = _prevPad;
             _open = false;
             _askSlot = -1;
             _ask = Question.None;
@@ -172,6 +189,9 @@ public sealed class SaveStateOverlay : ITextCapture
             _current = null;
             _panel = null;
         }
+        // the log (F8): a picker that does not close (a press the window loop never read) shows here as the updates that
+        // read the controller and whether one of them saw it with nothing pressed (the picker then takes presses)
+        Log.Info($"Save state picker: closed, open {openMs:F0} ms, {updates} window updates read the controller, pad armed {(armed ? "yes" : "no")}, last buttons {lastPad}");
         if (_window.TextCapture == this)
         {
             _window.TextCapture = null;
@@ -344,6 +364,7 @@ public sealed class SaveStateOverlay : ITextCapture
         VitaButtons pressed;
         lock (_lock)
         {
+            _openUpdates++;
             if (!_padArmed)
             {
                 _padArmed = b == VitaButtons.None;
