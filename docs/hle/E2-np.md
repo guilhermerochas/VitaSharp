@@ -185,6 +185,10 @@ e, no launcher, de Configurações > Geral > Rede e PSN ("Simular conta PSN cone
   `psp2/net/http.h`): o mesmo erro que o `sceHttpSendRequest` já devolve. Os modos ad hoc e PS3_CONNECT continuam
   cancelados (não há outro console).
 - **Desconectada (`--psn=off`):** exatamente o comportamento anterior, descrito em 0.1 e 0.2.
+- **ID numérico da conta** (`NID_DDF30B0E`, só o software do sistema lê): como no console, sair da conta não o apaga. O
+  primeiro ID dado com a conta ligada fica em `np/account_id`, na pasta de dados, e continua valendo com a conta
+  desligada ou com outro `--psn-id`; um ID no registro vem primeiro. O servidor de troféus do shell recusa (0x80551611)
+  os arquivos marcados com outro ID. O registro nunca é alterado: um `account_id` ali mudaria o nome da licença do PSM.
 
 Por que conectada por padrão: vários jogos não passam da tela inicial sem conta. 99Vidas (PCSE00914, UnityNpToolkit)
 pergunta se o jogador quer ativar o Cross-Save, roda o NetCheckDialog em modo `PSN_ONLINE` e, se ele é cancelado, mostra

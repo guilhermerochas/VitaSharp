@@ -16,6 +16,7 @@ namespace VitaSharp.Core.Hle.Np;
 /// np/tus/&lt;npCommId&gt;/&lt;owner&gt;/data_&lt;slot&gt;.bin      TUS data blob
 /// np/tus/&lt;npCommId&gt;/&lt;owner&gt;/data_&lt;slot&gt;.json     its status (date, author, info bytes)
 /// np/score/&lt;npCommId&gt;/board_&lt;boardId&gt;.json        board settings + entries (one per online ID and character)
+/// np/account_id                                  the console's account id (<see cref="KeptAccountId"/>)
 /// </code>
 /// </summary>
 public sealed class LocalPsn(string root)

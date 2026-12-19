@@ -370,8 +370,10 @@ public sealed partial class NpManager : HleModule
     /// (shell.self 3.74 0x81327004), each output optional. Without an account they are empty (all zero, success): the
     /// shell's trophy server job reads the account id into TRPUSER.DAT and, on an error, deletes the file and Trophy
     /// Collection shows "Could not restore the trophy information (NP-2042-8)". With one, Content Manager gives the
-    /// account id to the PC. An emulated account the registry does not have is the one of the local tickets. The password
-    /// is always empty: nothing here checks it and a program that reads it would only send it to a server.</summary>
+    /// account id to the PC. An emulated account the registry does not have is the one of the local tickets. The account
+    /// id stays after signing out (<see cref="KeptAccountId"/>): the trophy server refuses the files it marked with
+    /// another one (0x80551611, shell.self 3.74 0x812EA6B8). The password is always empty: nothing here checks it and a
+    /// program that reads it would only send it to a server.</summary>
     [Hle("sceNpManager_DDF30B0E", Nid = 0xDDF30B0E, Library = "SceNpManager", Cost = HleCost.ServiceCall)]
     int sceNpManagerSysGetAccountIds(uint signInId, uint password, uint accountId)
     {
@@ -401,17 +403,23 @@ public sealed partial class NpManager : HleModule
 
         if (accountId != 0)
         {
-            GuestMemory.Write(accountId, account.SignedIn ? AccountIdOf(account) : 0ul);
+            GuestMemory.Write(accountId, AccountIdOf(account));
         }
 
         return 0;
     }
 
-    /// <summary>The signed-in account's id: the registry's, else the one the local PSN services' tickets carry.</summary>
+    /// <summary>The console's account id, signed in or out: the registry's, else the one given the first time with the
+    /// account on (that online id's, as in the local PSN services' tickets); 0 when it never had an account.</summary>
     ulong AccountIdOf(PsnAccount account)
     {
-        ulong stored = SystemServicesVsh.RegistryAccountId(Emu.Options.FsRoot);
-        return stored != 0 ? stored : NpTicket.AccountIdOf(account.OnlineId);
+        if (Emu == null)
+        {
+            return 0; // no console, so no data of one
+        }
+
+        ulong registryId = SystemServicesVsh.RegistryAccountId(Emu.Options.FsRoot);
+        return KeptAccountId.Resolve(Emu.LocalPsn.Root, account.SignedIn, registryId, NpTicket.AccountIdOf(account.OnlineId));
     }
 
     /// <summary>(void *a, void *b, void *c, void *d): account details with optional outputs (NULL ones go to a scratch

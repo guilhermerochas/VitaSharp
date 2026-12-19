@@ -252,8 +252,9 @@ public static class CaptureContext
         {
             sb.AppendLine(npBasic);
         }
-        // what the system software is told about the account (Hle/Modules/Np.cs); never whose account
-        sb.AppendLine(Hle.PsnAccount.Current.SignedIn ? "PSN account: yes" : "PSN account: no (--psn=on turns it on)");
+        // what the system software is told about the account (Hle/Modules/Np.cs); never whose account, nor its id
+        string accountState = Hle.PsnAccount.Current.SignedIn ? "yes" : "no (--psn=on turns it on)";
+        sb.AppendLine($"PSN account: {accountState}; account id kept: {(Hle.Np.KeptAccountId.IsKept(emu.LocalPsn.Root) ? "yes" : "no")}");
         // the PSM license each PSM process looks for: unit account none/set, the name the console opens, the files there
         foreach (Emulator program in vitaSystem.Processes)
         {
