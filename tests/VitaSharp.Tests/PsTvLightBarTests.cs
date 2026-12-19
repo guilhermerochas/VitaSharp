@@ -140,6 +140,7 @@ public sealed class PsTvLightBarTests(GuestMemoryFixture fixture)
         Reset(harness, 2);
         Assert.Contains("controller light bars: port 1 ff8000 (light), port 2 own colour (no light), port 3 own colour (no light), port 4 own colour (no light)",
             CaptureContext.Describe(harness.Emu, "stop"));
+        Assert.EndsWith("light bar on the host's controllers", ConsoleIdentity.DescribeModel(ConsoleModel.PsTv));
     }
 
     [Fact]
