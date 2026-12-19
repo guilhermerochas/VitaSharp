@@ -344,7 +344,7 @@ public sealed partial class ContentManagerWifiTests : IDisposable
         byte[] file = RandomNumberGenerator.GetBytes(3 << 20);
         using var pc = new ScriptedContentManagerPc();
         (int listener, int port) = Listen();
-        Task console = Task.Run(() =>
+        var console = Task.Run(() =>
         {
             (int command, int _) = AcceptPc(listener);
             byte[] stored = [];
@@ -465,7 +465,7 @@ public sealed partial class ContentManagerWifiTests : IDisposable
         ];
         using var pc = new ScriptedContentManagerPc();
         (int listener, int port) = Listen();
-        Task console = Task.Run(() =>
+        var console = Task.Run(() =>
         {
             (int command, int events) = AcceptPc(listener);
             Serve(command, ScriptedContentManagerPc.OpenSession, []);
@@ -513,7 +513,7 @@ public sealed partial class ContentManagerWifiTests : IDisposable
         (MtpObject description, byte[] photo) = Generated(MtpObject.Undefined, "generated photo.jpg", 200_001);
         using var pc = new ScriptedContentManagerPc();
         (int listener, int port) = Listen();
-        Task console = Task.Run(() =>
+        var console = Task.Run(() =>
         {
             int request = CallNet("sceNetSocket", LibmtpSocket, 2, 1, 0);
             Assert.Equal(0, CallNet("sceNetConnect", request, Address(IPAddress.Loopback, pc.RequestPort), 16u));
@@ -586,7 +586,7 @@ public sealed partial class ContentManagerWifiTests : IDisposable
         (MtpObject description, byte[] song) = Generated(MtpObject.Mp3, "generated song.mp3", 400_003);
         using var pc = new ScriptedContentManagerPc();
         (int listener, int port) = Listen();
-        Task console = Task.Run(() =>
+        var console = Task.Run(() =>
         {
             (int command, int _) = AcceptPc(listener);
             (uint type, byte[] request) = ReadPacket(command);
@@ -624,7 +624,7 @@ public sealed partial class ContentManagerWifiTests : IDisposable
         (MtpObject description, byte[] song) = Generated(MtpObject.Mp3, "generated song.mp3", 400_003);
         using var pc = new ScriptedContentManagerPc();
         (int listener, int port) = Listen();
-        Task console = Task.Run(() =>
+        var console = Task.Run(() =>
         {
             (int command, int events) = AcceptPc(listener);
             Notify(events, MtpInitiator.EventImport, Import, 7, 0);
@@ -679,7 +679,7 @@ public sealed partial class ContentManagerWifiTests : IDisposable
         using var pc = new ScriptedContentManagerPc();
         (int listener, int port) = Listen();
         string lineAfterTheDrop = "";
-        Task console = Task.Run(() =>
+        var console = Task.Run(() =>
         {
             (int command, int _) = AcceptPc(listener);
             Serve(command, MtpInitiator.SendObjectInfo, [MtpInitiator.DefaultStorage, 0, 0x100]);
@@ -739,7 +739,7 @@ public sealed partial class ContentManagerWifiTests : IDisposable
         byte[] list = RandomNumberGenerator.GetBytes(600);
         using var pc = new ScriptedContentManagerPc();
         (int listener, int port) = Listen();
-        Task console = Task.Run(() =>
+        var console = Task.Run(() =>
         {
             (int command, int events) = AcceptPc(listener);
             Serve(command, ScriptedContentManagerPc.OpenSession, []);
