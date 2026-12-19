@@ -182,6 +182,8 @@ public sealed class ContentManagerScreensTests
         Assert.Equal("tap 0.884 0.941", Move(ContentManagerGoal.BackUp, page));
         Assert.Equal("tap 0.660 0.817", Move(ContentManagerGoal.BackUp, ("Do you want to back up the data to the connected device?", 0.5, 0.4)));
         Assert.Equal("tap 0.660 0.817", Move(ContentManagerGoal.BackUp, ("Trophy information cannot be backed up.", 0.5, 0.4)));
+        (string, double, double)[] wrapped = [("There is trophy information that has not been saved on the", 0.5, 0.3), ("server. Trophy information cannot be", 0.5, 0.36), ("backed up.", 0.3, 0.42)];
+        Assert.Equal("tap 0.660 0.817", Move(ContentManagerGoal.BackUp, wrapped));
         Assert.Empty(Move(ContentManagerGoal.BackUp, ("Backing up...", 0.5, 0.3), ("Do not power off the system or remove the memory card", 0.5, 0.4)));
         ContentManagerMove full = Next(ContentManagerGoal.BackUp, true, ("Cannot save any more backup files.", 0.5, 0.3), ("Do you want to continue?", 0.5, 0.5));
         Assert.False(full.Failure);
