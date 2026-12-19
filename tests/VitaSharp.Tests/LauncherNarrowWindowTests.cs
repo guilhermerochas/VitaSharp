@@ -1,8 +1,10 @@
 using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Threading;
+using VitaSharp.Core.Input;
 using VitaSharp.Core.Localization;
 using VitaSharp.Core.Util;
+using VitaSharp.Desktop.Input;
 using VitaSharp.Desktop.Launcher;
 using VitaSharp.Desktop.Launcher.Ui;
 
@@ -148,5 +150,80 @@ public sealed class LauncherNarrowWindowTests : IDisposable
         }
 
         Assert.True(problems.Count == 0, $"{problems.Count} layout problem(s) in {language}/{theme}:\n" + string.Join("\n", problems.Distinct().Take(80)));
+    }
+
+    /// <summary>
+    /// The Controls page with a controller connected (a simulated one of each family): its column shows a chip per binding,
+    /// and in a narrow window the button that removes the binding stays whole inside the chip. The bindings include the
+    /// long ones: a combination of buttons, and one input used by two controls (the chip gets a warning sign).
+    /// </summary>
+    [Theory]
+    [InlineData(Loc.Portuguese, ControllerClassifier.VendorSony, 0x0CE6)]
+    [InlineData(Loc.Portuguese, ControllerClassifier.VendorMicrosoft, 0x028E)]
+    [InlineData(Loc.Portuguese, ControllerClassifier.VendorNintendo, 0x2009)]
+    [InlineData(Loc.Portuguese, 0, 0)]
+    [InlineData(Loc.English, ControllerClassifier.VendorSony, 0x0CE6)]
+    [InlineData(Loc.English, 0, 0)]
+    public void TheControllerColumnFitsANarrowWindow(string language, int vendor, int product)
+    {
+        string data = Path.Combine(_root, "data");
+        Directory.CreateDirectory(data);
+        File.WriteAllText(Path.Combine(data, "launcher.json"), "{ \"CheckUpdates\": false }");
+        Environment.SetEnvironmentVariable(EnvVars.Data, data);
+        LauncherApp.SetupHeadless();
+
+        SdlGamepads pads = SharedSdlGamepads.Acquire(data);
+        SdlGamepads.VirtualPad? pad = null;
+        List<string> problems = new();
+        try
+        {
+            pad = pads.AttachVirtual("Simulated Controller", (ushort)vendor, (ushort)product);
+            Assert.NotNull(pad);
+            pads.Flush();
+            Assert.Single(pads.Devices);
+
+            foreach (int width in new[] { 1000, 1100, 1180, 1250, 1300 })
+            {
+                var settings = LauncherSettings.Load();
+                settings.Language = language;
+                settings.RecreatedHome = true;
+                MainWindow main = new(settings) { Width = width, Height = 760 };
+                main.Show();
+                try
+                {
+                    main.Navigate(MainWindow.PageSettings);
+                    main.SettingsPageForTests!.ShowSection(SettingsPage.SectionControls);
+                    Pump();
+                    ControllerSettingsPanel panel = main.SettingsPageForTests!.Controls!;
+                    panel.EditProfile(profile =>
+                    {
+                        Assert.NotEqual(ControllerProfile.KeyboardId, profile.Id);
+                        profile.Bindings[nameof(VitaControl.PauseEmulation)] = [new InputCombo([InputBinding.Of(PadButton.LeftShoulder), InputBinding.Of(PadButton.RightShoulder), InputBinding.Of(PadButton.Start)]).ToString()];
+                        profile.Set(VitaControl.TouchBack, InputBinding.Of(PadAxis.RightY, -1));
+                    });
+                    Pump();
+                    foreach (string problem in LayoutAudit.Check(main))
+                    {
+                        problems.Add($"{width} px: {problem}");
+                    }
+                }
+                finally
+                {
+                    main.Close();
+                }
+            }
+        }
+        finally
+        {
+            if (pad != null)
+            {
+                pads.DetachVirtual(pad);
+                pads.Flush();
+            }
+
+            SharedSdlGamepads.Release(pads);
+        }
+
+        Assert.True(problems.Count == 0, $"{problems.Count} layout problem(s) in {language}:\n" + string.Join("\n", problems.Distinct().Take(40)));
     }
 }

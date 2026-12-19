@@ -39,6 +39,8 @@ internal static class TestDataIsolation
         Directory.CreateDirectory(Root);
         Environment.SetEnvironmentVariable(EnvVars.Data, Root);
         VitaSharp.Desktop.Launcher.FirmwarePanel.FindVita3K = NoVita3K;
+        // a controller plugged into this machine adds a column to the Controls page: the tests see simulated ones only
+        VitaSharp.Desktop.Input.SdlGamepads.VirtualOnly = true;
         AppDomain.CurrentDomain.ProcessExit += (_, _) => Delete();
     }
 
