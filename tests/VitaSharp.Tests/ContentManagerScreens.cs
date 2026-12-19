@@ -132,7 +132,7 @@ internal sealed partial class ContentManagerScreens(string pcName, string gameTi
             return Press("question", "Yes", (0.66, 0.817));
         }
 
-        if (Has("selected backup files will be deleted") || Has("There is trophy information") || Has("Trophy information cannot be backed up"))
+        if (Has("content items will be copied to") || Has("selected backup files will be deleted") || Has("There is trophy information") || Has("Trophy information cannot be backed up"))
         {
             return Press("notice", "OK", (0.66, 0.817));
         }

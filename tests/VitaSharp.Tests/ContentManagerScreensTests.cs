@@ -141,6 +141,18 @@ public sealed class ContentManagerScreensTests
         Assert.InRange(double.Parse(parts[2], System.Globalization.CultureInfo.InvariantCulture), y - 0.005, y + 0.005);
     }
 
+    /// <summary>The question over the list of games, as the reader gave it in a real run: its "OK" is not read, and the
+    /// buttons of the list behind it are.</summary>
+    [Fact]
+    public void TheCopyIsConfirmedWithItsButtonUnread()
+    {
+        (string, double, double)[] question = [("The selected content items will be copied to the", 0.5, 0.404), ("Cancel", 0.316, 0.818), ("Cancel", 0.116, 0.941),
+            ("Clear All", 0.428, 0.941), ("Copy", 0.884, 0.941), ("Delete", 0.66, 0.941)];
+
+        Assert.Equal("tap 0.660 0.817", Move(ContentManagerGoal.CopyToThePc, question));
+        Assert.Equal("tap 0.660 0.817", Move(ContentManagerGoal.CopyToTheConsole, question));
+    }
+
     [Fact]
     public void TheCopyMarksTheGameOnceAndGoesBackForTheOtherDirection()
     {
