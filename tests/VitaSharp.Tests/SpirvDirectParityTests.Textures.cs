@@ -61,6 +61,28 @@ public sealed partial class SpirvDirectParityTests
 
     private static GeneratedShader Translate(TextureCase read) => ShaderGenerator.Generate(new GxpProgram(read.Gxp, 0x81000000), Hints((uint)read.Format), s_options, spirvDirect: true);
 
+    private const string TextureFamily = "textures", TexturesDrawn = "textures", TextureStructure = "texture structure";
+
+    /// <summary>The scene of a case: a scene has a program once, so the same program over another texture format is in a
+    /// second one.</summary>
+    private static string TextureSceneOf(string scene, TextureCase read)
+    {
+        int before = s_textureCases.TakeWhile(one => one != read).Count(one => one.Gxp.AsSpan().SequenceEqual(read.Gxp));
+        return before == 0 ? scene : $"{scene} {before + 1}";
+    }
+
+    /// <summary>The programs whose frozen modules are the family "textures".</summary>
+    internal static FrozenShaders.Case[] TextureCases =>
+    [
+        .. s_textureCases.Select(read => new FrozenShaders.Case(TextureSceneOf(TexturesDrawn, read), read.Name, read.Gxp)),
+        .. s_textureCases.Select(read => TextureSceneOf(TexturesDrawn, read)).Distinct()
+            .Select(scene => new FrozenShaders.Case(scene, FrozenShaders.VertexCase, RendererTextureTests.VertexGxp())),
+        .. s_textureCases.Select(read => new FrozenShaders.Case(TextureSceneOf(TextureStructure, read), read.Name, read.Gxp)),
+    ];
+
+    private static FrozenShaders.Scene TextureReference(string scene) =>
+        FrozenShaders.Load(TextureFamily).SceneOf(scene, TextureCases, s_options, FrozenShaders.RecordsNow ? FrozenShaders.Compile : null);
+
     /// <summary>What the two compilers must agree on besides the pixels: capabilities, the samplers' decorations and
     /// storage, and the texture instructions with their image operands.</summary>
     private static string[] Interface(byte[] module)
@@ -95,21 +117,32 @@ public sealed partial class SpirvDirectParityTests
         return [.. found.Order(StringComparer.Ordinal)];
     }
 
-    [ShadercFact]
-    public void EveryTextureReadIsWrittenAsGlslangWritesIt()
+    [Fact]
+    [Trait("ShaderReference", TextureFamily)]
+    public void EveryTextureReadIsWrittenAsTheFrozenModule()
     {
         string? validator = Validator();
-        using var compiler = new ShaderCompiler(null);
-        foreach (TextureCase read in s_textureCases)
+        foreach (IGrouping<string, TextureCase> reads in s_textureCases.GroupBy(read => TextureSceneOf(TextureStructure, read)))
         {
-            GeneratedShader shader = Translate(read);
-            Assert.True(shader.Spirv != null, $"{read.Name}: {shader.GlslReason}\n{shader.Glsl}");
-            Assert.Contains(read.Function, shader.Glsl[shader.Glsl.IndexOf("void main", StringComparison.Ordinal)..]);
-            byte[]? glslang = compiler.Compile(shader.Glsl, shader.IsVertex, out string? compileError);
-            Assert.True(glslang != null, $"{read.Name}: {compileError}");
-            Assert.Equal((read.Name, string.Join('\n', Interface(glslang))), (read.Name, string.Join('\n', Interface(shader.Spirv))));
-            string error = validator == null ? "" : Validate(validator, shader.Spirv);
-            Assert.True(error.Length == 0, $"{read.Name}: {error}");
+            FrozenShaders.Scene scene = TextureReference(reads.Key);
+            var modules = new List<(TextureCase Read, byte[]? Frozen, GeneratedShader Shader)>();
+            foreach (TextureCase read in reads)
+            {
+                GeneratedShader shader = Translate(read);
+                Assert.True(shader.Spirv != null, $"{read.Name}: {shader.GlslReason}\n{shader.Glsl}");
+                Assert.Contains(read.Function, shader.Glsl[shader.Glsl.IndexOf("void main", StringComparison.Ordinal)..]);
+                modules.Add((read, scene.Spirv(new GxpProgram(read.Gxp, 0x81000000), Hints((uint)read.Format), shader), shader));
+            }
+
+            Assert.Empty(scene.Problems());
+            foreach ((TextureCase read, byte[]? frozen, GeneratedShader shader) in modules)
+            {
+                Assert.Equal((read.Name, string.Join('\n', Interface(frozen!))), (read.Name, string.Join('\n', Interface(shader.Spirv!))));
+                string error = validator == null ? "" : Validate(validator, shader.Spirv!);
+                Assert.True(error.Length == 0, $"{read.Name}: {error}");
+            }
+
+            scene.Keep();
         }
     }
 
@@ -129,17 +162,38 @@ public sealed partial class SpirvDirectParityTests
     }
 
     [SoftwareVulkanFact]
-    public void TheTextureReadsDrawThePixelsOfTheGlsl()
+    [Trait("ShaderReference", TextureFamily)]
+    public void TheTextureReadsDrawThePixelsOfTheFrozenModules()
     {
         using IDisposable driver = SoftwareVulkan.Use();
-        Drawing[] drawings = [.. s_textureCases.Select(read => read.Drawing)];
-        List<byte[]> glsl = Render(drawings, direct: false, out _), spirv = Render(drawings, direct: true, out string report);
-        AssertDirect(report, drawings.Length + 2); // the programs, the vertex program and the fragment program of the one in a vertex program
-        for (int i = 0; i < drawings.Length; i++)
+        foreach (IGrouping<string, TextureCase> reads in s_textureCases.GroupBy(read => TextureSceneOf(TexturesDrawn, read)))
         {
-            Assert.True(glsl[i].SequenceEqual(spirv[i]), $"{s_textureCases[i].Name} draws other pixels");
-            Assert.True(glsl[i].Distinct().Count() > 3, $"{s_textureCases[i].Name} draws no picture");
+            FrozenShaders.Scene scene = TextureReference(reads.Key);
+            (List<byte[]> frozen, List<byte[]> direct) = RenderBoth([.. reads.Select(read => read.Drawing)], scene);
+            Assert.Empty(scene.Problems());
+            foreach ((TextureCase read, int i) in reads.Select((read, i) => (read, i)))
+            {
+                Assert.True(frozen[i].SequenceEqual(direct[i]), $"{read.Name} draws other pixels");
+                Assert.True(frozen[i].Distinct().Count() > 3, $"{read.Name} draws no picture");
+            }
+
+            scene.Keep();
         }
+    }
+
+    /// <summary>The comparison sees a module in the place of another: the two reads that swapped theirs, and only they, differ.</summary>
+    [SoftwareVulkanFact]
+    public void TheTextureModuleOfAnotherCaseDrawsOtherPixels()
+    {
+        using IDisposable driver = SoftwareVulkan.Use();
+        string[] names = ["level", "gather", "gradients"];
+        var swapped = FrozenShaders.Load(TextureFamily);
+        swapped.Swap(TexturesDrawn, names[0], names[1]);
+        FrozenShaders.Case[] cases = [.. TextureCases.Where(one => one.Name == FrozenShaders.VertexCase || names.Contains(one.Name))];
+        FrozenShaders.Scene scene = swapped.SceneOf(TexturesDrawn, cases, s_options, compile: null);
+        (List<byte[]> frozen, List<byte[]> direct) = RenderBoth([.. names.Select(name => s_textureCases.Single(read => read.Name == name).Drawing)], scene);
+        Assert.DoesNotContain(scene.Problems(), problem => !problem.StartsWith("left over", StringComparison.Ordinal)); // the cases not drawn here
+        Assert.Equal([names[0], names[1]], names.Where((_, i) => !frozen[i].SequenceEqual(direct[i])));
     }
 
     /// <summary>A 64x64 texture of random texels with four mipmaps, filtered linearly in and between them.</summary>

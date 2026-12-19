@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Text.RegularExpressions;
 using VitaSharp.Core.Gpu;
 using VitaSharp.Core.Gxm;
 using VitaSharp.Core.Gxm.Shader;
@@ -131,56 +132,104 @@ public sealed partial class SpirvDirectParityTests
         }
     }
 
-    /// <summary>The loads, the views, the atomics and the early tests are the ones shaderc writes for the GLSL: the same
-    /// capabilities, decorations, execution modes and memory instructions. (A program that reads no memory has the same
-    /// capabilities and modes; glslang also declares the buffers its unused helpers name.)</summary>
-    [Fact]
-    public void MemoryIsWrittenWithTheInstructionsOfShaderc()
+    private const string MemoryFamily = "memory", MemoryDrawn = "memory", MemoryStructure = "memory structure", MemoryStores = "memory stores";
+
+    /// <summary>The programs whose instructions are compared without drawing them.</summary>
+    private static readonly string[] s_comparedMemoryPrograms =
+    [
+        "mapped four words at offset 0x10, word 0", "copied four words at offset 0x10, word 0", "stores of every size", "mapped store", "thread buffer",
+        "index 0x1: written and read",
+    ];
+
+    /// <summary>The programs drawn with one picture each. Not drawn: the offsets 0xFFFFFFF0 and 0x0FFFFFF0, hundreds of MB
+    /// past the buffer. Their loads are behind a bounds test, in the GLSL as in the SPIR-V, but drawing them on SwiftShader
+    /// (no robustBufferAccess) took the test host down in 1 of 4 to 12 runs, right after them and with the GLSL as well.
+    /// Their modules are checked by <see cref="MemoryAndIndexRegistersAreWrittenAsValidSpirv"/>.</summary>
+    private static string[] DrawnMemoryPrograms =>
+        [.. s_memoryPrograms.Keys.Where(name => !name.Contains("store", StringComparison.Ordinal) && !name.Contains("FFFFF", StringComparison.Ordinal))];
+
+    private static string WithLoads(string scene, bool vectorLoads) => vectorLoads ? scene + ", vector loads" : scene;
+
+    /// <summary>The programs whose frozen modules are the family "memory".</summary>
+    internal static FrozenShaders.Case[] MemoryCases =>
+    [
+        .. new[] { false, true }.SelectMany(vectorLoads => DrawnMemoryPrograms
+            .Select(name => new FrozenShaders.Case(WithLoads(MemoryDrawn, vectorLoads), name, s_memoryPrograms[name]))
+            .Append(new(WithLoads(MemoryDrawn, vectorLoads), FrozenShaders.VertexCase, RendererTextureTests.VertexGxp()))
+            .Concat(s_comparedMemoryPrograms.Select(name => new FrozenShaders.Case(WithLoads(MemoryStructure, vectorLoads), name, s_memoryPrograms[name])))),
+        .. StorePrograms().Zip(s_storeNames, (gxp, name) => new FrozenShaders.Case(MemoryStores, name, gxp)),
+        new(MemoryStores, FrozenShaders.VertexCase, RendererTextureTests.VertexGxp()),
+    ];
+
+    private static FrozenShaders.Scene MemoryReference(string scene, in ShaderGenerator.DeviceOptions options) =>
+        FrozenShaders.Load(MemoryFamily).SceneOf(scene, MemoryCases, options, FrozenShaders.RecordsNow ? FrozenShaders.Compile : null);
+
+    /// <summary>The instructions, capabilities, modes and decorations a module reaches its memory with.</summary>
+    /// <param name="decorated">false for a program that reads no memory: glslang also declares the buffers its unused
+    /// helpers name</param>
+    private static string DescribeMemory(byte[] module, bool decorated)
     {
         // OpArrayLength, OpAtomicAnd, OpAtomicOr; the decorations BufferBlock, Restrict, NonWritable
         uint[] compared = [68, 240, 241];
         uint[] decorations = [3, 19, 24];
-        using var compiler = new ShaderCompiler(null);
-        string[] checkedPrograms = ["mapped four words at offset 0x10, word 0", "copied four words at offset 0x10, word 0", "stores of every size", "mapped store", "thread buffer", "index 0x1: written and read"];
-        foreach (string name in checkedPrograms)
+        string described = string.Join(' ', compared.Where(Opcodes(module).Contains))
+            + " | capabilities " + string.Join(' ', Operands(module, 17).Select(operands => operands[0]).Order())
+            + " | modes " + string.Join(' ', Operands(module, 16).Select(operands => operands[1]).Order());
+        if (!decorated)
         {
-            foreach (bool vectorLoads in new[] { false, true })
-            {
-                GeneratedShader shader = Direct(s_memoryPrograms[name], s_noHints, s_options with { VectorLoads = vectorLoads });
-                Assert.True(shader.Spirv != null, $"{name} by GLSL: {shader.GlslReason}");
-                byte[]? glsl = compiler.Compile(shader.Glsl, vertex: false, out string? error);
-                Assert.True(glsl != null, error);
-                string Describe(byte[] module) => string.Join(' ', compared.Where(Opcodes(module).Contains)) + " | capabilities " + string.Join(' ', Operands(module, 17).Select(operands => operands[0]).Order())
-                    + " | modes " + string.Join(' ', Operands(module, 16).Select(operands => operands[1]).Order())
-                    + (name.StartsWith("index", StringComparison.Ordinal) || name.StartsWith("thread", StringComparison.Ordinal) ? "" : " | decorations " + string.Join(' ', Operands(module, 71).Select(operands => operands[1]).Concat(Operands(module, 72).Select(operands => operands[2])).Where(decorations.Contains).Distinct().Order())
-                    + " | strides " + string.Join(' ', Operands(module, 71).Where(operands => operands[1] == 6).Select(operands => operands[2]).Distinct().Order()));
-                Assert.Equal($"{name}, vector loads {vectorLoads}: {Describe(glsl!)}", $"{name}, vector loads {vectorLoads}: {Describe(shader.Spirv!)}");
-            }
+            return described;
         }
+
+        List<uint[]> ofVariables = Operands(module, 71);
+        IEnumerable<uint> all = ofVariables.Select(operands => operands[1]).Concat(Operands(module, 72).Select(operands => operands[2]));
+        return described + " | decorations " + string.Join(' ', all.Where(decorations.Contains).Distinct().Order())
+            + " | strides " + string.Join(' ', ofVariables.Where(operands => operands[1] == 6).Select(operands => operands[2]).Distinct().Order());
+    }
+
+    /// <summary>The loads, the views, the atomics and the early tests are the ones glslang wrote for the GLSL: the same
+    /// capabilities, decorations, execution modes and memory instructions. (A program that reads no memory has the same
+    /// capabilities and modes.)</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    [Trait("ShaderReference", MemoryFamily)]
+    public void MemoryIsWrittenWithTheInstructionsOfTheFrozenModules(bool vectorLoads)
+    {
+        ShaderGenerator.DeviceOptions options = s_options with { VectorLoads = vectorLoads };
+        FrozenShaders.Scene scene = MemoryReference(WithLoads(MemoryStructure, vectorLoads), options);
+        var modules = new List<(string Name, byte[]? Frozen, byte[] Direct)>();
+        foreach (string name in s_comparedMemoryPrograms)
+        {
+            GeneratedShader shader = Direct(s_memoryPrograms[name], s_noHints, options);
+            Assert.True(shader.Spirv != null, $"{name} by GLSL: {shader.GlslReason}");
+            modules.Add((name, scene.Spirv(new GxpProgram(s_memoryPrograms[name], 0x81000000), s_noHints, shader), shader.Spirv));
+        }
+
+        Assert.Empty(scene.Problems());
+        foreach ((string name, byte[]? frozen, byte[] direct) in modules)
+        {
+            bool decorated = !name.StartsWith("index", StringComparison.Ordinal) && !name.StartsWith("thread", StringComparison.Ordinal);
+            Assert.Equal($"{name}: {DescribeMemory(frozen!, decorated)}", $"{name}: {DescribeMemory(direct, decorated)}");
+        }
+
+        scene.Keep();
     }
 
     /// <summary>Each descriptor (set, binding) is one variable of the module, with vector loads too, in the direct SPIR-V
-    /// and in the GLSL's: a second variable on a binding (a uvec4 view of the uniform data, of the mapped memory or of
+    /// and in the GLSL: a second variable on a binding (a uvec4 view of the uniform data, of the mapped memory or of
     /// a split slot) is aliasing, and MoltenVK refused every such pipeline (vkCreateGraphicsPipelines
     /// ErrorInitializationFailed in the macOS CI).</summary>
     [Fact]
     public void EveryBindingIsOneVariableWithVectorLoads()
     {
-        using var compiler = new ShaderCompiler(null);
         var shared = new List<string>();
         foreach (string name in s_memoryPrograms.Keys)
         {
             GeneratedShader shader = Direct(s_memoryPrograms[name], s_noHints, s_options with { VectorLoads = true });
-            byte[]? glsl = compiler.Compile(shader.Glsl, vertex: false, out string? error);
-            Assert.True(glsl != null, error);
-            foreach ((string path, byte[]? module) in new[] { ("direct", shader.Spirv), ("GLSL", glsl) })
+            Assert.True(shader.Spirv != null, $"{name} by GLSL: {shader.GlslReason}");
+            Assert.NotEmpty(Operands(shader.Spirv, 71));
+            foreach ((string path, string[] repeated) in new[] { ("direct", SharedBindings(shader.Spirv).ToArray()), ("GLSL", [.. SharedBindings(shader.Glsl)]) })
             {
-                if (module == null)
-                {
-                    continue;
-                }
-
-                string[] repeated = [.. SharedBindings(module)];
                 if (repeated.Length > 0)
                 {
                     shared.Add($"{name} ({path}): {string.Join(", ", repeated)}");
@@ -189,6 +238,30 @@ public sealed partial class SpirvDirectParityTests
         }
 
         Assert.True(shared.Count == 0, $"{shared.Count} modules with two variables on one binding: {string.Join("; ", shared)}");
+    }
+
+    /// <summary>The (set, binding) pairs of more than one declaration of a GLSL text.</summary>
+    private static IEnumerable<string> SharedBindings(string glsl)
+    {
+        MatchCollection declared = BindingDeclaration().Matches(glsl);
+        Assert.NotEmpty(declared);
+        return declared.GroupBy(match => (Set: match.Groups[1].Value, Binding: match.Groups[2].Value))
+            .Where(group => group.Count() > 1)
+            .Select(group => $"set {group.Key.Set} binding {group.Key.Binding} x{group.Count()}");
+    }
+
+    [GeneratedRegex(@"^\s*layout\([^)]*\bset = (\d+), binding = (\d+)", RegexOptions.Multiline | RegexOptions.CultureInvariant)]
+    private static partial Regex BindingDeclaration();
+
+    /// <summary>The GLSL check of <see cref="EveryBindingIsOneVariableWithVectorLoads"/> sees a second view of a binding.</summary>
+    [Fact]
+    public void ASecondViewOfABindingIsTold()
+    {
+        string glsl = Direct(s_memoryPrograms["mapped four words at offset 0x10, word 0"], s_noHints, s_options with { VectorLoads = true }).Glsl;
+        Assert.Empty(SharedBindings(glsl));
+        Match first = BindingDeclaration().Match(glsl);
+        string second = $"layout(std430, set = {first.Groups[1].Value}, binding = {first.Groups[2].Value}) readonly buffer View {{ uvec4 view[]; }};\n";
+        Assert.Equal($"set {first.Groups[1].Value} binding {first.Groups[2].Value} x2", Assert.Single(SharedBindings(glsl.Insert(first.Index, "\n" + second))));
     }
 
     /// <summary>The (set, binding) pairs decorated on more than one variable of a module.</summary>
@@ -241,26 +314,63 @@ public sealed partial class SpirvDirectParityTests
         Assert.Contains("dynW_r(", shader.Glsl, StringComparison.Ordinal);
     }
 
+    /// <summary>Draws the programs with the frozen modules and with the translator's own, both with the generator options of
+    /// the modules.</summary>
+    private (List<byte[]> Frozen, List<byte[]> Direct) RenderBoth(byte[][] programs, DrawFrame draw, FrozenShaders.Scene scene)
+    {
+        List<byte[]> frozen = RenderPrograms(programs, draw, scene.Pin, scene), direct = RenderPrograms(programs, draw, scene.Pin, reference: null);
+        return (frozen, direct);
+    }
+
+    /// <summary>One frame for each program; every shader is the translator's and no pipeline is refused.</summary>
+    private List<byte[]> RenderPrograms(byte[][] programs, DrawFrame draw, Func<ShaderGenerator.DeviceOptions, ShaderGenerator.DeviceOptions> adjust, FrozenShaders.Scene? reference)
+    {
+        List<byte[]> images = RenderFrames(direct: true, out string report, gpuQuirks: "", programs.Length, (harness, workload, gxm) =>
+        {
+            uint texture = workload.Textures[workload.TextureFormats.IndexOf(TexBase.U8U8U8U8)];
+            uint triangle = RendererNearPlaneTests.Triangle(harness, 0.5f, [1, 1, 1]);
+            uint[] created = [.. programs.Select(program => workload.CreateFragmentProgram(program, 0))];
+            for (int i = 0; i < created.Length; i++)
+            {
+                draw(harness, workload, gxm, created, i, triangle, texture);
+            }
+        }, adjust, reference: reference);
+        AssertShaderPath($"direct ({programs.Length + 5} direct, 0 by GLSL)", report); // with the vertex program and the workload's four
+        Assert.Contains(", 0 refused by the driver;", report);
+        return images;
+    }
+
     [SoftwareVulkanTheory]
     [InlineData(false)]
     [InlineData(true)]
-    public void MemoryAndIndexRegistersDrawThePixelsOfTheGlsl(bool vectorLoads)
+    [Trait("ShaderReference", MemoryFamily)]
+    public void MemoryAndIndexRegistersDrawThePixelsOfTheFrozenModules(bool vectorLoads)
     {
         using IDisposable driver = SoftwareVulkan.Use();
-        // not drawn: the offsets 0xFFFFFFF0 and 0x0FFFFFF0, hundreds of MB past the buffer. Their loads are behind a bounds
-        // test, in the GLSL as in the SPIR-V, but drawing them on SwiftShader (no robustBufferAccess) took the test host
-        // down in 1 of 4 to 12 runs, right after them and with the GLSL as well. Their modules are checked above.
-        string[] names = [.. s_memoryPrograms.Keys.Where(name => !name.Contains("store", StringComparison.Ordinal) && !name.Contains("FFFFF", StringComparison.Ordinal))];
-        byte[][] programs = [.. names.Select(name => s_memoryPrograms[name])];
-        List<byte[]> glsl = Render(programs, direct: false, out string glslReport, draw: MemoryScene, adjust: options => options with { VectorLoads = vectorLoads });
-        List<byte[]> spirv = Render(programs, direct: true, out string report, draw: MemoryScene, adjust: options => options with { VectorLoads = vectorLoads });
-        AssertShaderPath($"direct ({programs.Length + 5} direct, 0 by GLSL)", report); // with the vertex program and the workload's four
-        Assert.Contains(", 0 refused by the driver;", glslReport); // every pipeline of both paths was created
-        Assert.Contains(", 0 refused by the driver;", report);
-        string[] different = [.. names.Where((_, i) => !glsl[i].SequenceEqual(spirv[i]))];
-        Assert.True(different.Length == 0, $"{different.Length} of {programs.Length} programs draw other pixels: {string.Join(", ", different)}");
-        int pictures = glsl.Select(image => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(image))).Distinct().Count();
-        Assert.True(pictures >= programs.Length / 3, $"only {pictures} different pictures in {programs.Length} programs");
+        string[] names = DrawnMemoryPrograms;
+        FrozenShaders.Scene scene = MemoryReference(WithLoads(MemoryDrawn, vectorLoads), s_options with { VectorLoads = vectorLoads });
+        (List<byte[]> frozen, List<byte[]> direct) = RenderBoth([.. names.Select(name => s_memoryPrograms[name])], MemoryScene, scene);
+        Assert.Empty(scene.Problems());
+        string[] different = [.. names.Where((_, i) => !frozen[i].SequenceEqual(direct[i]))];
+        Assert.True(different.Length == 0, $"{different.Length} of {names.Length} programs draw other pixels: {string.Join(", ", different)}");
+        int pictures = frozen.Select(image => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(image))).Distinct().Count();
+        Assert.True(pictures >= names.Length / 3, $"only {pictures} different pictures in {names.Length} programs");
+        scene.Keep();
+    }
+
+    /// <summary>The comparison sees a module in the place of another: the two loads that swapped theirs, and only they, differ.</summary>
+    [SoftwareVulkanFact]
+    public void TheMemoryModuleOfAnotherCaseDrawsOtherPixels()
+    {
+        using IDisposable driver = SoftwareVulkan.Use();
+        string[] names = ["mapped word at an immediate offset", "mapped word at offset 0x4", "index 0x1: read"];
+        var swapped = FrozenShaders.Load(MemoryFamily);
+        swapped.Swap(MemoryDrawn, names[0], names[1]);
+        FrozenShaders.Case[] cases = [.. MemoryCases.Where(one => one.Name == FrozenShaders.VertexCase || names.Contains(one.Name))];
+        FrozenShaders.Scene scene = swapped.SceneOf(MemoryDrawn, cases, s_options, compile: null);
+        (List<byte[]> frozen, List<byte[]> direct) = RenderBoth([.. names.Select(name => s_memoryPrograms[name])], MemoryScene, scene);
+        Assert.DoesNotContain(scene.Problems(), problem => !problem.StartsWith("left over", StringComparison.Ordinal)); // the cases not drawn here
+        Assert.Equal([names[0], names[1]], names.Where((_, i) => !frozen[i].SequenceEqual(direct[i])));
     }
 
     /// <summary>The shader path line counts the shaders queued when the workload created its programs although the
@@ -278,16 +388,21 @@ public sealed partial class SpirvDirectParityTests
     /// <summary>Each storing program, then a program that reads the word it stored (a 16- and an 8-bit store share the
     /// second word with the bytes the CPU wrote).</summary>
     [SoftwareVulkanFact]
-    public void StoredMemoryIsReadBackAsWithTheGlsl()
+    [Trait("ShaderReference", MemoryFamily)]
+    public void StoredMemoryIsReadBackAsWithTheFrozenModules()
     {
         using IDisposable driver = SoftwareVulkan.Use();
-        byte[][] programs = StorePrograms();
-        List<byte[]> glsl = Render(programs, direct: false, out _, draw: StoreScene), spirv = Render(programs, direct: true, out string report, draw: StoreScene);
-        AssertShaderPath($"direct ({programs.Length + 5} direct, 0 by GLSL)", report); // with the vertex program and the workload's four
-        string[] different = [.. Enumerable.Range(0, programs.Length).Where(i => !glsl[i].SequenceEqual(spirv[i])).Select(i => i.ToString(System.Globalization.CultureInfo.InvariantCulture))];
+        FrozenShaders.Scene scene = MemoryReference(MemoryStores, s_options);
+        (List<byte[]> frozen, List<byte[]> direct) = RenderBoth(StorePrograms(), StoreScene, scene);
+        Assert.Empty(scene.Problems());
+        string[] different = [.. s_storeNames.Where((_, i) => !frozen[i].SequenceEqual(direct[i]))];
         Assert.True(different.Length == 0, "frames with other pixels: " + string.Join(", ", different));
-        Assert.False(glsl[0].SequenceEqual(glsl[4]), "the stored bytes were not read back");
+        Assert.False(frozen[0].SequenceEqual(frozen[4]), "the stored bytes were not read back");
+        scene.Keep();
     }
+
+    /// <summary>The names of <see cref="StorePrograms"/>.</summary>
+    private static readonly string[] s_storeNames = ["stores of every size", "mapped store", "copied store", "reader of the first word", "reader of the second word"];
 
     /// <summary>The programs of <see cref="StoreScene"/>: three that store, then the two readers.</summary>
     private static byte[][] StorePrograms()
