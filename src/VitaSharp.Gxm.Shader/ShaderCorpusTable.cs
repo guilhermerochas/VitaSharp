@@ -6,13 +6,13 @@ namespace VitaSharp.Core.Gxm.Shader;
 /// <summary>What the translator made of one GXP program, from the best to the worst.</summary>
 public enum ShaderVerdict
 {
-    /// <summary>Translated without a warning and the GLSL compiled to SPIR-V.</summary>
+    /// <summary>Translated without a warning into a SPIR-V module.</summary>
     Ok,
     /// <summary>Compiled, but the translator degraded something (an operand bank, a register, a sampler path).</summary>
     TranslatorWarning,
     /// <summary>Compiled, but an instruction (or an encoding of one) is not implemented: the program runs without it.</summary>
     UnsupportedInstruction,
-    /// <summary>The GLSL the translator wrote does not compile to SPIR-V: the renderer cannot draw with it.</summary>
+    /// <summary>The translator's module is not valid, or its GLSL does not compile to one: the renderer cannot draw with it.</summary>
     InvalidSpirv,
     /// <summary>The translation threw: the draw is dropped.</summary>
     TranslateException,
@@ -79,10 +79,12 @@ public static class ShaderCorpusTable
     /// Translates one program as the renderer does with neutral hints and gives its verdict. <paramref name="compile"/>
     /// (GLSL, is vertex) returns null when the GLSL compiled to SPIR-V, else the compiler's error; null: the SPIR-V is
     /// not checked (no compiler at hand), the verdict is the translator's alone. <paramref name="devices"/>: the devices
-    /// asked whether the program needs the GLSL compiler; null: this process's own options.
+    /// asked whether the program needs the GLSL compiler; null: this process's own options. <paramref name="checkModule"/>
+    /// (null when the module is valid, else the error) judges the translator's own module, and <paramref name="compile"/>
+    /// then only gets the programs without one; null: <paramref name="compile"/> gets every program.
     /// </summary>
     public static ShaderCorpusEntry Evaluate(string title, GxpProgram program, Func<string, bool, string?>? compile,
-        IReadOnlyList<(string Name, ShaderGenerator.DeviceOptions Options)>? devices = null)
+        IReadOnlyList<(string Name, ShaderGenerator.DeviceOptions Options)>? devices = null, Func<byte[], string?>? checkModule = null)
     {
         string stage = program.IsVertex ? "vert" : "frag";
         var hints = new ShaderHints(Enumerable.Repeat(0x0C000000u, 16).ToArray(), [], 0);

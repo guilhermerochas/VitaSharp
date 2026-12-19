@@ -11,8 +11,8 @@ namespace VitaSharp.PerfTools.Mali;
 
 /// <summary>
 /// Estimates the GPU time of replayed frames on a Mali GPU. Every draw is counted by the renderer (vertices from the
-/// dump, fragments from a precise occlusion query: VulkanRenderer.DrawCost.cs); the GLSL the translator generated for
-/// its shaders goes through Arm's Mali Offline Compiler (malioc), cached per shader; a draw costs fragments x the
+/// dump, fragments from a precise occlusion query: VulkanRenderer.DrawCost.cs); the module the translator wrote for each of
+/// its shaders (the GLSL where it wrote none) goes through Arm's Mali Offline Compiler (malioc), cached per shader; a draw costs fragments x the
 /// fragment shader's bound cycles + vertices x the vertex shader's (position + varying variants), spread over the GPU's
 /// cores at its clock, plus the frame's tile load/store bytes over the memory bandwidth. The fp16 what-if recompiles
 /// the shaders with the GXP's half-precision values (and, as an upper bound, every fragment float) relaxed to mediump.
@@ -35,7 +35,7 @@ internal sealed class MaliCost(MaliCost.Settings s)
 
     private readonly string _cacheDir = Path.Combine(s.CacheDir, "malioc", s.Core);
     private readonly List<DrawCostRecord> _draws = new();
-    private IReadOnlyDictionary<(ulong Hash, ulong Hint, bool Vertex), string> _glsl = new Dictionary<(ulong, ulong, bool), string>();
+    private IReadOnlyDictionary<(ulong Hash, ulong Hint, bool Vertex), ToolShader> _shaders = new Dictionary<(ulong, ulong, bool), ToolShader>();
     private IReadOnlyDictionary<long, (long LoadBytes, long StoreBytes)> _tile = new Dictionary<long, (long, long)>();
     private IReadOnlyList<PassCostRecord> _passes = [];
     private IReadOnlyList<CopyCostRecord> _copies = [];
@@ -92,7 +92,7 @@ internal sealed class MaliCost(MaliCost.Settings s)
     /// <summary>At the end of the replay, before the renderer is disposed.</summary>
     public void Capture(VulkanRenderer r)
     {
-        _glsl = new Dictionary<(ulong, ulong, bool), string>(r.DrawCostShaders);
+        _shaders = new Dictionary<(ulong, ulong, bool), ToolShader>(r.DrawCostShaders);
         _tile = new Dictionary<long, (long, long)>(r.DrawCostTileBytes);
         _passes = r.DrawCostPasses.Where(p => p.Present >= s.FirstFrame && p.Present <= s.LastFrame).ToList();
         _copies = r.DrawCostCopies.Where(c => c.Present >= s.FirstFrame && c.Present <= s.LastFrame).ToList();
@@ -111,28 +111,29 @@ internal sealed class MaliCost(MaliCost.Settings s)
 
     private readonly ConcurrentDictionary<string, Lazy<Stats>> _compiled = new();
 
-    private Stats Compile(ulong hash, ulong hint, bool vertex, string variant, string glsl)
+    private Stats Compile(ulong hash, ulong hint, bool vertex, string variant, ToolShader shader)
     {
-        if (glsl.Length == 0)
+        if (shader.Content.Length == 0)
         {
             return new Stats(new double[4], -1, false, 100, 0, 0, "no GLSL");
         }
-        // the GLSL's own hash in the name: a generator or what-if change compiles again
-        string textHash = Convert.ToHexStringLower(System.Security.Cryptography.SHA1.HashData(Encoding.UTF8.GetBytes(glsl)))[..8];
+        // the source's own hash in the name: a generator or what-if change compiles again
+        string textHash = Convert.ToHexStringLower(System.Security.Cryptography.SHA1.HashData(shader.Content))[..8];
         string name = $"{hash:x16}_{hint:x16}{(variant.Length > 0 ? "_" + variant : "")}_{textHash}";
         // one malioc run per name (two workers may ask for the same shader at once)
-        return _compiled.GetOrAdd(name, n => new Lazy<Stats>(() => CompileOnce(n, vertex, glsl))).Value;
+        return _compiled.GetOrAdd(name, n => new Lazy<Stats>(() => CompileOnce(n, shader))).Value;
     }
 
-    private Stats CompileOnce(string name, bool vertex, string glsl)
+    private Stats CompileOnce(string name, ToolShader shader)
     {
-        string src = Path.Combine(_cacheDir, name + (vertex ? ".vert" : ".frag")), json = Path.Combine(_cacheDir, name + ".json");
+        string src = Path.Combine(_cacheDir, shader.FileName(name)), json = Path.Combine(_cacheDir, name + ".json");
         if (File.Exists(json))
         {
             return Parse(File.ReadAllText(json));
         }
 
-        File.WriteAllText(src, glsl);
+        // .vert.spv and .frag.spv: malioc finds the stage and the entry point in the module (its user guide, "Compiling Vulkan shaders")
+        File.WriteAllBytes(src, shader.Content);
         var psi = new ProcessStartInfo(s.Malioc) { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, CreateNoWindow = true };
         foreach (string? a in new[] { "-c", s.Core, "--vulkan", "--format", "json", src })
         {
@@ -281,7 +282,14 @@ internal sealed class MaliCost(MaliCost.Settings s)
         Parallel.ForEach(keys.SelectMany(k => variants.Where(v => v != "allmp" || !k.Item3).Select(v => (k, v))), new ParallelOptions { MaxDegreeOfParallelism = 2 }, kv =>
         {
             ((ulong h, ulong hint, bool vertex), string? v) = kv;
-            string glsl = _glsl.GetValueOrDefault((h, hint, vertex)) ?? "";
+            ToolShader? shader = _shaders.GetValueOrDefault((h, hint, vertex));
+            if (shader != null && shader.MaliocTakesTheModule(editsText: s.Fp16WhatIf))
+            {
+                stats[(h, hint, vertex, v)] = Compile(h, hint, vertex, "", shader);
+                return;
+            }
+
+            string glsl = shader?.Glsl ?? "";
             // Mali Bifrost/Valhall has no clip distances (the device path is FarPlaneDiscard) and malioc crashes on them
             if (vertex)
             {
@@ -295,10 +303,10 @@ internal sealed class MaliCost(MaliCost.Settings s)
                 _ => glsl
             };
             // a variant identical to the base shader compiles under the base name
-            stats[(h, hint, vertex, v)] = Compile(h, hint, vertex, src == glsl ? "" : v, src);
+            stats[(h, hint, vertex, v)] = Compile(h, hint, vertex, src == glsl ? "" : v, new ToolShader(null, src, null, vertex));
         });
         Stats S(ulong h, ulong hint, bool vertex, string v) => stats.TryGetValue((h, hint, vertex, v), out Stats? st) ? st : stats[(h, hint, vertex, "")];
-        sb.AppendLine($"{keys.Count} shaders ({keys.Count(k => k.Item3)} vertex, {keys.Count(k => !k.Item3)} fragment), malioc {sw.Elapsed.TotalSeconds:F1} s (cached in {_cacheDir})");
+        sb.AppendLine($"{keys.Count} shaders ({keys.Count(k => k.Item3)} vertex, {keys.Count(k => !k.Item3)} fragment; {keys.Count(k => _shaders.GetValueOrDefault(k)?.MaliocTakesTheModule(s.Fp16WhatIf) == true)} as the translator's SPIR-V, the others as GLSL), malioc {sw.Elapsed.TotalSeconds:F1} s (cached in {_cacheDir})");
         foreach (((ulong, ulong, bool) k, Stats st) e in keys.Select(k => (k, st: S(k.Item1, k.Item2, k.Item3, ""))).Where(x => x.st.Error != null).Take(10))
         {
             sb.AppendLine($"  malioc failed on {e.k.Item1:x16}/{e.k.Item2:x16} {(e.k.Item3 ? "vert" : "frag")}: {e.st.Error}");
