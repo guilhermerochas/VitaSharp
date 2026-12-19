@@ -261,6 +261,10 @@ public sealed class HostServices : IDisposable
     /// <summary>The PC on the USB cable for the system's MTP service (<see cref="Util.EnvVars.UsbHost"/>); null = none (the
     /// default: cable unplugged, as a PS Vita alone).</summary>
     public UsbMtpHost? UsbHost { get; set; } = UsbMtpHost.FromEnvironment(Util.EnvVars.UsbHost);
+
+    /// <summary>The devices on the PS TV's USB host port; null = none (the default).</summary>
+    public UsbHostPort? UsbHostPort { get; set; }
+
     /// <summary>The Wi-Fi's ad hoc mode between emulator instances (the LAN medium, <see cref="UdpAdhocMedium"/>); null =
     /// off (the default: ad hoc finds no one, as a Vita alone).</summary>
     public AdhocMedium? Adhoc { get; set; }
