@@ -1,9 +1,11 @@
 using Microsoft.Win32.SafeHandles;
 using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
 
 namespace VitaSharp.HostDevices;
 
 /// <summary>HID devices on Windows: the configuration manager's list, and files that are read.</summary>
+[SupportedOSPlatform("windows")]
 internal sealed unsafe partial class HidWindows : IHidSystem
 {
     private const int Ok = 0, BufferTooSmall = 26, Attempts = 3;
