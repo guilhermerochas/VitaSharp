@@ -279,8 +279,8 @@ public sealed class ContentManagerWifiTests : IDisposable
         int pairing = CallNet("sceNetSocket", LibmtpSocket, 2, 1, 0);
         Assert.Equal(0, CallNet("sceNetConnect", pairing, Address(IPAddress.Loopback, pc.RequestPort), 16u));
         Assert.Equal("200", Ask(pairing, "SHOWPIN * HTTP/1.1\r\n\r\n"));
-        Assert.Equal("605", Ask(pairing, "REGISTER * HTTP/1.1\r\npin-code:00000000\r\n\r\n"));
-        Assert.Equal("content manager: no PC; last operation REGISTER, last code 605", Line);
+        Assert.Equal("610", Ask(pairing, "REGISTER * HTTP/1.1\r\npin-code:00000000\r\n\r\n"));
+        Assert.Equal("content manager: no PC; last operation REGISTER, last code 610", Line);
         Assert.Equal("200", Ask(pairing, $"REGISTER * HTTP/1.1\r\npin-code:{ScriptedContentManagerPc.PairingCode}\r\n\r\n"));
         Assert.DoesNotContain(ScriptedContentManagerPc.PairingCode, Line);
         Assert.DoesNotContain(ScriptedContentManagerPc.PcName, Line);
@@ -405,6 +405,9 @@ public sealed class ContentManagerWifiTests : IDisposable
         return data.ToArray();
     }
 
+    /// <summary>The parameters of the last operation <see cref="Serve"/> answered.</summary>
+    private uint[] _served = [];
+
     /// <summary>The console's side of one operation of the PC: the data the PC sent with it, after the console's own data
     /// and response went back.</summary>
     private byte[] Serve(int command, ushort operation, uint[] answer, byte[]? data = null)
@@ -412,6 +415,7 @@ public sealed class ContentManagerWifiTests : IDisposable
         (uint type, byte[] request) = ReadPacket(command);
         Assert.Equal(6u, type);
         Assert.Equal(operation, BinaryPrimitives.ReadUInt16LittleEndian(request.AsSpan(4)));
+        _served = [.. request[10..].Chunk(4).Select(value => BitConverter.ToUInt32(value))];
         byte[] transaction = request[6..10], sent = [];
         if (BinaryPrimitives.ReadUInt32LittleEndian(request) == 2)
         {
@@ -494,6 +498,82 @@ public sealed class ContentManagerWifiTests : IDisposable
                 Assert.Equal(files[i].Content, content);
                 Assert.DoesNotContain("generated", Line);
             }
+        }
+    }
+
+    /// <summary>The whole conversation with QCMA 0.4.1, in its order: the connection request answered with 210, the
+    /// connection back, what each side is, a photo to the console and the same one back, each request reported by its id.
+    /// </summary>
+    [Fact]
+    public async Task ASessionInTheOrderOfQcmaCopiesAPhotoBothWays()
+    {
+        const uint Import = 1, Export = 2, Folder = 0x80, Handle = 0x100;
+        const uint NoThumbnail = 0xA004;
+        byte[] computer = RandomNumberGenerator.GetBytes(300), capabilities = RandomNumberGenerator.GetBytes(700), info = RandomNumberGenerator.GetBytes(500);
+        (MtpObject description, byte[] photo) = Generated(MtpObject.Undefined, "generated photo.jpg", 200_001);
+        using var pc = new ScriptedContentManagerPc();
+        (int listener, int port) = Listen();
+        Task console = Task.Run(() =>
+        {
+            int request = CallNet("sceNetSocket", LibmtpSocket, 2, 1, 0);
+            Assert.Equal(0, CallNet("sceNetConnect", request, Address(IPAddress.Loopback, pc.RequestPort), 16u));
+            Assert.Equal("210", Ask(request, $"CONNECT * HTTP/1.1\r\ndevice-id:0011223344556677\r\ndevice-port:{port}\r\n\r\n"));
+            byte[] standby = "STANDBY * HTTP/1.1\r\n\r\n"u8.ToArray();
+            Assert.Equal(standby.Length, Send(request, standby));
+            Assert.Equal(0, CallNet("sceNetSocketClose", request));
+
+            (int command, int events) = AcceptPc(listener);
+            Serve(command, MtpInitiator.OpenSession, []);
+            Serve(command, MtpInitiator.GetVitaInfo, [], info);
+            Assert.Equal(computer, Serve(command, MtpInitiator.SendInitiatorInfo, []));
+            Serve(command, MtpInitiator.GetVitaCapabilityInfo, [], info);
+            Assert.Equal(capabilities, Serve(command, MtpInitiator.SendPcCapabilityInfo, []));
+            Serve(command, MtpInitiator.SendHostStatus, []);
+            Assert.Equal([MtpInitiator.HostConnected], _served);
+
+            Notify(events, MtpInitiator.EventImport, Import, 7, Folder);
+            MtpObject received = MtpObject.FromDataset(Serve(command, MtpInitiator.SendObjectInfo, [MtpInitiator.DefaultStorage, Folder, Handle]));
+            Assert.Equal([MtpInitiator.DefaultStorage, Folder], _served);
+            Assert.Equal(description, received);
+            byte[] content = Serve(command, MtpInitiator.SendObject, []);
+            Serve(command, MtpInitiator.ReportResult, []);
+            Assert.Equal([Import, MtpInitiator.Done, Handle], _served);
+            Serve(command, MtpInitiator.ReportResult, []);
+            Assert.Equal([Import, NoThumbnail], _served);
+
+            Notify(events, MtpInitiator.EventExport, Export);
+            Serve(command, MtpInitiator.GetTreatObject, [], [2, 0, 0, 0, 0, 0, 0, 0, .. BitConverter.GetBytes(Handle)]);
+            Assert.Equal([Export], _served);
+            Serve(command, MtpInitiator.GetObjectPropertyValue, [], BitConverter.GetBytes(received.Format));
+            Assert.Equal([Handle, MtpInitiator.FormatProperty], _served);
+            Serve(command, MtpInitiator.GetObjectPropertyValue, [], [(byte)(received.Name.Length + 1), .. Encoding.Unicode.GetBytes(received.Name + '\0')]);
+            Assert.Equal([Handle, MtpInitiator.NameProperty], _served);
+            Serve(command, MtpInitiator.GetObjectPropertyValue, [], BitConverter.GetBytes((ulong)received.Size));
+            Assert.Equal([Handle, MtpInitiator.SizeProperty], _served);
+            Serve(command, MtpInitiator.GetObject, [], content);
+            Serve(command, MtpInitiator.ReportResult, []);
+            Assert.Equal([Export, MtpInitiator.Done], _served);
+        });
+        await BothSidesAsync(pc, console, PcSide());
+        Assert.Equal("content manager: connected; last operation MTP 0x9518, last code 0x2001, last event 0xC122", Line);
+
+        async Task PcSide()
+        {
+            await pc.ConnectBackAsync();
+            MtpInitiator initiator = pc.Initiator;
+            await initiator.StartSessionAsync(computer, capabilities);
+            (ushort code, uint[] parameters) = await pc.ReadEventAsync();
+            Assert.Equal(MtpInitiator.EventImport, code);
+            uint handle = await initiator.SendFileAsync(parameters[2], description, photo);
+            await initiator.ReportAsync(parameters[0], MtpInitiator.Done, handle);
+            await initiator.ReportAsync(parameters[0], (ushort)NoThumbnail);
+            (code, parameters) = await pc.ReadEventAsync();
+            Assert.Equal(MtpInitiator.EventExport, code);
+            byte[] treated = (await initiator.OperationAsync(MtpInitiator.GetTreatObject, [parameters[0]])).Data;
+            (MtpObject returned, byte[] content) = await initiator.ReceiveFileByPropertiesAsync(BitConverter.ToUInt32(treated, 8));
+            Assert.Equal(description, returned);
+            Assert.Equal(photo, content);
+            await initiator.ReportAsync(parameters[0], MtpInitiator.Done);
         }
     }
 

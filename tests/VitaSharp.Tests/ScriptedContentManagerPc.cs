@@ -9,7 +9,8 @@ namespace VitaSharp.Tests;
 /// <summary>
 /// A PC of the Content Manager's Wi-Fi protocol, scripted for the tests and on 127.0.0.1 only: it answers the console's
 /// search, its pairing requests and its connection request, then opens the two PTP/IP connections the console waits for
-/// and sends MTP operations. Written from the messages libmtp 3.74 sends and expects.
+/// and sends MTP operations. Written from the messages libmtp 3.74 sends and expects, with the answers and the order of
+/// QCMA 0.4.1, the program most people use.
 /// </summary>
 internal sealed class ScriptedContentManagerPc : IDisposable
 {
@@ -21,12 +22,15 @@ internal sealed class ScriptedContentManagerPc : IDisposable
     public const ushort EventCount = MtpInitiator.EventCount, EventList = MtpInitiator.EventList, EventImport = MtpInitiator.EventImport;
     public const uint DefaultStorage = MtpInitiator.DefaultStorage;
 
-    private const int Ok = 200, WrongCode = 605;
+    /// <summary>The status of each answer: a request done, a console accepted, and a code that is wrong or was never asked
+    /// for (libmtp 3.74 reads 610 as "invalid pin"; 605 is its "not registered", an answer to CONNECT).</summary>
+    private const int Ok = 200, Accepted = 210, WrongCode = 610;
 
     private readonly UdpClient _search;
     private readonly TcpListener _requests = new(IPAddress.Loopback, 0);
     private readonly CancellationTokenSource _stop = new();
     private readonly List<string> _seen = [];
+    private readonly TaskCompletionSource<int> _standby = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private MtpInitiator? _initiator;
 
     public ScriptedContentManagerPc()
@@ -73,6 +77,13 @@ internal sealed class ScriptedContentManagerPc : IDisposable
         await transport.ConnectAsync(devicePort);
     }
 
+    /// <summary>Connects back as the pairing ends: once the console sent STANDBY and closed its connection, to the port it
+    /// gave in CONNECT. QCMA waits a second more; the console must not need it.</summary>
+    public async Task ConnectBackAsync()
+    {
+        await ConnectAsync(await _standby.Task.WaitAsync(TimeSpan.FromMinutes(2)));
+    }
+
     /// <summary>The next thing the console asks for: its code and its parameters.</summary>
     public async Task<(ushort Code, uint[] Parameters)> ReadEventAsync()
     {
@@ -101,8 +112,7 @@ internal sealed class ScriptedContentManagerPc : IDisposable
                 Note(Encoding.ASCII.GetString(search.Buffer));
                 string answer = "HTTP/1.1 200 OK\r\nhost-id:00112233-4455-6677-8899-aabbccddeeff\r\nhost-type:win\r\n"
                     + $"host-name:{PcName}\r\nhost-mtp-protocol-version:01900010\r\nhost-request-port:{RequestPort}\r\n"
-                    + "host-wireless-protocol-version:01000000\r\nhost-mac-address:001122334455\r\n"
-                    + "host-supported-device:PS Vita, PS Vita TV\r\n\r\n\0";
+                    + "host-wireless-protocol-version:01000000\r\nhost-supported-device:PS Vita, PS Vita TV\r\n\0";
                 await _search.SendAsync(Encoding.ASCII.GetBytes(answer), search.RemoteEndPoint, _stop.Token);
             }
         }
@@ -128,11 +138,14 @@ internal sealed class ScriptedContentManagerPc : IDisposable
         }
     }
 
-    /// <summary>One connection of the console: it sends REGISTER on the same one as SHOWPIN, and STANDBY after CONNECT.</summary>
+    /// <summary>One connection of the console: it sends REGISTER on the same one as SHOWPIN, and STANDBY after CONNECT.
+    /// </summary>
     private async Task AnswerConsole(TcpClient console)
     {
         using TcpClient connection = console;
         byte[] buffer = new byte[2048];
+        bool codeShown = false, standby = false;
+        int devicePort = 0;
         try
         {
             int read;
@@ -140,19 +153,46 @@ internal sealed class ScriptedContentManagerPc : IDisposable
             {
                 string request = Encoding.ASCII.GetString(buffer, 0, read);
                 string verb = Note(request);
-                if (verb is "STANDBY" or "REGISTERRESULT")
+                int status = Ok;
+                switch (verb)
                 {
-                    continue;
+                    case "SHOWPIN":
+                        codeShown = true;
+                        break;
+                    case "REGISTER":
+                        status = codeShown && request.Contains($"pin-code:{PairingCode}\r\n", StringComparison.Ordinal) ? Ok : WrongCode;
+                        break;
+                    case "CONNECT":
+                        devicePort = DevicePort(request);
+                        status = Accepted;
+                        break;
+                    case "STANDBY":
+                        standby = true;
+                        continue;
+                    default:
+                        continue; // REGISTERRESULT, REGISTERCANCEL: no answer
                 }
 
-                int status = verb == "REGISTER" && !request.Contains($"pin-code:{PairingCode}\r\n", StringComparison.Ordinal) ? WrongCode : Ok;
-                await connection.GetStream().WriteAsync(Encoding.ASCII.GetBytes($"HTTP/1.1 {status} {(status == Ok ? "OK" : "NG")}\r\n\r\n\0"), _stop.Token);
+                await connection.GetStream().WriteAsync(Encoding.ASCII.GetBytes($"HTTP/1.1 {status} {(status == WrongCode ? "NG" : "OK")}\r\n\0"), _stop.Token);
+            }
+
+            if (standby)
+            {
+                _standby.TrySetResult(devicePort);
             }
         }
         catch (Exception e) when (e is OperationCanceledException or ObjectDisposedException or IOException)
         {
             // the console closed the connection, or the test ended
         }
+    }
+
+    private static int DevicePort(string request)
+    {
+        const string Field = "device-port:";
+        int start = request.IndexOf(Field, StringComparison.Ordinal) + Field.Length;
+        int end = request.IndexOf('\r', start);
+        return int.Parse(request.AsSpan(start, end - start), System.Globalization.CultureInfo.InvariantCulture);
     }
 
     private string Note(string request)
