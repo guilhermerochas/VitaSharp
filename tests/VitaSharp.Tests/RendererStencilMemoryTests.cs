@@ -779,7 +779,7 @@ public sealed class RendererStencilMemoryTests(GuestMemoryFixture fx)
         Assert.True(Convert.ToHexString(memory) == want, $"stencil 0 EQUAL {reference}: memory {Convert.ToHexString(memory)}, want {want}");
     }
 
-    /// <summary>The GLSL side of the same rule, and which programs it changes: only fragment programs that store, and of
+    /// <summary>The shader side of the same rule, and which programs it changes: only fragment programs that store, and of
     /// those not the ones that discard or write their depth. The option is part of the cache key of the storing fragment
     /// programs alone, so no other cached shader is rebuilt.</summary>
     [Fact]
@@ -792,20 +792,20 @@ public sealed class RendererStencilMemoryTests(GuestMemoryFixture fx)
         GeneratedShader writingDepth = Translate([store, UsseEncoding.Encode(DepthfPattern)]);
 
         Assert.True(storing.WritesMemory);
-        Assert.Contains("layout(early_fragment_tests) in;", storing.Glsl, StringComparison.Ordinal);
+        Assert.True(SpirvModules.Read(storing).HasMode(SpirvModules.EarlyFragmentTests));
         Assert.NotEqual(0ul, storing.OptionsRead & EarlyTestsWithStores);
 
         Assert.False(reading.WritesMemory);
-        Assert.DoesNotContain("early_fragment_tests", reading.Glsl, StringComparison.Ordinal);
+        Assert.False(SpirvModules.Read(reading).HasMode(SpirvModules.EarlyFragmentTests));
         Assert.Equal(0ul, reading.OptionsRead & EarlyTestsWithStores);
 
         Assert.True(discarding.WritesMemory);
-        Assert.Contains("discard;", discarding.Glsl, StringComparison.Ordinal);
-        Assert.DoesNotContain("early_fragment_tests", discarding.Glsl, StringComparison.Ordinal);
+        Assert.NotEmpty(SpirvModules.Read(discarding).Find(SpirvOp.Kill));
+        Assert.False(SpirvModules.Read(discarding).HasMode(SpirvModules.EarlyFragmentTests));
 
         Assert.True(writingDepth.WritesMemory);
         Assert.True(writingDepth.WritesDepth);
-        Assert.DoesNotContain("early_fragment_tests", writingDepth.Glsl, StringComparison.Ordinal);
+        Assert.False(SpirvModules.Read(writingDepth).HasMode(SpirvModules.EarlyFragmentTests));
     }
 
     /// <summary>The F8 scene lines name where each scene's stencil came from; a load that missed a program's stores
@@ -824,7 +824,7 @@ public sealed class RendererStencilMemoryTests(GuestMemoryFixture fx)
     private static GeneratedShader Translate(ulong[] code)
     {
         var program = new GxpProgram(RendererMemoryStoreTests.BufferProgramGxp(code, nativeColour: false), 0x81000000);
-        return ShaderGenerator.Generate(program, new ShaderHints([], [], 0, false, 0));
+        return ShaderGenerator.Generate(program, new ShaderHints([], [], 0, false, 0), ShaderGenerator.CaptureDeviceOptions(), spirvDirect: true);
     }
 
     /// <summary>
