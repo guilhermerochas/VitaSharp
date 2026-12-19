@@ -235,7 +235,7 @@ public sealed record CustomTheme(string Title, string Provider, int ContentVersi
             return;
         }
 
-        using ShellDatabaseClaim? claim = ShellDatabaseClaim.TryTake(fsRoot);
+        using var claim = ShellDatabaseClaim.TryTake(fsRoot);
         if (claim == null)
         {
             log("theme: installed, not listed yet (the Vita System is running)");
