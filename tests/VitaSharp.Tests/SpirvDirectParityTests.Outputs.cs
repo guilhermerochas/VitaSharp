@@ -31,7 +31,7 @@ public sealed partial class SpirvDirectParityTests
                     GeneratedShader shader = Direct(OutputGxp(type, components), new ShaderHints([], [], format, FloatBitsOutput: floatBits), s_options);
                     AssertValid(shader, $"{type} x{components} format {format:X8} float bits {floatBits}");
                     var module = PixelModule.Of(shader);
-                    colours.UnionWith(type == ParamType.U32 ? [module.Colour] : module.Reader.ValuesOf("out0"));
+                    colours.UnionWith(shader.RawColorBits != 0 ? [module.Colour] : module.Reader.ValuesOf("out0"));
                 }
             }
         }

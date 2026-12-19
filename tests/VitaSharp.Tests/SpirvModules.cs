@@ -117,7 +117,7 @@ internal static class SpirvModules
         uint[] jumps = [.. reader.Find(SpirvOp.Branch).Select(jump => jump.Operands[0])];
         (string Name, int Count)[] kinds =
         [
-            ("if", alone), ("if-else", withElse), ("break", jumps.Count(ends.Contains)), ("continue", jumps.Count(rounds.Contains)),
+            ("if", alone), ("if-else", withElse), ("break", jumps.Count(target => ends.Contains(target))), ("continue", jumps.Count(target => rounds.Contains(target))),
             ("discard", reader.Find(SpirvOp.Kill).Count()),
         ];
         return string.Join(", ", kinds.Where(kind => kind.Count > 0).Select(kind => $"{kind.Name} {kind.Count}"));

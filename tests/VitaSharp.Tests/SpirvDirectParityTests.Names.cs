@@ -241,7 +241,7 @@ public sealed partial class SpirvDirectParityTests
     /// and of a loop's rounds are written more than once.</summary>
     private static string[] CopiesOfNames(SpirvReader module)
     {
-        var stores = module.Find(SpirvOp.Store).ToLookup(store => store.Operands[0]);
+        ILookup<uint, SpirvInstruction> stores = module.Find(SpirvOp.Store).ToLookup(store => store.Operands[0]);
         return
         [
             .. module.Find(SpirvOp.Variable).Where(variable => (SpirvStorage)variable.Operands[0] == SpirvStorage.Function)
