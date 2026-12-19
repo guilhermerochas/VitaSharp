@@ -15,13 +15,13 @@ public sealed class FrozenShadersTests : IDisposable
     {
         ["flow"] = (SpirvDirectParityTests.FlowCases, 25),
         ["framebuffer"] = (SpirvDirectParityTests.FramebufferCases, 62),
-        ["profiles"] = (SpirvDirectParityTests.ProfilesCases, 34),
-        ["base"] = (SpirvDirectParityTests.BaseCases, 0),
-        ["alu"] = (SpirvDirectParityTests.AluCases, 0),
+        ["profiles"] = (SpirvDirectParityTests.ProfilesCases, 58),
+        ["base"] = (SpirvDirectParityTests.BaseCases, 30),
+        ["alu"] = (SpirvDirectParityTests.AluCases, 160),
         ["memory"] = (SpirvDirectParityTests.MemoryCases, 136),
         ["textures"] = (SpirvDirectParityTests.TextureCases, 67),
         ["colour"] = (SpirvDirectParityTests.ColourCases, 297),
-        ["inputs"] = (SpirvDirectParityTests.InputCases, 14), // 13 attributes in five programs, and their fragment program
+        ["inputs"] = (SpirvDirectParityTests.InputCases, 15), // 13 attributes in five programs, and their fragment program
     };
 
     private static readonly byte[] s_gxp = RendererTextureTests.VertexGxp();

@@ -196,7 +196,7 @@ public sealed partial class SpirvDirectParityTests
             ? s_deviceProfiles.Single(profile => profile.Name == "Mali").Options
             : s_options with { FarPlane = ShaderGenerator.FarPlaneClip.Discard };
         string[] names = [.. s_planeSets.Select(planes => $"planes {planes:X2}"), "own depth across the far plane"];
-        void Draw(HleHarness harness, RendererTextureTests.Workload workload, Gxm gxm)
+        static void Draw(HleHarness harness, RendererTextureTests.Workload workload, Gxm gxm)
         {
             uint texture = Texture(harness, gxm, TexBase.U8U8U8U8, cube: false);
             uint triangle = RendererNearPlaneTests.Triangle(harness, 0.5f, [1, 2, 3]), plain = workload.Vp;
