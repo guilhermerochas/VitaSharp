@@ -110,7 +110,7 @@ public sealed class FragmentClipTests
         Assert.DoesNotContain(fragment.Variables().Keys, name => name is "in0" or "in15");
         Assert.DoesNotContain(Module(Vertex(0), Hints(0), mode).Variables().Keys, name => name is "out0" or "out15");
         // the paired variant differs from it by the varying and the discard only
-        var left = fragment.Lines().ToList();
+        List<string> left = fragment.Lines().ToList();
         string[] added = [.. Module(sampling, Hints(0x01), mode).Lines().Where(line => !left.Remove(line))];
         Assert.Equal(["Input float4 in15", $"if {Outside(1)}", "Kill"], added);
         Assert.Empty(left);
