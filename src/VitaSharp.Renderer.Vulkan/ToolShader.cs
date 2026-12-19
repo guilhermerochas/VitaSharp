@@ -14,7 +14,7 @@ namespace VitaSharp.Renderer.Vulkan;
 public sealed record ToolShader(byte[]? Spirv, string Glsl, string? GlslReason, bool IsVertex)
 {
     /// <summary>The shader of a translation.</summary>
-    public static ToolShader Of(GeneratedShader shader) => new(null, shader.Glsl, shader.GlslReason, shader.IsVertex);
+    public static ToolShader Of(GeneratedShader shader) => new(shader.Spirv, shader.Glsl, shader.GlslReason, shader.IsVertex);
 
     /// <summary>The shader of a translation, or null for one read from a shader pack, which keeps neither the module nor
     /// the GLSL with it.</summary>

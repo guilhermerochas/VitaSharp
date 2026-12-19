@@ -92,7 +92,7 @@ public static class ShaderCorpusTable
         string needsGlsl;
         try
         {
-            generated = ShaderGenerator.Generate(program, hints, ShaderGenerator.CaptureDeviceOptions(), spirvDirect: devices == null);
+            generated = ShaderGenerator.Generate(program, hints, ShaderGenerator.CaptureDeviceOptions(), spirvDirect: devices == null || checkModule != null);
             needsGlsl = Clean(devices == null ? generated.GlslReason ?? "" : NeedsGlslOn(devices, program, hints));
         }
         catch (Exception ex)
@@ -101,7 +101,7 @@ public static class ShaderCorpusTable
         }
 
         string warnings = Clean(string.Join("; ", generated.Warnings.Order(StringComparer.Ordinal)));
-        string? error = compile?.Invoke(generated.Glsl, generated.IsVertex);
+        string? error = checkModule != null && generated.Spirv is { } module ? checkModule(module) : compile?.Invoke(generated.Glsl, generated.IsVertex);
         if (error != null)
         {
             return new ShaderCorpusEntry(title, program.Hash, stage, ShaderVerdict.InvalidSpirv, Clean(FirstLine(error)), needsGlsl);

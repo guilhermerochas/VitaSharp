@@ -208,16 +208,18 @@ public sealed unsafe partial class VulkanRenderer
         return e;
     }
 
-    /// <summary>Writes the GLSL of every translated shader as HASH_HINT.vert|frag (the files a variant edits).</summary>
+    /// <summary>Writes every translated shader as HASH_HINT.vert.spv|frag.spv, the module the renderer draws with, or as
+    /// HASH_HINT.vert|frag (GLSL) when the translator wrote none: the files a variant edits. Never both: the bench takes the
+    /// .spv first, so a changed GLSL beside it would do nothing.</summary>
     public int DevDumpShaders(string dir)
     {
         Directory.CreateDirectory(dir);
         int n = 0;
         foreach (var (k, m) in _modules)
         {
-            if (m.Gen is { Glsl.Length: > 0 } g)
+            if (ToolShader.OfTranslated(m.Gen) is { } shader)
             {
-                File.WriteAllText(Path.Combine(dir, $"{k.Item1:X16}_{k.Item2:X16}.{(g.IsVertex ? "vert" : "frag")}"), g.Glsl);
+                File.WriteAllBytes(Path.Combine(dir, shader.FileName($"{k.Item1:X16}_{k.Item2:X16}")), shader.Content);
                 n++;
             }
         }

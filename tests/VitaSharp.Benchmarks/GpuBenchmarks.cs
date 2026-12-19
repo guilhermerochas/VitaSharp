@@ -78,7 +78,7 @@ public class GpuWorkerBenchmarks
 }
 
 /// <summary>
-/// USSE -> GLSL translation (<see cref="ShaderGenerator.Generate"/>, before shaderc) of every distinct vertex and
+/// USSE -> SPIR-V translation (<see cref="ShaderGenerator.Generate(GxpProgram, ShaderHints, in ShaderGenerator.DeviceOptions, bool)"/>, the module the renderer draws with) of every distinct vertex and
 /// fragment program a GPU dump draws with (<see cref="Core.Util.EnvVars.BenchDump"/>), with the default hints of the
 /// shader-test command. One operation = the whole set (the cost of a cold shader cache's translation step).
 /// </summary>
@@ -125,12 +125,13 @@ public class ShaderTranslationBenchmarks
     [Benchmark]
     public int TranslateAll()
     {
-        int chars = 0;
+        ShaderGenerator.DeviceOptions options = ShaderGenerator.CaptureDeviceOptions();
+        int bytes = 0;
         foreach (GxpProgram p in _programs)
         {
-            chars += ShaderGenerator.Generate(p, _hints).Glsl.Length;
+            bytes += ShaderGenerator.Generate(p, _hints, options, spirvDirect: true).Spirv?.Length ?? 0; // null: left to the GLSL compiler
         }
 
-        return chars;
+        return bytes;
     }
 }

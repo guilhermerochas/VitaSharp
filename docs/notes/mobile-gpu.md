@@ -336,14 +336,19 @@ dotnet build tools/VitaSharp.PerfTools -c Release -m:2 -o <dir>
   install). Found through `--malioc`, `VITASHARP_MALIOC`, `PATH`, or `%ProgramFiles%\Arm\Arm Performance Studio*\mali_offline_compiler`.
 - **Per draw** (`VulkanRenderer.DrawCost.cs`): a precise occlusion query around each draw (draws with a GXM visibility
   test reuse theirs, made precise while the sink is set) gives the samples that passed depth/stencil; vertices are index
-  count x instances (an upper bound: no post-transform cache). The GLSL of both shaders is kept per (program hash, hint
-  key) as drawn (the variant actually used). Keep the default fresh `--shader-cache` (`<out>/shadercache`): shaders
-  loaded from an existing pack have no GLSL and are regenerated with the default hints, which may not be the variant drawn.
-- **malioc** (`Mali/MaliCost.cs`): `malioc -c <core> --vulkan --format json` on every shader, two processes at a time
+  count x instances (an upper bound: no post-transform cache). Both shaders are kept per (program hash, hint
+  key) as drawn (the variant actually used): the translator's SPIR-V module and its GLSL. Keep the default fresh
+  `--shader-cache` (`<out>/shadercache`): shaders loaded from an existing pack have neither and are translated again with
+  the default hints, which may not be the variant drawn.
+- **malioc** (`Mali/MaliCost.cs`): `malioc -c <core> --vulkan --format json` on the module of every shader
+  (`.vert.spv`, `.frag.spv`: malioc takes a Vulkan SPIR-V module and finds its stage and entry point, user guide 8.2,
+  "Compiling Vulkan shaders"), or on its GLSL where the translator wrote no module, where the vertex shader writes
+  `gl_ClipDistance` and with `--fp16-whatif`, which edits the text (the base too, so that both come from one
+  compiler); two processes at a time
   (each with its own TEMP: malioc writes a fixed temp file name), cached in
-  `<shader-cache>/malioc/<core>/<hash>_<hint>[_variant]_<sha1 of the GLSL>.json`. A shader's cost is the bound unit
+  `<shader-cache>/malioc/<core>/<hash>_<hint>[_variant]_<sha1 of the module or GLSL>.json`. A shader's cost is the bound unit
   (max of arithmetic, load/store, varying, texture) of the longest path (the total when the path is unbounded); a
-  vertex shader adds its position and varying variants. `gl_ClipDistance` writes are removed first: Mali has no clip
+  vertex shader adds its position and varying variants. `gl_ClipDistance` writes are removed from the GLSL first: Mali has no clip
   distances (the device uses `FarPlaneDiscard`) and malioc 2026.3 crashes on them. The replay uses `--gpu-profile mali`
   by default, so the fragment shaders are the device's.
 - **Estimate**: draw = fragments (samples / samples per pixel) x fragment cycles + vertices x vertex cycles, over

@@ -23,8 +23,10 @@ VitaSharp.Desktop shadercorpus compare <old.tsv> <new.tsv>
   the entries of the application folders of the firmware's layout (`FirmwareLayout`): `vs0:app`, `ux0:app`,
   `gro0:app`, `ux0:patch`, `grw0:patch`. Each title's files are scanned by `GxpScanner` (loose `.gxp`, programs
   linked into the executable and modules after decryption, programs stored uncompressed in the game's archives).
-- Each program is translated with neutral hints (as `shadertest` does) and its GLSL compiled with shaderc (the bundled
-  library; see the README's build section for each OS).
+- Each program is translated with neutral hints (as `shadertest` does) and the module the translator writes is
+  checked with `spirv-val`, when it is in `VULKAN_SDK` or on the PATH (see [development.md](../development.md) for each OS);
+  without it the modules are taken as they are, and the command says so. Only a program the translator writes no module for
+  (`needs-glsl`) has its GLSL compiled with shaderc.
 - `--keep-gxp` also keeps each distinct program as `gxp/<hash>.gxp` next to the table (local only, for later steps).
 - Run it as heavy work (it compiles a few thousand shaders).
 
@@ -52,10 +54,10 @@ line counts those programs by reason.
 
 | Verdict | Meaning |
 |---|---|
-| `ok` | translated without a warning, the GLSL compiles to SPIR-V |
+| `ok` | translated without a warning into a module |
 | `warning` | compiles, but the translator degraded an operand (unknown register bank, index register past its two, no sampler at an SA...) |
 | `unsupported-instruction` | compiles, but an instruction or an encoding of one is not implemented (the translator's `UnsupportedInstructions`: an unhandled opcode, an ALU, VLDST, VBW, VTST or VTSTMSK operation it does not know); the program runs without it |
-| `invalid-spirv` | the GLSL does not compile: the renderer cannot draw with the program |
+| `invalid-spirv` | `spirv-val` refuses the module, or the GLSL of a program without one does not compile: the renderer cannot draw with the program |
 | `translate-exception` | the translation threw: the draw is dropped |
 
 ## Comparing two builds
