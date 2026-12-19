@@ -367,6 +367,14 @@ Found in this round (not fixed):
   It asks np_manager NID_B24FC028 whether the console has an account and NID_DDF30B0E for its sign-in id and account id,
   which it gives to the PC; with `--psn=on` both now answer with the emulated account (not repeated with the app yet).
   Copying a file was not reached.
+- QCMA 0.4.1 and VitaMTP against this (read in their public code and in libmtp 3.74, not run): the search answer has the
+  six fields libmtp asks for (0x81012F8E), wireless version 1000000 (the only one it accepts, 0x810098AE) and protocol
+  1900010. QCMA holds port 9309 (UDP and TCP); the console only sends to it, so both fit in one PC. QCMA connects to
+  port 999 of the address the requests came from, not of one the console tells. It refuses a wrong code with 610
+  (the tests' PC: 605) and accepts CONNECT with 210. The search also goes to 127.0.0.1, so it does not depend on a
+  broadcast coming back to the same PC.
+- The Wi-Fi state (`Kernel/WlanState.cs`) is one for the system and starts from /CONFIG/NET/wifi_flag and
+  /CONFIG/SYSTEM/flight_mode (only with `--net=real`): airplane mode turned on in Settings holds in the Content Manager.
 - (Fixed) Email (NPXS10072) "database from another PS Vita" (C2-14818-2) was not an ID mismatch: the app writes
   ux0:email/app/email_param.ini first (on a Vita that fails while ux0:email does not exist), then checks ux0:email and
   ux0:email/app/email_id.dat. `sceIoOpen` with O_CREAT made the missing folders, so the app found ux0:email without its

@@ -1,4 +1,4 @@
-<!-- pair: user-guide.pt-BR.md sha256=f8c3d5acdfae130415e97dc9e14946a0b1d2b61e47ed4418d7f21caf01e0bd9c -->
+<!-- pair: user-guide.pt-BR.md sha256=046bab561a9f9722a3596afdc2cf6635295822a79ed151bae9afc5923428b46c -->
 # User guide
 
 **English** | [Português](user-guide.pt-BR.md)
@@ -225,6 +225,25 @@ other with no server. The firewall must allow UDP port 30860 in on the local net
 Where multicast does not pass (a VPN, some routers), `--adhoc-peer=host[:port],...` reaches the other PCs by address.
 Off by default. Today: the PSP ad hoc groups (`pspnet_adhoc`: the network check dialog's create/join, peer list, PDP
 datagrams); PTP, Matching and the Vita's own ad hoc mode come next.
+
+## Copying content with QCMA (Wi-Fi)
+
+The Vita's Content Manager looks for a PC program on the network, such as [QCMA](https://github.com/codestation/qcma)
+(0.4.1), on the same PC as VitaSharp or on another one. The steps follow both programs' code; a whole copy with the
+real QCMA is still to be confirmed.
+
+1. Open QCMA and leave its wireless connection on.
+2. In VitaSharp, **Settings > General > Network and PSN**: turn on **Real internet** and **Simulate a signed-in PSN
+   account** (or `--net=real --psn=on`). With QCMA on the same PC, `--net-allow=localhost` keeps everything inside it
+   (no game reaches the internet either).
+3. **Open Vita System**, open **Content Manager** and choose Copy Content > PC > Wi-Fi. Airplane mode must be off.
+4. Choose the PC in the list and type the 8-digit code QCMA shows (only the first time).
+5. Stay in the Content Manager until the copy ends: its connection closes when you leave it.
+
+With QCMA on another PC, its firewall must allow port 9309 in (UDP and TCP) and this PC's must allow port 999 in
+(TCP). On Linux, opening port 999 needs permission. If the PC is not found, press F8 on that screen: the
+`content manager console:` line of `context.txt` tells the Wi-Fi state, whether a program of this PC listens on port
+9309 and whether a port was refused.
 
 ## Kernel plugins
 
