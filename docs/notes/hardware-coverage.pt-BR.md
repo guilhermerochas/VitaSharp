@@ -1,4 +1,4 @@
-<!-- pair: hardware-coverage.md sha256=472059f4376687d62f3ccfa23b14c7e18b254d2bb0094b867586037d31c080f7 -->
+<!-- pair: hardware-coverage.md sha256=95de5d7caa5b45bc04dd1ac492b3894a4597ab22a0f1245bc02179b0c702dee9 -->
 # Cobertura do hardware (SoC e console do PS Vita)
 
 *English: [hardware-coverage.md](hardware-coverage.md).*
@@ -72,7 +72,7 @@ registrado, não é para emular); **ok** coberto.
 | Microfone | `SceAudioin`, `SceCodec` | captura do host (OpenAL Soft no desktop, `AudioRecord` no Android) reamostrada para a taxa da porta no ritmo de grain do guest; silêncio sem dispositivo | feito (era **(b)**) |
 | Controles além do embutido, vibração, light bar | `SceCtrl`, `SceDs3`, `SceHid`, `SceBt` | só a porta 0 (o controle embutido); `sceCtrlSetActuator`/`SetLightBar` ignorados (0; o console responde `0x80340021` à light bar); modelo PS TV: a light bar aceita as portas 1-4 e não mostra nada (portas de DualShock 3); `sceCtrlIsMultiControllerSupported` = 0 | **(b)**, parte do modelo PS TV |
 | Interrupções, timers, GPIO, I2C, gerador de clock, registradores pervasive | `intrmgr`, `systimer`, `lowio`, `SceClockgen` | modelos em HLE; os timers do sistema geram interrupções em tempo de guest; GPIO/I2C sem dispositivos atrás | ok |
-| Modelo do console (PCH-1000 / PCH-1100 / PCH-2000 / VTE-1000 PS TV) | SceSblAIMgr, hardware info do syscon, `vs0` por modelo | PCH-1000 CEX ou o modelo PS TV (`ConsoleModel`; sub code 0x201, placa 0x70 no hardware info); a linha `model:` da captura F8 | **(b)** (`vs0` e dispositivos do PS TV; cartão interno do PCH-2000) |
+| Modelo do console (PCH-1000 / PCH-1100 / PCH-2000 / VTE-1000 PS TV) | SceSblAIMgr, hardware info do syscon, `vs0` por modelo | PCH-1000 CEX ou o modelo PS TV (`ConsoleModel`; sub code 0x201, placa 0x70 no hardware info); a linha `model:` da captura F8 | **(b)** (dispositivos do PS TV; cartão interno do PCH-2000) |
 
 ## Recursos do aparelho e do software do sistema (levantamento de 2026-12-03)
 
@@ -166,8 +166,12 @@ compatibilidade PSP". Impacto: todo título de PSP e PSone, homebrew de PSP, cam
   que aceita todo modo da tabela (`ksceHdmiSetVideoMode`/`SetAudioMode` 0; no SceAVConfig resolução, faixa RGB, escala
   da saída na cabeça 1, volume master em `/CONFIG/SOUND/master_volume`, escurecimento como o timer de ociosidade 1 do
   ScePower). No portátil o `sceAVConfigSetDisplayColorSpaceMode` ajusta o espaço de cor do painel (respondia a recusa
-  do PS TV). O contexto da captura F8 diz o modelo e o que muda nele. Falta: o `vs0` do PS TV, os dispositivos do PS
-  TV (toque "dummy"; os da câmera e do movimento estão feitos), USB host e Ethernet, a cor da light bar num
+  do PS TV). O contexto da captura F8 diz o modelo e o que muda nele. Os arquivos de
+  `vs0` próprios do PS TV (target 2) são instalados ao lado do comum, só os que diferem (`vs0_pstv`,
+  `ModelSystemFiles`); o modelo PS TV os lê por cima do `vs0`, o portátil nunca, e um firmware instalado antes disso
+  precisa ser instalado de novo (a linha `model:` diz). Arquivos que só os pacotes do portátil acrescentam continuam
+  visíveis no modelo PS TV. Falta: a conferência com um pacote real (shell e Configurações do PS TV), os dispositivos
+  do PS TV (toque "dummy"; os da câmera e do movimento estão feitos), USB host e Ethernet, a cor da light bar num
   DualShock 4, os controles no Android.
 - **Impacto:** multijogador local com vários controles (títulos que consultam `sceCtrlIsMultiControllerSupported` e
   leem as portas 1-4; quais títulos, a confirmar), vibração nos controles do host, o software de sistema do próprio

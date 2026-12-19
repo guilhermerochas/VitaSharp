@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Text;
+using VitaSharp.Core.Hle;
 using VitaSharp.Core.Loader;
 using VitaSharp.Core.Loader.Self;
 using VitaSharp.Core.Util;
@@ -18,6 +19,8 @@ namespace VitaSharp.Core.Firmware;
 /// on a phone, whose data folder is shared storage, with the boot waiting: <see cref="Prepare"/> does it on a thread of
 /// its own from the start of the boot, and <see cref="For"/> waits only for what is left of it. One check at a time per
 /// data folder: what <see cref="For"/> returns is always the whole index.
+/// The PS TV model has an index of its own, with its own files over vs0's (<see cref="ModelSystemFiles"/>), in
+/// &lt;FsRoot&gt;/firmware-libraries-pstv.txt; without such files it uses the common one.
 /// </summary>
 public sealed class FirmwareLibraries
 {
@@ -25,7 +28,11 @@ public sealed class FirmwareLibraries
     /// files only); the modules in every other vs0 folder come after them.</summary>
     public static readonly string[] ModuleFolders = ["sys/external", "vsh/common", "vsh/shell"];
 
-    public sealed record Module(string VitaPath, string Name, IReadOnlyList<(string Library, uint LibNid)> Libraries);
+    public sealed record Module(string VitaPath, string Name, IReadOnlyList<(string Library, uint LibNid)> Libraries)
+    {
+        /// <summary>The file on the host: in vs0, or in the console model's own files.</summary>
+        public string HostPath { get; init; } = "";
+    }
 
     private readonly Dictionary<string, Module> _byLibrary = new(StringComparer.Ordinal);
     public IReadOnlyList<Module> Modules { get; }
@@ -53,19 +60,21 @@ public sealed class FirmwareLibraries
     private double _checkMs;
     private bool _checkedAhead;
 
-    /// <summary>The index of the firmware installed in <paramref name="fsRoot"/> (empty when there is none).</summary>
-    public static FirmwareLibraries For(string fsRoot)
+    /// <summary>The index of the firmware installed in <paramref name="fsRoot"/> (empty when there is none), as
+    /// <paramref name="model"/> has it.</summary>
+    public static FirmwareLibraries For(string fsRoot, ConsoleModel model = ConsoleModel.Handheld)
     {
         string root = Path.GetFullPath(fsRoot);
         while (true)
         {
-            Slot slot = s_cache.GetOrAdd(root, static _ => new Slot());
+            string key = ModelSystemFiles.CacheKey(root, model);
+            Slot slot = s_cache.GetOrAdd(key, static _ => new Slot());
             FirmwareLibraries? index = slot.Index;
             double waitedMs = 0;
             if (index == null)
             {
                 long asked = System.Diagnostics.Stopwatch.GetTimestamp();
-                index = Check(slot, root, ahead: false);
+                index = Check(slot, root, LayerOfKey(root, key), ahead: false);
                 waitedMs = System.Diagnostics.Stopwatch.GetElapsedTime(asked).TotalMilliseconds;
             }
 
@@ -90,8 +99,11 @@ public sealed class FirmwareLibraries
         return FormattableString.Invariant($"firmware libraries: {modules} modules checked in {checkMs:F0} ms {where}; the first use waited {waitedMs:F0} ms");
     }
 
+    /// <summary>The folder of the console model's own files an index key stands for, or null for the common index.</summary>
+    private static string? LayerOfKey(string root, string key) => key == root ? null : key;
+
     /// <summary>The slot's index, checked now when nobody has; null when the slot was dropped.</summary>
-    private static FirmwareLibraries? Check(Slot slot, string root, bool ahead)
+    private static FirmwareLibraries? Check(Slot slot, string root, string? layer, bool ahead)
     {
         lock (slot.Checking)
         {
@@ -106,7 +118,7 @@ public sealed class FirmwareLibraries
             }
 
             long started = System.Diagnostics.Stopwatch.GetTimestamp();
-            var index = new FirmwareLibraries(root);
+            var index = new FirmwareLibraries(root, layer);
             index._checkMs = System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds;
             index._checkedAhead = ahead;
             slot.Index = index;
@@ -117,11 +129,21 @@ public sealed class FirmwareLibraries
     /// <summary>The index file in the data folder's file system root.</summary>
     public const string CacheFileName = "firmware-libraries.txt";
 
+    /// <summary>The index file of the PS TV model, when it has files of its own.</summary>
+    public const string PsTvCacheFileName = "firmware-libraries-pstv.txt";
+
     /// <summary>Drops the in-memory index of <paramref name="fsRoot"/> (its firmware was removed or replaced). A check
     /// still running has ended when this returns, so it writes no index file after it.</summary>
     public static void Forget(string fsRoot)
     {
-        if (!s_cache.TryRemove(Path.GetFullPath(fsRoot), out Slot? slot))
+        string root = Path.GetFullPath(fsRoot);
+        Drop(root);
+        Drop(Path.Combine(root, ModelSystemFiles.PsTvFolder));
+    }
+
+    private static void Drop(string key)
+    {
+        if (!s_cache.TryRemove(key, out Slot? slot))
         {
             return;
         }
@@ -137,7 +159,7 @@ public sealed class FirmwareLibraries
     /// loads the firmware's modules. Returns that thread; null when there is nothing to do (no firmware, or the index is
     /// checked or being checked). Nothing the program sees depends on it: the modules load later, in the same order.
     /// </summary>
-    public static Thread? Prepare(string fsRoot)
+    public static Thread? Prepare(string fsRoot, ConsoleModel model = ConsoleModel.Handheld)
     {
         string root = Path.GetFullPath(fsRoot);
         if (!Directory.Exists(Path.Combine(root, "vs0")))
@@ -145,22 +167,23 @@ public sealed class FirmwareLibraries
             return null;
         }
 
-        Slot slot = s_cache.GetOrAdd(root, static _ => new Slot());
+        string key = ModelSystemFiles.CacheKey(root, model);
+        Slot slot = s_cache.GetOrAdd(key, static _ => new Slot());
         if (slot.Index != null || Interlocked.Exchange(ref slot.Prepared, 1) != 0)
         {
             return null;
         }
 
-        var thread = new Thread(() => CheckAhead(slot, root)) { IsBackground = true, Name = "Firmware index" };
+        var thread = new Thread(() => CheckAhead(slot, root, LayerOfKey(root, key))) { IsBackground = true, Name = "Firmware index" };
         thread.Start();
         return thread;
     }
 
-    private static void CheckAhead(Slot slot, string root)
+    private static void CheckAhead(Slot slot, string root, string? layer)
     {
         try
         {
-            Check(slot, root, ahead: true);
+            Check(slot, root, layer, ahead: true);
         }
         catch (Exception e) when (e is not OutOfMemoryException)
         {
@@ -177,30 +200,32 @@ public sealed class FirmwareLibraries
 
     /// <summary>The F8 capture's line on the index: how many modules the session knows, and whether they were read before
     /// the firmware that is installed now (a game then gets none of its modules, or the previous firmware's).</summary>
-    public static string CaptureLine(string fsRoot)
+    public static string CaptureLine(string fsRoot, ConsoleModel model = ConsoleModel.Handheld)
     {
-        FirmwareLibraries index = For(fsRoot);
+        FirmwareLibraries index = For(fsRoot, model);
         DateTime? installed = FirmwareInfo.Read(fsRoot)?.InstalledUtc?.ToUniversalTime();
         string age = installed == null ? "" : index._readUtc < installed ? ", read BEFORE the installed firmware" : ", read after the firmware was installed";
         return $"firmware modules: {index.Modules.Count} modules, {index._byLibrary.Count} libraries in the index{age}";
     }
 
-    private FirmwareLibraries(string fsRoot)
+    private FirmwareLibraries(string fsRoot, string? layer)
     {
-        string cacheFile = Path.Combine(fsRoot, CacheFileName);
-        Dictionary<string, (string Stamp, Module Module)> cached = ReadCache(cacheFile);
+        string common = Path.Combine(fsRoot, CacheFileName);
+        string cacheFile = layer == null ? common : Path.Combine(fsRoot, PsTvCacheFileName);
+        // the model's first index takes what the common one already read: only its own files are new
+        Dictionary<string, (string Stamp, Module Module)> cached = ReadCache(File.Exists(cacheFile) ? cacheFile : common);
         var modules = new List<Module>();
         var lines = new List<string>();
         bool changed = false;
         var sw = System.Diagnostics.Stopwatch.StartNew();
-        foreach ((string vita, string file) in ModuleFiles(fsRoot))
+        foreach ((string vita, string file) in ModuleFiles(fsRoot, layer))
         {
             var fi = new FileInfo(file);
             string stamp = $"{fi.Length}\t{fi.LastWriteTimeUtc.Ticks}";
             Module? m = null;
             if (cached.TryGetValue(vita, out (string Stamp, Module Module) c) && c.Stamp == stamp)
             {
-                m = c.Module;
+                m = c.Module with { HostPath = file };
             }
             else
             {
@@ -208,12 +233,12 @@ public sealed class FirmwareLibraries
                 try
                 {
                     var img = ModuleImage.Read(SelfDecryptor.ToElf(File.ReadAllBytes(file), null));
-                    m = new Module(vita, img.Name, img.Exports.Where(x => x.Library.Length > 0).Select(x => (x.Library, x.LibNid)).ToArray());
+                    m = new Module(vita, img.Name, img.Exports.Where(x => x.Library.Length > 0).Select(x => (x.Library, x.LibNid)).ToArray()) { HostPath = file };
                 }
                 catch (Exception e) when (e is not OutOfMemoryException)
                 {
                     Log.Debug($"firmware libraries: {vita}: {e.Message}");
-                    m = new Module(vita, "", []);
+                    m = new Module(vita, "", []) { HostPath = file };
                 }
             }
             modules.Add(m);
@@ -257,8 +282,9 @@ public sealed class FirmwareLibraries
     }
 
     /// <summary>Every user module of vs0 (Vita path, host path): the files of <see cref="ModuleFolders"/> in that order,
-    /// then the .suprx of every other vs0 folder, by Vita path.</summary>
-    public static IEnumerable<(string VitaPath, string HostPath)> ModuleFiles(string fsRoot)
+    /// then the .suprx of every other vs0 folder, by Vita path. A file of <paramref name="layer"/> (a console model's own
+    /// files) stands for vs0's of the same path.</summary>
+    public static IEnumerable<(string VitaPath, string HostPath)> ModuleFiles(string fsRoot, string? layer = null)
     {
         string vs0 = Path.Combine(fsRoot, "vs0");
         if (!Directory.Exists(vs0))
@@ -266,29 +292,51 @@ public sealed class FirmwareLibraries
             yield break;
         }
 
+        string[] roots = layer != null && Directory.Exists(layer) ? [layer, vs0] : [vs0];
         var listed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (string folder in ModuleFolders)
         {
-            string dir = Path.Combine(vs0, folder.Replace('/', Path.DirectorySeparatorChar));
-            if (!Directory.Exists(dir))
+            var found = new List<(string VitaPath, string HostPath)>();
+            foreach (string root in roots)
             {
-                continue;
+                string dir = Path.Combine(root, folder.Replace('/', Path.DirectorySeparatorChar));
+                if (Directory.Exists(dir))
+                {
+                    AddModules(found, listed, root, dir, recurse: false);
+                }
             }
 
-            foreach (string file in Directory.EnumerateFiles(dir, "*.suprx").Order(StringComparer.OrdinalIgnoreCase))
+            foreach ((string VitaPath, string HostPath) module in found.OrderBy(f => f.VitaPath, StringComparer.OrdinalIgnoreCase))
             {
-                listed.Add(file);
-                yield return ($"vs0:{folder}/{Path.GetFileName(file)}", file);
+                yield return module;
             }
         }
 
-        var options = new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true, MatchCasing = MatchCasing.CaseInsensitive };
-        IOrderedEnumerable<(string, string)> others = Directory.EnumerateFiles(vs0, "*.suprx", options).Where(f => !listed.Contains(f))
-            .Select(f => ("vs0:" + Path.GetRelativePath(vs0, f).Replace(Path.DirectorySeparatorChar, '/'), f))
-            .OrderBy(f => f.Item1, StringComparer.OrdinalIgnoreCase);
-        foreach ((string vita, string file) in others)
+        var others = new List<(string VitaPath, string HostPath)>();
+        foreach (string root in roots)
         {
-            yield return (vita, file);
+            AddModules(others, listed, root, root, recurse: true);
+        }
+
+        foreach ((string VitaPath, string HostPath) module in others.OrderBy(f => f.VitaPath, StringComparer.OrdinalIgnoreCase))
+        {
+            yield return module;
+        }
+    }
+
+    /// <summary>Adds the modules of <paramref name="dir"/>, a folder of <paramref name="root"/>, whose Vita path is not in
+    /// <paramref name="listed"/> yet.</summary>
+    private static void AddModules(List<(string VitaPath, string HostPath)> modules, HashSet<string> listed, string root, string dir, bool recurse)
+    {
+        var options = new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true, MatchCasing = MatchCasing.CaseInsensitive };
+        IEnumerable<string> files = recurse ? Directory.EnumerateFiles(dir, "*.suprx", options) : Directory.EnumerateFiles(dir, "*.suprx");
+        foreach (string file in files)
+        {
+            string vita = "vs0:" + Path.GetRelativePath(root, file).Replace(Path.DirectorySeparatorChar, '/');
+            if (listed.Add(vita))
+            {
+                modules.Add((vita, file));
+            }
         }
     }
 

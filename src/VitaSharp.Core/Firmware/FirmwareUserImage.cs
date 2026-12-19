@@ -20,20 +20,29 @@ public sealed class FirmwareUserImage
     private static readonly ConcurrentDictionary<string, FirmwareUserImage> s_cache = new(StringComparer.OrdinalIgnoreCase);
 
     private readonly string _fsRoot;
+    private readonly Hle.ConsoleModel _model;
     private readonly object _lock = new();
     private readonly Dictionary<string, Module?> _byPath = new(StringComparer.OrdinalIgnoreCase);
     private List<Module>? _preloaded;
 
-    private FirmwareUserImage(string fsRoot)
+    private FirmwareUserImage(string fsRoot, Hle.ConsoleModel model)
     {
         _fsRoot = fsRoot;
+        _model = model;
     }
 
-    /// <summary>The user modules of the firmware installed under <paramref name="fsRoot"/> (none without one).</summary>
-    public static FirmwareUserImage For(string fsRoot) => s_cache.GetOrAdd(Path.GetFullPath(fsRoot), root => new FirmwareUserImage(root));
+    /// <summary>The user modules of the firmware installed under <paramref name="fsRoot"/> (none without one), as
+    /// <paramref name="model"/> has them.</summary>
+    public static FirmwareUserImage For(string fsRoot, Hle.ConsoleModel model = Hle.ConsoleModel.Handheld) =>
+        s_cache.GetOrAdd(ModelSystemFiles.CacheKey(fsRoot, model), _ => new FirmwareUserImage(Path.GetFullPath(fsRoot), model));
 
     /// <summary>Forgets what was read under <paramref name="fsRoot"/> (tests that install a firmware of their own).</summary>
-    internal static void Forget(string fsRoot) => s_cache.TryRemove(Path.GetFullPath(fsRoot), out _);
+    internal static void Forget(string fsRoot)
+    {
+        string root = Path.GetFullPath(fsRoot);
+        s_cache.TryRemove(root, out _);
+        s_cache.TryRemove(Path.Combine(root, ModelSystemFiles.PsTvFolder), out _);
+    }
 
     /// <summary>
     /// The firmware user module that exports library <paramref name="libNid"/> named <paramref name="library"/>: an
@@ -53,7 +62,7 @@ public sealed class FirmwareUserImage
                 }
             }
 
-            if (FirmwareLibraries.For(_fsRoot).Provider(library) is { } provider && Read(provider.VitaPath, Vs0Host(provider.VitaPath)) is { } read
+            if (FirmwareLibraries.For(_fsRoot, _model).Provider(library) is { } provider && Read(provider.VitaPath, provider.HostPath) is { } read
                 && Exports(read.Image, libNid))
             {
                 return read;
@@ -99,8 +108,6 @@ public sealed class FirmwareUserImage
         _preloaded = modules;
         return modules;
     }
-
-    private string Vs0Host(string vitaPath) => Path.Combine(_fsRoot, "vs0", vitaPath["vs0:".Length..].Replace('/', Path.DirectorySeparatorChar));
 
     private Module? Read(string vitaPath, string host)
     {

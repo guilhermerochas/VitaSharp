@@ -15,14 +15,20 @@ public sealed class Vfs
 
     private readonly SaveDataFolders? _saveData;
 
+    /// <summary>The console model's own system files, read over vs0 (<see cref="Firmware.ModelSystemFiles"/>); null for
+    /// the handheld, whose files vs0 holds.</summary>
+    private readonly string? _systemLayer;
+
     public string FsRoot { get; }
 
     /// <param name="fsRoot">The folder with the devices.</param>
     /// <param name="saveData">Where the titles' save data is, when not on the memory card's folder.</param>
-    public Vfs(string fsRoot, SaveDataFolders? saveData = null)
+    /// <param name="model">The console model, whose own system files vs0 shows.</param>
+    public Vfs(string fsRoot, SaveDataFolders? saveData = null, Hle.ConsoleModel model = Hle.ConsoleModel.Handheld)
     {
         FsRoot = fsRoot;
         _saveData = saveData;
+        _systemLayer = Firmware.ModelSystemFiles.LayerOf(fsRoot, model);
         // vd0 is the system data partition (FW 3.74: the registry, and vd0:network/ifstat.bin, the interface statistics
         // the shell's SceNetCtl keeps)
         foreach (string? dev in new[] { "ux0", "ur0", "uma0", "imc0", "tm0", "vs0", "os0", "sa0", "vd0", "pd0", "ud0", "host0", "sd0" })
@@ -268,6 +274,45 @@ public sealed class Vfs
         return File.Exists(sfo) ? Package.Sfo.Load(sfo) : null;
     }
 
+    /// <summary>
+    /// Overlays app0, a program of the system partition in host folder <paramref name="appHostPath"/> (the shell, a
+    /// system application), with the files the console model has of its own for it. Returns their param.sfo, or null when
+    /// there is none.
+    /// </summary>
+    public Package.Sfo? OverlayApp0ModelFiles(string appHostPath)
+    {
+        if (_systemLayer == null || !Firmware.ModelSystemFiles.Holds(FsRoot, appHostPath)
+            || FirmwareLayout.HostToGuest(FsRoot, appHostPath) is not { } guest)
+        {
+            return null;
+        }
+
+        string folder = ResolveCaseInsensitive(_systemLayer, Split(guest).rel);
+        if (!Directory.Exists(folder))
+        {
+            return null;
+        }
+
+        AddApp0Overlay(folder);
+        string sfo = ResolveCaseInsensitive(folder, "sce_sys/param.sfo");
+        return File.Exists(sfo) ? Package.Sfo.Load(sfo) : null;
+    }
+
+    /// <summary>The path of <paramref name="rel"/> in the console model's own system files when it is to be read there: a
+    /// file they have, or a folder only they have (a folder of vs0 stays vs0's, with their entries in its listing).</summary>
+    private string? ResolveSystemLayer(string layer, string root, string rel)
+    {
+        string own = ResolveCaseInsensitive(layer, rel);
+        if (File.Exists(own))
+        {
+            return own;
+        }
+
+        return Directory.Exists(own) && !Directory.Exists(ResolveCaseInsensitive(root, rel)) ? own : null;
+    }
+
+    private static bool IsSystemPartition(string device) => device.Equals(FirmwareLayout.SystemApplications.Device, StringComparison.OrdinalIgnoreCase);
+
     public static (string device, string rel) Split(string vitaPath)
     {
         int c = vitaPath.IndexOf(':');
@@ -370,6 +415,11 @@ public sealed class Vfs
             return decrypted;
         }
 
+        if (_systemLayer != null && !forWrite && IsSystemPartition(dev) && ResolveSystemLayer(_systemLayer, root, rel) is { } modelFile)
+        {
+            return modelFile;
+        }
+
         return _saveData?.Resolve(dev, rel) ?? ResolveCaseInsensitive(root, rel);
     }
 
@@ -444,6 +494,11 @@ public sealed class Vfs
 
         bool app0 = dev.Equals("app0", StringComparison.OrdinalIgnoreCase);
         List<string> overlays = app0 ? _app0Overlays : _pfsViews.TryGetValue(dev, out string? view) ? [view] : [];
+        if (_systemLayer != null && IsSystemPartition(dev))
+        {
+            overlays = [_systemLayer, .. overlays];
+        }
+
         if (overlays.Count == 0)
         {
             return Resolve(vitaPath) is { } host && Directory.Exists(host) ? Directory.GetFileSystemEntries(host) : null;

@@ -461,12 +461,13 @@ public static class Runner
         // --cpu=native|il|interp selects the CPU backend (default: VITASHARP_CPU, else the best one the host supports)
         (bool ShaderCache, bool Code) bootWait = BootWaitOpts(options);
         VitaSharp.Core.Boot.BootProgress.Report(VitaSharp.Core.Boot.BootStep.Firmware);
-        FirmwareLibraries.Prepare(Program.FsRoot);
+        // --model=pstv: the launcher's "Modelo" (a PlayStation TV; default VITASHARP_MODEL, else the handheld)
+        VitaSharp.Core.Hle.ConsoleModel model = VitaSharp.Core.Hle.ConsoleIdentity.ParseModel(Opt(options, "--model") ?? Environment.GetEnvironmentVariable(EnvVars.Model));
+        FirmwareLibraries.Prepare(Program.FsRoot, model);
         using var emu = new Emulator(new EmulatorOptions
         {
             FsRoot = Program.FsRoot,
-            // --model=pstv: the launcher's "Modelo" (a PlayStation TV; default VITASHARP_MODEL, else the handheld)
-            Model = VitaSharp.Core.Hle.ConsoleIdentity.ParseModel(Opt(options, "--model") ?? Environment.GetEnvironmentVariable(EnvVars.Model)),
+            Model = model,
             EnableJit = !noJit,
             CpuBackend = Opt(options, "--cpu"),
             TraceHle = trace,

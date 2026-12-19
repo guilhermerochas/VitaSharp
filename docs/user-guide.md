@@ -1,4 +1,4 @@
-<!-- pair: user-guide.pt-BR.md sha256=65215e03798ef5789b9b0bd1e8508b63e53b9a81bac64f50eb80d5359fe8b561 -->
+<!-- pair: user-guide.pt-BR.md sha256=e281ca5fc81825a8c098897cf199709650abc4e9111ca606cf3cb7d781e61c58 -->
 # User guide
 
 **English** | [Português](user-guide.pt-BR.md)
@@ -63,7 +63,7 @@ Games run without firmware. Install it for the system fonts and libraries (`libS
 **Vita System**: on the **Vita System** page, **Install firmware (.PUP)...**, or **Use Vita3K's firmware** (copies
 `os0`/`vs0`/`sa0`/`pd0` from a Vita3K installation). From the command line: `install-firmware <PSVUPDAT.PUP>`.
 **Uninstall firmware** (same page; `uninstall-firmware [--yes]`) removes only what the install created
-(`os0`/`vs0`/`sa0`/`pd0` and the index files `firmware.json`, `firmware-libraries.txt`): games, saves and `ux0`/`ur0`
+(`os0`/`vs0`/`sa0`/`pd0` and the index files `firmware.json`, `firmware-libraries.txt`, and the PS TV's files in `vs0_pstv`): games, saves and `ux0`/`ur0`
 stay, and a partition linked to another folder loses only the link.
 
 **System fonts (font package).** The system update (`PSVUPDAT.PUP`) carries no `sa0`: on the console the system
@@ -175,7 +175,9 @@ More shader options for developers (compile at program load, shader workers, pip
 instead of the PS Vita handheld (PCH-1000, the default): games see a PS TV (several controllers supported), each
 connected controller is a player on ports 1-4 (the keyboard plays with the first controller) and their vibration
 reaches the controllers. A PS TV has no cameras and no motion
-sensor, so games see none and a controller's gyro does not reach them. The PS TV's own system software, HDMI settings and USB host are not emulated yet.
+sensor, so games see none and a controller's gyro does not reach them. The PS TV's own system files come with the firmware
+package: if the firmware was installed by an older version of VitaSharp, install it again to have them (the handheld
+model does not use them). HDMI settings and USB host are not emulated yet.
 
 ## Microphone
 

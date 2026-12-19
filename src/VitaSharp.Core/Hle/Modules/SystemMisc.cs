@@ -503,7 +503,7 @@ public sealed partial class SystemMisc : HleModule
     /// <summary>The installed firmware has <paramref name="file"/> and the HLE has no function of any library it exports.</summary>
     internal bool FirmwareOnly(string file)
     {
-        var mod = Firmware.FirmwareLibraries.For(Emu.Options.FsRoot).Modules
+        var mod = Firmware.FirmwareLibraries.For(Emu.Options.FsRoot, Emu.Options.Model).Modules
             .FirstOrDefault(m => string.Equals(Path.GetFileNameWithoutExtension(m.VitaPath), file, StringComparison.OrdinalIgnoreCase));
         return mod != null && mod.Libraries.Count > 0 && mod.Libraries.All(l => !Emu.Hle.KnowsLibrary(l.Library));
     }
@@ -568,7 +568,7 @@ public sealed partial class SystemMisc : HleModule
         if (Listed(_hleModules, lib)) return [];
         string app = $"app0:sce_module/{lib}.suprx";
         // the system software's modules: whichever vs0 module folder holds the file
-        string fw = Firmware.FirmwareLibraries.For(Emu.Options.FsRoot).Modules
+        string fw = Firmware.FirmwareLibraries.For(Emu.Options.FsRoot, Emu.Options.Model).Modules
             .FirstOrDefault(m => string.Equals(Path.GetFileNameWithoutExtension(m.VitaPath), lib, StringComparison.OrdinalIgnoreCase))?.VitaPath
             ?? $"vs0:sys/external/{lib}.suprx";
         if (Emu.IsSystemProgram) return [fw];

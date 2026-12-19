@@ -108,7 +108,7 @@ public sealed partial class PluginFramework
         lock (_patchLock)
         {
             List<LoadedModule> loaded = process.Kernel.Modules.Values.Where(m => !m.IsKernel).OrderBy(m => m.Uid).ToList();
-            FirmwareUserImage firmware = FirmwareUserImage.For(process.Options.FsRoot);
+            FirmwareUserImage firmware = FirmwareUserImage.For(process.Options.FsRoot, process.Options.Model);
             foreach (LoadedModule module in loaded)
             {
                 foreach ((string library, uint libNid, uint[] funcNids) in module.Imports)

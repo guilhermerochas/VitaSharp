@@ -3505,7 +3505,7 @@
     <value>Model</value>
   </data>
   <data name="ConsoleModelDetail" xml:space="preserve">
-    <value>Which console the emulator is. A PlayStation TV takes up to four controllers (ports 1-4: the keyboard with the first controller, then each other connected controller) and their vibration, for games with local multiplayer. Takes effect when a game starts</value>
+    <value>Which console the emulator is. A PlayStation TV takes up to four controllers (ports 1-4: the keyboard with the first controller, then each other connected controller) and their vibration, for games with local multiplayer. The PS TV's own system files come with the firmware: if it was installed by an older version of VitaSharp, install it again to have them. Takes effect when a game starts</value>
   </data>
   <data name="ConsoleModelVita" xml:space="preserve">
     <value>PS Vita (PCH-1000)</value>

@@ -1,3 +1,4 @@
+using VitaSharp.Core.Firmware;
 using VitaSharp.Core.Io;
 using VitaSharp.Core.Kernel;
 using VitaSharp.Core.Loader;
@@ -25,10 +26,16 @@ public sealed partial class Emulator
         _launchParam = null;
         string guest = image.AppGuestPath.Length > 0 ? image.AppGuestPath : FirmwareLayout.Applications.Guest(image.TitleId);
         AppPath = Path.GetFullPath(FirmwareLayout.GuestToHost(Options.FsRoot, guest));
+        if (!Directory.Exists(AppPath) && ModelSystemFiles.Holds(Options.FsRoot, AppPath) && Vfs.Resolve(guest) is { } modelFolder)
+        {
+            AppPath = Path.GetFullPath(modelFolder); // an application only this console model has
+        }
+
         CurrentSelf = image.Self;
         Vfs.ClearApp0Overlays();
         // the game's folder of this data folder when it is installed here; else nothing is made: its files are not found
         Vfs.MountAsIs("app0", AppPath);
+        Vfs.OverlayApp0ModelFiles(AppPath);
         ParamSfo = image.ParamSfo.Length > 0 ? new Sfo(image.ParamSfo) : null;
         TitleId = image.TitleId;
         Title = image.Title;

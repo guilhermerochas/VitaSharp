@@ -1,4 +1,4 @@
-<!-- pair: user-guide.md sha256=28f924876e7c4955ef264a6534b7298343221a614a523e109521d329287b40e0 -->
+<!-- pair: user-guide.md sha256=a7afb38a5e16a27561858f87c0301c85098b61c7d847c323be180e3aba5c0fcc -->
 # Guia do usuário
 
 [English](user-guide.md) | **Português**
@@ -65,7 +65,7 @@ Os jogos rodam sem firmware. Instale-o para ter as fontes e bibliotecas do siste
 o **Sistema do Vita**: na página **Sistema do Vita**, **Instalar firmware (.PUP)…**, ou **Usar firmware do Vita3K**
 (copia o `os0`/`vs0`/`sa0`/`pd0` de uma instalação do Vita3K). Pela linha de comando: `install-firmware <PSVUPDAT.PUP>`.
 **Desinstalar firmware** (na mesma página; `uninstall-firmware [--yes]`) remove só o que a instalação criou
-(`os0`/`vs0`/`sa0`/`pd0` e os arquivos de índice `firmware.json`, `firmware-libraries.txt`): os jogos, os saves e o
+(`os0`/`vs0`/`sa0`/`pd0` e os arquivos de índice `firmware.json`, `firmware-libraries.txt`, e os arquivos do PS TV em `vs0_pstv`): os jogos, os saves e o
 `ux0`/`ur0` ficam, e uma partição ligada a outra pasta perde só o link.
 
 **Fontes do sistema (pacote de fontes).** A atualização do sistema (`PSVUPDAT.PUP`) não traz o `sa0`: no console as
@@ -177,7 +177,9 @@ pipeline): [`docs/development.pt-BR.md`](development.pt-BR.md#opções-de-desenv
 PlayStation TV em vez do PS Vita portátil (PCH-1000, o padrão): os jogos veem um PS TV (vários controles suportados),
 cada controle conectado é um jogador nas portas 1-4 (o teclado joga junto com o primeiro controle) e a vibração chega
 aos controles. Um PS TV não tem câmeras nem sensor de movimento: os jogos não veem nenhum, e o giroscópio do controle
-não chega a eles. O software de sistema próprio do PS TV, os ajustes de HDMI e o USB host ainda não são emulados.
+não chega a eles. Os arquivos de sistema próprios do PS TV vêm no pacote do firmware: se ele foi instalado por
+uma versão antiga do VitaSharp, instale de novo para tê-los (o modelo portátil não os usa). Os ajustes de HDMI e o
+USB host ainda não são emulados.
 
 ## Microfone
 

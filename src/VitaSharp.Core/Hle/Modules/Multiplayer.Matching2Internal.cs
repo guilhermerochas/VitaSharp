@@ -66,7 +66,7 @@ public sealed partial class NpMatching2
 
         string title = ProcessTitleId();
         if (title.Length is > 0 and <= FirmwareModuleData.TitleIdLength
-            && FirmwareModuleData.TitleIds(Emu.Options.FsRoot, FirmwareLibrary).Contains(title, StringComparer.Ordinal))
+            && FirmwareModuleData.TitleIds(Emu.Options.FsRoot, FirmwareLibrary, Emu.Options.Model).Contains(title, StringComparer.Ordinal))
         {
             port = ListedTitleSignalingPort;
             reason = $"title {title} is listed in the firmware module";

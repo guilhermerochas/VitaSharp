@@ -1,3 +1,4 @@
+using VitaSharp.Core.Firmware;
 using VitaSharp.Core.Hle;
 using VitaSharp.Core.Hle.Modules;
 using VitaSharp.Core.Io;
@@ -84,8 +85,7 @@ public sealed partial class Emulator
 
         ProcessmgrKernel processmgr = kernel.Hle.Modules.OfType<ProcessmgrKernel>().First();
         string executable = FirmwareLayout.HostToGuest(Options.FsRoot, Path.Combine(AppPath, self)) ?? "app0:" + self.Replace('\\', '/');
-        string vs0 = Path.GetFullPath(Path.Combine(Options.FsRoot, "vs0")) + Path.DirectorySeparatorChar;
-        uint type = AppPath.StartsWith(vs0, StringComparison.OrdinalIgnoreCase) ? SystemProcessType : ApplicationProcessType;
+        uint type = ModelSystemFiles.Holds(Options.FsRoot, AppPath) ? SystemProcessType : ApplicationProcessType;
         const uint TitleIdSize = 0x20, PathSize = 0x400;
         uint block;
         using (ProcessScope.Enter(KernelSpace.KernelPid))

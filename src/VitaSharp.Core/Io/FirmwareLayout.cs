@@ -371,7 +371,8 @@ public static class FirmwareLayout
 
     /// <summary>
     /// The guest path of a host folder under the emulated file system's root ("&lt;fs&gt;/ux0/app/X" = "ux0:app/X"),
-    /// or null when it is outside it.
+    /// or null when it is outside it. A console model's own system files are files of vs0 for the guest
+    /// (<see cref="Firmware.ModelSystemFiles"/>).
     /// </summary>
     public static string? HostToGuest(string fsRoot, string host)
     {
@@ -388,7 +389,13 @@ public static class FirmwareLayout
         }
 
         string[] parts = full[root.Length..].Split([Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar], StringSplitOptions.RemoveEmptyEntries);
-        return parts.Length == 0 ? null : parts[0] + ":" + string.Join('/', parts.Skip(1));
+        if (parts.Length == 0)
+        {
+            return null;
+        }
+
+        string device = parts[0].Equals(Firmware.ModelSystemFiles.PsTvFolder, StringComparison.OrdinalIgnoreCase) ? SystemApplications.Device : parts[0];
+        return device + ":" + string.Join('/', parts.Skip(1));
     }
 
     /// <summary>

@@ -175,7 +175,8 @@ public sealed record FirmwareInfo(string? Version, uint Build, string Source, Da
 /// Installs the official firmware into a file-system root, the way Vita3K does (packages/src/pup.cpp): every SPKG of a
 /// PUP that belongs to os0, vs0, sa0 or pd0 is decrypted, the parts of each partition are joined into an image, and
 /// the image (FAT for os0/vs0/sa0, exFAT for pd0) is extracted into &lt;fsRoot&gt;/&lt;partition&gt;. The vs0 tar
-/// patches the updater applies per console model are applied for the handheld PS Vita (Vita3K skips them).
+/// patches the updater applies per console model are applied for the handheld PS Vita (Vita3K skips them); those of the
+/// PS TV are kept next to vs0, only what differs from it (<see cref="ModelSystemFiles"/>).
 /// <para>
 /// The work happens in a staging folder inside <c>fsRoot</c>; only when everything was extracted are the installed
 /// partitions swapped in (a cancelled or failed install leaves the previous firmware untouched). A full firmware
@@ -187,6 +188,9 @@ public static class FirmwareInstaller
 {
     private const string StagingName = ".firmware-install";
 
+    /// <summary>The console models a vs0 archive of the package is for (SPKG header, target).</summary>
+    private const byte EveryModelTarget = 0, HandheldTarget = 1, PsTvTarget = 2;
+
     private static string? PartitionOf(SpkgType spkgType) => spkgType switch
     {
         SpkgType.Os0 => "os0",
@@ -197,11 +201,11 @@ public static class FirmwareInstaller
     };
 
     /// <summary>The files an installation writes next to the partitions: its metadata and the module index.</summary>
-    public static readonly string[] IndexFiles = [FirmwareInfo.MetadataFile, FirmwareLibraries.CacheFileName];
+    public static readonly string[] IndexFiles = [FirmwareInfo.MetadataFile, FirmwareLibraries.CacheFileName, FirmwareLibraries.PsTvCacheFileName];
 
     /// <summary>
     /// Removes what a firmware installation created in <paramref name="fsRoot"/>: the partitions
-    /// (<see cref="FirmwareInfo.PartitionNames"/>), a staging folder left behind and the <see cref="IndexFiles"/>. The
+    /// (<see cref="FirmwareInfo.PartitionNames"/>), the PS TV's files, a staging folder left behind and the <see cref="IndexFiles"/>. The
     /// memory card and the user's partitions (ux0, ur0, uma0, imc0, grw0, vd0 with the registry...) are never touched,
     /// and a junction or symbolic link (a partition linked to another emulator's firmware, or one inside it) is removed
     /// as a link, never what it points to. Afterwards the data folder is as before the first install, and installing
@@ -217,7 +221,7 @@ public static class FirmwareInstaller
 
         // a check of the module index still running ends first: it would write its file again after it is removed
         FirmwareLibraries.Forget(fsRoot);
-        foreach (string name in FirmwareInfo.PartitionNames.Append(StagingName))
+        foreach (string name in FirmwareInfo.PartitionNames.Append(ModelSystemFiles.PsTvFolder).Append(StagingName))
         {
             var dir = new DirectoryInfo(Path.Combine(fsRoot, name));
             if (dir.LinkTarget != null)
@@ -396,7 +400,7 @@ public static class FirmwareInstaller
 
             // 1. decrypt the partition parts, joined in package order (Vita3K numbers them in PUP order and joins sorted)
             var parts = new List<(PupEntry Entry, string Partition)>();
-            var tarPatches = new List<PupEntry>();
+            var tarPatches = new List<(PupEntry Entry, byte Target)>();
             foreach (PupEntry e in pup.Entries)
             {
                 if (e.KnownName != null || e.Length < 0x500)
@@ -418,11 +422,11 @@ public static class FirmwareInstaller
                 {
                     parts.Add((e, part));
                 }
-                // files the updater adds to vs0 per console model: take the ones for every model and for the handheld
-                // (target 2 = PS TV: its own system apps and location provider)
-                else if (h.Type == SpkgType.Vs0TarPatch && h.Target is 0 or 1)
+                // files the updater adds to vs0 per console model: the ones for every model and for the handheld go into
+                // vs0, the PS TV's (its own system applications and location provider) next to it
+                else if (h.Type == SpkgType.Vs0TarPatch && h.Target is EveryModelTarget or HandheldTarget or PsTvTarget)
                 {
-                    tarPatches.Add(e);
+                    tarPatches.Add((e, h.Target));
                 }
             }
             if (parts.Count == 0)
@@ -496,11 +500,21 @@ public static class FirmwareInstaller
                 }
                 if (listings.ContainsKey("vs0"))
                 {
-                    foreach (PupEntry tp in tarPatches)
+                    string vs0 = Path.Combine(staging, "vs0");
+                    string? psTv = tarPatches.Exists(p => p.Target == PsTvTarget) ? Path.Combine(staging, ModelSystemFiles.PsTvFolder) : null;
+                    foreach ((PupEntry entry, byte target) in tarPatches.Where(p => p.Target != PsTvTarget))
                     {
                         ct.ThrowIfCancellationRequested();
-                        int n = ApplyTar(Spkg.Decrypt(pup.Read(tp)), Path.Combine(staging, "vs0"));
-                        Log.Info($"firmware: vs0 tar patch 0x{tp.Type:X}: {n} files");
+                        // what the handheld's files replace is still the PS TV's
+                        string? replaced = target == HandheldTarget ? psTv : null;
+                        int n = ApplyTar(Spkg.Decrypt(pup.Read(entry)), vs0, replaced);
+                        Log.Info($"firmware: vs0 tar patch 0x{entry.Type:X}: {n} files");
+                    }
+
+                    if (psTv != null)
+                    {
+                        progress?.Report(new FirmwareProgress("Extraindo", 0.95, ModelSystemFiles.PsTvFolder));
+                        StagePsTvFiles(pup, tarPatches, vs0, psTv, ct);
                     }
                 }
             }
@@ -524,12 +538,25 @@ public static class FirmwareInstaller
             bool full = installed.Contains("vs0");
             var previous = FirmwareInfo.Read(fsRoot);
             ForgetModules(fsRoot);
+            string psTvFiles = Path.Combine(fsRoot, ModelSystemFiles.PsTvFolder);
             try
             {
+                if (full)
+                {
+                    // first out and last in: a swap that stops halfway leaves the PS TV model with vs0 alone, never with
+                    // another firmware's files over it
+                    SetAside(psTvFiles, staging);
+                }
+
                 foreach (string? part in installed)
                 {
                     bool merge = part == "sa0" || !full;
                     Commit(Path.Combine(staging, part), Path.Combine(fsRoot, part), merge, staging);
+                }
+
+                if (full)
+                {
+                    Commit(Path.Combine(staging, ModelSystemFiles.PsTvFolder), psTvFiles, merge: false, staging);
                 }
             }
             finally
@@ -551,6 +578,54 @@ public static class FirmwareInstaller
         {
             DeleteTree(staging);
         }
+    }
+
+    /// <summary>
+    /// Leaves in <paramref name="psTv"/> the files of the PS TV's vs0 that are not the ones of <paramref name="vs0"/> (the
+    /// handheld's): the archives for every model and for the PS TV, in the package's order, over what the handheld's
+    /// archives replaced, without what came out equal. The folder stays, also empty: it says the PS TV's files are
+    /// installed.
+    /// </summary>
+    private static void StagePsTvFiles(Pup pup, List<(PupEntry Entry, byte Target)> archives, string vs0, string psTv, CancellationToken cancellationToken)
+    {
+        Directory.CreateDirectory(psTv);
+        foreach ((PupEntry entry, byte _) in archives.Where(p => p.Target != HandheldTarget))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            ApplyTar(Spkg.Decrypt(pup.Read(entry)), psTv);
+        }
+
+        foreach (string file in Directory.GetFiles(psTv, "*", SearchOption.AllDirectories))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            string common = Io.Vfs.ResolveCaseInsensitive(vs0, Path.GetRelativePath(psTv, file));
+            if (SameContent(file, common))
+            {
+                File.Delete(file);
+            }
+        }
+
+        // a folder inside another has the longer path: it goes first
+        foreach (string folder in Directory.GetDirectories(psTv, "*", SearchOption.AllDirectories).OrderByDescending(d => d.Length))
+        {
+            if (!Directory.EnumerateFileSystemEntries(folder).Any() && Directory.Exists(Io.Vfs.ResolveCaseInsensitive(vs0, Path.GetRelativePath(psTv, folder))))
+            {
+                Directory.Delete(folder);
+            }
+        }
+
+        (int files, long bytes) = ModelSystemFiles.Measure(psTv);
+        Log.Info($"firmware: {ModelSystemFiles.PsTvFolder}: {files} files of the PS TV, {bytes / 1024} KiB besides vs0");
+    }
+
+    private static bool SameContent(string file, string other)
+    {
+        if (!File.Exists(other) || new FileInfo(file).Length != new FileInfo(other).Length)
+        {
+            return false;
+        }
+
+        return File.ReadAllBytes(file).AsSpan().SequenceEqual(File.ReadAllBytes(other));
     }
 
     /// <summary>
@@ -577,7 +652,14 @@ public static class FirmwareInstaller
         Directory.CreateDirectory(staging);
         try
         {
-            var files = parts.SelectMany(p => EnumerateFilesNoLinks(Path.Combine(sourceFsRoot, p)).Select(f => (Part: p, File: f))).ToList();
+            IEnumerable<string> folders = parts;
+            if (ModelSystemFiles.HasPsTvFiles(sourceFsRoot))
+            {
+                folders = parts.Append(ModelSystemFiles.PsTvFolder);
+                Directory.CreateDirectory(Path.Combine(staging, ModelSystemFiles.PsTvFolder)); // also when it is empty
+            }
+
+            var files = folders.SelectMany(p => EnumerateFilesNoLinks(Path.Combine(sourceFsRoot, p)).Select(f => (Part: p, File: f))).ToList();
             long total = files.Sum(f => new FileInfo(f.File).Length), done = 0;
             int n = 0;
             foreach ((string? part, string? file) in files)
@@ -595,12 +677,16 @@ public static class FirmwareInstaller
             }
             progress?.Report(new FirmwareProgress("Instalando", 0.96));
             ForgetModules(fsRoot);
+            string psTvFiles = Path.Combine(fsRoot, ModelSystemFiles.PsTvFolder);
             try
             {
+                SetAside(psTvFiles, staging);
                 foreach (string? part in parts)
                 {
                     Commit(Path.Combine(staging, part), Path.Combine(fsRoot, part), merge: part == "sa0", staging);
                 }
+
+                Commit(Path.Combine(staging, ModelSystemFiles.PsTvFolder), psTvFiles, merge: false, staging);
             }
             finally
             {
@@ -696,19 +782,36 @@ public static class FirmwareInstaller
             }
             return;
         }
-        if (Directory.Exists(target))
-        {
-            string old = Path.Combine(staging, "old-" + Path.GetFileName(target));
-            DeleteTree(old);
-            Directory.Move(target, old);
-        }
+
+        SetAside(target, staging);
         Directory.CreateDirectory(Path.GetDirectoryName(target)!);
         Directory.Move(staged, target);
     }
 
+    /// <summary>Takes an installed folder out of the way, into the staging folder, which goes when the installation ends;
+    /// a link standing for it is removed as a link.</summary>
+    private static void SetAside(string target, string staging)
+    {
+        if (!Directory.Exists(target))
+        {
+            return;
+        }
+
+        if (new DirectoryInfo(target).Attributes.HasFlag(FileAttributes.ReparsePoint))
+        {
+            Directory.Delete(target, recursive: false);
+            return;
+        }
+
+        string old = Path.Combine(staging, "old-" + Path.GetFileName(target));
+        DeleteTree(old);
+        Directory.Move(target, old);
+    }
+
     /// <summary>Extracts the regular files of a ustar/v7 tar archive under <paramref name="dest"/> (overwriting);
-    /// returns how many were written. Names that would leave <paramref name="dest"/> are skipped.</summary>
-    internal static int ApplyTar(byte[] tar, string dest)
+    /// returns how many were written. Names that would leave <paramref name="dest"/> are skipped. A file it replaces is
+    /// first copied to <paramref name="replaced"/>, when given, unless one is there already.</summary>
+    internal static int ApplyTar(byte[] tar, string dest, string? replaced = null)
     {
         int count = 0;
         string root = Path.GetFullPath(dest) + Path.DirectorySeparatorChar;
@@ -747,12 +850,26 @@ public static class FirmwareInstaller
             else if (inside && type is (byte)'0' or 0 && !name.EndsWith('/'))
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(host)!);
+                if (replaced != null)
+                {
+                    KeepReplaced(host, Path.Combine(replaced, Path.GetRelativePath(dest, host)));
+                }
+
                 File.WriteAllBytes(host, tar.AsSpan((int)data, (int)size).ToArray());
                 count++;
             }
             o = data + ((size + 511) & ~511L);
         }
         return count;
+    }
+
+    private static void KeepReplaced(string file, string copy)
+    {
+        if (File.Exists(file) && !File.Exists(copy))
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(copy)!);
+            File.Copy(file, copy);
+        }
     }
 
     private static IEnumerable<string> EnumerateFilesNoLinks(string dir)

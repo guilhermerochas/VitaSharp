@@ -573,7 +573,7 @@ public class FirmwareTests
             (0x304, BuildSpkg(SpkgType.Vs0, vs0[..half], compress: true, 1, 2)),
             (0x305, BuildSpkg(SpkgType.Vs0, vs0[half..], compress: true, 2, 2)),
             (0x306, BuildSpkg(SpkgType.Sa0, sa0)),
-            // per-model vs0 additions: the handheld one is applied, the PS TV one is not
+            // per-model vs0 additions: the handheld one is applied to vs0, the PS TV one goes next to it (FirmwarePsTvTests)
             (0x313, BuildSpkg(SpkgType.Vs0TarPatch, BuildTar(("app/NPXS10095/stitch_prx.suprx", Bytes(700, 9)), ("../escape.txt", Bytes(3, 1))), target: 1)),
             (0x314, BuildSpkg(SpkgType.Vs0TarPatch, BuildTar(("vsh/shell/liblocation_dolce_provider.suprx", Bytes(10, 2))), target: 2)));
     }

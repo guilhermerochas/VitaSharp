@@ -1,4 +1,4 @@
-<!-- pair: hardware-coverage.pt-BR.md sha256=fe7c4d9f12d86a2de7b838f686fa5322741fbe868e5e5567a848396208b0f01f -->
+<!-- pair: hardware-coverage.pt-BR.md sha256=c05aa4abcf4c8cb78f3b0de179f347697632d82cc7b0a519bd7051369e38a015 -->
 # Hardware coverage (PS Vita SoC and console)
 
 *Português: [hardware-coverage.pt-BR.md](hardware-coverage.pt-BR.md).*
@@ -70,7 +70,7 @@ recorded, not to be emulated); **ok** covered.
 | Microphone | `SceAudioin`, `SceCodec` | host capture (OpenAL Soft on the desktop, `AudioRecord` on Android) resampled to the port's rate at the guest's grain pace; silent without a device | done (was **(b)**) |
 | Controllers beyond the built-in pad, vibration, light bar | `SceCtrl`, `SceDs3`, `SceHid`, `SceBt` | only port 0 (the built-in pad); `sceCtrlSetActuator`/`SetLightBar` ignored (0; the console answers `0x80340021` to the light bar); PS TV model: the light bar takes ports 1-4 and shows nothing (DualShock 3 ports); `sceCtrlIsMultiControllerSupported` = 0 | **(b)**, part of the PS TV model |
 | Interrupts, timers, GPIO, I2C, clock generator, pervasive registers | `intrmgr`, `systimer`, `lowio`, `SceClockgen` | HLE models; system timers raise interrupts in guest time; GPIO/I2C have no devices behind them | ok |
-| Console model (PCH-1000 / PCH-1100 / PCH-2000 / VTE-1000 PS TV) | SceSblAIMgr, syscon hardware info, per-model `vs0` | PCH-1000 CEX or the PS TV model (`ConsoleModel`; sub code 0x201, board 0x70 in the hardware info); the F8 capture's `model:` line | **(b)** (PS TV `vs0` and devices; PCH-2000's internal card) |
+| Console model (PCH-1000 / PCH-1100 / PCH-2000 / VTE-1000 PS TV) | SceSblAIMgr, syscon hardware info, per-model `vs0` | PCH-1000 CEX or the PS TV model (`ConsoleModel`; sub code 0x201, board 0x70 in the hardware info); the F8 capture's `model:` line | **(b)** (PS TV devices; PCH-2000's internal card) |
 
 ## Device features and system software (survey of 2026-12-03)
 
@@ -166,7 +166,11 @@ Impact: every PSP and PSone title, PSP homebrew, PSP compat layer. The largest p
   mode of the table (`ksceHdmiSetVideoMode`/`SetAudioMode` 0; SceAVConfig's resolution, RGB range, output scaling on
   head 1, master volume in `/CONFIG/SOUND/master_volume`, auto dimming as ScePower idle timer 1). The handheld's
   `sceAVConfigSetDisplayColorSpaceMode` sets the panel's colour space (it was answering the PS TV refusal). The F8
-  capture's context names the model and what changes on it. Missing: the PS TV `vs0`, the PS TV devices
+  capture's context names the model and what changes on it. The PS TV's own `vs0`
+  files (target 2) are installed next to the common one, only those that differ (`vs0_pstv`, `ModelSystemFiles`); the
+  PS TV model reads them over `vs0`, the handheld never does, and a firmware installed before that needs installing
+  again (the `model:` line says it). Files only the handheld's archives add stay visible to the PS TV model. Missing:
+  a check with a real package (the PS TV's shell and Settings), the PS TV devices
   (touch dummy; the camera and motion ones are done), USB host and Ethernet, the light bar's colour on a DualShock 4,
   Android controllers.
 - **Impact:** local multiplayer with several controllers (titles that check `sceCtrlIsMultiControllerSupported` and
