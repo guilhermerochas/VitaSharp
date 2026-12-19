@@ -999,8 +999,20 @@ public sealed partial class Ctrl : HleModule
         return 0;
     }
 
-    [Hle] int sceCtrlSetLightBar(int port, byte r, byte g, byte b) => 0;
-    [Hle] int sceCtrlResetLightBar(int port) => 0;
+    /// <summary>
+    /// (int port, r, g, b): the colour of a controller's light bar. SceCtrl 3.74 hands it to the controller driver: on a PS
+    /// TV SceDs3 (read in the module, study only) takes ports 1-4 (else 0x80340001) and answers 0, sending the colour only
+    /// to a DualShock 4. The ports here are DualShock 3 controllers, which have no light bar, and the host has no way to
+    /// set one: nothing is shown. A handheld has no driver and the console answers 0x80340021; here it stays 0.
+    /// </summary>
+    [Hle]
+    int sceCtrlSetLightBar(int port, byte r, byte g, byte b) => LightBarResult(port);
+
+    /// <summary>(int port): back to the port's own colour; the checks of sceCtrlSetLightBar.</summary>
+    [Hle]
+    int sceCtrlResetLightBar(int port) => LightBarResult(port);
+
+    private int LightBarResult(int port) => PsTv && port is < 1 or > 4 ? ERR_INVALID_ARG : 0;
     /// <summary>FW 3.74 SceCtrl asks SceSysroot for the model's capability: 1 on a PS TV, 0 on a handheld.</summary>
     [Hle] int sceCtrlIsMultiControllerSupported() => PsTv ? 1 : 0;
     [Hle] int sceCtrlSingleControllerMode(int mode) => 0;
