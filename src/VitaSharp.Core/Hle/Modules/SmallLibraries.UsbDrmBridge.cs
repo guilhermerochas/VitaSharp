@@ -45,14 +45,14 @@ public sealed partial class SystemServicesVsh
         return Emu.IsSystemProgram ? 0 : SBL_ERR_PERM;
     }
 
-    // ------------------------------------------------------------------ SceUsbAudioIn: no USB microphone
+    // ------------------------------------------------------------------ SceUsbAudioIn: see SystemServicesVsh.UsbAudioIn.cs
 
     /// <summary>sceUsbAudioInGetCurrentValueOfVolume (NID_198A7C33)(int id, int *value): the device is looked up
-    /// first: none is attached, so 0x803E0004 (the NULL check, 0x803E0001, comes after it).</summary>
+    /// first: 0x803E0004 with none attached (the NULL check, 0x803E0001, comes after it).</summary>
     [Hle("NID_198A7C33", Nid = 0x198A7C33, Library = "SceUsbAudioIn", Default = true)]
     int UsbAudioInGetCurrentValueOfVolume(int id, uint value)
     {
-        return USBAUDIO_ERR_NO_DEVICE;
+        return UsbAudioInGetVolume(id, value, static volume => volume.Current);
     }
 
     // ------------------------------------------------------------------ SceDrmBridge: the QA flags

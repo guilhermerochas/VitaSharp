@@ -1,4 +1,4 @@
-<!-- pair: hardware-coverage.pt-BR.md sha256=c05aa4abcf4c8cb78f3b0de179f347697632d82cc7b0a519bd7051369e38a015 -->
+<!-- pair: hardware-coverage.pt-BR.md sha256=a8041b855d946f1bb345fd3bbd7ef189d5e3572c2142f2f7aabfb1b52c11857f -->
 # Hardware coverage (PS Vita SoC and console)
 
 *Português: [hardware-coverage.pt-BR.md](hardware-coverage.pt-BR.md).*
@@ -62,7 +62,7 @@ recorded, not to be emulated); **ok** covered.
 | Wi-Fi ad hoc | `SceNetPs` ad hoc, `pspnet_adhoc`, `sceNetAdhocctl*`, Matching | off by default; with `--adhoc-lan=on` PSP ad hoc groups, PDP and PTP between instances on the LAN | **(b)**, PDP and PTP done |
 | Bluetooth | `SceBt`, `SceHid` | keyboard and mouse: the host's, as paired devices (`--bt-keyboard-mouse=on`); no headset, no controllers (`NoHardware.KernelServices.cs`) | **(b)** (headset; controllers under PS TV); keyboard/mouse done |
 | USB device port (multi connector) | `SceUdcd`, `usbstor*`, `SceUsbMtp`, `usbpspcm`, `usbdev_serial` | cable disconnected (`0x10`); `VITASHARP_USB_HOST=mtp`: an emulated PC opens an MTP session | **(b)** (Content Manager, USB storage) |
-| USB host ports (PS TV) | `SceUsbd`, `SceUsbMass`, `SceUsbAudio`, `SceUsbEtherRtl/Smsc`, `SceUsbServ` | nothing attached | **(b)**, part of the PS TV model |
+| USB host ports (PS TV) | `SceUsbd`, `SceUsbMass`, `SceUsbAudio`, `SceUsbEtherRtl/Smsc`, `SceUsbServ` | nothing attached by default; the port takes a USB microphone (`SceUsbAudioIn`, `Host/UsbHostPort.cs`), not linked to the host's yet. In the normal system 3.74 also takes a DualShock 3/4 by cable (here ports 1-4) and Ethernet adapters; USB storage is for safe mode only (`SceUsbMass`), and no driver takes a USB keyboard | **(b)**, part of the PS TV model (link the host's microphone; Ethernet) |
 | Game card slot | `sdif` host 1, `gcauthmgr` | card dump served at the file level (`gro0:`/`grw0:`); authentication refuses | ok; authentication (c) |
 | Memory card, internal eMMC | `msif.skprx`, `sdif` host 0, `sdstor.skprx` | partitions served at the file level; raw sector access logged per caller; image files can back the eMMC and the memory card (sectors and `sdstor0:` partitions); without them raw access fails (`0x803D0000`, `0x8032001A`) | **(b)** |
 | Syscon, power, battery, RTC, buttons | `syscon.skprx`, `ScePower`, `rtc.skprx` | HLE with battery, AC, events, idle timers, power button, alarms | ok |

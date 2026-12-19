@@ -1,4 +1,4 @@
-<!-- pair: hardware-coverage.md sha256=95de5d7caa5b45bc04dd1ac492b3894a4597ab22a0f1245bc02179b0c702dee9 -->
+<!-- pair: hardware-coverage.md sha256=bc2b23e04a1e23b61465fca8e08966c43785da2e48d2d2d3ae44cd00979f5f9b -->
 # Cobertura do hardware (SoC e console do PS Vita)
 
 *English: [hardware-coverage.md](hardware-coverage.md).*
@@ -64,7 +64,7 @@ registrado, não é para emular); **ok** coberto.
 | Wi-Fi ad hoc | ad hoc do `SceNetPs`, `pspnet_adhoc`, `sceNetAdhocctl*`, Matching | desligado por padrão; com `--adhoc-lan=on` grupos ad hoc do PSP e PDP entre instâncias na rede local | **(b)**, 1ª parte feita |
 | Bluetooth | `SceBt`, `SceHid` | teclado e mouse: os do host, como dispositivos pareados (`--bt-keyboard-mouse=on`); sem fone, sem controles (`NoHardware.KernelServices.cs`) | **(b)** (fone; controles no item PS TV); teclado/mouse feitos |
 | Porta USB de dispositivo (conector multiuso) | `SceUdcd`, `usbstor*`, `SceUsbMtp`, `usbpspcm`, `usbdev_serial` | cabo desconectado (`0x10`); `VITASHARP_USB_HOST=mtp`: um PC emulado abre uma sessão MTP | **(b)** (Content Manager, armazenamento USB) |
-| Portas USB de host (PS TV) | `SceUsbd`, `SceUsbMass`, `SceUsbAudio`, `SceUsbEtherRtl/Smsc`, `SceUsbServ` | nada conectado | **(b)**, parte do modelo PS TV |
+| Portas USB de host (PS TV) | `SceUsbd`, `SceUsbMass`, `SceUsbAudio`, `SceUsbEtherRtl/Smsc`, `SceUsbServ` | nada conectado por padrão; a porta aceita um microfone USB (`SceUsbAudioIn`, `Host/UsbHostPort.cs`), ainda não ligado ao do host. No sistema normal o 3.74 também aceita DualShock 3/4 por cabo (aqui, portas 1-4) e adaptadores Ethernet; armazenamento USB é só do modo de segurança (`SceUsbMass`) e nenhum driver aceita teclado USB | **(b)**, parte do modelo PS TV (ligar o microfone do host; Ethernet) |
 | Slot do cartucho | `sdif` host 1, `gcauthmgr` | dump do cartucho servido por arquivos (`gro0:`/`grw0:`); a autenticação recusa | ok; autenticação (c) |
 | Cartão de memória, eMMC interno | `msif.skprx`, `sdif` host 0, `sdstor.skprx` | partições servidas por arquivos; acesso a setores com log por chamador; arquivos de imagem podem servir o eMMC e o cartão de memória (setores e partições do `sdstor0:`); sem eles o acesso cru falha (`0x803D0000`, `0x8032001A`) | **(b)** |
 | Syscon, energia, bateria, RTC, botões | `syscon.skprx`, `ScePower`, `rtc.skprx` | HLE com bateria, carregador, eventos, timers de ociosidade, botão de energia, alarmes | ok |
