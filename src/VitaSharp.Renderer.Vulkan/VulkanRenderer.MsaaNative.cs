@@ -782,7 +782,7 @@ layout(location = 0) out uvec4 o;
 void main() { o = texelFetch(src, ivec2(gl_FragCoord.xy), 0); }
 """;
 
-    private ShaderModule CreateBuiltinModule(BuiltinShader shader) => CreateShaderModule(BuiltinShaders.Load(shader, _builtinLevel));
+    private ShaderModule CreateBuiltinModule(BuiltinShader shader) => CreateShaderModule(BuiltinShaders.Load(shader, BuiltinShaders.UsedLevel));
 
     /// <summary>Layout of the built-in full-screen passes (one combined image sampler) and their shared shaders.</summary>
     /// <summary>Guards the lazy creation of the load layout and shaders: a shader worker may build an MSAA load pipeline

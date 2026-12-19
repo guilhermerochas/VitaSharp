@@ -369,7 +369,7 @@ public sealed unsafe partial class VulkanRenderer
             : null;
     }
 
-    private uint CompilerLevel => CompilerKey(_builtinLevel);
+    private static uint CompilerLevel => CompilerKey(BuiltinShaders.UsedLevel);
 
     /// <summary>What wrote a shader, in its pack key. Bit 8 is the translator: the modules older versions compiled from GLSL
     /// have it clear and are never taken for its own. The level changes none of its modules any more; it stays in the key so

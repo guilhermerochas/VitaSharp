@@ -1074,12 +1074,6 @@
   <data name="FailedBecause" xml:space="preserve">
     <value>Failed: {0}</value>
   </data>
-  <data name="FastShaders" xml:space="preserve">
-    <value>Fast shader compilation</value>
-  </data>
-  <data name="FastShadersDetail" xml:space="preserve">
-    <value>Fewer hitches when new shaders show up; turn it off if you notice lower performance</value>
-  </data>
   <data name="FilterAll" xml:space="preserve">
     <value>All · {0}</value>
   </data>

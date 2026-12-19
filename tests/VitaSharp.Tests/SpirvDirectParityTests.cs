@@ -246,10 +246,10 @@ public sealed partial class SpirvDirectParityTests(GuestMemoryFixture fx)
     public void TheShaderPacksOfTheDirectPathStayValid()
     {
         Assert.Equal([0x100u, 0x101u, 0x102u], BuiltinShaders.Levels.Select(VulkanRenderer.CompilerKey));
-        Assert.Equal(BuiltinShaderLevel.Zero, BuiltinShaders.ParseLevel("zero"));
-        Assert.Equal(BuiltinShaderLevel.Size, BuiltinShaders.ParseLevel("size"));
-        Assert.Equal(BuiltinShaderLevel.Performance, BuiltinShaders.ParseLevel("perf"));
-        Assert.Null(BuiltinShaders.ParseLevel("fast"));
+        // the level is no longer a choice: the one that was the default stays in use
+        Assert.Equal(0x100u, VulkanRenderer.CompilerKey(BuiltinShaders.UsedLevel));
+        Assert.Equal("--shaderc-opt=fast", RetiredShaderSwitches.OptionNote(["--vulkan", "--shaderc-opt=fast"])?.Split(' ')[0]);
+        Assert.Null(RetiredShaderSwitches.OptionNote(["--vulkan", "--shaderc-optimum=1"]));
     }
 
     /// <summary>

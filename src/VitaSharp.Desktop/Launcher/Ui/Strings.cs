@@ -456,8 +456,6 @@ public static class Strings
     public static string WindowSizeDetail => T();
     public static string VSync => T();
     public static string VSyncDetail => T();
-    public static string FastShaders => T();
-    public static string FastShadersDetail => T();
     public static string AsyncShaders => T();
     public static string AsyncShadersDetail => T();
     public static string Validation => T();

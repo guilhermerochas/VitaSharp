@@ -523,8 +523,8 @@ public static class EnvVars
     /// <summary>1 (default on the phone, PhoneDefaults; 0: off): a guest memory access looks the thread's address space up only while a thread works
     /// in another space than the first, instead of always once a second space exists (Memory.ThreadSpaces).</summary>
     public const string ThreadSpaces = "VITASHARP_THREAD_SPACES";
-    /// <summary>zero|size|perf: which embedded modules of the renderer's own shaders are used (BuiltinShaderLevel; the name is
-    /// from when they and the shaders of games were compiled by shaderc).</summary>
+    /// <summary>No effect any more (size or perf gives a warning in the log): it chose how shaderc optimised the shaders, then
+    /// which embedded modules of the renderer's own shaders were used.</summary>
     public const string ShadercOpt = "VITASHARP_SHADERC_OPT";
     /// <summary>No effect any more (0 gives a warning in the log): it turned off the start of the GLSL compiler.</summary>
     public const string ShadercWarm = "VITASHARP_SHADERC_WARM";

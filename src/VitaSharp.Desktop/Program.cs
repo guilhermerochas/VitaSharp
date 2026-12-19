@@ -1251,7 +1251,6 @@ public static class Program
         Console.WriteLine("               --start-paused  pause the emulation right after the boot (P, or the key set in Controles, resumes)");
         Console.WriteLine("               --trophy-sound=on|off  chime with the trophy notification in the window (default on)");
         Console.WriteLine("               --video-decoder=auto|sw|hw|d3d11va|vaapi|videotoolbox  H.264 decoding (default auto: software; hw: the platform's hardware decoder)");
-        Console.WriteLine("               --shaderc-opt=zero|size|perf  shader optimisation (default zero: fast compiles, less stutter)");
         Console.WriteLine("               --async-shaders=on|off  compile new shaders and pipelines on worker threads (default on)");
         Console.WriteLine("               --load-shader-cache=on|off  load the shader cache (the shaders and pipelines recorded in earlier sessions) before the game starts (default on; \"cancel-shader-cache-load\" on stdin stops the wait; --precompile-shaders is its earlier name)");
         Console.WriteLine("               --precompile-code=on|off  translate the ARM code before the game starts: the blocks earlier sessions ran, or the code reached from the modules' entry points (default on; \"cancel-code-precompile\" on stdin stops the wait)");

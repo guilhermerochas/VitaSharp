@@ -2,7 +2,6 @@ using System.Globalization;
 using System.IO.Hashing;
 using System.Reflection;
 using System.Text;
-using VitaSharp.Core.Util;
 
 namespace VitaSharp.Renderer.Vulkan;
 
@@ -74,21 +73,13 @@ public static class BuiltinShaders
 
     internal static BuiltinShader BenchDiscard { get; } = new("bench-discard", BuiltinShaderStage.Fragment, DiscardFs);
 
-    /// <summary>The optimisation levels the files are made for: every one a setting can ask for.</summary>
+    /// <summary>The level the renderer uses. It was the default of a setting that is gone, and it is in the key of the shader
+    /// packs players have (VulkanRenderer.CompilerKey): another value would make them all be built again.</summary>
+    internal const BuiltinShaderLevel UsedLevel = BuiltinShaderLevel.Zero;
+
+    /// <summary>The optimisation levels the files are made for: <see cref="UsedLevel"/>, and the two others that the setting
+    /// could ask for.</summary>
     public static IReadOnlyList<BuiltinShaderLevel> Levels { get; } = [BuiltinShaderLevel.Zero, BuiltinShaderLevel.Size, BuiltinShaderLevel.Performance];
-
-    /// <summary>Parses zero|size|perf (also performance, o0, os, o3); null for anything else.</summary>
-    public static BuiltinShaderLevel? ParseLevel(string? text) => text?.Trim().ToLowerInvariant() switch
-    {
-        "perf" or "performance" or "o3" => BuiltinShaderLevel.Performance,
-        "size" or "os" => BuiltinShaderLevel.Size,
-        "zero" or "o0" or "none" => BuiltinShaderLevel.Zero,
-        _ => null,
-    };
-
-    /// <summary>The level to use: VITASHARP_SHADERC_OPT, else <paramref name="configured"/>, else Zero.</summary>
-    public static BuiltinShaderLevel ResolveLevel(string? configured) =>
-        ParseLevel(Environment.GetEnvironmentVariable(EnvVars.ShadercOpt)) ?? ParseLevel(configured) ?? BuiltinShaderLevel.Zero;
 
     /// <summary>Built-in shaders this process took from the embedded SPIR-V.</summary>
     public static long Embedded => Interlocked.Read(ref s_embedded);

@@ -320,6 +320,11 @@ static class ReplayGpu
         }
 
         var thumbs = new List<(long Frame, byte[] Rgba)>();
+        if (RetiredShaderSwitches.OptionNote(options) is { } retiredOption)
+        {
+            Log.Warn(retiredOption);
+        }
+
         var ro = new VulkanRendererOptions
         {
             ShaderCacheDir = ShaderCacheDir(options, out bool temporaryCache),
@@ -329,7 +334,6 @@ static class ReplayGpu
             DumpEvery = int.TryParse(Opt(options, "--dump-every"), out var de) && de > 0 ? de : 1,
             DumpFrom = long.TryParse(Opt(options, "--dump-from"), out var dfrom) ? dfrom : 0,
             Thumbnails = thumbs,
-            ShaderOptimization = Opt(options, "--shaderc-opt"),
             // synchronous by default: every draw finds its pipeline ready (the async path never skips a draw either,
             // but synchronous compilation keeps replay timings comparable)
             AsyncShaders = Opt(options, "--async-shaders") is "on" or "1" or "true",

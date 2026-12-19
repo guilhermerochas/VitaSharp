@@ -230,8 +230,7 @@ public sealed partial class EmulationSession : IDisposable
             GpuProfile = _settings.GpuProfile.Length > 0 ? _settings.GpuProfile : null,
             ResScale = MeasuredResScale.Resolve(System.Environment.GetEnvironmentVariable(EnvVars.MeasureResScale), _settings.ResScaleValue), // per-game internal resolution (0: VITASHARP_RES_SCALE in env.txt, else native)
             Msaa = _settings.MsaaValue, // per-game MSAA, ss or off (null: VITASHARP_MSAA in env.txt, else native)
-            // Ajustes > shaders, as the desktop launcher (VITASHARP_SHADERC_OPT / VITASHARP_ASYNC_SHADERS in env.txt win)
-            ShaderOptimization = prefs.ShaderOptimization,
+            // Ajustes > shaders, as the desktop launcher (VITASHARP_ASYNC_SHADERS in env.txt wins)
             AsyncShaders = prefs.BackgroundShaderCompile,
         };
 #if VITASHARP_DEVELOPER

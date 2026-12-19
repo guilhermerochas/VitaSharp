@@ -25,10 +25,6 @@ public sealed class VulkanRendererOptions
     public List<(long Frame, byte[] Rgba)>? Thumbnails;
     /// <summary>Automated tests: decode every uploaded texture on the CPU and warn when it looks like garbage.</summary>
     public bool InspectTextures;
-    /// <summary>Which of the embedded modules of the renderer's own shaders to use: "zero" (default), "size" or "perf"
-    /// (BuiltinShaderLevel). VITASHARP_SHADERC_OPT overrides it. The shaders of games do not depend on it, but it is part of
-    /// their key in the shader pack.</summary>
-    public string? ShaderOptimization;
     /// <summary>Translate/compile new shaders and build their pipelines on worker threads as soon as the guest submits
     /// the draws (VITASHARP_ASYNC_SHADERS=0|1 overrides it).</summary>
     public bool AsyncShaders = true;
@@ -234,7 +230,6 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
     private readonly VkCmd _cmd;
     private readonly VulkanRendererOptions _options;
     private readonly ImageMemoryPool _imagePool;
-    private readonly BuiltinShaderLevel _builtinLevel;
 
     private sealed class Frame
     {
@@ -379,7 +374,6 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
         // the GXM HLE packs the uniform data in the layout this renderer binds: publish it, put back by Dispose
         _savedSplitUniformSlots = Core.Gxm.Shader.ShaderGenerator.SplitUniformSlots;
         Core.Gxm.Shader.ShaderGenerator.SplitUniformSlots = _generatorOptions.SplitUniformSlots;
-        _builtinLevel = BuiltinShaders.ResolveLevel(options.ShaderOptimization);
         ConfigureAsyncShaders(options);
         ConfigureProgramLoad(options);
         InitPipelineLibrary(options.PipelineLibrary);

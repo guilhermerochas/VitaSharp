@@ -37,8 +37,8 @@ loading frames that are present warm too (boot, menu transitions, level load: gp
   KILL in a vertex program) is left out of the module, with a warning in the log and in the F8 table. Three coordinates over a
   sampler without a name (a program without symbols) are a cube read. A shader that cannot be translated at all is not drawn:
   the `shader path` line counts it under its reason.
-- `VITASHARP_SHADERC_OPT=perf|size|zero` (`--shaderc-opt`) only chooses which embedded modules of the renderer's own shaders are
-  used; it is still part of the shader pack's key, so that older packs stay valid.
+- `VITASHARP_SHADERC_OPT` and `--shaderc-opt` are accepted with a warning in the log and do nothing. The level that was the
+  default (`zero`) is always used; it is still part of the shader pack's key, so that older packs stay valid.
 - Prefetch (`VulkanRenderer.AsyncShaders.cs`): `IGpuBackend.Prefetch` runs on the submitting thread for every
   command. Draws with unknown modules queue translation+compile jobs to 4 workers; each new draw signature queues a
   pipeline job that predicts the pipeline key from the last BeginScene (format, gamma view, native MSAA samples)
@@ -54,10 +54,10 @@ loading frames that are present warm too (boot, menu transitions, level load: gp
 3. Guest-bound load hitches: the JIT warm-up (interpreting new code) and texture uploads at level load.
 
 ## User settings (merge prep)
-- Launcher: Configurações > Geral > **Desempenho**: "Compilação rápida de shaders" (shaderc O0, off = Performance)
-  and "Compilar shaders e pipelines em segundo plano" (prefetch workers), both on by default, stored in
-  `launcher.json` (`FastShaderCompile`, `BackgroundShaderCompile`) and passed to `run` like the CPU backend.
-- CLI: `--shaderc-opt=zero|size|perf`, `--async-shaders=on|off`, `--async-pipelines=on|off`, `--shader-workers=N`.
+- Launcher: Configurações > Geral > **Desempenho**: "Compilar shaders e pipelines em segundo plano" (prefetch workers),
+  on by default, stored in `launcher.json` (`BackgroundShaderCompile`) and passed to `run` like the CPU backend.
+  "Compilação rápida de shaders" (`FastShaderCompile`) is gone: the key in an older file is read and not written back.
+- CLI: `--async-shaders=on|off`, `--async-pipelines=on|off`, `--shader-workers=N`.
   `test <scenario> [options]` now forwards run options (they win over the scenario's `args=`; this also makes
   `--shader-cache=` work on the `test` command line). Precedence: environment variable > option > default.
 - Options live in `VulkanRendererOptions` (per renderer), no longer in statics.
