@@ -1,4 +1,4 @@
-<!-- pair: libretro-install.pt-BR.md sha256=06e7df7072395c61ba11df3e4e10bd8244a9e440818e5e00432b38ee0504bbb6 -->
+<!-- pair: libretro-install.pt-BR.md sha256=8ac43358502de871f8bf48979db14b4ab7f04d7c345899f688ca7eee76b76647 -->
 # PS Vita games in your libretro frontend
 
 *[Português](libretro-install.pt-BR.md)*
@@ -49,6 +49,17 @@ touches the rear panel.
 
 Some games have menus that take only touch, as on the console. In the main menu of Uncharted: Golden Abyss, drag the item to the middle
 and click it there.
+
+### Touch with the controller
+
+With a DualShock 4 or DualSense, the controller's touchpad is the Vita's screen. Hold **L2** to touch the rear panel, or **R2** to touch
+both. To turn it off: **Quick Menu > Core Options > Controller's touchpad as the Vita's screen**.
+
+- **Windows:** connect the controller with the USB cable. Over Bluetooth it usually does not send the touchpad.
+- **Linux:** your user needs permission to read the controller. If the touchpad does nothing, make the file
+  `/etc/udev/rules.d/70-vitasharp-touchpad.rules` with this line, then connect the controller again:
+  `KERNEL=="hidraw*", KERNELS=="*:054C:*", MODE="0660", TAG+="uaccess"`
+- A program that makes the controller look like an Xbox one can hide the touchpad.
 
 ### More than one controller
 

@@ -182,6 +182,61 @@ public sealed unsafe partial class LibretroDevicesTests
         Assert.Contains("touchpad: a made-up controller; ", CoreCapture.Info(RetroCore.Emulator!), StringComparison.Ordinal);
     }
 
+    /// <summary>From a report of the controller to the game's two panels, with the code that reads real ones.</summary>
+    [Fact]
+    public void AControllersReportTouchesTheGame()
+    {
+        using var hid = new FakeHid();
+        hid.Plug(FakeHid.Entry(FakeHid.DualShock4));
+        CoreTouchpad.StartSource = log => StartOn(hid, log);
+        HostServices host = Load();
+        FakeHidReader controller = hid.NextReader();
+        controller.Send(FakeReport.DualShock4Usb((480, 230), (1440, 690)));
+        Call("retro_run");
+        Assert.Equal([(0.25f, 0.25f), (0.75f, 0.75f)], Places(host, false));
+        Assert.Empty(Places(host, true));
+
+        HoldTriggers(true, false);
+        Call("retro_run");
+        Assert.Empty(Places(host, false));
+        Assert.Equal([(0.25f, 0.25f), (0.75f, 0.75f)], Places(host, true));
+        Assert.Equal("DualShock 4: its touch pad is the Vita's screen", hid.NextLine());
+        Assert.Contains("touchpad: DualShock 4: its touch pad is the Vita's screen, 1 reports, 2 fingers now; 1 touches in this game", CoreCapture.Info(RetroCore.Emulator!), StringComparison.Ordinal);
+
+        controller.Send(FakeReport.DualShock4Usb(null));
+        Call("retro_run");
+        Assert.Empty(Places(host, true));
+        Call("retro_unload_game");
+        controller.EndWait();
+        controller.WaitUntilClosed();
+    }
+
+    /// <summary>The log and the capture's report say that a controller could not be opened, and not which device it is.</summary>
+    [Fact]
+    public void TheCaptureSaysThatTheControllerWasRefused()
+    {
+        using var hid = new FakeHid { Refusal = "another program keeps it for itself (error 32)" };
+        hid.Plug(FakeHid.Entry(FakeHid.DualSense));
+        CoreTouchpad.StartSource = log => StartOn(hid, log);
+        Load();
+        Assert.Equal("DualSense: no touch pad, another program keeps it for itself (error 32)", hid.NextLine());
+        Assert.Contains(s_log, static line => line.Contains("libretro: touchpad: DualSense: no touch pad, another program keeps it", StringComparison.Ordinal));
+        string report = CoreCapture.Info(RetroCore.Emulator!);
+        Assert.Contains("touchpad: DualSense: no touch pad, another program keeps it for itself (error 32); 0 touches", report, StringComparison.Ordinal);
+        Assert.DoesNotContain(FakeHid.Secret, report, StringComparison.Ordinal);
+        Assert.DoesNotContain(s_log, static line => line.Contains(FakeHid.Secret, StringComparison.Ordinal));
+    }
+
+    /// <summary>The core's own source on made-up controllers, which are looked for once.</summary>
+    private static HidTouchpads StartOn(FakeHid hid, Action<string> log)
+    {
+        return new HidTouchpads(hid, line =>
+        {
+            log(line);
+            hid.Write(line);
+        }, Timeout.Infinite);
+    }
+
     private HostServices LoadWithTouchpad()
     {
         CoreTouchpad.StartSource = _pad.Start;

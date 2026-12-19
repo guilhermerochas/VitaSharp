@@ -8,7 +8,8 @@ namespace VitaSharp.Libretro;
 /// the guest's threads read the copy. The face buttons go by position (RetroPad B is the lower one: Cross).
 /// </summary>
 /// <param name="isPsTv">The console is a PS TV: a controller in each of the four ports, with L2, R2, L3 and R3. A handheld has port 0's.</param>
-internal sealed unsafe class RetroPad(bool isPsTv) : IInputBackend, IMultiControllerInput, ITouchHistory
+/// <param name="touchpad">The controller's touch pad; without one only the frontend's input counts.</param>
+internal sealed unsafe class RetroPad(bool isPsTv, CoreTouchpad? touchpad = null) : IInputBackend, IMultiControllerInput, ITouchHistory
 {
     private static readonly (RetroPadButton Retro, VitaButtons Vita)[] s_buttons =
     [
@@ -74,8 +75,24 @@ internal sealed unsafe class RetroPad(bool isPsTv) : IInputBackend, IMultiContro
     public void Read(delegate* unmanaged[Cdecl]<uint, uint, uint, uint, short> input, in MappedInput mouse, RetroKeyboard keyboard,
         ArControls arControls, SystemDialogs dialogs)
     {
+        // as on the desktop: L2 and R2 say which panel the fingers on the touch pad are on, and are nothing else meanwhile
+        bool isTouched = touchpad?.Read() == true;
+        bool rear = isTouched && Held(RetroPadButton.L2), both = isTouched && Held(RetroPadButton.R2);
+        MappedInput fingers = isTouched ? touchpad!.Map(rear, both) : default;
         ControllerState first = ReadPort(input, 0);
-        first = arControls.Filter(first, Held(RetroPadButton.L2), Held(RetroPadButton.R2), Held(RetroPadButton.L3), Held(RetroPadButton.R3));
+        if (rear)
+        {
+            first.Buttons &= ~VitaButtons.L2;
+            first.L2Pressure = 0;
+        }
+
+        if (both)
+        {
+            first.Buttons &= ~VitaButtons.R2;
+            first.R2Pressure = 0;
+        }
+
+        first = arControls.Filter(first, Held(RetroPadButton.L2) && !rear, Held(RetroPadButton.R2) && !both, Held(RetroPadButton.L3), Held(RetroPadButton.R3));
         first = InputMapper.Combine(new MappedInput { State = first }, mouse).State;
         for (int port = 1; isPsTv && port < RetroPorts.Count; port++)
         {
@@ -83,7 +100,12 @@ internal sealed unsafe class RetroPad(bool isPsTv) : IInputBackend, IMultiContro
             _read[port] = RetroPorts.IsOn(port, pad.Buttons != VitaButtons.None) ? pad : null;
         }
 
-        _touch.Read(input, dialogs);
+        bool isDialogs = _touch.Read(input, dialogs, fingers);
+        if (isTouched)
+        {
+            touchpad!.Note(fingers, isDialogs);
+        }
+
         if (_touch.HasR2)
         {
             first.Buttons &= ~VitaButtons.R2;

@@ -4012,6 +4012,12 @@ Copiar: a pasta antiga fica como está. Mover: cada arquivo sai da pasta antiga 
   <data name="CoreOptionPointerDetail" xml:space="preserve">
     <value>Mostra onde o clique toca a tela do Vita.</value>
   </data>
+  <data name="CoreOptionTouchpad" xml:space="preserve">
+    <value>Touchpad do controle como tela do Vita</value>
+  </data>
+  <data name="CoreOptionTouchpadDetail" xml:space="preserve">
+    <value>Com um DualShock 4 ou DualSense, tocar o touchpad toca a tela. Segurando L2, toca o painel traseiro; segurando R2, os dois.</value>
+  </data>
   <data name="CoreOptionKeyboardMouseDetail" xml:space="preserve">
     <value>Para jogos que leem um teclado ou mouse pareado com o Vita.</value>
   </data>

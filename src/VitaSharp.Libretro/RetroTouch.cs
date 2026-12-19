@@ -6,7 +6,7 @@ namespace VitaSharp.Libretro;
 /// <summary>
 /// The frontend's pointer as the Vita's two touch panels. Fingers (or the left mouse button) are on the screen; they are on
 /// the rear panel while the pad's R2 is held, which the handheld does not have, and so is the pointer while the right
-/// mouse button is held, as in the desktop app.
+/// mouse button is held, as in the desktop app. The fingers on the controller's touch pad (<see cref="CoreTouchpad"/>) are added.
 /// </summary>
 internal sealed unsafe class RetroTouch
 {
@@ -23,7 +23,11 @@ internal sealed unsafe class RetroTouch
     /// <summary>Takes the fingers from the frontend (retro_input_state_t), once per retro_run, after everything else that is
     /// read of it: RetroArch on Windows (winraw_input.c) keeps the mouse's place on the screen only while the pointer is the
     /// device asked for last, and adds up movements otherwise.</summary>
-    public void Read(delegate* unmanaged[Cdecl]<uint, uint, uint, uint, short> input, SystemDialogs dialogs)
+    /// <param name="input">The frontend's function.</param>
+    /// <param name="dialogs">The system's dialogs: they have the fingers first.</param>
+    /// <param name="touchpad">The controller's touch pad, on the panels it touches.</param>
+    /// <returns>Whether the fingers are a dialog's.</returns>
+    public bool Read(delegate* unmanaged[Cdecl]<uint, uint, uint, uint, short> input, SystemDialogs dialogs, in MappedInput touchpad)
     {
         bool rightButton = input(0, RetroDeviceApi.DeviceMouse, 0, RetroDeviceApi.MouseRight) != 0;
         bool rear = input(0, RetroApi.DeviceJoypad, 0, (uint)RetroPadButton.R2) != 0;
@@ -47,13 +51,31 @@ internal sealed unsafe class RetroTouch
             rear = true;
         }
 
-        if (dialogs.TakesTouch(rear ? [] : fingers[..count]))
+        Span<TouchPoint> front = stackalloc TouchPoint[TouchSampler.MaxContacts], back = stackalloc TouchPoint[TouchSampler.MaxContacts];
+        int frontCount = Join(rear ? [] : fingers[..count], touchpad.Front, touchpad.FrontCount, front);
+        int backCount = Join(rear ? fingers[..count] : [], touchpad.Back, touchpad.BackCount, back);
+        bool areDialogs = dialogs.TakesTouch(front[..frontCount]);
+        if (areDialogs)
         {
-            count = 0;
+            frontCount = backCount = 0;
         }
 
-        Record(_front, rear ? [] : fingers[..count], ref _frontCount);
-        Record(_back, rear ? fingers[..count] : [], ref _backCount);
+        Record(_front, front[..frontCount], ref _frontCount);
+        Record(_back, back[..backCount], ref _backCount);
+        return areDialogs;
+    }
+
+    /// <summary>The pointer's fingers and then the touch pad's, as many as fit.</summary>
+    private static int Join(ReadOnlySpan<TouchPoint> pointer, in TouchContacts touchpad, int touchpadCount, Span<TouchPoint> all)
+    {
+        pointer.CopyTo(all);
+        int count = pointer.Length;
+        for (int index = 0; index < touchpadCount && count < all.Length; index++)
+        {
+            all[count++] = touchpad[index];
+        }
+
+        return count;
     }
 
     private static void Record(TouchSampler panel, ReadOnlySpan<TouchPoint> fingers, ref int before)

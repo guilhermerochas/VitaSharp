@@ -4012,6 +4012,12 @@ Copy: the old folder stays as it is. Move: each file leaves the old folder after
   <data name="CoreOptionPointerDetail" xml:space="preserve">
     <value>Shows where a click touches the Vita's screen.</value>
   </data>
+  <data name="CoreOptionTouchpad" xml:space="preserve">
+    <value>Controller's touchpad as the Vita's screen</value>
+  </data>
+  <data name="CoreOptionTouchpadDetail" xml:space="preserve">
+    <value>With a DualShock 4 or DualSense, touching the touchpad touches the screen. With L2 held it touches the rear panel, with R2 held both.</value>
+  </data>
   <data name="CoreOptionKeyboardMouseDetail" xml:space="preserve">
     <value>For games that read a keyboard or mouse paired with the Vita.</value>
   </data>

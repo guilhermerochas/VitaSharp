@@ -32,6 +32,7 @@ internal sealed unsafe class CoreDevices
     private readonly HidMouse? _mouse;
     private readonly SystemDialogs _dialogs;
     private readonly MouseStick _mouseStick = new();
+    private readonly CoreTouchpad _touchpad = new();
     private MouseMode _mouseMode = ChosenMouseMode();
 
     /// <param name="host">The services of the game's emulator, before it starts.</param>
@@ -40,7 +41,7 @@ internal sealed unsafe class CoreDevices
     /// <param name="console">What the console is.</param>
     public CoreDevices(HostServices host, string dataRoot, SystemDialogs dialogs, ConsoleModel console)
     {
-        Pad = new RetroPad(console == ConsoleModel.PsTv);
+        Pad = new RetroPad(console == ConsoleModel.PsTv, _touchpad);
         Services = host;
         _dialogs = dialogs;
         host.MessageDialog = dialogs;
@@ -139,6 +140,7 @@ internal sealed unsafe class CoreDevices
         if (CoreOptions.Changed())
         {
             Cursor.IsOn = CoreOptions.Get(CoreOptions.Pointer) != "off";
+            _touchpad.FollowOption();
             _arCards.SetEnabled(CoreOptions.IsOn(CoreOptions.ArCards));
             _mouseMode = ChosenMouseMode();
             _mouseStick.Reset();
@@ -155,6 +157,7 @@ internal sealed unsafe class CoreDevices
         _motion?.TurnOff();
         _rumble?.Stop();
         _microphone?.Dispose();
+        _touchpad.Stop();
         _keyboard.Remove();
     }
 

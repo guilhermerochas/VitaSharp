@@ -1,4 +1,4 @@
-<!-- pair: libretro-install.md sha256=ddacda1a9a2aee857bb825b5100d3a8bcd1145b70ad7513cef66479d01fd6f8f -->
+<!-- pair: libretro-install.md sha256=18c9091e2f5bbb2b5683c5dac1d85b6b1beefaeb72fa13d851858491d51af5c6 -->
 # Jogos de PS Vita no seu frontend de libretro
 
 *[English](libretro-install.md)*
@@ -49,6 +49,17 @@ toca o painel traseiro.
 
 Alguns jogos têm menus que só aceitam toque, como no console. No menu principal do Uncharted: Golden Abyss, arraste o item até o meio
 e clique nele ali.
+
+### Toque com o controle
+
+Com um DualShock 4 ou DualSense, o touchpad do controle é a tela do Vita. Segure **L2** para tocar o painel traseiro, ou **R2** para
+tocar os dois. Para desligar: **Menu rápido > Opções do núcleo > Touchpad do controle como tela do Vita**.
+
+- **Windows:** ligue o controle com o cabo USB. Pelo Bluetooth ele normalmente não envia o touchpad.
+- **Linux:** seu usuário precisa de permissão para ler o controle. Se o touchpad não fizer nada, crie o arquivo
+  `/etc/udev/rules.d/70-vitasharp-touchpad.rules` com esta linha e conecte o controle de novo:
+  `KERNEL=="hidraw*", KERNELS=="*:054C:*", MODE="0660", TAG+="uaccess"`
+- Um programa que faz o controle parecer um de Xbox pode esconder o touchpad.
 
 ### Mais de um controle
 
