@@ -39,20 +39,11 @@ public sealed partial class ContentManagerRealRun
     private readonly HashSet<ushort> _answered = [];
     private readonly StringBuilder _report = new();
     private readonly Stopwatch _clock = Stopwatch.StartNew();
+    private readonly ContentManagerScreens _way = new(ScriptedContentManagerPc.PcName, TestGameTitle, ScriptedContentManagerPc.PairingCode);
     private int _readLines;
 
     [GeneratedRegex(@"Unimplemented HLE function|\[Error\]|\[MTP [^\]]*\].*(failed|err\])|failed 0x8|answered (?!200|210)\d+|refused port|crashed in thread")]
     private static partial Regex Refusal();
-
-    /// <summary>A text to touch when it is on the screen.</summary>
-    /// <param name="Text">The text to look for on the screen.</param>
-    /// <param name="Whole">Whether the line must be only this text.</param>
-    /// <param name="At">Where to touch instead of on the text, as parts of the screen.</param>
-    private sealed record Touch(string Text, bool Whole = false, (double X, double Y)? At = null);
-
-    /// <summary>The PC's button on the page of the devices: its small label is not always read, and a press of the
-    /// cross there takes the PS3.</summary>
-    private static readonly Touch s_pcOfTheDevices = new("Select the device to connect", At: (0.823, 0.68));
 
     [ContentManagerRunFact]
     [Trait("Category", "Slow")]
@@ -74,18 +65,14 @@ public sealed partial class ContentManagerRealRun
         try
         {
             string applications = Path.Combine(pcFolder, "APP", TestGame);
-            bool ready = Step("open", () => ScreenHas("Copy Content"), [new Touch("Start", true), new Touch("Continue", true)])
-                && Step("search", () => pc.Saw("SRCH3"), [new Touch("Copy Content"), new Touch("PC", true), new Touch("Wi-Fi"), new Touch("Cancel", true), s_pcOfTheDevices])
-                && Step("pair", () => pc.Saw("CONNECT"),
-                    [new Touch(ScriptedContentManagerPc.PcName), new Touch("Add Device"), new Touch("Register"), new Touch("Next", true), new Touch("OK", true)],
-                    () => pc.Saw("SHOWPIN") && !pc.Saw("REGISTER"))
-                && Step("connect", () => Answered(MtpInitiator.SendHostStatus), [new Touch("OK", true)])
-                && Step("copy to the PC", () => Answered(MtpInitiator.EventExport),
-                    [new Touch(TestGameTitle), new Touch("Applications"), new Touch("PS Vita System"), new Touch("Copy", true), new Touch("OK", true)])
-                && Step("list", () => Answered(MtpInitiator.EventList) || Answered(MtpInitiator.EventCount),
-                    [new Touch("OK", true), new Touch("PC ->"), new Touch("PC to"), new Touch("Applications")], back: true)
-                && Step("copy to the console", () => Answered(MtpInitiator.EventImport),
-                    [new Touch(TestGameTitle), new Touch("Applications"), new Touch("PS Vita", true), new Touch("Copy", true), new Touch("OK", true)]);
+            bool ready = Step("open", () => _way.IsOpen, ContentManagerGoal.Open)
+                && Step("search", () => _way.PcChosen && pc.Saw("SRCH3"), ContentManagerGoal.Connect)
+                && Step("pair", () => pc.Saw("CONNECT"), ContentManagerGoal.Connect)
+                && Step("connect", () => Answered(MtpInitiator.SendHostStatus), ContentManagerGoal.Connect)
+                && Step("copy to the PC", () => Answered(MtpInitiator.EventExport), ContentManagerGoal.CopyToThePc)
+                && Forget(MtpInitiator.EventList, MtpInitiator.EventCount, MtpInitiator.EventImport)
+                && Step("list", () => Answered(MtpInitiator.EventList) || Answered(MtpInitiator.EventCount), ContentManagerGoal.CopyToTheConsole)
+                && Step("copy to the console", () => Answered(MtpInitiator.EventImport), ContentManagerGoal.CopyToTheConsole);
             Say($"files on the PC: {(Directory.Exists(applications) ? ContentManagerStorage.Tree(applications).Count : 0)}");
             if (pcSide.IsFaulted)
             {
@@ -107,8 +94,7 @@ public sealed partial class ContentManagerRealRun
             await File.WriteAllTextAsync(Path.Combine(output, "report.txt"), _report.ToString());
         }
 
-        bool Step(string name, Func<bool> reached, Touch[] touches, Func<bool>? typeTheCode = null, bool back = false) =>
-            Walk(name, reached, touches, typeTheCode, back, console, navigation, shots);
+        bool Step(string name, Func<bool> reached, ContentManagerGoal goal) => Walk(name, reached, goal, () => pc.Saw("SRCH3"), console, navigation, shots);
     }
 
     /// <summary>A copy of the firmware (never the games or the saves of the folder it comes from), the test game
@@ -226,58 +212,57 @@ public sealed partial class ContentManagerRealRun
         }
     }
 
+    /// <summary>The requests answered before a step are no proof of it.</summary>
+    private bool Forget(params ushort[] requests)
+    {
+        lock (_answered)
+        {
+            _answered.ExceptWith(requests);
+        }
+
+        return true;
+    }
+
     private IReadOnlyList<ScreenTextLine> _screen = [];
     private int _shots;
 
-    private bool ScreenHas(string text) => _screen.Any(line => line.Text.Contains(text, StringComparison.OrdinalIgnoreCase));
-
-    /// <summary>Touches what the step knows on the screen until the step is reached, at most 100 s.</summary>
-    private bool Walk(string name, Func<bool> reached, Touch[] touches, Func<bool>? typeTheCode, bool back, Process console, string navigation, string shots)
+    /// <summary>Goes through the screens until the step is reached, at most 100 s. It ends before that when the
+    /// application says that it cannot go on.</summary>
+    private bool Walk(string name, Func<bool> reached, ContentManagerGoal goal, Func<bool> searched, Process console, string navigation, string shots)
     {
         TimeSpan end = _clock.Elapsed + TimeSpan.FromSeconds(name == "open" ? 180 : 100);
-        bool done = false, typed = false;
-        int idle = 0;
-        while (!(done = reached()) && _clock.Elapsed < end && _clock.Elapsed < s_limit && !console.HasExited)
+        ContentManagerMove move = new("no screen", []);
+        bool done = false;
+        while (!(done = reached()) && _clock.Elapsed < end && _clock.Elapsed < s_limit && !console.HasExited && !move.Failure)
         {
             if (!Look(navigation, shots, console))
             {
                 break;
             }
 
-            if (typeTheCode != null && typeTheCode() && !typed)
-            {
-                typed = TypeTheCode(navigation);
-                continue;
-            }
-
+            move = _way.Next(_screen, goal, searched());
             if (reached())
             {
                 continue;
             }
 
-            if (Find(touches) is { } place)
+            File.AppendAllText(navigation, $"log {_shots:000}: {move.Screen}\n");
+            foreach (string command in move.Commands)
             {
-                Tap(navigation, place.X, place.Y);
-                idle = 0;
-                continue;
+                Send(navigation, command);
             }
 
-            // nothing known: on the way in, the lock screen; on the way back, the screen before
-            string unknown = back ? "press circle" : (idle % 3) switch
+            if (move.Commands.Count == 0)
             {
-                0 => "wait 60",
-                1 => "press cross",
-                _ => name == "open" ? "swipe 0.93 0.12 0.3 0.7 30" : "wait 60",
-            };
-            Send(navigation, unknown);
-            idle++;
+                File.AppendAllText(navigation, "wait 60\n");
+            }
         }
 
         Say($"STEP {name}: {(done ? "reached" : console.HasExited ? "the emulator ended" : "NOT reached")} at {_clock.Elapsed.TotalSeconds:0} s");
         Say("  first refused: " + (FirstRefusal() ?? "none"));
         if (!done)
         {
-            Say($"  text on the last screen ({_shots:000}.png): " + string.Join(" | ", _screen.Select(line => line.Text)));
+            Say($"  last screen ({_shots:000}.png), taken as \"{move.Screen}\": " + string.Join(" | ", _screen.Select(line => line.Text)));
         }
 
         return done;
@@ -293,49 +278,6 @@ public sealed partial class ContentManagerRealRun
             _readLines = _log.Count;
             return _log.Skip(first).FirstOrDefault(line => Refusal().IsMatch(line) || s_fixedAnswers.Any(line.Contains));
         }
-    }
-
-    private (double X, double Y)? Find(Touch[] touches)
-    {
-        foreach (Touch touch in touches)
-        {
-            foreach (ScreenTextLine line in _screen)
-            {
-                if (touch.Whole ? line.Text.Trim().Equals(touch.Text, StringComparison.OrdinalIgnoreCase) : line.Text.Contains(touch.Text, StringComparison.OrdinalIgnoreCase))
-                {
-                    return touch.At ?? (line.CenterX, line.CenterY);
-                }
-            }
-        }
-
-        return null;
-    }
-
-    /// <summary>The pairing code on the number keys the screen shows; without them, a touch in the middle opens the
-    /// keyboard, which --ime-text answers.</summary>
-    private bool TypeTheCode(string navigation)
-    {
-        List<ScreenTextLine> keys = [];
-        foreach (char digit in ScriptedContentManagerPc.PairingCode)
-        {
-            if (_screen.FirstOrDefault(line => line.Text.Trim() == digit.ToString()) is { } key)
-            {
-                keys.Add(key);
-            }
-        }
-
-        if (keys.Count < ScriptedContentManagerPc.PairingCode.Length)
-        {
-            Send(navigation, "tap 0.5 0.5");
-            return false;
-        }
-
-        foreach (ScreenTextLine key in keys)
-        {
-            Tap(navigation, key.CenterX, key.CenterY);
-        }
-
-        return true;
     }
 
     /// <summary>A new picture of the screen and its text; false when the emulator gave none.</summary>
@@ -375,9 +317,6 @@ public sealed partial class ContentManagerRealRun
             return _log.FindLastIndex(line => line.EndsWith(text, StringComparison.Ordinal)) >= 0;
         }
     }
-
-    private static void Tap(string navigation, double x, double y) =>
-        Send(navigation, string.Create(CultureInfo.InvariantCulture, $"tap {x:0.000} {y:0.000}"));
 
     private static void Send(string navigation, string command) => File.AppendAllText(navigation, command + "\nwait 90\n");
 

@@ -1,0 +1,204 @@
+using VitaSharp.Core.Capture;
+using VitaSharp.Core.Util;
+
+namespace VitaSharp.Tests;
+
+/// <summary>
+/// The navigation of the Content Manager's real run without the emulator: each screen is the text the reader gave, or
+/// would give, with its place. The first ones are from the saved screens of the run of 19/12/2026, with what the reader
+/// missed missing; the ones after the PC's requirements have the texts and the places of the application's own pages.
+/// </summary>
+public sealed class ContentManagerScreensTests
+{
+    private const string Game = "VitaSharp Test", Pc = "Scripted PC", Code = "12345678";
+
+    private static readonly (string, double, double) s_back = ("Back", 0.085, 0.940), s_enter = ("Enter the number that is displayed on the device you are connecting.", 0.45, 0.60);
+
+    private readonly ContentManagerScreens _way = new(Pc, Game, Code);
+
+    private ContentManagerMove Next(ContentManagerGoal goal, bool searched, params (string Text, double X, double Y)[] screen) =>
+        _way.Next([.. screen.Select(line => Line(line.Text, line.X, line.Y))], goal, searched);
+
+    private string Move(ContentManagerGoal goal, params (string Text, double X, double Y)[] screen) => string.Join('\n', Next(goal, true, screen).Commands);
+
+    private static ScreenTextLine Line(string text, double x, double y) =>
+        new(text, (int)Math.Round(x * 960) - 10, (int)Math.Round(y * 544) - 10, 20, 20) { FrameWidth = 960, FrameHeight = 544 };
+
+    [Fact]
+    public void TheWayToTheFirstPageWaitsAndOpensTheLock()
+    {
+        Assert.Empty(Move(ContentManagerGoal.Open));
+        Assert.Empty(Move(ContentManagerGoal.Open, ("Updating database...", 0.449, 0.318), ("Do not power off the system.", 0.499, 0.392)));
+        Assert.StartsWith("swipe", Move(ContentManagerGoal.Open, ("7:00", 0.872, 0.029), ("December 19 (Saturday)", 0.260, 0.691)), StringComparison.Ordinal);
+        Assert.False(_way.IsOpen);
+        Assert.Equal("tap 0.381 0.642", Move(ContentManagerGoal.Connect, ("Manage Content on Memory Card", 0.527, 0.256), ("Copy Content", 0.381, 0.642)));
+        Assert.True(_way.IsOpen);
+    }
+
+    [Fact]
+    public void ThePcIsTakenWhenItsLabelIsNotRead()
+    {
+        Assert.Equal("tap 0.823 0.680", Move(ContentManagerGoal.Connect,
+            ("7:00", 0.872, 0.029), ("Select the device to connect to.", 0.282, 0.300), ("PSY S stem", 0.822, 0.545), ("Online Storage", 0.823, 0.917)));
+        Assert.Equal("tap 0.823 0.835", Move(ContentManagerGoal.Connect, ("Select the method for connecting to the", 0.334, 0.304), ("USB Cable", 0.822, 0.669)));
+    }
+
+    [Fact]
+    public void ThePs3sPageIsLeftAndProvesNothing()
+    {
+        Assert.Equal("tap 0.085 0.941", Move(ContentManagerGoal.Connect, ("Connect to a PS3TM System", 0.499, 0.125),
+            ("The PS3TM system and this system must be connected to the", 0.464, 0.539), ("Back", 0.085, 0.941)));
+        Assert.False(_way.PcChosen);
+    }
+
+    [Fact]
+    public void OnlyTheSecondLookEndsTheConnectionToTheLastDevice()
+    {
+        (string, double, double)[] screen = [("Connecting...", 0.499, 0.412), ("Please wait.", 0.489, 0.481), ("Cancel", 0.498, 0.817)];
+        Assert.Empty(Move(ContentManagerGoal.Connect, screen));
+        Assert.StartsWith("tap ", Move(ContentManagerGoal.Connect, screen), StringComparison.Ordinal);
+        Assert.NotEmpty(Move(ContentManagerGoal.Connect, ("Connect to a PC", 0.5, 0.125), s_back));
+        Assert.True(_way.PcChosen);
+        Assert.Empty(Move(ContentManagerGoal.Connect, screen));
+        Assert.Empty(Move(ContentManagerGoal.Connect, screen)); // the PC's own connection is not cancelled
+    }
+
+    [Fact]
+    public void ThePcsPagesAreAnsweredWithTheirButtonsUnread()
+    {
+        Assert.Equal("tap 0.674 0.767", Move(ContentManagerGoal.Connect, ("Connect to a PC", 0.5, 0.125),
+            ("Is Content Manager Assistant already installed on the PC you want", 0.47, 0.26), ("No", 0.326, 0.767), s_back)); // a press of the cross takes "No"
+        Assert.Equal("tap 0.912 0.941", Move(ContentManagerGoal.Connect, ("Connect to a PC", 0.5, 0.125),
+            ("The PC and this system must be connected to the same local network.", 0.45, 0.3), s_back));
+        Assert.Equal("tap 0.912 0.941", Move(ContentManagerGoal.Connect, ("The device is registered.", 0.5, 0.5)));
+    }
+
+    [Fact]
+    public void ThePcIsTakenFromTheListByNameOrByItsRow()
+    {
+        (string, double, double) title = ("Register Device", 0.500, 0.125), add = ("Add Device", 0.233, 0.239);
+        Assert.Empty(Move(ContentManagerGoal.Connect, title, add, ("Please wait...", 0.499, 0.501)));
+        Assert.Equal("tap 0.233 0.239", Assert.Single(Next(ContentManagerGoal.Connect, false, title, add).Commands));
+        Assert.Equal("tap 0.500 0.370", Move(ContentManagerGoal.Connect, title, add));
+        Assert.StartsWith("tap 0.233 ", Move(ContentManagerGoal.Connect, title, add), StringComparison.Ordinal);
+        Assert.Equal("tap 0.250 0.369", Move(ContentManagerGoal.Connect, title, add, (Pc, 0.25, 0.369)));
+    }
+
+    [Fact]
+    public void TheCodeIsTypedOnKeysThatWereNotAllRead()
+    {
+        Assert.Equal("tap 0.500 0.750", Move(ContentManagerGoal.Connect, ("Connect to a PC", 0.5, 0.125), s_enter)); // its box, under the text
+        string[] taps = [.. Next(ContentManagerGoal.Connect, true, s_enter, ("1", 0.4, 0.6), ("5", 0.5, 0.7), ("9", 0.6, 0.8)).Commands];
+        Assert.Equal(Code.Length, taps.Length);
+        AssertTap(0.4, 0.6, taps[0]);
+        AssertTap(0.6, 0.6, taps[2]);
+        AssertTap(0.4, 0.7, taps[3]);
+        AssertTap(0.5, 0.8, taps[7]);
+        Assert.Equal("press circle", Move(ContentManagerGoal.Connect, s_enter, ("1", 0.4, 0.6), ("5", 0.5, 0.7)));
+        Assert.Equal("tap 0.912 0.941", Move(ContentManagerGoal.Connect, s_enter));
+    }
+
+    [Fact]
+    public void TheCodeIsTypedOnARowOfKeysAndNotOnAGuess()
+    {
+        string[] taps = [.. Next(ContentManagerGoal.Connect, true, s_enter, ("1", 0.1, 0.7), ("2", 0.2, 0.7), ("5", 0.5, 0.7), ("8", 0.8, 0.7)).Commands];
+        AssertTap(0.3, 0.7, taps[2]);
+        AssertTap(0.7, 0.7, taps[6]);
+
+        var other = new ContentManagerScreens(Pc, Game, Code);
+        ScreenTextLine enter = Line(s_enter.Item1, s_enter.Item2, s_enter.Item3);
+        Assert.Single(other.Next([enter, Line("1", 0.4, 0.6), Line("2", 0.5, 0.6), Line("3", 0.6, 0.6)], ContentManagerGoal.Connect, true).Commands);
+        Assert.Single(other.Next([enter, Line("1", 0.4, 0.6), Line("5", 0.5, 0.7), Line("9", 0.9, 0.8)], ContentManagerGoal.Connect, true).Commands);
+    }
+
+    private static void AssertTap(double x, double y, string command)
+    {
+        string[] parts = command.Split(' ');
+        Assert.Equal("tap", parts[0]);
+        Assert.InRange(double.Parse(parts[1], System.Globalization.CultureInfo.InvariantCulture), x - 0.005, x + 0.005);
+        Assert.InRange(double.Parse(parts[2], System.Globalization.CultureInfo.InvariantCulture), y - 0.005, y + 0.005);
+    }
+
+    [Fact]
+    public void TheCopyMarksTheGameOnceAndGoesBackForTheOtherDirection()
+    {
+        (string, double, double)[] connected = [("Connected Device", 0.2, 0.24), (Pc, 0.4, 0.37), ("Copy Content", 0.2, 0.5), ("Backup Utility", 0.2, 0.885)];
+        (string, double, double)[] kinds = [("Applications", 0.35, 0.272), ("Video", 0.3, 0.463), ("Photo", 0.3, 0.84)];
+        (string, double, double)[] applications = [("PSPTM/Other", 0.3, 0.4)];
+        (string, double, double)[] games = [("PS Vita", 0.5, 0.125), (Game, 0.3, 0.3), ("12.3 MB", 0.8, 0.3)];
+
+        Assert.Equal("tap 0.500 0.756", Move(ContentManagerGoal.CopyToThePc, connected));
+        Assert.Equal("tap 0.350 0.272", Move(ContentManagerGoal.CopyToThePc, kinds));
+        Assert.StartsWith("tap 0.400 0.25", Move(ContentManagerGoal.CopyToThePc, applications), StringComparison.Ordinal); // the row over PSP
+        Assert.StartsWith("tap 0.400 0.3", Move(ContentManagerGoal.CopyToThePc, games), StringComparison.Ordinal);
+        Assert.Equal("tap 0.884 0.941", Move(ContentManagerGoal.CopyToThePc, games)); // not the game again: that unmarks it
+
+        Assert.Equal("press circle", Move(ContentManagerGoal.CopyToTheConsole, games));
+        Assert.Equal("press circle", Move(ContentManagerGoal.CopyToTheConsole, kinds));
+        Assert.Equal("tap 0.500 0.627", Move(ContentManagerGoal.CopyToTheConsole, connected));
+        Assert.Equal("tap 0.350 0.272", Move(ContentManagerGoal.CopyToTheConsole, kinds));
+        Assert.StartsWith("tap 0.400 0.3", Move(ContentManagerGoal.CopyToTheConsole, games), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void AnUnknownScreenIsWaitedForUnlessItHasASingleButton()
+    {
+        Assert.Empty(Move(ContentManagerGoal.Connect, ("Something new", 0.5, 0.5)));
+        Assert.Empty(Move(ContentManagerGoal.Connect, ("Something new", 0.5, 0.5), ("Yes", 0.65, 0.8), ("No", 0.35, 0.8)));
+        Assert.Empty(Move(ContentManagerGoal.Connect, ("Something new", 0.5, 0.5), s_back));
+        Assert.StartsWith("tap 0.500 ", Move(ContentManagerGoal.Connect, ("Something new", 0.5, 0.5), ("OK", 0.5, 0.8)), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ARefusalEndsTheStepWithItsText()
+    {
+        ContentManagerMove refused = Next(ContentManagerGoal.Connect, true, ("Could not connect to the PC.", 0.5, 0.4), ("OK", 0.5, 0.8));
+        Assert.True(refused.Failure);
+        Assert.Contains("Could not connect to the PC.", refused.Screen, StringComparison.Ordinal);
+        Assert.Empty(refused.Commands);
+
+        ContentManagerMove wrong = Next(ContentManagerGoal.Connect, true, ("The number you entered is not correct.", 0.5, 0.4));
+        Assert.False(wrong.Failure);
+        Assert.Equal("press cross", Assert.Single(wrong.Commands));
+    }
+
+    /// <summary>The same on the pictures of an earlier run (its output folder in VITASHARP_TEST_CONTENT_MANAGER_RUN): no
+    /// picture of the firmware is in the repository. Prints the move for each one.</summary>
+    [ContentManagerShotsFact]
+    [Trait("Category", "Slow")]
+    public void TheSavedScreensOfARunAreAllKnown()
+    {
+        var unknown = new List<string>();
+        foreach (string picture in Directory.GetFiles(ContentManagerShotsFactAttribute.Shots!, "*.png").Order(StringComparer.Ordinal))
+        {
+            (byte[] pixels, int width, int height, _) = ScreenText.LoadFrame(picture);
+            ScreenTextResult text = ScreenText.Recognize(pixels, width, height, "en");
+            Assert.True(text.Ok, $"the text of the screen cannot be read: {text.Unavailable}");
+            ContentManagerMove move = _way.Next(text.Lines, ContentManagerGoal.Connect, true);
+            string result = $"{Path.GetFileName(picture)}: {move.Screen} -> {string.Join(", ", move.Commands)}";
+            Console.WriteLine(result);
+            if (move.Screen == "unknown" && text.Lines.Count > 0)
+            {
+                unknown.Add(result);
+            }
+        }
+
+        Assert.Empty(unknown);
+    }
+}
+
+/// <summary>[Fact] on the pictures of an earlier real run: skipped unless the folder of
+/// VITASHARP_TEST_CONTENT_MANAGER_RUN has them.</summary>
+public sealed class ContentManagerShotsFactAttribute : FactAttribute
+{
+    public ContentManagerShotsFactAttribute()
+    {
+        if (!Directory.Exists(Shots))
+        {
+            Skip = $"no pictures: set {EnvVars.TestContentManagerRun} to the output folder of an earlier run and run only this test";
+        }
+    }
+
+    internal static string? Shots =>
+        Environment.GetEnvironmentVariable(EnvVars.TestContentManagerRun) is { Length: > 0 } output ? Path.Combine(Path.GetFullPath(output), "shots") : null;
+}
