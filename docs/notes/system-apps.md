@@ -381,6 +381,13 @@ Found in this round (not fixed):
 - The tests' PC answers every request of the console as QCMA 0.4.1 does (`ContentManagerAttendant`, on a temporary
   folder): lists, whole applications with their save both ways, no room, cancels. Against a scripted console only; the
   firmware's app against it is `build/content-manager-run.sh` / `.ps1` (not run yet).
+- Backup Utility: vs0:vsh/common/backup_restore.suprx makes the files and talks to the PC by itself. It makes the folder
+  "tmp", writes .psvimg, .psvmd and .psvinf in parts and renames the folder when all is there. Its digest goes on from block
+  to block (`sceSblDmac5HashTransform` with the state) and its cipher has a key the secure processor derives
+  (`sceSblDmac5EncDecKeyGen`): the derivation here is VitaSharp's own, so a backup is restored only where VitaSharp made it,
+  never on a PS Vita nor from one. Differences after a restore: the memory card is not formatted first (files that are not in
+  the backup stay) and the console does not restart by itself. Tested against the scripted PC; the app's own backup has not
+  been run yet (the script above with `backup`).
 - The Wi-Fi state (`Kernel/WlanState.cs`) is one for the system and starts from /CONFIG/NET/wifi_flag and
   /CONFIG/SYSTEM/flight_mode (only with `--net=real`): airplane mode turned on in Settings holds in the Content Manager.
 - (Fixed) Email (NPXS10072) "database from another PS Vita" (C2-14818-2) was not an ID mismatch: the app writes

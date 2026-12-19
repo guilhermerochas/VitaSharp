@@ -162,6 +162,63 @@ public sealed class ContentManagerScreensTests
         Assert.StartsWith("tap 0.400 0.3", Move(ContentManagerGoal.CopyToTheConsole, games), StringComparison.Ordinal);
     }
 
+    /// <summary>The texts and the places of the application's pages (resource.rco): not yet seen in a run.</summary>
+    [Fact]
+    public void TheBackupUtilityIsUnderTheScreenUntilItIsScrolled()
+    {
+        (string, double, double)[] top = [("Connected Device", 0.2, 0.24), (Pc, 0.4, 0.37), ("Copy Content", 0.2, 0.5), ("Backup Utility", 0.2, 0.885)];
+        (string, double, double)[] end = [("Backup Utility", 0.2, 0.5), ("Back Up", 0.2, 0.619), ("Restore", 0.2, 0.748), ("Delete Backup Files", 0.25, 0.877)];
+        Assert.StartsWith("swipe", Move(ContentManagerGoal.BackUp, top), StringComparison.Ordinal);
+        AssertTap(0.5, 0.619, Move(ContentManagerGoal.BackUp, end));
+        AssertTap(0.5, 0.748, Move(ContentManagerGoal.RestoreBackup, end));
+        AssertTap(0.5, 0.877, Move(ContentManagerGoal.DeleteBackup, end));
+        AssertTap(0.5, 0.748, Move(ContentManagerGoal.RestoreBackup, ("Backup Utility", 0.2, 0.5))); // scrolled, and the rows not read
+    }
+
+    [Fact]
+    public void ABackupIsMadeAndItsEndIsAccepted()
+    {
+        (string, double, double) page = ("Backs up the data saved on the memory card and in the system storage of this", 0.5, 0.3);
+        Assert.Equal("tap 0.884 0.941", Move(ContentManagerGoal.BackUp, page));
+        Assert.Equal("tap 0.660 0.817", Move(ContentManagerGoal.BackUp, ("Do you want to back up the data to the connected device?", 0.5, 0.4)));
+        Assert.Equal("tap 0.660 0.817", Move(ContentManagerGoal.BackUp, ("Trophy information cannot be backed up.", 0.5, 0.4)));
+        Assert.Empty(Move(ContentManagerGoal.BackUp, ("Backing up...", 0.5, 0.3), ("Do not power off the system or remove the memory card", 0.5, 0.4)));
+        ContentManagerMove full = Next(ContentManagerGoal.BackUp, true, ("Cannot save any more backup files.", 0.5, 0.3), ("Do you want to continue?", 0.5, 0.5));
+        Assert.False(full.Failure);
+        Assert.Equal("tap 0.660 0.817", Assert.Single(full.Commands));
+        Assert.Equal("press cross", Move(ContentManagerGoal.BackUp, ("Backup complete.", 0.5, 0.4)));
+        Assert.True(Next(ContentManagerGoal.BackUp, true, ("Could not back up the data.", 0.5, 0.4)).Failure);
+        Assert.Equal("press circle", Move(ContentManagerGoal.DeleteBackup, page));
+    }
+
+    [Fact]
+    public void ABackupIsMarkedOnceAndDeleted()
+    {
+        (string, double, double)[] list = [("Delete Backup Files", 0.5, 0.125), ("12/19/2026 8:00 PM", 0.3, 0.3), ("12.3 MB", 0.8, 0.3)];
+        AssertTap(0.065, 0.3, Move(ContentManagerGoal.DeleteBackup, list));
+        Assert.Equal("tap 0.884 0.941", Move(ContentManagerGoal.DeleteBackup, list));
+        Assert.Equal("tap 0.660 0.817", Move(ContentManagerGoal.DeleteBackup, ("The selected backup files will be deleted.", 0.5, 0.4)));
+        Assert.Equal("press circle", Move(ContentManagerGoal.RestoreBackup, list));
+        Assert.Equal("press circle", Move(ContentManagerGoal.RestoreBackup, ("There are no backup files.", 0.5, 0.5)));
+    }
+
+    /// <summary>The question has the words of the page of the restoration ("Do not power off"), which is waited for.</summary>
+    [Fact]
+    public void ABackupIsRestoredToTheEnd()
+    {
+        (string, double, double)[] list = [("Choose the backup file to restore.", 0.5, 0.2), ("12/19/2026 8:00 PM", 0.3, 0.35), ("12.3 MB", 0.8, 0.35)];
+        Assert.Empty(Move(ContentManagerGoal.RestoreBackup, list[0]));
+        Assert.False(_way.BackupListed);
+        AssertTap(0.4, 0.35, Move(ContentManagerGoal.RestoreBackup, list));
+        Assert.True(_way.BackupListed);
+        Assert.Equal("tap 0.660 0.817", Move(ContentManagerGoal.RestoreBackup, ("Do you want to restore the backup file?", 0.5, 0.2), ("go back. Do not power off this system or remove the memory card", 0.5, 0.5)));
+        Assert.Empty(Move(ContentManagerGoal.RestoreBackup, ("Restoring...", 0.5, 0.3), ("Do not power off the system, or remove the memory card", 0.5, 0.4)));
+        Assert.False(_way.Restored);
+        Assert.Equal("press cross", Move(ContentManagerGoal.RestoreBackup, ("Restoration complete.", 0.5, 0.4)));
+        Assert.True(_way.Restored);
+        Assert.True(Next(ContentManagerGoal.RestoreBackup, true, ("Could not restore the backup file.", 0.5, 0.4)).Failure);
+    }
+
     [Fact]
     public void AnUnknownScreenIsWaitedForUnlessItHasASingleButton()
     {

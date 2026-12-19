@@ -18,6 +18,15 @@ internal enum ContentManagerGoal
 
     /// <summary>The test game copied back to the console.</summary>
     CopyToTheConsole,
+
+    /// <summary>A system backup made on the PC.</summary>
+    BackUp,
+
+    /// <summary>The backup of the PC deleted by the console.</summary>
+    DeleteBackup,
+
+    /// <summary>The backup found in the list of the PC's and restored.</summary>
+    RestoreBackup,
 }
 
 /// <summary>What to do on a screen.</summary>
@@ -48,7 +57,7 @@ internal sealed partial class ContentManagerScreens(string pcName, string gameTi
     private IReadOnlyList<ScreenTextLine> _lines = [];
     private ContentManagerGoal? _direction;
     private bool _typed, _addDevice;
-    private int _connecting, _copyTouches, _afterTheCode;
+    private int _connecting, _copyTouches, _afterTheCode, _backupTouches, _scrolls;
 
     /// <summary>Whether a page of the connection to a PC was on the screen: a search made for a PS3 proves nothing.
     /// </summary>
@@ -57,17 +66,26 @@ internal sealed partial class ContentManagerScreens(string pcName, string gameTi
     /// <summary>Whether the last screen is the application's first page.</summary>
     public bool IsOpen { get; private set; }
 
-    [GeneratedRegex(@"Could not |Cannot (register|add|save)|not enough free space|must connect the P\w+.* to the Internet|is read only|need a memory card|[Ll]ink (this|your|a) |is currently connected to another")]
+    /// <summary>Whether the last screen is the list of the PC's backups to restore, with one in it.</summary>
+    public bool BackupListed { get; private set; }
+
+    /// <summary>Whether the application said that the restoration ended. A console then restarts.</summary>
+    public bool Restored { get; private set; }
+
+    [GeneratedRegex(@"Could not |Cannot (register|add|save(?! any more backup))|not enough free space|must connect the P\w+.* to the Internet|is read only|need a memory card|[Ll]ink (this|your|a) |is currently connected to another")]
     private static partial Regex Refused();
 
     [GeneratedRegex(@"\((Sun|Mon|Tues|Wednes|Thurs|Fri|Satur)day\)")]
     private static partial Regex LockScreenDate();
 
-    [GeneratedRegex(@"Please wait|^Copying|^Registering|^Updating|(Minutes|Seconds) Left|Do not power off|\d ?%$")]
+    [GeneratedRegex(@"Please wait|^Copying|^Registering|^Updating|^Backing up|^Restoring|(Minutes|Seconds) Left|Do not power off|\d ?%$")]
     private static partial Regex Busy();
 
     [GeneratedRegex(@"^[\d.,]+ ?[KMG]B$")]
     private static partial Regex FileSize();
+
+    [GeneratedRegex(@"\d ?[KMG]B\b")]
+    private static partial Regex BackupSize();
 
     /// <summary>The next move on the screen with this text. <paramref name="searched"/>: the console already looked for a
     /// PC.</summary>
@@ -77,6 +95,8 @@ internal sealed partial class ContentManagerScreens(string pcName, string gameTi
         bool pcPage = Has("device is registered") || Has("Content Manager Assistant") || Has("The PC and this system") || Has("Connect to a PC");
         PcChosen |= pcPage;
         IsOpen = Has("Manage Content on Memory");
+        BackupListed = Has("Choose the backup file") && lines.Any(line => BackupSize().IsMatch(line.Text));
+        Restored |= Has("Restoration complete") || Has("system was restored from the backup") || Has("This system will restart");
         if (Has("number you entered is not correct"))
         {
             _typed = false;
@@ -88,7 +108,8 @@ internal sealed partial class ContentManagerScreens(string pcName, string gameTi
             return new ContentManagerMove($"refused: {refused.Text}", [], true);
         }
 
-        if (lines.Any(line => Busy().IsMatch(line.Text)))
+        // the question before a restoration also says not to power off
+        if (!Has("Do you want to") && lines.Any(line => Busy().IsMatch(line.Text)))
         {
             // at the start the application looks for the last device, and there is none: its only button ends that
             bool lastDevice = goal is ContentManagerGoal.Open or ContentManagerGoal.Connect && !PcChosen && Has("Connecting");
@@ -96,7 +117,7 @@ internal sealed partial class ContentManagerScreens(string pcName, string gameTi
         }
 
         _connecting = 0;
-        return Dialog() ?? Number() ?? (pcPage ? OfTheConnection() : null) ?? BeforeThePc() ?? Pairing(searched) ?? Copying(goal) ?? Unknown();
+        return Dialog() ?? Number() ?? (pcPage ? OfTheConnection() : null) ?? BeforeThePc() ?? Pairing(searched) ?? Backup(goal) ?? Copying(goal) ?? Unknown();
     }
 
     private ContentManagerMove? Dialog()
@@ -109,6 +130,11 @@ internal sealed partial class ContentManagerScreens(string pcName, string gameTi
         if (Has("Do you want to") || (Has("already") && Has("overwrit")))
         {
             return Press("question", "Yes", (0.66, 0.817));
+        }
+
+        if (Has("selected backup files will be deleted") || Has("Trophy information cannot be backed up"))
+        {
+            return Press("notice", "OK", (0.66, 0.817));
         }
 
         return Has("complete.") || Has("completed.") || Has("been copied") ? Press("complete", "cross") : null; // its only button
@@ -216,6 +242,75 @@ internal sealed partial class ContentManagerScreens(string pcName, string gameTi
         bool written = keyboard && _lines.Any(line => line.Text.Length > 0 && line.Text.All(letter => char.IsAsciiDigit(letter) || letter == ' '));
         IEnumerable<string> erase = Enumerable.Repeat(Tap(s_erase), written ? pairingCode.Length : 0);
         return new ContentManagerMove("the code", [.. erase, .. pairingCode.Select(digit => Tap(keys(digit - '0')))]);
+    }
+
+    /// <summary>The Backup Utility: its three rows are the last ones of the connected device's page, under the screen until
+    /// the page is scrolled.</summary>
+    private ContentManagerMove? Backup(ContentManagerGoal goal)
+    {
+        if (goal is not (ContentManagerGoal.BackUp or ContentManagerGoal.DeleteBackup or ContentManagerGoal.RestoreBackup))
+        {
+            return null;
+        }
+
+        if (Has("Backs up the data saved"))
+        {
+            return goal == ContentManagerGoal.BackUp ? Press("back up", "Back Up", s_copy) : Press("back up, not wanted now", "circle");
+        }
+
+        if (Has("There are no backup files"))
+        {
+            return Press("no backups", "circle");
+        }
+
+        ScreenTextLine? size = _lines.FirstOrDefault(line => BackupSize().IsMatch(line.Text));
+        if (Has("Choose the backup file"))
+        {
+            if (goal != ContentManagerGoal.RestoreBackup)
+            {
+                return Press("the backups to restore, not wanted now", "circle");
+            }
+
+            return size == null ? Wait("the backups to restore") : Touch("the backup to restore", (0.4, size.CenterY));
+        }
+
+        // the row of this name and not the title of its page
+        ScreenTextLine? lastRow = _lines.FirstOrDefault(line => line.CenterY > 0.2 && line.Text.Contains("Delete Backup Files", StringComparison.OrdinalIgnoreCase));
+        if (lastRow != null || Has("Connected Device") || Has("Backup Utility"))
+        {
+            _backupTouches = 0;
+            if (lastRow == null && ++_scrolls % 2 == 1)
+            {
+                return new ContentManagerMove("connected, at the top", ["swipe 0.5 0.8 0.5 0.2 30"]);
+            }
+
+            int rowsAbove = goal switch
+            {
+                ContentManagerGoal.BackUp => 2,
+                ContentManagerGoal.RestoreBackup => 1,
+                _ => 0,
+            };
+            double last = lastRow?.CenterY ?? (477 / Height); // its place at the end of the page
+            return Touch("the Backup Utility", (0.5, last - (rowsAbove * 70 / Height)));
+        }
+
+        if (size != null || Has("Delete Backup Files"))
+        {
+            if (goal != ContentManagerGoal.DeleteBackup)
+            {
+                return Press("the backups to delete, not wanted now", "circle");
+            }
+
+            // as with the games: the box is marked once, as another touch unmarks it
+            if (size != null && _backupTouches++ % 3 == 0)
+            {
+                return Touch("the backup to delete", (0.065, size.CenterY));
+            }
+
+            return size == null ? Wait("the backups to delete") : Press("delete the backup", "Delete", s_copy);
+        }
+
+        return Has("Video") && (Has("Music") || Has("Photo")) ? Press("kinds of content, not wanted now", "circle") : null;
     }
 
     private ContentManagerMove? Copying(ContentManagerGoal goal)

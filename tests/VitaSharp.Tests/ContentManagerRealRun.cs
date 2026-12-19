@@ -13,8 +13,8 @@ namespace VitaSharp.Tests;
 /// <summary>
 /// The firmware's own Content Manager against the scripted PC, on 127.0.0.1 only: the shell with libmtp and NPXS10026
 /// run in a child process without a window, on a copy of the firmware of <see cref="EnvVars.TestInstalledData"/>, and
-/// the steps (search, pair, list, copy the test game with its save to the PC and back) are walked by the text on the
-/// screen. Only for a person to run (build/content-manager-run.sh / .ps1): it needs the firmware, the test game's
+/// the steps (search, pair, list, copy the test game with its save to the PC and back; or make a system backup, delete
+/// it and restore it) are walked by the text on the screen. Only for a person to run (build/content-manager-run.sh / .ps1): it needs the firmware, the test game's
 /// package and port 9309, and prints after each step the first refused call or function with no implementation.
 /// </summary>
 [Collection("guest")]
@@ -47,7 +47,74 @@ public sealed partial class ContentManagerRealRun
 
     [ContentManagerRunFact]
     [Trait("Category", "Slow")]
-    public async Task TheContentManagerCopiesTheTestGameWithItsSaveBothWays()
+    public Task TheContentManagerCopiesTheTestGameWithItsSaveBothWays() => RunAsync((run, pc) =>
+    {
+        string applications = Path.Combine(run.PcFolder, "APP", TestGame);
+        bool ready = Connected(run, pc)
+            && run.Step("copy to the PC", () => Answered(MtpInitiator.EventExport), ContentManagerGoal.CopyToThePc)
+            && Forget(MtpInitiator.EventList, MtpInitiator.EventCount, MtpInitiator.EventImport)
+            && run.Step("list", () => Answered(MtpInitiator.EventList) || Answered(MtpInitiator.EventCount), ContentManagerGoal.CopyToTheConsole)
+            && run.Step("copy to the console", () => Answered(MtpInitiator.EventImport), ContentManagerGoal.CopyToTheConsole);
+        Say($"files on the PC: {(Directory.Exists(applications) ? ContentManagerStorage.Tree(applications).Count : 0)}");
+        return ready;
+    });
+
+    /// <summary>The Backup Utility: a backup is made, deleted by the console, put back in the PC's folder by this test and
+    /// restored. Before that, a file of the test game's save is deleted from the copied data: the restoration has to bring
+    /// it back as it was. A console restarts after it; the emulator only logs that request, so the request, or the text of
+    /// the end, ends the step and the session.</summary>
+    [ContentManagerRunFact]
+    [Trait("Category", "Slow")]
+    public Task TheContentManagerBacksUpTheConsoleDeletesTheBackupAndRestoresIt() => RunAsync((run, pc) =>
+    {
+        string backups = Path.Combine(run.PcFolder, "SYSTEM"), aside = Path.Combine(Path.GetDirectoryName(run.PcFolder)!, "backup-aside");
+        string save = SaveOfTheTestGame(run.Data);
+        if (!Directory.Exists(save))
+        {
+            return false;
+        }
+
+        if (!Connected(run, pc) || !run.Step("back up", () => WholeBackup(backups) != null, ContentManagerGoal.BackUp))
+        {
+            return false;
+        }
+
+        string backup = WholeBackup(backups)!;
+        SortedDictionary<string, string> saved = ContentManagerStorage.Tree(save);
+        Say($"files of the backup: {string.Join(", ", Directory.GetFiles(backup).Select(file => $"{Path.GetExtension(file)} {new FileInfo(file).Length}").Order(StringComparer.Ordinal))}");
+        CopyFolder(backup, Path.Combine(aside, Path.GetFileName(backup)));
+        if (!run.Step("list the backup", () => _way.BackupListed, ContentManagerGoal.RestoreBackup)
+            || !run.Step("delete the backup", () => !Directory.Exists(backup), ContentManagerGoal.DeleteBackup))
+        {
+            return false;
+        }
+
+        CopyFolder(aside, backups);
+        string lost = Directory.GetFiles(save, "*", SearchOption.AllDirectories).MaxBy(file => new FileInfo(file).Length)!;
+        File.Delete(lost);
+        bool restored = run.Step("restore", () => _way.Restored || LogContains("ColdReset"), ContentManagerGoal.RestoreBackup);
+        bool same = saved.SequenceEqual(ContentManagerStorage.Tree(save));
+        Say($"the save after the restoration: {(same ? "as it was" : "NOT as it was")}");
+        return restored && same;
+    });
+
+    /// <summary>A backup with all its files, or null: it has the name "tmp" until the last one is written.</summary>
+    private static string? WholeBackup(string backups) => !Directory.Exists(backups)
+        ? null
+        : Directory.GetDirectories(backups).FirstOrDefault(folder => Path.GetFileName(folder) != "tmp"
+            && new[] { "*.psvimg", "*.psvmd", "*.psvinf" }.All(kind => Directory.GetFiles(folder, kind).Any(file => new FileInfo(file).Length > 0)));
+
+    private static string SaveOfTheTestGame(string data) => Path.Combine(data, "fs", "ux0", "user", "00", "savedata", TestGame);
+
+    private bool Connected(RunFolders run, ScriptedContentManagerPc pc) => run.Step("open", () => _way.IsOpen, ContentManagerGoal.Open)
+        && run.Step("search", () => _way.PcChosen && pc.Saw("SRCH3"), ContentManagerGoal.Connect)
+        && run.Step("pair", () => pc.Saw("CONNECT"), ContentManagerGoal.Connect)
+        && run.Step("connect", () => Answered(MtpInitiator.SendHostStatus), ContentManagerGoal.Connect);
+
+    /// <summary>The run's copied data, the PC's folder and what walks a step.</summary>
+    private sealed record RunFolders(string Data, string PcFolder, Func<string, Func<bool>, ContentManagerGoal, bool> Step);
+
+    private async Task RunAsync(Func<RunFolders, ScriptedContentManagerPc, bool> steps)
     {
         string output = Path.GetFullPath(Environment.GetEnvironmentVariable(EnvVars.TestContentManagerRun)!);
         string data = Path.Combine(output, "data"), pcFolder = Path.Combine(output, "pc"), shots = Path.Combine(output, "shots");
@@ -64,16 +131,7 @@ public sealed partial class ContentManagerRealRun
         using Process console = StartConsole(data, navigation, shots, logFile);
         try
         {
-            string applications = Path.Combine(pcFolder, "APP", TestGame);
-            bool ready = Step("open", () => _way.IsOpen, ContentManagerGoal.Open)
-                && Step("search", () => _way.PcChosen && pc.Saw("SRCH3"), ContentManagerGoal.Connect)
-                && Step("pair", () => pc.Saw("CONNECT"), ContentManagerGoal.Connect)
-                && Step("connect", () => Answered(MtpInitiator.SendHostStatus), ContentManagerGoal.Connect)
-                && Step("copy to the PC", () => Answered(MtpInitiator.EventExport), ContentManagerGoal.CopyToThePc)
-                && Forget(MtpInitiator.EventList, MtpInitiator.EventCount, MtpInitiator.EventImport)
-                && Step("list", () => Answered(MtpInitiator.EventList) || Answered(MtpInitiator.EventCount), ContentManagerGoal.CopyToTheConsole)
-                && Step("copy to the console", () => Answered(MtpInitiator.EventImport), ContentManagerGoal.CopyToTheConsole);
-            Say($"files on the PC: {(Directory.Exists(applications) ? ContentManagerStorage.Tree(applications).Count : 0)}");
+            bool ready = steps(new RunFolders(data, pcFolder, Step), pc);
             if (pcSide.IsFaulted)
             {
                 Say($"the PC's side ended: {pcSide.Exception!.GetBaseException().Message}");
@@ -117,8 +175,8 @@ public sealed partial class ContentManagerRealRun
         Run(data, 60, "registry", "/CONFIG/SYSTEM/initialize=1", "/CONFIG/SYSTEM/language=1");
         Run(data, 60, "install", Environment.GetEnvironmentVariable(EnvVars.TestGameVpk)!);
         Run(data, 100, "run", TestGame, "--headless", "--vulkan", "--seconds=80", "--dialogs=auto");
-        string save = Path.Combine(data, "fs", "ux0", "user", "00", "savedata", TestGame);
-        Say($"prepared in {_clock.Elapsed.TotalSeconds:0} s; the test game {(Directory.Exists(save) ? "has a save" : "HAS NO SAVE (the copy has only the application)")}");
+        string save = SaveOfTheTestGame(data);
+        Say($"prepared in {_clock.Elapsed.TotalSeconds:0} s; the test game {(Directory.Exists(save) ? "has a save" : "HAS NO SAVE (a copy has only the application, and a backup's run ends here)")}");
     }
 
     private static void Run(string data, int seconds, params string[] arguments)
@@ -226,11 +284,12 @@ public sealed partial class ContentManagerRealRun
     private IReadOnlyList<ScreenTextLine> _screen = [];
     private int _shots;
 
-    /// <summary>Goes through the screens until the step is reached, at most 100 s. It ends before that when the
+    /// <summary>Goes through the screens until the step is reached, at most 100 s (180 s for the start and for a whole
+    /// backup). It ends before that when the
     /// application says that it cannot go on.</summary>
     private bool Walk(string name, Func<bool> reached, ContentManagerGoal goal, Func<bool> searched, Process console, string navigation, string shots)
     {
-        TimeSpan end = _clock.Elapsed + TimeSpan.FromSeconds(name == "open" ? 180 : 100);
+        TimeSpan end = _clock.Elapsed + TimeSpan.FromSeconds(name is "open" or "back up" or "restore" ? 180 : 100);
         ContentManagerMove move = new("no screen", []);
         bool done = false;
         while (!(done = reached()) && _clock.Elapsed < end && _clock.Elapsed < s_limit && !console.HasExited && !move.Failure)
@@ -315,6 +374,14 @@ public sealed partial class ContentManagerRealRun
         lock (_log)
         {
             return _log.FindLastIndex(line => line.EndsWith(text, StringComparison.Ordinal)) >= 0;
+        }
+    }
+
+    private bool LogContains(string text)
+    {
+        lock (_log)
+        {
+            return _log.Any(line => line.Contains(text, StringComparison.Ordinal));
         }
     }
 
