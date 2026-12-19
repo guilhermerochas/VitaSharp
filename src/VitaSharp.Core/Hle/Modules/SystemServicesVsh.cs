@@ -197,66 +197,25 @@ public sealed partial class SystemServicesVsh : HleModule
         return devices;
     }
 
-    // SceWlan (bootimage SceWlanBt): the last request, the answer of a unit without a network.
+    // SceWlan (bootimage SceWlanBt): this process's last request, the answer of a unit without a network. With the host's
+    // network the state is the system's (Kernel/WlanState.cs).
     int _wlanConfig;
-
-    /// <summary>With the host's network (--net=real): Wi-Fi turned off, airplane mode, and Wi-Fi to come back after it.</summary>
-    [SnapshotMissing]
-    bool _wlanOff;
-
-    [SnapshotMissing]
-    bool _wlanFlight;
-
-    [SnapshotMissing]
-    bool _wlanOnAfterFlight;
-
-    /// <summary>The driver's state bits: 0 Wi-Fi on, 1 airplane mode, 3 the Wi-Fi side of the chip running.</summary>
-    const int WlanStateOn = 1, WlanStateFlight = 2, WlanStateRunning = 8;
 
     /// <summary>The driver's state word (SceWlanBt 3.74 0x8100981C). libmtp only pairs with a PC, and only connects to
     /// one, with bit 0 or 2 set. Without the host's network the last request is kept.</summary>
     [Hle]
-    int sceWlanGetConfiguration()
+    int sceWlanGetConfiguration() => NetConfig.Current.Real ? Emu.Vita.Wlan.Word(Emu.Options.FsRoot) : _wlanConfig;
+
+    /// <summary>context.txt's line of what the Content Manager connects with: the Wi-Fi state and its origin, why a search
+    /// found nobody and a port this computer refused.</summary>
+    internal string ContentManagerConsoleLine()
     {
         if (!NetConfig.Current.Real)
         {
-            return _wlanConfig;
+            return "content manager console: no network (--net=real turns it on)";
         }
 
-        return (_wlanOff ? 0 : WlanStateOn | WlanStateRunning) | (_wlanFlight ? WlanStateFlight : 0);
-    }
-
-    /// <summary>context.txt's line of the Wi-Fi state the Content Manager connects with.</summary>
-    internal string ContentManagerConsoleLine()
-    {
-        string wifi = !NetConfig.Current.Real ? "no network (--net=real turns it on)"
-            : _wlanFlight ? (_wlanOff ? "Wi-Fi off (airplane mode)" : "Wi-Fi on (airplane mode)")
-            : _wlanOff ? "Wi-Fi off" : "Wi-Fi on";
-        return $"content manager console: {wifi}";
-    }
-
-    /// <summary>Applies a request to the state (SceWlanBt 3.74 0x810098AC): 0 Wi-Fi off, 1 on, 3 airplane mode (Wi-Fi
-    /// off until 2 ends it, when it was on at the last request 3). The other requests do not touch these bits.</summary>
-    void ApplyWlanRequest(int request)
-    {
-        switch (request)
-        {
-            case 0:
-            case 1:
-                _wlanOff = request == 0;
-                _wlanOnAfterFlight = false;
-                break;
-            case 2:
-                _wlanFlight = false;
-                _wlanOff = _wlanOff && !_wlanOnAfterFlight;
-                _wlanOnAfterFlight = false;
-                break;
-            case 3:
-                _wlanOnAfterFlight = !_wlanOff;
-                _wlanFlight = true;
-                _wlanOff = true;
-                break;
-        }
+        return $"content manager console: {Emu.Vita.Wlan.Describe(Emu.Options.FsRoot)}{ContentManagerLink.Problems()}";
     }
 
     /// <summary>
@@ -269,8 +228,12 @@ public sealed partial class SystemServicesVsh : HleModule
     int sceWlanSetConfiguration(int config)
     {
         _wlanConfig = config;
-        ApplyWlanRequest(config);
-        NotifyWlanCallbacks(sceWlanGetConfiguration());
+        if (NetConfig.Current.Real)
+        {
+            Emu.Vita.Wlan.Apply(Emu.Options.FsRoot, config, ProcessScope.CurrentPid);
+        }
+
+        Emu.Vita.Wlan.Notify(Emu.Vita.Objects, sceWlanGetConfiguration());
         return 0;
     }
 

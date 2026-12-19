@@ -68,6 +68,11 @@ public sealed class NetConfig
         }
     }
 
+    /// <summary>Where the Content Manager's search (a broadcast) goes: the whole network and, so a PC program running next
+    /// to the emulator is found with no network connected, straight to this computer; with an allow list, only the
+    /// addresses it names. The same PC answering twice is one entry: libmtp 3.74 (0x8100A54C) compares the id.</summary>
+    internal IEnumerable<IPAddress> SearchAddresses() => Allow == null ? [IPAddress.Broadcast, IPAddress.Loopback] : AllowedAddresses();
+
     /// <summary>Whether an IPv4 address belongs to a private network (10/8, 172.16/12, 192.168/16, 169.254/16).</summary>
     public static bool IsLocalNetwork(IPAddress address)
     {

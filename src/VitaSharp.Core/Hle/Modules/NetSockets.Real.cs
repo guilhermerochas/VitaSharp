@@ -291,11 +291,11 @@ public sealed partial class Net
         }
     }
 
-    /// <summary>The Content Manager's search with an allow list: the broadcast reaches the listed addresses and nobody
-    /// else. Like a broadcast, it does not fail when nobody is there.</summary>
-    int SendToAllowed(NetSocket so, ReadOnlySpan<byte> data, int port)
+    /// <summary>The Content Manager's search, sent to each of <see cref="NetConfig.SearchAddresses"/>. Like a broadcast,
+    /// it does not fail when nobody is there.</summary>
+    int SendSearch(NetSocket so, ReadOnlySpan<byte> data, int port)
     {
-        foreach (IPAddress address in Cfg.AllowedAddresses())
+        foreach (IPAddress address in Cfg.SearchAddresses())
         {
             try
             {
@@ -331,11 +331,21 @@ public sealed partial class Net
         {
             so.Host!.Bind(ep);
             so.Local = null;
+            if (IsContentManagerSocket(so))
+            {
+                ContentManagerLink.PortOpened();
+            }
+
             return 0;
         }
         catch (SocketException e)
         {
             Log.Debug($"sceNetBind({so.Name}, {ep}): {e.SocketErrorCode}");
+            if (IsContentManagerSocket(so))
+            {
+                ContentManagerLink.PortRefused(ep.Port, e.SocketErrorCode);
+            }
+
             return SockErr(e.SocketErrorCode);
         }
         catch (ObjectDisposedException)
@@ -514,9 +524,10 @@ public sealed partial class Net
         if (IsContentManagerSocket(so))
         {
             ContentManagerLink.Sent(h, data);
-            if (to != null && to.Address.Equals(IPAddress.Broadcast) && cfg.Allow != null && h.SocketType == SocketType.Dgram)
+            if (to != null && to.Address.Equals(IPAddress.Broadcast) && h.SocketType == SocketType.Dgram)
             {
-                return SendToAllowed(so, data, to.Port);
+                ContentManagerLink.Searched(to.Port);
+                return SendSearch(so, data, to.Port);
             }
         }
 

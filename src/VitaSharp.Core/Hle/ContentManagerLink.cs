@@ -1,5 +1,7 @@
 using System.Buffers.Binary;
 using System.Globalization;
+using System.Net;
+using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using System.Runtime.CompilerServices;
 using System.Text;
@@ -39,6 +41,8 @@ internal static class ContentManagerLink
     private static string s_operation = "none";
     private static string s_code = "none";
     private static string? s_event;
+    private static int s_searchPort;
+    private static string? s_refusedPort;
 
     /// <summary>Whether a socket of the shell is one of libmtp's.</summary>
     public static bool Owns(string socketName) => socketName == SocketName;
@@ -75,6 +79,73 @@ internal static class ContentManagerLink
             s_operation = "none";
             s_code = "none";
             s_event = null;
+            s_searchPort = 0;
+            s_refusedPort = null;
+        }
+    }
+
+    /// <summary>The console looked for PCs on <paramref name="port"/>.</summary>
+    public static void Searched(int port)
+    {
+        lock (s_lock)
+        {
+            s_searchPort = port;
+        }
+    }
+
+    /// <summary>The host refused the port the console opens for the PC's two connections.</summary>
+    public static void PortRefused(int port, SocketError error)
+    {
+        lock (s_lock)
+        {
+            s_refusedPort = $"; port {port} refused by this computer ({error}: in use, reserved or not permitted)";
+        }
+
+        Log.WarnOnce($"content-manager-port-{port}-{error}", $"content manager: this computer refused port {port} ({error}): no PC can connect to the console");
+    }
+
+    /// <summary>A port of the console opened.</summary>
+    public static void PortOpened()
+    {
+        lock (s_lock)
+        {
+            s_refusedPort = null;
+        }
+    }
+
+    /// <summary>What keeps a PC from connecting, for the F8 capture ("" when nothing is known): a search nobody has answered
+    /// yet, with whether a program of this computer listens on its port (only the port is compared, nothing else is
+    /// told), and a refused port.</summary>
+    public static string Problems()
+    {
+        int port;
+        string? refused;
+        lock (s_lock)
+        {
+            port = s_state == LinkState.Searching && s_answers == 0 ? s_searchPort : 0;
+            refused = s_refusedPort;
+        }
+
+        return (port == 0 ? "" : "; search: " + DescribeListener(port)) + refused;
+    }
+
+    private static string DescribeListener(int port)
+    {
+        try
+        {
+            foreach (IPEndPoint listener in IPGlobalProperties.GetIPGlobalProperties().GetActiveUdpListeners())
+            {
+                if (listener.Port == port)
+                {
+                    return $"a program of this computer listens on port {port} and has not answered";
+                }
+            }
+
+            return $"no program of this computer listens on port {port}";
+        }
+        catch (Exception e) when (e is NetworkInformationException or PlatformNotSupportedException or IOException)
+        {
+            return $"nobody answered on port {port}";
         }
     }
 
