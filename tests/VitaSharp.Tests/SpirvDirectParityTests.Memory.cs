@@ -222,12 +222,20 @@ public sealed partial class SpirvDirectParityTests
     [Fact]
     public void EveryBindingIsOneVariableWithVectorLoads()
     {
+        const uint BindingDecoration = 33;
         var shared = new List<string>();
+        int bound = 0;
         foreach (string name in s_memoryPrograms.Keys)
         {
             GeneratedShader shader = Direct(s_memoryPrograms[name], s_noHints, s_options with { VectorLoads = true });
             Assert.True(shader.Spirv != null, $"{name} by GLSL: {shader.GlslReason}");
-            Assert.NotEmpty(Operands(shader.Spirv, 71));
+            // the programs of the index registers read constants only: no buffer, no binding
+            if (Operands(shader.Spirv, 71).Any(operands => operands[1] == BindingDecoration))
+            {
+                bound++;
+                Assert.True(BindingDeclaration().IsMatch(shader.Glsl), $"{name}: the module has bindings, the GLSL declares none");
+            }
+
             foreach ((string path, string[] repeated) in new[] { ("direct", SharedBindings(shader.Spirv).ToArray()), ("GLSL", [.. SharedBindings(shader.Glsl)]) })
             {
                 if (repeated.Length > 0)
@@ -237,15 +245,14 @@ public sealed partial class SpirvDirectParityTests
             }
         }
 
+        Assert.True(bound >= s_memoryPrograms.Keys.Count(name => !name.StartsWith("index", StringComparison.Ordinal)), $"only {bound} modules have bindings");
         Assert.True(shared.Count == 0, $"{shared.Count} modules with two variables on one binding: {string.Join("; ", shared)}");
     }
 
     /// <summary>The (set, binding) pairs of more than one declaration of a GLSL text.</summary>
     private static IEnumerable<string> SharedBindings(string glsl)
     {
-        MatchCollection declared = BindingDeclaration().Matches(glsl);
-        Assert.NotEmpty(declared);
-        return declared.GroupBy(match => (Set: match.Groups[1].Value, Binding: match.Groups[2].Value))
+        return BindingDeclaration().Matches(glsl).GroupBy(match => (Set: match.Groups[1].Value, Binding: match.Groups[2].Value))
             .Where(group => group.Count() > 1)
             .Select(group => $"set {group.Key.Set} binding {group.Key.Binding} x{group.Count()}");
     }

@@ -19,7 +19,7 @@ public sealed class FrozenShadersTests : IDisposable
         ["base"] = (SpirvDirectParityTests.BaseCases, 0),
         ["alu"] = (SpirvDirectParityTests.AluCases, 0),
         ["memory"] = (SpirvDirectParityTests.MemoryCases, 136),
-        ["textures"] = (SpirvDirectParityTests.TextureCases, 60),
+        ["textures"] = (SpirvDirectParityTests.TextureCases, 67),
     };
 
     private static readonly byte[] s_gxp = RendererTextureTests.VertexGxp();

@@ -1,0 +1,137 @@
+scene	case	stage	gxp	hints	options read	option values	sha256	origin	state	reason
+memory	copied four words at offset 0x10, word 0	fragment	DBC05B20DA2CDAED	DFB9F86D61C4037E	20C	0	b1bc6a9f9e3ee37ba26af0b9ad6c46d9d5d1e1cdaa2549f318c9b757667640fb	glslang	active	
+memory	copied four words at offset 0x10, word 1	fragment	6FFCAEC2CED93764	DFB9F86D61C4037E	20C	0	e424ac67c5aec415cd2bacd244daac10bef2df71548e6f94fe2376c05d216bac	glslang	active	
+memory	copied four words at offset 0x10, word 2	fragment	9516324455FCCC90	DFB9F86D61C4037E	20C	0	89b68ceaf3e2fafb3ce6c8b6e85273e56004f6786b5011cec1481fd72d2084ca	glslang	active	
+memory	copied four words at offset 0x10, word 3	fragment	9E8C28C7133AC798	DFB9F86D61C4037E	20C	0	c46f0df052218de605fed8f9c3f0678185f14cb1390c981260187cbc171e58ec	glslang	active	
+memory	copied four words at offset 0x30, word 0	fragment	515569E693EE85A7	DFB9F86D61C4037E	20C	0	c97e14aa5874a925616872aea2a8ad5e0fbd0561b9e1ff71a6e88641092794a3	glslang	active	
+memory	copied four words at offset 0x30, word 1	fragment	6E861C7D6E76485C	DFB9F86D61C4037E	20C	0	dec0579a8aa9edb7821387adb53c37425207b098516d27485feac4ba7f33bc9b	glslang	active	
+memory	copied four words at offset 0x30, word 2	fragment	CBB369189F08D85A	DFB9F86D61C4037E	20C	0	9be680938fa5b87a67933c76ae2d68b6d4294f4791b7fbad79d42b84d091747a	glslang	active	
+memory	copied four words at offset 0x30, word 3	fragment	B349480D7D27B435	DFB9F86D61C4037E	20C	0	2f25310efaaf548af1ca0855fa42808b58735d56f0ea653f759d576598b6afbf	glslang	active	
+memory	copied four words at offset 0x38, word 0	fragment	8C89B2316152CEC7	DFB9F86D61C4037E	20C	0	e94fcc65fc4fab04d83c77fe0bfa59ae9d1f766fdf5e7e9caa10be3bb701cdaf	glslang	active	
+memory	copied four words at offset 0x38, word 1	fragment	77D8BADC5A86F43E	DFB9F86D61C4037E	20C	0	f1262416d160daf4c8f3e68f35fc63fbc827271538b882c442d31c710d65d550	glslang	active	
+memory	copied four words at offset 0x38, word 2	fragment	94A0720F01576D9B	DFB9F86D61C4037E	20C	0	db326080780c6ba3a82e8716b7fc14ad6f596df2ad0d8054f1aa0facc5b6c7bf	glslang	active	
+memory	copied four words at offset 0x38, word 3	fragment	A21F37646CD8A480	DFB9F86D61C4037E	20C	0	a22db0617b448200ca0d14495b85308c53a14e865647b3bef968d1ac876f6eb7	glslang	active	
+memory	copied four words at offset 0x4, word 0	fragment	DA5179C96CF72F0B	DFB9F86D61C4037E	20C	0	8da1f68664f170f9893de413fbf8a3e5f3e308828c5f5c47fae836df856dfd4f	glslang	active	
+memory	copied four words at offset 0x4, word 1	fragment	85CACC897FFF8055	DFB9F86D61C4037E	20C	0	8e456471fd85600efb4f0de8dd04fd6d1905715066c759d8bb3cebde09af6ad5	glslang	active	
+memory	copied four words at offset 0x4, word 2	fragment	4B75A71DFB06F0B0	DFB9F86D61C4037E	20C	0	ac99f1363c9c67a2ee11d9a70863dfff9792724bfa52735cf3a2c129ac681e60	glslang	active	
+memory	copied four words at offset 0x4, word 3	fragment	FAE9D80485D2D73C	DFB9F86D61C4037E	20C	0	0a6f682bb8488bf96076e4e9b390b30df8df8588637f11cb97ba5d21f8c4c8bb	glslang	active	
+memory	copied word at an immediate offset	fragment	ABBB36A805F3698D	DFB9F86D61C4037E	C	0	fe06c3ec3b4c5355e1a6a075a87e53ad7c8d116c8d0f79a18e48b0f6f35354fc	glslang	active	
+memory	copied word at an immediate unaligned offset	fragment	99BF35933A201A5B	DFB9F86D61C4037E	C	0	0225963027f4eb3d3e76ee3bb06dafe53261fff225999bd66af26fbddaac7184	glslang	active	
+memory	copied word at offset 0x0	fragment	A651C962C85E8397	DFB9F86D61C4037E	C	0	788148254ea6a11fa75d01ad7d392f116ef1fad1f7628d44db68735b53665250	glslang	active	
+memory	copied word at offset 0x3C	fragment	34BCFE16CA29F0A5	DFB9F86D61C4037E	C	0	211333b2f6e589b205f2204658f787f8020190c7ea2c3c89f23c9422c146fa7e	glslang	active	
+memory	copied word at offset 0x4	fragment	115DA675F1050BAD	DFB9F86D61C4037E	C	0	5f9959b9c91414c3b3ef2b554863cb6ba42cd9fa92d7b71a02c770b4cb38c62c	glslang	active	
+memory	copied word at offset 0x40	fragment	AB56BF1C7575E8D5	DFB9F86D61C4037E	C	0	48122434fc54637303f5fb8237f65edefc74af49fe76c63cf6c0fd1f0dd9cd49	glslang	active	
+memory	copied word at offset 0x80	fragment	575D70E12A3DF8BD	DFB9F86D61C4037E	C	0	3e2f044808c6be420e9a9e83635daae56b2fe25ad345451197df30b8a5f2e215	glslang	active	
+memory	index 0x0: read	fragment	5CAAEAED9ED4FBD9	DFB9F86D61C4037E	E	0	1cc3552e077dd20d60910f619e1f98d8a903f2392f0dbd95b38860389f8b7cfb	glslang	active	
+memory	index 0x0: written and read	fragment	56324B64A312BC23	DFB9F86D61C4037E	E	0	cb52b8d349032a355a8b8e4d52ad20d03d3cc59f6682f0a344291c753679f9cc	glslang	active	
+memory	index 0x10002: read	fragment	F667825A560ECBBF	DFB9F86D61C4037E	E	0	f33861c0061b54928bf89b154e3136a36a1c5f20da4e22b7c7732c4f60938591	glslang	active	
+memory	index 0x10002: written and read	fragment	450555F508604C7E	DFB9F86D61C4037E	E	0	ff96cbd72c7acccffdc3d6048bfd1842a43fdd5f0b98da74af8fea4bdf6dee22	glslang	active	
+memory	index 0x1: read	fragment	FEC016989A1748B1	DFB9F86D61C4037E	E	0	58149dc2656f208b2ce8550415fded197d3279b124cc970a13cbd5c5baf3bc8c	glslang	active	
+memory	index 0x1: written and read	fragment	286C44D456DC1B93	DFB9F86D61C4037E	E	0	a663373fef230542001349d8fd75296420f8b04fc8edd5bea90f2ed14ed193ef	glslang	active	
+memory	index 0x3: read	fragment	E88BAB7F7FA07CF7	DFB9F86D61C4037E	E	0	3f87b9611ce047f2642f21418655b0278278a04e6d80c8c7d0c4e42934422153	glslang	active	
+memory	index 0x3: written and read	fragment	86B4C0349E1940FA	DFB9F86D61C4037E	E	0	37225bff145948eb524cadff8fcd0fb76d55b2389867ff90b9e22a50d8139612	glslang	active	
+memory	literal buffer	fragment	A89741456F221B6D	DFB9F86D61C4037E	C	0	863130b507372411177d6ee712cea408685907568528677f4338ef026e26d52f	glslang	active	
+memory	literal buffer past its end	fragment	B9797443525262F9	DFB9F86D61C4037E	C	0	2cb86e5a7ad72091f80967e638bf9728ff3ad34917643042003c173ad26461aa	glslang	active	
+memory	mapped four words at offset 0x10, word 0	fragment	4B0AAA77FB78577B	DFB9F86D61C4037E	20C	0	4fc1c20c3c49ca00ea5b85b6b34737f90cde3d2c537a3818b1a6021020d4b79b	glslang	active	
+memory	mapped four words at offset 0x10, word 1	fragment	908E98DEC55EE962	DFB9F86D61C4037E	20C	0	6da47d75d9df746faf26b4de1acb3c0c583b48d28e8901d3e02fcab8a77ea061	glslang	active	
+memory	mapped four words at offset 0x10, word 2	fragment	BFED9D946D059B8E	DFB9F86D61C4037E	20C	0	b41352b1f80ef7c1d49c6985eb8e4418944bcd1dd495bffc70079d7a302290ad	glslang	active	
+memory	mapped four words at offset 0x10, word 3	fragment	CC5AB5150857FFE5	DFB9F86D61C4037E	20C	0	fb25d49e3c521c85ff9535b060fcc85d0e33ddc292392712922fab164e6ac5e5	glslang	active	
+memory	mapped four words at offset 0x3FFF0, word 0	fragment	C9E0CCCF743FAA15	DFB9F86D61C4037E	20C	0	4621b341ceedc23944b0f805530878e2e98b4d13228d7a372748d733210f1721	glslang	active	
+memory	mapped four words at offset 0x3FFF0, word 1	fragment	562CE3D1272A2506	DFB9F86D61C4037E	20C	0	a214a7c2d5084c0482001caac93d2b0c17e23055238e99224f730e74842703b2	glslang	active	
+memory	mapped four words at offset 0x3FFF0, word 2	fragment	0138E26B35BDCB72	DFB9F86D61C4037E	20C	0	42e4a0daafa50a85ec39980d8774ba11ae939f7622b9b6d42e35acdab2a7e1ee	glslang	active	
+memory	mapped four words at offset 0x3FFF0, word 3	fragment	965E62625BFD0C37	DFB9F86D61C4037E	20C	0	9a29dcd5a80fce5807a202bec9bd88661b4c4ce369182bd9bb19af6758c8a052	glslang	active	
+memory	mapped four words at offset 0x3FFF8, word 0	fragment	033B14492387A137	DFB9F86D61C4037E	20C	0	266f8f61b215b930912f13820656ff85b340b10cff5a5ea1ee8fa6c59001c6a4	glslang	active	
+memory	mapped four words at offset 0x3FFF8, word 1	fragment	1FD3D5D81B646694	DFB9F86D61C4037E	20C	0	80de829c5dd64fe383fc9013d5f25a1fbd9ed80f0efb7938820d30d62d3c9cc3	glslang	active	
+memory	mapped four words at offset 0x3FFF8, word 2	fragment	B3E82B3084C7F322	DFB9F86D61C4037E	20C	0	6a3bf036a146ecca867db0a236b6b710e6e24efdb871cb2f1d928774e69e587b	glslang	active	
+memory	mapped four words at offset 0x3FFF8, word 3	fragment	E552315093FFF6A3	DFB9F86D61C4037E	20C	0	bf173cc1d694183eaf77c65ae2f0049cadd784d089fec38b6b1b315db574b6d3	glslang	active	
+memory	mapped four words at offset 0x4, word 0	fragment	C28CFDCC94D5D23F	DFB9F86D61C4037E	20C	0	5bcc512448a06d920ae3a8f67bb646b636c3f4a974a07678c76045db75c72791	glslang	active	
+memory	mapped four words at offset 0x4, word 1	fragment	135F26005AE1AA52	DFB9F86D61C4037E	20C	0	ab60be09f69dd27bc0e1c4134c92d5b9c7be6948cf888ff572090c8e5184cc20	glslang	active	
+memory	mapped four words at offset 0x4, word 2	fragment	27C702C284B71F32	DFB9F86D61C4037E	20C	0	0caf9a28be37b12ee382813f15dd1fb9080583ee0f03b2d741e65672811a5f58	glslang	active	
+memory	mapped four words at offset 0x4, word 3	fragment	FA5AAF86A89B88B8	DFB9F86D61C4037E	20C	0	fc9626543d1f5ddfae4acba59cb7aa61011b47de4baa361268201c232cf6feca	glslang	active	
+memory	mapped word at an immediate offset	fragment	CD23CD8C651AA913	DFB9F86D61C4037E	C	0	717c4c50f6cac697f5da310d5c1137658da8c99d7e7402f8052c2ab6032ae137	glslang	active	
+memory	mapped word at an immediate unaligned offset	fragment	C4C144A1682A0167	DFB9F86D61C4037E	C	0	69cfc3bbc35537c8a0bfce962eae33d1b7a3248ace16ce5ab4fc373b644a11e3	glslang	active	
+memory	mapped word at offset 0x0	fragment	9BB4FF2D66F919A8	DFB9F86D61C4037E	C	0	5a582af1a6526771613a8d47fee2e230b3222262f6be2cf7a2cdf90c71671106	glslang	active	
+memory	mapped word at offset 0x3FFFC	fragment	E9C554B96427BEEC	DFB9F86D61C4037E	C	0	3afa98ecb70306dde1b5dd03a5463a44d43714ef4562968844147c86237312ba	glslang	active	
+memory	mapped word at offset 0x4	fragment	CA17EFD121421DB7	DFB9F86D61C4037E	C	0	ed672c9301d5abc7b63b5080dfeb7af868fd0ae47c67d81e1472e86c65b01eff	glslang	active	
+memory	mapped word at offset 0x40000	fragment	401C40F166C3A86F	DFB9F86D61C4037E	C	0	ee86c6abe1e0c49f903ce30d9ce2d2d1ce3d46f670ae315564d2e0e9b01dd268	glslang	active	
+memory	mapped word at offset 0x40040	fragment	8B9709622264ED37	DFB9F86D61C4037E	C	0	aee7c4ffc6d93b6e0e9f7f6f94775e432fba3aee2e6187e2c0ae717f315d25dc	glslang	active	
+memory	texture buffer	fragment	02052A04E896FA45	DFB9F86D61C4037E	C	0	2f3f481558f7c69fa7fce34bfc3526c7d21751bdf69649ff433703259d9233bb	glslang	active	
+memory	thread buffer	fragment	625D7E7999D130F0	DFB9F86D61C4037E	C	0	ffd2ee2f3a29de6e69ede7aab999303f8195c019022f3494c33d9c6d4c51c587	glslang	active	
+memory	vertex	vertex	DE68F538C54D5CBB	5B5CA4A032B28959	C	0	cbefcaa32e1a5e8ff48388f8ea6b210b08db52c13c89c0428b5e2cee5d7cea7a	glslang	active	
+memory, vector loads	copied four words at offset 0x10, word 0	fragment	DBC05B20DA2CDAED	DFB9F86D61C4037E	20C	200	bbb74314640b38aa56a26a05c38d293819e18ab728d55906a17e1a036a560dc3	glslang	active	
+memory, vector loads	copied four words at offset 0x10, word 1	fragment	6FFCAEC2CED93764	DFB9F86D61C4037E	20C	200	4cd08d5db737cdd6628a2cfcc3255144fdd240246e22b2df2fda3cdcc8abaef3	glslang	active	
+memory, vector loads	copied four words at offset 0x10, word 2	fragment	9516324455FCCC90	DFB9F86D61C4037E	20C	200	857858980a5b8c71d025b47450c2ca89e3444622acdc390dd5267393197f7b5d	glslang	active	
+memory, vector loads	copied four words at offset 0x10, word 3	fragment	9E8C28C7133AC798	DFB9F86D61C4037E	20C	200	1d68f83887a0e55a8ad9e4308c4fb1cc5c7ff2d7f0d89a4a8f60e731e7082a8c	glslang	active	
+memory, vector loads	copied four words at offset 0x30, word 0	fragment	515569E693EE85A7	DFB9F86D61C4037E	20C	200	a3a04afd9a1d7d5441f1e26f3abb5e1707e77154c2ecad7fe93721de0c8eb902	glslang	active	
+memory, vector loads	copied four words at offset 0x30, word 1	fragment	6E861C7D6E76485C	DFB9F86D61C4037E	20C	200	02efa829c0aee7e0900b2427d348ae963e0d7990f60a22d6e5d2ec34fb94513c	glslang	active	
+memory, vector loads	copied four words at offset 0x30, word 2	fragment	CBB369189F08D85A	DFB9F86D61C4037E	20C	200	3481f6523b128f94e03cd1a27b8659ce4b14be7ce725e14ea5072758fb60bf50	glslang	active	
+memory, vector loads	copied four words at offset 0x30, word 3	fragment	B349480D7D27B435	DFB9F86D61C4037E	20C	200	04010f5975035561ca1dcf9755e14a8ca444c408c8b66d0ff490c7bac6e8440f	glslang	active	
+memory, vector loads	copied four words at offset 0x38, word 0	fragment	8C89B2316152CEC7	DFB9F86D61C4037E	20C	200	36584e00dd5a3a5e4d69d440fd53e8877aa9260cd18b16cd311834812335ca0b	glslang	active	
+memory, vector loads	copied four words at offset 0x38, word 1	fragment	77D8BADC5A86F43E	DFB9F86D61C4037E	20C	200	3f43f00e3c1e994e52d3b0e5c7c8ba476a60ff697baae4b9ce0bdc0796889669	glslang	active	
+memory, vector loads	copied four words at offset 0x38, word 2	fragment	94A0720F01576D9B	DFB9F86D61C4037E	20C	200	36fd9fb7c211f42b2246706dedfe0f0fca8b0fcab17b67f7ec658624ea1ae21d	glslang	active	
+memory, vector loads	copied four words at offset 0x38, word 3	fragment	A21F37646CD8A480	DFB9F86D61C4037E	20C	200	f3f688f8f348e60aa73ffa9dbe085f1123a23de589a4bfcfecea305f66f1a8a4	glslang	active	
+memory, vector loads	copied four words at offset 0x4, word 0	fragment	DA5179C96CF72F0B	DFB9F86D61C4037E	20C	200	38ab55f0345d6978a9a80984519c42e68ab64301db06aeac21b8de41db21a501	glslang	active	
+memory, vector loads	copied four words at offset 0x4, word 1	fragment	85CACC897FFF8055	DFB9F86D61C4037E	20C	200	743cbe7a82fdae5f7072d0a92d7fa8e8545d0700e4cff6e3bfc7ee943fc42b53	glslang	active	
+memory, vector loads	copied four words at offset 0x4, word 2	fragment	4B75A71DFB06F0B0	DFB9F86D61C4037E	20C	200	d40b13d8a82f65bbceeabed04eae337a38f5cadd42724df7b2c759257ec11dee	glslang	active	
+memory, vector loads	copied four words at offset 0x4, word 3	fragment	FAE9D80485D2D73C	DFB9F86D61C4037E	20C	200	9c22040c35dd745bfb505ed487c20380f069bdd6c88a2020d5d5232b8f905a4b	glslang	active	
+memory, vector loads	copied word at an immediate offset	fragment	ABBB36A805F3698D	DFB9F86D61C4037E	C	0	fe06c3ec3b4c5355e1a6a075a87e53ad7c8d116c8d0f79a18e48b0f6f35354fc	glslang	active	
+memory, vector loads	copied word at an immediate unaligned offset	fragment	99BF35933A201A5B	DFB9F86D61C4037E	C	0	0225963027f4eb3d3e76ee3bb06dafe53261fff225999bd66af26fbddaac7184	glslang	active	
+memory, vector loads	copied word at offset 0x0	fragment	A651C962C85E8397	DFB9F86D61C4037E	C	0	788148254ea6a11fa75d01ad7d392f116ef1fad1f7628d44db68735b53665250	glslang	active	
+memory, vector loads	copied word at offset 0x3C	fragment	34BCFE16CA29F0A5	DFB9F86D61C4037E	C	0	211333b2f6e589b205f2204658f787f8020190c7ea2c3c89f23c9422c146fa7e	glslang	active	
+memory, vector loads	copied word at offset 0x4	fragment	115DA675F1050BAD	DFB9F86D61C4037E	C	0	5f9959b9c91414c3b3ef2b554863cb6ba42cd9fa92d7b71a02c770b4cb38c62c	glslang	active	
+memory, vector loads	copied word at offset 0x40	fragment	AB56BF1C7575E8D5	DFB9F86D61C4037E	C	0	48122434fc54637303f5fb8237f65edefc74af49fe76c63cf6c0fd1f0dd9cd49	glslang	active	
+memory, vector loads	copied word at offset 0x80	fragment	575D70E12A3DF8BD	DFB9F86D61C4037E	C	0	3e2f044808c6be420e9a9e83635daae56b2fe25ad345451197df30b8a5f2e215	glslang	active	
+memory, vector loads	index 0x0: read	fragment	5CAAEAED9ED4FBD9	DFB9F86D61C4037E	E	0	1cc3552e077dd20d60910f619e1f98d8a903f2392f0dbd95b38860389f8b7cfb	glslang	active	
+memory, vector loads	index 0x0: written and read	fragment	56324B64A312BC23	DFB9F86D61C4037E	E	0	cb52b8d349032a355a8b8e4d52ad20d03d3cc59f6682f0a344291c753679f9cc	glslang	active	
+memory, vector loads	index 0x10002: read	fragment	F667825A560ECBBF	DFB9F86D61C4037E	E	0	f33861c0061b54928bf89b154e3136a36a1c5f20da4e22b7c7732c4f60938591	glslang	active	
+memory, vector loads	index 0x10002: written and read	fragment	450555F508604C7E	DFB9F86D61C4037E	E	0	ff96cbd72c7acccffdc3d6048bfd1842a43fdd5f0b98da74af8fea4bdf6dee22	glslang	active	
+memory, vector loads	index 0x1: read	fragment	FEC016989A1748B1	DFB9F86D61C4037E	E	0	58149dc2656f208b2ce8550415fded197d3279b124cc970a13cbd5c5baf3bc8c	glslang	active	
+memory, vector loads	index 0x1: written and read	fragment	286C44D456DC1B93	DFB9F86D61C4037E	E	0	a663373fef230542001349d8fd75296420f8b04fc8edd5bea90f2ed14ed193ef	glslang	active	
+memory, vector loads	index 0x3: read	fragment	E88BAB7F7FA07CF7	DFB9F86D61C4037E	E	0	3f87b9611ce047f2642f21418655b0278278a04e6d80c8c7d0c4e42934422153	glslang	active	
+memory, vector loads	index 0x3: written and read	fragment	86B4C0349E1940FA	DFB9F86D61C4037E	E	0	37225bff145948eb524cadff8fcd0fb76d55b2389867ff90b9e22a50d8139612	glslang	active	
+memory, vector loads	literal buffer	fragment	A89741456F221B6D	DFB9F86D61C4037E	C	0	863130b507372411177d6ee712cea408685907568528677f4338ef026e26d52f	glslang	active	
+memory, vector loads	literal buffer past its end	fragment	B9797443525262F9	DFB9F86D61C4037E	C	0	2cb86e5a7ad72091f80967e638bf9728ff3ad34917643042003c173ad26461aa	glslang	active	
+memory, vector loads	mapped four words at offset 0x10, word 0	fragment	4B0AAA77FB78577B	DFB9F86D61C4037E	20C	200	22695c765f38e27593aade1d364cabd89e59e6bc221166b20a64862ec54c0a9d	glslang	active	
+memory, vector loads	mapped four words at offset 0x10, word 1	fragment	908E98DEC55EE962	DFB9F86D61C4037E	20C	200	15edc2ab7116c2e4060b20f23c25eb5dd42000b68b5e07907af67cb35fcd4c63	glslang	active	
+memory, vector loads	mapped four words at offset 0x10, word 2	fragment	BFED9D946D059B8E	DFB9F86D61C4037E	20C	200	7f3bb633b795672328b8e7b03e036d21317558e75d0e8083ef66e5fc58c06373	glslang	active	
+memory, vector loads	mapped four words at offset 0x10, word 3	fragment	CC5AB5150857FFE5	DFB9F86D61C4037E	20C	200	38fb05582e1c8f2a5d92c5a0a27d259c310bb68724ba5b2a74d83b971aea8891	glslang	active	
+memory, vector loads	mapped four words at offset 0x3FFF0, word 0	fragment	C9E0CCCF743FAA15	DFB9F86D61C4037E	20C	200	9e22c5674ba3e59f1d0220b352e48eadbf6333f08b5d63226b4d54601d8b1177	glslang	active	
+memory, vector loads	mapped four words at offset 0x3FFF0, word 1	fragment	562CE3D1272A2506	DFB9F86D61C4037E	20C	200	6173000129d5b341671fcb07277fc31d9309b4ec7c37214f5c5c52d7aca64f10	glslang	active	
+memory, vector loads	mapped four words at offset 0x3FFF0, word 2	fragment	0138E26B35BDCB72	DFB9F86D61C4037E	20C	200	d571345036898333dffd44eecfd0541b09c2817c6864e6b515456f4f3bca6d45	glslang	active	
+memory, vector loads	mapped four words at offset 0x3FFF0, word 3	fragment	965E62625BFD0C37	DFB9F86D61C4037E	20C	200	4ed2b8c080aeafcc5bdf7c4d025369c9ba50bbe9e4efee4be1a0db152738a0f0	glslang	active	
+memory, vector loads	mapped four words at offset 0x3FFF8, word 0	fragment	033B14492387A137	DFB9F86D61C4037E	20C	200	0e7169108d376f9ce7141bc2c67ea826555633a1719a711860c652d4325d2337	glslang	active	
+memory, vector loads	mapped four words at offset 0x3FFF8, word 1	fragment	1FD3D5D81B646694	DFB9F86D61C4037E	20C	200	fde204da1b9de90e8a89ed981e4d26dcde3e1e692a857b18bf81dc22dc791a55	glslang	active	
+memory, vector loads	mapped four words at offset 0x3FFF8, word 2	fragment	B3E82B3084C7F322	DFB9F86D61C4037E	20C	200	dc7aedd920e202db2376ecce6bfa7cf4f7dbc62c66b392ee6b0876b3f7c0f26b	glslang	active	
+memory, vector loads	mapped four words at offset 0x3FFF8, word 3	fragment	E552315093FFF6A3	DFB9F86D61C4037E	20C	200	2cbb9d195d0d9d955b97631289cb387d737816658f195f8b1a02032e54b071f9	glslang	active	
+memory, vector loads	mapped four words at offset 0x4, word 0	fragment	C28CFDCC94D5D23F	DFB9F86D61C4037E	20C	200	6af71e4d458eda76bef263e09cc29b5fe4de783b77658ec5c936f2bb9a205d65	glslang	active	
+memory, vector loads	mapped four words at offset 0x4, word 1	fragment	135F26005AE1AA52	DFB9F86D61C4037E	20C	200	e2e3b368a9d6a2b9707c7ba5769b1feb2a12bd36a9e7de019f4868c3f6e47707	glslang	active	
+memory, vector loads	mapped four words at offset 0x4, word 2	fragment	27C702C284B71F32	DFB9F86D61C4037E	20C	200	cb46c1926da506cfc867fcbe2e90d52539ffd5f88afcca11721f4cabc721d907	glslang	active	
+memory, vector loads	mapped four words at offset 0x4, word 3	fragment	FA5AAF86A89B88B8	DFB9F86D61C4037E	20C	200	d5f141e2e987f831607c7bb242e950496bec2d2fd3c1bd49e9732428851be21f	glslang	active	
+memory, vector loads	mapped word at an immediate offset	fragment	CD23CD8C651AA913	DFB9F86D61C4037E	C	0	717c4c50f6cac697f5da310d5c1137658da8c99d7e7402f8052c2ab6032ae137	glslang	active	
+memory, vector loads	mapped word at an immediate unaligned offset	fragment	C4C144A1682A0167	DFB9F86D61C4037E	C	0	69cfc3bbc35537c8a0bfce962eae33d1b7a3248ace16ce5ab4fc373b644a11e3	glslang	active	
+memory, vector loads	mapped word at offset 0x0	fragment	9BB4FF2D66F919A8	DFB9F86D61C4037E	C	0	5a582af1a6526771613a8d47fee2e230b3222262f6be2cf7a2cdf90c71671106	glslang	active	
+memory, vector loads	mapped word at offset 0x3FFFC	fragment	E9C554B96427BEEC	DFB9F86D61C4037E	C	0	3afa98ecb70306dde1b5dd03a5463a44d43714ef4562968844147c86237312ba	glslang	active	
+memory, vector loads	mapped word at offset 0x4	fragment	CA17EFD121421DB7	DFB9F86D61C4037E	C	0	ed672c9301d5abc7b63b5080dfeb7af868fd0ae47c67d81e1472e86c65b01eff	glslang	active	
+memory, vector loads	mapped word at offset 0x40000	fragment	401C40F166C3A86F	DFB9F86D61C4037E	C	0	ee86c6abe1e0c49f903ce30d9ce2d2d1ce3d46f670ae315564d2e0e9b01dd268	glslang	active	
+memory, vector loads	mapped word at offset 0x40040	fragment	8B9709622264ED37	DFB9F86D61C4037E	C	0	aee7c4ffc6d93b6e0e9f7f6f94775e432fba3aee2e6187e2c0ae717f315d25dc	glslang	active	
+memory, vector loads	texture buffer	fragment	02052A04E896FA45	DFB9F86D61C4037E	C	0	2f3f481558f7c69fa7fce34bfc3526c7d21751bdf69649ff433703259d9233bb	glslang	active	
+memory, vector loads	thread buffer	fragment	625D7E7999D130F0	DFB9F86D61C4037E	C	0	ffd2ee2f3a29de6e69ede7aab999303f8195c019022f3494c33d9c6d4c51c587	glslang	active	
+memory, vector loads	vertex	vertex	DE68F538C54D5CBB	5B5CA4A032B28959	C	0	cbefcaa32e1a5e8ff48388f8ea6b210b08db52c13c89c0428b5e2cee5d7cea7a	glslang	active	
+memory structure, vector loads	copied four words at offset 0x10, word 0	fragment	DBC05B20DA2CDAED	AA1F6C87CC7733FE	20C	200	bbb74314640b38aa56a26a05c38d293819e18ab728d55906a17e1a036a560dc3	glslang	active	
+memory structure, vector loads	index 0x1: written and read	fragment	286C44D456DC1B93	AA1F6C87CC7733FE	E	0	a663373fef230542001349d8fd75296420f8b04fc8edd5bea90f2ed14ed193ef	glslang	active	
+memory structure, vector loads	mapped four words at offset 0x10, word 0	fragment	4B0AAA77FB78577B	AA1F6C87CC7733FE	20C	200	22695c765f38e27593aade1d364cabd89e59e6bc221166b20a64862ec54c0a9d	glslang	active	
+memory structure, vector loads	mapped store	fragment	EF5A59FFFD882178	AA1F6C87CC7733FE	202C	2020	bca60249cd57f30c3a9d1d586586075cc04de9ff7ba0251c79bd9a9502de16f5	glslang	active	
+memory structure, vector loads	stores of every size	fragment	EEB3DF9B79F4D84B	AA1F6C87CC7733FE	202C	2020	80b91940241c81b50aaa28ca048f00509fa2517539048f15ba1bc9c69aacd8b4	glslang	active	
+memory structure, vector loads	thread buffer	fragment	625D7E7999D130F0	AA1F6C87CC7733FE	C	0	ffd2ee2f3a29de6e69ede7aab999303f8195c019022f3494c33d9c6d4c51c587	glslang	active	
+memory structure	copied four words at offset 0x10, word 0	fragment	DBC05B20DA2CDAED	AA1F6C87CC7733FE	20C	0	b1bc6a9f9e3ee37ba26af0b9ad6c46d9d5d1e1cdaa2549f318c9b757667640fb	glslang	active	
+memory structure	index 0x1: written and read	fragment	286C44D456DC1B93	AA1F6C87CC7733FE	E	0	a663373fef230542001349d8fd75296420f8b04fc8edd5bea90f2ed14ed193ef	glslang	active	
+memory structure	mapped four words at offset 0x10, word 0	fragment	4B0AAA77FB78577B	AA1F6C87CC7733FE	20C	0	4fc1c20c3c49ca00ea5b85b6b34737f90cde3d2c537a3818b1a6021020d4b79b	glslang	active	
+memory structure	mapped store	fragment	EF5A59FFFD882178	AA1F6C87CC7733FE	202C	2020	bca60249cd57f30c3a9d1d586586075cc04de9ff7ba0251c79bd9a9502de16f5	glslang	active	
+memory structure	stores of every size	fragment	EEB3DF9B79F4D84B	AA1F6C87CC7733FE	202C	2020	80b91940241c81b50aaa28ca048f00509fa2517539048f15ba1bc9c69aacd8b4	glslang	active	
+memory structure	thread buffer	fragment	625D7E7999D130F0	AA1F6C87CC7733FE	C	0	ffd2ee2f3a29de6e69ede7aab999303f8195c019022f3494c33d9c6d4c51c587	glslang	active	
+memory stores	copied store	fragment	95F90581221C0EC5	DFB9F86D61C4037E	2C	20	7e205ee98ab62ddcf5d8c4f202e48fc70a0b843509d7749ece2c2c1f3b9b7ac3	glslang	active	
+memory stores	mapped store	fragment	EF5A59FFFD882178	DFB9F86D61C4037E	202C	2020	bca60249cd57f30c3a9d1d586586075cc04de9ff7ba0251c79bd9a9502de16f5	glslang	active	
+memory stores	reader of the first word	fragment	17427DA8C57911A4	DFB9F86D61C4037E	C	0	85fe764f1e9d20013511b8875931662ec0709fd033521643c3e752c89ba46922	glslang	active	
+memory stores	reader of the second word	fragment	24F929667029B007	DFB9F86D61C4037E	C	0	16201e88e088ba33fde0a81ca8903cdfc5cb42556e338329966a64de8b144ec1	glslang	active	
+memory stores	stores of every size	fragment	EEB3DF9B79F4D84B	DFB9F86D61C4037E	202C	2020	80b91940241c81b50aaa28ca048f00509fa2517539048f15ba1bc9c69aacd8b4	glslang	active	
+memory stores	vertex	vertex	DE68F538C54D5CBB	5B5CA4A032B28959	C	0	cbefcaa32e1a5e8ff48388f8ea6b210b08db52c13c89c0428b5e2cee5d7cea7a	glslang	active	
