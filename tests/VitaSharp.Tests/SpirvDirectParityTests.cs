@@ -27,9 +27,6 @@ public sealed partial class SpirvDirectParityTests(GuestMemoryFixture fx)
         "FAdd", "FSub", "FMul", "PackHalf2x16", "UnpackHalf2x16", "BitFieldUExtract", "BitFieldInsert", "Round", "FClamp",
     ];
 
-    /// <summary>The operations that only programs with undefined pixels have: valid SPIR-V, but compared with no picture.</summary>
-    private static readonly string[] s_operationsNotDrawn = ["Log2", "FMax"];
-
     private static readonly UsseOp[] s_instructions =
         [UsseOp.VMAD2, UsseOp.V32NMAD, UsseOp.V16NMAD, UsseOp.VMAD, UsseOp.VDP, UsseOp.VDUAL, UsseOp.VCOMP, UsseOp.VMOV, UsseOp.VPCK];
 
@@ -147,8 +144,8 @@ public sealed partial class SpirvDirectParityTests(GuestMemoryFixture fx)
         Assert.True(missing.Length == 0, "not in any program: " + string.Join(", ", missing));
     }
 
-    /// <summary>Every instruction and operation is in a program, and in one whose pixels are compared but for
-    /// <see cref="s_operationsNotDrawn"/>.</summary>
+    /// <summary>Every instruction and operation is in a program of its own list, and in one whose pixels are compared: Log2 and
+    /// FMax only in the other arithmetic, the single instructions that have them read o[].</summary>
     [Fact]
     public void TheFrozenProgramsStillCoverEveryOperation()
     {
@@ -167,16 +164,19 @@ public sealed partial class SpirvDirectParityTests(GuestMemoryFixture fx)
 
         string[] needed = [.. s_instructions.Select(op => op.ToString()), .. s_operations];
         AssertCovered(needed, seen);
-        Assert.Equal(s_operationsNotDrawn, needed.Where(one => !drawn.Contains(one)));
 
         seen.Clear();
         foreach (FrozenProgram program in s_aluPrograms)
         {
             seen.Add(program.Name[..program.Name.IndexOf(" #", StringComparison.Ordinal)]);
-            seen.UnionWith(AddedOperations(AluShader(program.Code).Spirv!, AluShader([.. program.Code[..4], program.Code[5]]).Spirv!));
+            string[] added = AddedOperations(AluShader(program.Code).Spirv!, AluShader([.. program.Code[..4], program.Code[5]]).Spirv!);
+            seen.UnionWith(added);
+            Assert.True(program.Defined, program.Name); // every one is drawn and compared
+            drawn.UnionWith(added);
         }
 
         AssertCovered(s_testedInstructions.Concat(s_testedOperations), seen);
+        AssertCovered(needed, drawn);
     }
 
     /// <summary>The instruction that shows a result calculates too: it only counts where the one under test adds some.</summary>

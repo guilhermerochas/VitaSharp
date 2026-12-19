@@ -1,4 +1,4 @@
-<!-- pair: development.pt-BR.md sha256=307cb745dea480d8b57fffc2a1eceebab238beabf967e4f262cb2f41b28a63e4 -->
+<!-- pair: development.pt-BR.md sha256=2cbeeeb5c59b0867eade4ac860a776e01b8f202e28e4445b60bd657acc3a2dad -->
 # Development
 
 **English** | [Português](development.pt-BR.md)
@@ -60,6 +60,11 @@ is missing, left over, of an older program, or damaged. For a new case or family
 ```sh
 build/shader-reference.ps1 flow      # also .sh; without a family: all of them
 ```
+
+The families `base` and `alu` also have a `<family>.programs.tsv`: the instruction words of each program, and whether its
+pixels are defined (a program that reads `o[]` before writing it is translated but not compared). It is written by hand: add
+a line for a new program, then record. `TheFrozenProgramsStillCoverEveryOperation` fails when an operation is in no program
+whose pixels are compared.
 
 The recording (`VITASHARP_SHADER_REFERENCE=record`) only adds: a module already there that comes out with other bytes is
 an error. A case whose behaviour is corrected on purpose stays in the `.tsv` as `retired`, with the reason

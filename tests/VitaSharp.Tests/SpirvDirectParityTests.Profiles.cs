@@ -120,10 +120,6 @@ public sealed partial class SpirvDirectParityTests
     private const string ScaledTargetScene = "scaled target read as bytes", PointScene = "texture at the point coordinate";
     private const string SwitchScene = "registers picked by a switch";
 
-    /// <summary>A program that writes its own depth.</summary>
-    private static byte[] OwnDepthGxp =>
-        FlowGxp([s_colourIsCoordinate, UsseEncoding.Encode(DepthfPattern, ('a', 1)), Nmad(Multiply, PrimaryAttribute, 0, "0101", Temporary, Colour)]);
-
     /// <summary>The programs that read the scaled target, by how.</summary>
     private static readonly (string Name, byte[] Gxp)[] s_targetReaders =
     [
@@ -151,7 +147,7 @@ public sealed partial class SpirvDirectParityTests
         .. new[] { MaliClipScene, DiscardClipScene }.SelectMany(scene => s_planeSets
             .Select(planes => new FrozenShaders.Case(scene, $"planes {planes:X2}", RendererRasterStateTests.ClipPlaneVertexGxp(planes)))
             .Append(new(scene, "texture", RendererTextureTests.SamplingFragmentGxp()))
-            .Append(new(scene, "own depth", OwnDepthGxp))
+            .Append(new(scene, "own depth", DepthGxp))
             .Append(new(scene, FrozenShaders.VertexCase, RendererTextureTests.VertexGxp()))),
         .. s_targetReaders.Select(reader => new FrozenShaders.Case(ScaledTargetScene, reader.Name, reader.Gxp)),
         new(ScaledTargetScene, "halves", s_halvesGxp),
@@ -212,7 +208,7 @@ public sealed partial class SpirvDirectParityTests
 
             workload.Vp = plain;
             uint across = RendererNearPlaneTests.Triangle(harness, 0.5f, [1, 0.2f, 1]);
-            RendererNearPlaneTests.Scene(harness, workload, gxm, (workload.CreateFragmentProgram(OwnDepthGxp, 0), across, texture));
+            RendererNearPlaneTests.Scene(harness, workload, gxm, (workload.CreateFragmentProgram(DepthGxp, 0), across, texture));
         }
 
         FrozenShaders.Scene scene = ProfilesReference(gpuProfile == "mali" ? MaliClipScene : DiscardClipScene, options);

@@ -296,7 +296,7 @@ public sealed partial class SpirvDirectParityTests
         var seen = new HashSet<string>(StringComparer.Ordinal);
         GeneratedShader vertex = ShaderGenerator.Generate(new GxpProgram(RendererTextureTests.VertexGxp(), 0x81000000), new ShaderHints([], [(0, 4, 9)], 0, false, 0), s_options, spirvDirect: true);
         GeneratedShader[] memory = [.. s_memoryPrograms.Values.Select(gxp => Direct(gxp, s_noHints, s_options))];
-        foreach (GeneratedShader shader in CoveredPrograms(out _).Select(program => program.Shader).Concat(memory).Append(vertex))
+        foreach (GeneratedShader shader in s_basePrograms.Select(BaseShader).Concat(memory).Append(vertex))
         {
             SpirvReader reader = Reader(shader);
             SpirvInstruction[] variables = [.. reader.Find(SpirvOp.Variable).Where(variable => variable.Operands[0] == (uint)SpirvStorage.Private)];

@@ -15,6 +15,7 @@ public sealed partial class SpirvDirectParityTests
 {
     private const string LimmPattern = "11111100sn10deiiiiiipppmmmmm--tt----uuuuuuuvvvvvvvvvvvvvvvvvvvvv";
     private const string VpckPattern = "01000pppsnuydercaaaaffftttmmmmbbkkllgggggggoohiijjqqqqqqvwwwwwwx";
+    private const string VbwPattern = "01ooopppsnrydecxaaaaittttthhbwkkffggjjjjjjjlllllllmmmmmmmqqqqqqq";
     private const string DepthfPattern = "11111011s-11recb----npp---tffa--kkddggggggghhhhhhhiiiiiiijjjjjjj";
 
     /// <summary>The register the instructions under test write (a number of 32-bit words).</summary>
@@ -75,6 +76,7 @@ public sealed partial class SpirvDirectParityTests
         .. new[] { 1, 2, 3 }.Select(kind => $"VTSTMSK of integers {kind}"),
         .. new[] { 4, 5 }.SelectMany(type => new[] { $"VMOV of floats {type} 1", $"VMOV of floats {type} 2" }),
         .. new[] { 0, 1, 2, 6, 7 }.SelectMany(type => new[] { $"VMOV of integers {type} 1", $"VMOV of integers {type} 2" }),
+        "VCOMP log2", "V32NMAD max",
     ];
 
     /// <summary>The operations that have to be in the instructions drawn.</summary>
@@ -82,7 +84,7 @@ public sealed partial class SpirvDirectParityTests
     [
         "Not", "BitwiseXor", "BitwiseAnd", "BitwiseOr", "ShiftLeftLogical", "ShiftRightLogical", "ShiftRightArithmetic", "BitFieldSExtract", "IMul",
         "FOrdEqual", "FUnordNotEqual", "FOrdLessThan", "FOrdLessThanEqual", "FOrdGreaterThan", "FOrdGreaterThanEqual", "Select f4", "Select f2",
-        "SLessThanEqual", "ULessThan",
+        "SLessThanEqual", "ULessThan", "Log2", "FMax",
     ];
 
     /// <summary>LIMM: temporary <paramref name="register"/> = <paramref name="value"/>.</summary>

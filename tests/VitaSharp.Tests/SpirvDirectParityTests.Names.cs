@@ -167,7 +167,7 @@ public sealed partial class SpirvDirectParityTests
 
         (string Name, ulong[] Code)[] codes =
         [
-            .. CoveredPrograms(out _).Select(program => ($"covered {program.Code:X16}", new[] { program.Code })), .. TestedPrograms(out _).Select(program => (program.Name, program.Code)),
+            .. s_basePrograms.Concat(s_aluPrograms).Select(program => (program.Name, program.Code)),
             .. AllColourPrograms(), .. s_flowPrograms.Select(program => (program.Key, program.Value.Code)),
         ];
         foreach ((string name, ulong[] code) in codes)

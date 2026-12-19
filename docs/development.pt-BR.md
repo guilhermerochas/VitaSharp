@@ -1,4 +1,4 @@
-<!-- pair: development.md sha256=87a4b88d4112b57a1c465941f85fec1698f676d960d87159c98c5b5c683466f2 -->
+<!-- pair: development.md sha256=1e507c7b8f5bd82dec338a008982bca44e4e0463f2e43e6ba13f86754e827b6a -->
 # Desenvolvimento
 
 [English](development.md) | **Português**
@@ -63,6 +63,11 @@ commit (precisa do shaderc e do driver Vulkan por software dos [requisitos dos t
 ```sh
 build/shader-reference.ps1 flow      # também .sh; sem família: todas
 ```
+
+As famílias `base` e `alu` têm também um `<família>.programs.tsv`: as palavras das instruções de cada programa e se os pixels
+dele são definidos (um programa que lê `o[]` antes de escrever é traduzido, mas não comparado). Ele é escrito à mão:
+acrescente uma linha para um programa novo e depois grave. O `TheFrozenProgramsStillCoverEveryOperation` falha quando uma
+operação não está em nenhum programa com os pixels comparados.
 
 A gravação (`VITASHARP_SHADER_REFERENCE=record`) só acrescenta: um módulo que já existe e sai com outros bytes é erro. Um
 caso cujo comportamento é corrigido de propósito fica no `.tsv` como `retired`, com o motivo
