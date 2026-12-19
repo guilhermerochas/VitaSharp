@@ -387,6 +387,136 @@ public sealed class ContentManagerWifiTests : IDisposable
         Assert.StartsWith("content manager: disconnected; last operation MTP 0x1009", Line);
     }
 
+    /// <summary>The console's side of one operation of the PC: the data the PC sent with it, after the console's own data
+    /// and response went back.</summary>
+    private byte[] Serve(int command, ushort operation, uint[] answer, byte[]? data = null)
+    {
+        (uint type, byte[] request) = ReadPacket(command);
+        Assert.Equal(6u, type);
+        Assert.Equal(operation, BinaryPrimitives.ReadUInt16LittleEndian(request.AsSpan(4)));
+        byte[] transaction = request[6..10], sent = [];
+        if (BinaryPrimitives.ReadUInt32LittleEndian(request) == 2)
+        {
+            Assert.Equal(9u, ReadPacket(command).Type);
+            sent = ReadPacket(command).Payload[4..];
+        }
+
+        if (data != null)
+        {
+            Send(command, Packet(12, [.. transaction, .. data]));
+        }
+
+        Send(command, Packet(7, [.. BitConverter.GetBytes(ScriptedContentManagerPc.Done), .. transaction, .. answer.SelectMany(value => BitConverter.GetBytes(value))]));
+        return sent;
+    }
+
+    /// <summary>Waits for the two sides; the first one that fails ends the other, so the failure told is its own.</summary>
+    private static async Task BothSidesAsync(ScriptedContentManagerPc pc, Task console, Task pcSide)
+    {
+        try
+        {
+            await await Task.WhenAny(console, pcSide);
+            await Task.WhenAll(console, pcSide).WaitAsync(TimeSpan.FromMinutes(5));
+        }
+        catch
+        {
+            pc.Vanish();
+            await Task.WhenAny(console, Task.Delay(TimeSpan.FromSeconds(30))); // it uses this test's guest memory
+            throw;
+        }
+    }
+
+    /// <summary>An event as libmtp sends it: two bytes longer than its content.</summary>
+    private void Notify(int events, ushort code, params uint[] parameters) =>
+        Send(events, Packet(8, [.. BitConverter.GetBytes(code), 0, 0, 0, 0, .. parameters.SelectMany(value => BitConverter.GetBytes(value)), 0, 0]));
+
+    /// <summary>The console asks for a photo, a song and a video of the PC and gives each one back. While it waits for the
+    /// PC, the capture's line tells what it asked for; it never tells a file's name. The console's side is this test's,
+    /// with the messages of libmtp 3.74; that library itself needs the running shell.</summary>
+    [Fact]
+    public async Task APhotoASongAndAVideoAreCopiedBothWays()
+    {
+        (MtpObject Description, byte[] Content)[] files =
+        [
+            Generated(MtpObject.Jpeg, "generated photo.jpg", 300_001, 960, 544),
+            Generated(MtpObject.Mp3, "generated song.mp3", 700_003),
+            Generated(MtpObject.Mp4, "generated v\u00EDdeo.mp4", 1_500_007, 960, 544),
+        ];
+        using var pc = new ScriptedContentManagerPc();
+        (int listener, int port) = Listen();
+        Task console = Task.Run(() =>
+        {
+            (int command, int events) = AcceptPc(listener);
+            Serve(command, ScriptedContentManagerPc.OpenSession, []);
+            for (uint i = 0; i < files.Length; i++)
+            {
+                uint handle = 0x100 + i;
+                Notify(events, ScriptedContentManagerPc.EventImport, i + 1, i, 0);
+                byte[] description = Serve(command, ScriptedContentManagerPc.SendObjectInfo, [ScriptedContentManagerPc.DefaultStorage, 0, handle]);
+                byte[] content = Serve(command, ScriptedContentManagerPc.SendObject, []);
+                Serve(command, ScriptedContentManagerPc.GetObjectInfo, [], description);
+                Serve(command, ScriptedContentManagerPc.GetObject, [], content);
+            }
+        });
+        await BothSidesAsync(pc, console, PcSide());
+        Assert.Equal("content manager: connected; last operation MTP 0x1009, last code 0x2001, last event 0xC107", Line);
+
+        async Task PcSide()
+        {
+            await pc.ConnectAsync(port);
+            Assert.Equal(ScriptedContentManagerPc.Done, (await pc.OperationAsync(ScriptedContentManagerPc.OpenSession, [1])).Code);
+            for (uint i = 0; i < files.Length; i++)
+            {
+                (ushort code, uint[] parameters) = await pc.ReadEventAsync();
+                Assert.Equal(ScriptedContentManagerPc.EventImport, code);
+                Assert.Equal(new[] { i + 1, i, 0u }, parameters);
+                Assert.EndsWith(", last event 0xC107", Line);
+                uint handle = await pc.SendFileAsync(parameters[2], files[i].Description, files[i].Content);
+                (MtpObject description, byte[] content) = await pc.ReceiveFileAsync(handle);
+                Assert.Equal(files[i].Description, description);
+                Assert.Equal(files[i].Content, content);
+                Assert.DoesNotContain("generated", Line);
+            }
+        }
+    }
+
+    private static (MtpObject Description, byte[] Content) Generated(ushort format, string name, int size, uint width = 0, uint height = 0) =>
+        (new MtpObject(format, (uint)size, name, 0, width, height), RandomNumberGenerator.GetBytes(size));
+
+    /// <summary>The console asks how many objects the PC has, then for one page of them.</summary>
+    [Fact]
+    public async Task ThePcsObjectsAreListed()
+    {
+        byte[] list = RandomNumberGenerator.GetBytes(600);
+        using var pc = new ScriptedContentManagerPc();
+        (int listener, int port) = Listen();
+        Task console = Task.Run(() =>
+        {
+            (int command, int events) = AcceptPc(listener);
+            Serve(command, ScriptedContentManagerPc.OpenSession, []);
+            Notify(events, ScriptedContentManagerPc.EventCount, 1, 10, 0);
+            Serve(command, ScriptedContentManagerPc.SendNumOfObject, []);
+            Notify(events, ScriptedContentManagerPc.EventList, 2);
+            Serve(command, ScriptedContentManagerPc.GetBrowseInfo, [], new byte[0x14]);
+            Assert.Equal(list, Serve(command, ScriptedContentManagerPc.SendObjectMetadata, []));
+        });
+        await BothSidesAsync(pc, console, PcSide());
+        Assert.Equal("content manager: connected; last operation MTP 0x9515, last code 0x2001, last event 0xC105", Line);
+
+        async Task PcSide()
+        {
+            await pc.ConnectAsync(port);
+            await pc.OperationAsync(ScriptedContentManagerPc.OpenSession, [1]);
+            (ushort code, uint[] parameters) = await pc.ReadEventAsync();
+            Assert.Equal((ScriptedContentManagerPc.EventCount, 1u, 10u), (code, parameters[0], parameters[1]));
+            await pc.OperationAsync(ScriptedContentManagerPc.SendNumOfObject, [parameters[0], 3]);
+            (code, parameters) = await pc.ReadEventAsync();
+            Assert.Equal((ScriptedContentManagerPc.EventList, 2u, 1), (code, parameters[0], parameters.Length));
+            Assert.Equal(0x14, (await pc.OperationAsync(ScriptedContentManagerPc.GetBrowseInfo, [parameters[0]])).Data.Length);
+            await pc.OperationAsync(ScriptedContentManagerPc.SendObjectMetadata, [parameters[0]], list);
+        }
+    }
+
     private static string ConsoleLine(Emulator emulator) => Assert.Single(
         Core.Capture.CaptureContext.Describe(emulator, "start").Split('\n').Select(line => line.TrimEnd('\r')),
         line => line.StartsWith("content manager console:", StringComparison.Ordinal));
