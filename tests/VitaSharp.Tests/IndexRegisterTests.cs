@@ -15,7 +15,7 @@ public class IndexRegisterTests
     // 19: VBW r0.w.u16 = (o0.x.u16 << 3); 20: VBW idx1 = r0.w | 0
     private static readonly ulong[] s_boneIndex = [0x6081000460600003, 0x50C9000A20200180];
 
-    private static string Generate(ulong[] code)
+    private static SpirvReader Generate(ulong[] code)
     {
         byte[] d = new byte[0x100 + code.Length * 8];
         void W32(int o, uint v) => BinaryPrimitives.WriteUInt32LittleEndian(d.AsSpan(o), v);
@@ -28,24 +28,28 @@ public class IndexRegisterTests
         }
         var p = new GxpProgram(d, 0x81000000);
         Assert.True(p.IsVertex);
-        return ShaderGenerator.Generate(p, new ShaderHints([], [], 0x00000000, false, 0)).Glsl;
+        return RegisterModules.Read(p, new ShaderHints([], [], 0x00000000, false, 0));
     }
 
     [Fact]
     public void WholeWordMoveToIndexKeepsTheLow16Bits()
     {
-        string glsl = Generate(s_boneIndex);
-        string line = glsl.Split('\n').Single(l => l.TrimStart().StartsWith("idx[0] = ") && l.Contains("r[0].w"));
-        Assert.Contains("& 65535", line);
+        SpirvReader module = Generate(s_boneIndex);
+        SpirvInstruction store = Assert.Single(module.StoresTo("idx[0]"));
+        Assert.Equal("BitwiseAnd(Bitcast<int>(BitwiseOr(Bitcast<uint>(r[0].w), 0u)), 65535)", module.Describe(store.Operands[1]));
+        // only the index register is cut to 16 bits
+        Assert.Single(module.Find(SpirvOp.BitwiseAnd));
     }
 
     [Fact]
     public void TemporariesStartAtZero()
     {
-        string glsl = Generate(s_boneIndex);
-        int init = glsl.IndexOf("r[k] = vec4(0.0);", StringComparison.Ordinal);
-        Assert.True(init > 0);
-        Assert.True(init < glsl.IndexOf("r[0].w = ", StringComparison.Ordinal));
+        SpirvReader module = Generate(s_boneIndex);
+        SpirvInstruction[] stores = [.. module.StoresTo("r")];
+        Assert.Equal("r", module.Place(stores[0].Operands[0]));
+        Assert.Equal("float4[8](float4(0))", module.Describe(stores[0].Operands[1]));
+        Assert.Contains(stores, store => module.Place(store.Operands[0]) == "r[0].w");
+        Assert.All(stores[1..], store => Assert.True(module.RunsBefore(stores[0], store)));
     }
 
     // GTA: Vice City's port (reVC through vitaGL and the firmware's shader compiler), skinned-ped vertex program
@@ -65,9 +69,11 @@ public class IndexRegisterTests
     [InlineData(LightColourMad)]
     public void IndexedOperandsKeepTheirBankInEveryFieldWidth(ulong instruction)
     {
-        string glsl = Generate([instruction]);
-        Assert.Contains("sa[((idx[0] * 2 + 28)", glsl);
-        Assert.DoesNotContain("pa[((idx[0]", glsl);
+        // the test reads one half; the light colour is four halves, in two words
+        string[] words = instruction == LightColourMad ? [SecondaryWord(0), SecondaryWord(1)] : [SecondaryWord(0)];
+        Assert.Equal(words, RegisterModules.IndexedPlaces(Generate([instruction])));
+
+        static string SecondaryWord(int word) => RegisterModules.IndexedWord("sa", $"IAdd(IAdd(IMul(idx[0], 2), 28), {word})");
     }
 
     // Jak and Daxter's alpha test (fs D1302A9E4A2A4EAD and seven more programs of one frame), 31: VBW i0.x = sa[idx0] | 0
@@ -85,9 +91,9 @@ public class IndexRegisterTests
     [InlineData(AlphaTestTableOffset, 4)]
     public void A32BitIndexedOperandStepsOneWord(ulong instruction, int offset)
     {
-        string glsl = Generate([instruction]);
-        Assert.Contains($"sa[((idx[0] + {offset})", glsl);
-        Assert.DoesNotContain("idx[0] * 2", glsl);
+        SpirvReader module = Generate([instruction]);
+        Assert.Equal([RegisterModules.IndexedWord("sa", $"IAdd(IAdd(idx[0], {offset}), 0)")], RegisterModules.IndexedPlaces(module));
+        Assert.Empty(module.Find(SpirvOp.IMul));
     }
 
     // LIMM r[idx0 + 1] = 0x12345678
@@ -100,9 +106,12 @@ public class IndexRegisterTests
     [Fact]
     public void A32BitIndexedWriteStepsOneWord()
     {
-        string glsl = Generate([IndexedWordWrite]);
-        Assert.Contains("r[((idx[0] + 1)", glsl);
-        Assert.DoesNotContain("idx[0] * 2", glsl);
+        SpirvReader module = Generate([IndexedWordWrite]);
+        string word = RegisterModules.IndexedWord("r", "IAdd(IAdd(idx[0], 1), 0)");
+        Assert.Equal([word], RegisterModules.IndexedPlaces(module));
+        SpirvInstruction store = Assert.Single(module.StoresTo(word));
+        Assert.Equal($"Bitcast<float>({0x12345678}u)", module.Describe(store.Operands[1]));
+        Assert.Empty(module.Find(SpirvOp.IMul));
     }
 
     /// <summary>The index of a 64-bit operand counts pairs of words, in the temporaries as in the secondary attributes of
@@ -110,6 +119,7 @@ public class IndexRegisterTests
     [Fact]
     public void A64BitIndexedOperandStepsAPair()
     {
-        Assert.Contains("r[((idx[0] * 2 + 4)", Generate([IndexedPairRead]));
+        string[] words = [.. Enumerable.Range(0, 2).Select(word => RegisterModules.IndexedWord("r", $"IAdd(IAdd(IMul(idx[0], 2), 4), {word})"))];
+        Assert.Equal(words, RegisterModules.IndexedPlaces(Generate([IndexedPairRead])));
     }
 }
