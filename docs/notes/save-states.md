@@ -31,7 +31,11 @@ an application asked for that the shell had not answered (`PendingLaunch`: title
 callback on an application entry that has no process yet; the load makes that entry when the session does not have
 it), the notification requests, the audio-out and input owners, the BGM proxy and whether the shell finished starting.
 A state without it keeps the running system's; the load logs `Load state: appmgr: N shell events queued, M launches
-waiting for the shell (...)`.
+waiting for the shell (...)`. `wlan` (since 19/12/2026) holds the Wi-Fi driver's two callback slots (process id and
+callback of each one taken), so a program that waits for the driver's report of airplane mode still gets it after a load;
+the Wi-Fi switch and airplane mode are the console's and are not saved. A state of a build before it has the slots in each
+process's `hle:SystemServicesVsh` (`_wlanCallbackOwner`, `_wlanCallbackUid`) and they are read from there; without those
+fields both slots are free. The slot of a process the state does not have is left free (`SaveStateWlanCallbackTests`).
 
 ### Several processes
 

@@ -1,4 +1,5 @@
 using VitaSharp.Core.Firmware;
+using VitaSharp.Core.SaveState;
 
 namespace VitaSharp.Core.Kernel;
 
@@ -13,7 +14,8 @@ namespace VitaSharp.Core.Kernel;
 /// <item>Two callback slots, one per process (0x810007DC), given back when the process ends (its process event
 /// handler).</item>
 /// </list>
-/// A system setting, so no save state has it: loading one keeps the console's own.
+/// A save state has the two callback slots (<see cref="SaveSlots"/>), which belong to the programs. The switch and airplane
+/// mode are system settings, so no save state has them: loading one keeps the console's own.
 /// </summary>
 public sealed class WlanState
 {
@@ -56,6 +58,67 @@ public sealed class WlanState
         {
             Start(fsRoot);
             return $"Wi-Fi {(_off ? "off" : "on")}{(_airplane ? " (airplane mode)" : "")}; state: {_origin}";
+        }
+    }
+
+    /// <summary>How many callback slots are taken, for the F8 capture.</summary>
+    internal string CallbackLine()
+    {
+        lock (_lock)
+        {
+            int taken = _callbackOwner.Count(owner => owner != 0);
+            return $"wifi callbacks: {taken} of {CallbackSlots} slots taken";
+        }
+    }
+
+    /// <summary>Writes the taken callback slots: how many, then each one's process id and callback.</summary>
+    internal void SaveSlots(SnapshotWriter writer)
+    {
+        lock (_lock)
+        {
+            writer.Write(_callbackOwner.Count(owner => owner != 0));
+            for (int slot = 0; slot < CallbackSlots; slot++)
+            {
+                if (_callbackOwner[slot] != 0)
+                {
+                    writer.Write(_callbackOwner[slot] - 1);
+                    writer.Write(_callbackUid[slot]);
+                }
+            }
+        }
+    }
+
+    /// <summary>The slots <see cref="SaveSlots"/> wrote.</summary>
+    internal static List<(int Pid, int Callback)> ReadSlots(SnapshotReader reader)
+    {
+        int count = reader.ReadInt32();
+        if (count is < 0 or > CallbackSlots)
+        {
+            throw new SnapshotException("the save state's Wi-Fi callback slots are corrupt");
+        }
+
+        var slots = new List<(int Pid, int Callback)>();
+        for (int i = 0; i < count; i++)
+        {
+            int pid = reader.ReadInt32();
+            int callback = reader.ReadInt32();
+            slots.Add((pid, callback));
+        }
+
+        return slots;
+    }
+
+    /// <summary>Puts a loaded state's slots in place of the running session's.</summary>
+    internal void RestoreSlots(IEnumerable<(int Pid, int Callback)> slots)
+    {
+        lock (_lock)
+        {
+            Array.Clear(_callbackOwner);
+            Array.Clear(_callbackUid);
+            foreach ((int pid, int callback) in slots)
+            {
+                Register(pid, callback);
+            }
         }
     }
 

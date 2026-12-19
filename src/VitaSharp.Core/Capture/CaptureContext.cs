@@ -427,6 +427,9 @@ public static class CaptureContext
             sb.AppendLine(wireless.ContentManagerConsoleLine());
         }
 
+        // the Wi-Fi driver's callback slots: Settings and the shell wait for them when airplane mode changes
+        sb.AppendLine(vitaSystem.Wlan.CallbackLine());
+
         // the syscon chip model (Kernel/SysconChip.cs): its state and the commands answered by the model and by the default
         sb.AppendLine(vitaSystem.Syscon.CaptureLine());
 
