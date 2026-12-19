@@ -45,7 +45,14 @@ public sealed partial class ContentManagerRealRun
     private static partial Regex Refusal();
 
     /// <summary>A text to touch when it is on the screen.</summary>
-    private sealed record Touch(string Text, bool Whole = false);
+    /// <param name="Text">The text to look for on the screen.</param>
+    /// <param name="Whole">Whether the line must be only this text.</param>
+    /// <param name="At">Where to touch instead of on the text, as parts of the screen.</param>
+    private sealed record Touch(string Text, bool Whole = false, (double X, double Y)? At = null);
+
+    /// <summary>The PC's button on the page of the devices: its small label is not always read, and a press of the
+    /// cross there takes the PS3.</summary>
+    private static readonly Touch s_pcOfTheDevices = new("Select the device to connect", At: (0.823, 0.68));
 
     [ContentManagerRunFact]
     [Trait("Category", "Slow")]
@@ -68,7 +75,7 @@ public sealed partial class ContentManagerRealRun
         {
             string applications = Path.Combine(pcFolder, "APP", TestGame);
             bool ready = Step("open", () => ScreenHas("Copy Content"), [new Touch("Start", true), new Touch("Continue", true)])
-                && Step("search", () => pc.Saw("SRCH3"), [new Touch("Copy Content"), new Touch("PC", true), new Touch("Wi-Fi"), new Touch("Cancel", true)])
+                && Step("search", () => pc.Saw("SRCH3"), [new Touch("Copy Content"), new Touch("PC", true), new Touch("Wi-Fi"), new Touch("Cancel", true), s_pcOfTheDevices])
                 && Step("pair", () => pc.Saw("CONNECT"),
                     [new Touch(ScriptedContentManagerPc.PcName), new Touch("Add Device"), new Touch("Register"), new Touch("Next", true), new Touch("OK", true)],
                     () => pc.Saw("SHOWPIN") && !pc.Saw("REGISTER"))
@@ -248,9 +255,9 @@ public sealed partial class ContentManagerRealRun
                 continue;
             }
 
-            if (Find(touches) is { } line)
+            if (Find(touches) is { } place)
             {
-                Tap(navigation, line);
+                Tap(navigation, place.X, place.Y);
                 idle = 0;
                 continue;
             }
@@ -288,7 +295,7 @@ public sealed partial class ContentManagerRealRun
         }
     }
 
-    private ScreenTextLine? Find(Touch[] touches)
+    private (double X, double Y)? Find(Touch[] touches)
     {
         foreach (Touch touch in touches)
         {
@@ -296,7 +303,7 @@ public sealed partial class ContentManagerRealRun
             {
                 if (touch.Whole ? line.Text.Trim().Equals(touch.Text, StringComparison.OrdinalIgnoreCase) : line.Text.Contains(touch.Text, StringComparison.OrdinalIgnoreCase))
                 {
-                    return line;
+                    return touch.At ?? (line.CenterX, line.CenterY);
                 }
             }
         }
@@ -325,7 +332,7 @@ public sealed partial class ContentManagerRealRun
 
         foreach (ScreenTextLine key in keys)
         {
-            Tap(navigation, key);
+            Tap(navigation, key.CenterX, key.CenterY);
         }
 
         return true;
@@ -369,8 +376,8 @@ public sealed partial class ContentManagerRealRun
         }
     }
 
-    private static void Tap(string navigation, ScreenTextLine line) =>
-        Send(navigation, string.Create(CultureInfo.InvariantCulture, $"tap {line.CenterX:0.000} {line.CenterY:0.000}"));
+    private static void Tap(string navigation, double x, double y) =>
+        Send(navigation, string.Create(CultureInfo.InvariantCulture, $"tap {x:0.000} {y:0.000}"));
 
     private static void Send(string navigation, string command) => File.AppendAllText(navigation, command + "\nwait 90\n");
 
