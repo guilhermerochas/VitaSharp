@@ -248,6 +248,45 @@ public sealed class PsTvModelTests(GuestMemoryFixture fixture)
         }
     }
 
+    /// <summary>SceCtrl 3.74 hands the light bar to the controller driver (SceDs3, entries +0x24 and +0x28; read in the
+    /// modules, study only): ports 1-4 are 0, with or without a controller on them; another port is 0x80340001.</summary>
+    [Fact]
+    public void APsTvTakesTheLightBarOfPortsOneToFour()
+    {
+        (HleHarness harness, _) = Make(ConsoleModel.PsTv, 1);
+        using (harness)
+        {
+            Ctrl ctrl = harness.Module<Ctrl>();
+            foreach (int port in new[] { 1, 2, 3, 4 })
+            {
+                Assert.Equal((port, 0), (port, Call(ctrl, "sceCtrlSetLightBar", port, (byte)255, (byte)128, (byte)0)));
+                Assert.Equal((port, 0), (port, Call(ctrl, "sceCtrlResetLightBar", port)));
+            }
+
+            foreach (int port in new[] { -1, 0, 5 })
+            {
+                Assert.Equal((port, CtrlInvalidArgument), (port, Call(ctrl, "sceCtrlSetLightBar", port, (byte)255, (byte)128, (byte)0)));
+                Assert.Equal((port, CtrlInvalidArgument), (port, Call(ctrl, "sceCtrlResetLightBar", port)));
+            }
+        }
+    }
+
+    /// <summary>The handheld accepts both, as it always did. (The console has no controller driver there: 0x80340021.)</summary>
+    [Fact]
+    public void TheHandheldKeepsAcceptingTheLightBar()
+    {
+        (HleHarness harness, _) = Make(ConsoleModel.Handheld, 1);
+        using (harness)
+        {
+            Ctrl ctrl = harness.Module<Ctrl>();
+            foreach (int port in new[] { 0, 1, 5 })
+            {
+                Assert.Equal((port, 0), (port, Call(ctrl, "sceCtrlSetLightBar", port, (byte)255, (byte)128, (byte)0)));
+                Assert.Equal((port, 0), (port, Call(ctrl, "sceCtrlResetLightBar", port)));
+            }
+        }
+    }
+
     private const int AvcNotDolce = unchecked((int)0x803A0109), AvcCopy = unchecked((int)0x803A0102),
         AvcInvalid = unchecked((int)0x803A0101), AvcRange = unchecked((int)0x803A0103), AvcNoMonitorInfo = unchecked((int)0x803A010A);
 
