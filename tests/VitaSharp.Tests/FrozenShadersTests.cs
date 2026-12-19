@@ -14,6 +14,8 @@ public sealed class FrozenShadersTests : IDisposable
     private static readonly Dictionary<string, (FrozenShaders.Case[] Cases, int Active)> s_families = new(StringComparer.Ordinal)
     {
         ["flow"] = (SpirvDirectParityTests.FlowCases, 25),
+        ["framebuffer"] = (SpirvDirectParityTests.FramebufferCases, 62),
+        ["profiles"] = (SpirvDirectParityTests.ProfilesCases, 34),
     };
 
     private static readonly byte[] s_gxp = RendererTextureTests.VertexGxp();

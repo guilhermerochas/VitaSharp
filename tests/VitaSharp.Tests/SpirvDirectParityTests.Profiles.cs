@@ -12,7 +12,8 @@ namespace VitaSharp.Tests;
 /// <summary>
 /// The programs only some devices have: clip planes and the far plane by varyings and stores of a cut fragment (no
 /// shaderClipDistance: Mali), register words picked by a switch (Qualcomm's driver), a reinterpreted render target above
-/// native scale, the read at the point coordinate, the interlock on a surface with gamma and the F8 position range.
+/// native scale, the read at the point coordinate, the interlock on a surface with gamma and the F8 position range. "The
+/// pixels of the GLSL" are the ones of the modules glslang wrote for it (the family "profiles" of <see cref="FrozenShaders"/>).
 /// </summary>
 public sealed partial class SpirvDirectParityTests
 {
@@ -114,10 +115,76 @@ public sealed partial class SpirvDirectParityTests
         Assert.True(refused.Count == 0, $"{refused.Count} shaders need GLSL:\n{string.Join('\n', refused)}");
     }
 
-    private static void AssertSamePixels(List<byte[]> glsl, List<byte[]> spirv, string[] names)
+    private const string ProfilesFamily = "profiles";
+    private const string MaliClipScene = "clip planes, Mali", DiscardClipScene = "clip planes, far plane discard";
+    private const string ScaledTargetScene = "scaled target read as bytes", PointScene = "texture at the point coordinate";
+    private const string SwitchScene = "registers picked by a switch";
+
+    /// <summary>A program that writes its own depth.</summary>
+    private static byte[] OwnDepthGxp =>
+        FlowGxp([s_colourIsCoordinate, UsseEncoding.Encode(DepthfPattern, ('a', 1)), Nmad(Multiply, PrimaryAttribute, 0, "0101", Temporary, Colour)]);
+
+    /// <summary>The programs that read the scaled target, by how.</summary>
+    private static readonly (string Name, byte[] Gxp)[] s_targetReaders =
+    [
+        ("instruction", Read(Smp())),
+        ("input", Fragment([], halves: false, input: 0xF000)),
+        ("input over w", Fragment([], halves: false, input: 0xF200)),
+    ];
+
+    private static readonly byte[] s_halvesGxp = RendererTextureTests.SamplingFragmentGxp(output: ParamType.F16);
+
+    private static readonly byte[] s_pointFragmentGxp = Fragment([], halves: false, input: 0xF400);
+
+    /// <summary>A vertex program whose point size is the x of its position.</summary>
+    private static byte[] PointVertexGxp()
     {
-        Assert.Equal(names.Length, glsl.Count);
-        string[] different = [.. names.Where((_, i) => !glsl[i].SequenceEqual(spirv[i]))];
+        const uint PointSizeOutput = 0x100;
+        return RendererRasterStateTests.ClipPlaneVertexGxp(PointSizeOutput);
+    }
+
+    private static string[] SwitchPrograms => [.. s_memoryPrograms.Keys.Where(name => name.StartsWith("index ", StringComparison.Ordinal))];
+
+    /// <summary>The programs whose frozen modules are the family "profiles".</summary>
+    internal static FrozenShaders.Case[] ProfilesCases =>
+    [
+        .. new[] { MaliClipScene, DiscardClipScene }.SelectMany(scene => s_planeSets
+            .Select(planes => new FrozenShaders.Case(scene, $"planes {planes:X2}", RendererRasterStateTests.ClipPlaneVertexGxp(planes)))
+            .Append(new(scene, "texture", RendererTextureTests.SamplingFragmentGxp()))
+            .Append(new(scene, "own depth", OwnDepthGxp))
+            .Append(new(scene, FrozenShaders.VertexCase, RendererTextureTests.VertexGxp()))),
+        .. s_targetReaders.Select(reader => new FrozenShaders.Case(ScaledTargetScene, reader.Name, reader.Gxp)),
+        new(ScaledTargetScene, "halves", s_halvesGxp),
+        new(ScaledTargetScene, FrozenShaders.VertexCase, RendererTextureTests.VertexGxp()),
+        new(PointScene, "points", PointVertexGxp()),
+        new(PointScene, "texture", s_pointFragmentGxp),
+        .. SwitchPrograms.Select(name => new FrozenShaders.Case(SwitchScene, name, s_memoryPrograms[name])),
+        new(SwitchScene, FrozenShaders.VertexCase, RendererTextureTests.VertexGxp()),
+    ];
+
+    private static FrozenShaders.Scene ProfilesReference(string scene, in ShaderGenerator.DeviceOptions options) =>
+        FrozenShaders.Load(ProfilesFamily).SceneOf(scene, ProfilesCases, options, FrozenShaders.RecordsNow ? FrozenShaders.Compile : null);
+
+    /// <summary>The frames with the frozen modules and with the translator's own, both with the generator options of the
+    /// modules; nothing is missing, left over or lacking on this GPU.</summary>
+    /// <param name="shaders">the shaders each side takes from the translator, at least</param>
+    private (List<byte[]> Frozen, List<byte[]> Direct) RenderFramesOfBoth(FrozenShaders.Scene scene, string[] names, int shaders,
+        Action<HleHarness, RendererTextureTests.Workload, Gxm> draw, string gpuQuirks = "", string? gpuProfile = null, float resScale = 0)
+    {
+        List<byte[]> frozen = RenderFrames(true, out string frozenReport, gpuQuirks, names.Length, draw, scene.Pin, gpuProfile: gpuProfile, resScale: resScale, reference: scene);
+        List<byte[]> direct = RenderFrames(true, out string report, gpuQuirks, names.Length, draw, scene.Pin, gpuProfile: gpuProfile, resScale: resScale);
+        Assert.Empty(scene.Problems());
+        AssertDirect(frozenReport, shaders);
+        AssertDirect(report, shaders);
+        AssertSamePixels(frozen, direct, names);
+        return (frozen, direct);
+    }
+
+    private static void AssertSamePixels(List<byte[]> frozen, List<byte[]> direct, string[] names)
+    {
+        Assert.Equal(names.Length, frozen.Count);
+        Assert.Equal(names.Length, direct.Count);
+        string[] different = [.. names.Where((_, i) => !frozen[i].SequenceEqual(direct[i]))];
         Assert.True(different.Length == 0, $"other pixels: {string.Join(", ", different)}");
     }
 
@@ -125,10 +192,13 @@ public sealed partial class SpirvDirectParityTests
     [SoftwareVulkanTheory]
     [InlineData("", "mali")]
     [InlineData("+FarPlaneDiscard", null)]
+    [Trait("ShaderReference", ProfilesFamily)]
     public void ClippingWithoutClipDistancesDrawsThePixelsOfTheGlsl(string gpuQuirks, string? gpuProfile)
     {
         using IDisposable driver = SoftwareVulkan.Use();
-        byte[] ownDepth = FlowGxp([s_colourIsCoordinate, UsseEncoding.Encode(DepthfPattern, ('a', 1)), Nmad(Multiply, PrimaryAttribute, 0, "0101", Temporary, Colour)]);
+        ShaderGenerator.DeviceOptions options = gpuProfile == "mali"
+            ? s_deviceProfiles.Single(profile => profile.Name == "Mali").Options
+            : s_options with { FarPlane = ShaderGenerator.FarPlaneClip.Discard };
         string[] names = [.. s_planeSets.Select(planes => $"planes {planes:X2}"), "own depth across the far plane"];
         void Draw(HleHarness harness, RendererTextureTests.Workload workload, Gxm gxm)
         {
@@ -142,15 +212,14 @@ public sealed partial class SpirvDirectParityTests
 
             workload.Vp = plain;
             uint across = RendererNearPlaneTests.Triangle(harness, 0.5f, [1, 0.2f, 1]);
-            RendererNearPlaneTests.Scene(harness, workload, gxm, (workload.CreateFragmentProgram(ownDepth, 0), across, texture));
+            RendererNearPlaneTests.Scene(harness, workload, gxm, (workload.CreateFragmentProgram(OwnDepthGxp, 0), across, texture));
         }
 
-        List<byte[]> glsl = RenderFrames(false, out _, gpuQuirks, names.Length, Draw, gpuProfile: gpuProfile);
-        List<byte[]> spirv = RenderFrames(true, out string report, gpuQuirks, names.Length, Draw, gpuProfile: gpuProfile);
-        AssertDirect(report, names.Length);
-        AssertSamePixels(glsl, spirv, names);
-        Assert.False(glsl[0].SequenceEqual(glsl[1]), "plane 0 cuts nothing");
-        Assert.False(glsl[1].SequenceEqual(glsl[2]), "the second plane cuts nothing");
+        FrozenShaders.Scene scene = ProfilesReference(gpuProfile == "mali" ? MaliClipScene : DiscardClipScene, options);
+        (List<byte[]> frozen, _) = RenderFramesOfBoth(scene, names, names.Length, Draw, gpuQuirks, gpuProfile);
+        Assert.False(frozen[0].SequenceEqual(frozen[1]), "plane 0 cuts nothing");
+        Assert.False(frozen[1].SequenceEqual(frozen[2]), "the second plane cuts nothing");
+        scene.Keep();
     }
 
     /// <summary>A program that stores to memory, in a triangle a clip plane cuts whole and in one it leaves: only the second
@@ -176,10 +245,8 @@ public sealed partial class SpirvDirectParityTests
             }
         }
 
-        List<byte[]> glsl = RenderFrames(false, out _, "", names.Length, Draw, WithStores, gpuProfile: "mali");
         List<byte[]> spirv = RenderFrames(true, out string report, "", names.Length, Draw, WithStores, gpuProfile: "mali");
         AssertDirect(report, names.Length);
-        AssertSamePixels(glsl, spirv, names);
         Assert.True(spirv[0].SequenceEqual(spirv[1]), "a cut fragment stored its word");
         Assert.False(spirv[0].SequenceEqual(spirv[2]), "a fragment inside the plane stored nothing");
     }
@@ -255,20 +322,20 @@ public sealed partial class SpirvDirectParityTests
 
     /// <summary>A half-float target read as bytes twice as wide, at 2x: by an instruction and by the fragment inputs.</summary>
     [SoftwareVulkanFact]
+    [Trait("ShaderReference", ProfilesFamily)]
     public void AScaledTargetReadAsBytesDrawsThePixelsOfTheGlsl()
     {
         const uint HalfSurface = 0x01000000;
         using IDisposable driver = SoftwareVulkan.Use();
-        string[] names = ["instruction", "input", "input over w"];
-        byte[][] readers = [Read(Smp()), Fragment([], halves: false, input: 0xF000), Fragment([], halves: false, input: 0xF200)];
+        string[] names = [.. s_targetReaders.Select(reader => reader.Name)];
         void Draw(HleHarness harness, RendererTextureTests.Workload workload, Gxm gxm)
         {
             uint source = Texture(harness, gxm, TexBase.U8U8U8U8, cube: false);
             uint triangle = RendererNearPlaneTests.Triangle(harness, 0.5f, [1, 1, 1]);
-            uint writer = workload.CreateFragmentProgram(RendererTextureTests.SamplingFragmentGxp(output: ParamType.F16), 0);
+            uint writer = workload.CreateFragmentProgram(s_halvesGxp, 0);
             // video memory: the renderer looks for targets read in another format only there
             uint target = fx.Memory.Alloc(SceneSize * SceneSize * 8, "reinterpreted target", MemoryRegion.Cdram);
-            foreach (byte[] reader in readers)
+            foreach ((string _, byte[] reader) in s_targetReaders)
             {
                 BeginScene(harness, workload, gxm, HalfSurface, target);
                 DrawTriangle(workload, gxm, writer, triangle, source);
@@ -284,27 +351,27 @@ public sealed partial class SpirvDirectParityTests
             fx.Memory.Free(target);
         }
 
-        List<byte[]> glsl = RenderFrames(false, out _, "", names.Length, Draw, resScale: 2);
-        List<byte[]> spirv = RenderFrames(true, out string report, "", names.Length, Draw, resScale: 2);
-        AssertDirect(report, names.Length);
-        AssertSamePixels(glsl, spirv, names);
-        Assert.All(glsl, image => Assert.True(image.Distinct().Count() > 3, "the target was not read"));
+        FrozenShaders.Scene scene = ProfilesReference(ScaledTargetScene, s_options);
+        (List<byte[]> frozen, _) = RenderFramesOfBoth(scene, names, names.Length, Draw, resScale: 2);
+        Assert.All(frozen, image => Assert.True(image.Distinct().Count() > 3, "the target was not read"));
+        scene.Keep();
     }
 
     /// <summary>Three points of 12, 16 and 24 pixels (the x of their clip position), each with the whole texture.</summary>
     [SoftwareVulkanFact]
+    [Trait("ShaderReference", ProfilesFamily)]
     public void TheTextureAtThePointCoordinateDrawsThePixelsOfTheGlsl()
     {
-        const uint Points = 0x08000000, PointSizeOutput = 0x100;
+        const uint Points = 0x08000000;
         using IDisposable driver = SoftwareVulkan.Use();
-        byte[] vertexGxp = RendererRasterStateTests.ClipPlaneVertexGxp(PointSizeOutput);
+        byte[] vertexGxp = PointVertexGxp();
         Assert.True(new GxpProgram(vertexGxp, 0x81000000).WritesPointSize);
         string[] names = ["points", "nothing"];
         void Draw(HleHarness harness, RendererTextureTests.Workload workload, Gxm gxm)
         {
             uint texture = Texture(harness, gxm, TexBase.U8U8U8U8, cube: false);
             uint vertices = Vertices(harness, [12, -20, 20, 40, 16, 20, 20, 40, 24, 0, 50, 100]);
-            uint fragment = workload.CreateFragmentProgram(Fragment([], halves: false, input: 0xF400), 0);
+            uint fragment = workload.CreateFragmentProgram(s_pointFragmentGxp, 0);
             workload.Vp = workload.CreateVertexProgram(vertexGxp);
             foreach (bool draws in new[] { true, false })
             {
@@ -319,28 +386,45 @@ public sealed partial class SpirvDirectParityTests
             }
         }
 
-        List<byte[]> glsl = RenderFrames(false, out _, "", names.Length, Draw);
-        List<byte[]> spirv = RenderFrames(true, out string report, "", names.Length, Draw);
-        AssertDirect(report, 2);
-        AssertSamePixels(glsl, spirv, names);
-        int covered = Enumerable.Range(0, glsl[0].Length / 3).Count(pixel => !glsl[0].AsSpan(pixel * 3, 3).SequenceEqual(glsl[1].AsSpan(pixel * 3, 3)));
+        FrozenShaders.Scene scene = ProfilesReference(PointScene, s_options);
+        (List<byte[]> frozen, _) = RenderFramesOfBoth(scene, names, 2, Draw);
+        int covered = Enumerable.Range(0, frozen[0].Length / 3).Count(pixel => !frozen[0].AsSpan(pixel * 3, 3).SequenceEqual(frozen[1].AsSpan(pixel * 3, 3)));
         Assert.InRange(covered, 300, 12 * 12 + 16 * 16 + 24 * 24);
+        scene.Keep();
     }
 
     /// <summary>The programs that name registers through an index register, on the driver that gets a switch.</summary>
     [SoftwareVulkanFact]
+    [Trait("ShaderReference", ProfilesFamily)]
     public void RegistersPickedByASwitchDrawThePixelsOfTheGlsl()
     {
         using IDisposable driver = SoftwareVulkan.Use();
-        string[] names = [.. s_memoryPrograms.Keys.Where(name => name.StartsWith("index ", StringComparison.Ordinal))];
-        byte[][] programs = [.. names.Select(name => s_memoryPrograms[name])];
-        List<byte[]> glsl = Render(programs, direct: false, out _, adjust: Lowered), spirv = Render(programs, direct: true, out string report, adjust: Lowered);
-        Assert.Contains(", 0 by GLSL)", report, StringComparison.Ordinal);
-        AssertSamePixels(glsl, spirv, names);
-        Assert.True(glsl.Select(image => Convert.ToHexString(SHA256.HashData(image))).Distinct().Count() > 2, "the index registers pick nothing");
+        string[] names = SwitchPrograms;
+        FrozenShaders.Scene scene = ProfilesReference(SwitchScene, LoweredOptions);
+        (List<byte[]> frozen, List<byte[]> direct) = RenderBoth([.. names.Select(name => Drawing.Of(s_memoryPrograms[name]))], scene);
+        Assert.Empty(scene.Problems());
+        AssertSamePixels(frozen, direct, names);
+        Assert.True(frozen.Select(image => Convert.ToHexString(SHA256.HashData(image))).Distinct().Count() > 2, "the index registers pick nothing");
+        scene.Keep();
     }
 
-    private static ShaderGenerator.DeviceOptions Lowered(ShaderGenerator.DeviceOptions options) => options with { LowerDynamicIndexing = true };
+    private static ShaderGenerator.DeviceOptions LoweredOptions => s_options with { LowerDynamicIndexing = true };
+
+    /// <summary>The comparison sees a module in the place of another: the two programs that swapped theirs, and only they,
+    /// differ.</summary>
+    [SoftwareVulkanFact]
+    public void TheSwitchModuleOfAnotherCaseDrawsOtherPixels()
+    {
+        using IDisposable driver = SoftwareVulkan.Use();
+        string[] names = ["index 0x0: read", "index 0x1: read", "index 0x3: read"];
+        var swapped = FrozenShaders.Load(ProfilesFamily);
+        swapped.Swap(SwitchScene, names[0], names[1]);
+        FrozenShaders.Case[] cases = [.. ProfilesCases.Where(one => one.Name == FrozenShaders.VertexCase || names.Contains(one.Name))];
+        FrozenShaders.Scene scene = swapped.SceneOf(SwitchScene, cases, LoweredOptions, compile: null);
+        (List<byte[]> frozen, List<byte[]> direct) = RenderBoth([.. names.Select(name => Drawing.Of(s_memoryPrograms[name]))], scene);
+        Assert.DoesNotContain(scene.Problems(), problem => !problem.StartsWith("left over", StringComparison.Ordinal)); // the cases not drawn here
+        Assert.Equal([names[0], names[1]], names.Where((_, i) => !frozen[i].SequenceEqual(direct[i])));
+    }
 
     /// <summary>The GLSL of the dynR_/dynW_ helpers, and a module where a switch picks the component, never a computed
     /// index.</summary>
