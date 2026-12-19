@@ -6,7 +6,7 @@ namespace VitaSharp.Tests;
 /// <summary>
 /// Point sprites above native resolution: a vertex program that writes the point size scales it by the internal
 /// resolution (rinfo.res_multiplier) in its ScaledPointSize variant, which has a cache key of its own; every other
-/// program keeps its GLSL and its key (no shader cache is invalidated).
+/// program keeps its shader and its key (no shader cache is invalidated).
 /// </summary>
 [Collection("guest")]
 public class PointSizeTests
@@ -33,17 +33,19 @@ public class PointSizeTests
         return new GxpProgram(d, 0x81000000);
     }
 
-    private static string Glsl(GxpProgram p, bool scaled) =>
-        ShaderGenerator.Generate(p, new ShaderHints([], [], 0x00000000, ScaledPointSize: scaled)).Glsl;
+    /// <summary>What the vertex shader writes to its point size.</summary>
+    private static string[] PointSizes(GxpProgram p, bool scaled) =>
+        SpirvModules.Read(p, new ShaderHints([], [], 0x00000000, ScaledPointSize: scaled)).ValuesOf(nameof(ShaderBuiltIn.PointSize));
 
     [Fact]
     public void PointSizeFollowsTheInternalResolution()
     {
         GxpProgram p = Program(pointSize: true);
         Assert.True(p.WritesPointSize);
-        Assert.Contains("* rinfo.res_multiplier;", Glsl(p, scaled: true).Split('\n').Single(l => l.Contains("gl_PointSize =")));
         // the variant without the hint (recipes recorded before it) still translates as before
-        Assert.DoesNotContain("res_multiplier", Glsl(p, scaled: false).Split('\n').Single(l => l.Contains("gl_PointSize =")));
+        string size = Assert.Single(PointSizes(p, scaled: false));
+        Assert.StartsWith("o[", size, StringComparison.Ordinal);
+        Assert.Equal([$"FMul({size}, rinfo[{(int)RenderInfoField.ResMultiplier}])"], PointSizes(p, scaled: true));
     }
 
     [Fact]
@@ -51,6 +53,7 @@ public class PointSizeTests
     {
         GxpProgram p = Program(pointSize: false);
         Assert.False(p.WritesPointSize);
-        Assert.DoesNotContain("gl_PointSize =", Glsl(p, scaled: false));
+        Assert.Empty(PointSizes(p, scaled: false));
+        Assert.Empty(PointSizes(p, scaled: true));
     }
 }
