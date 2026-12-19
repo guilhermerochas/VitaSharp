@@ -334,6 +334,11 @@ public static class CaptureContext
         {
             sb.AppendLine(line);
         }
+        // why an installed theme is or is not in the Settings list
+        foreach (string line in Firmware.SystemTheme.ListLines(emu.Options.FsRoot, vitaSystem.ShellDatabase))
+        {
+            sb.AppendLine(line);
+        }
         // what the capture's save states were saved with (another computer loads them: rerun, --load-state)
         sb.AppendLine(StateSetupLine(emu));
         // which state the session's memory comes from: what is wrong only after a load is the state's, not this build's

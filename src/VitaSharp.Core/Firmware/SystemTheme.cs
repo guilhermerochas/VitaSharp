@@ -1,3 +1,5 @@
+using System.Globalization;
+
 namespace VitaSharp.Core.Firmware;
 
 /// <summary>
@@ -86,5 +88,45 @@ public static class SystemTheme
         }
 
         return lines.Count > 0 ? lines : ["installed themes: none"];
+    }
+
+    /// <summary>The F8 capture's lines about the Settings list: what the shell's start did to it, each theme's
+    /// installation against that start, and the rows tbl_theme has now (read by the host, whichever SQLite the shell
+    /// uses).</summary>
+    public static IEnumerable<string> ListLines(string fsRoot, Package.ShellDatabaseSession? session)
+    {
+        const string Date = "yyyy-MM-dd HH:mm:ss";
+        var lines = new List<string>
+        {
+            session == null ? "theme list: the Vita System did not run in this session"
+                : $"theme list: Vita System started {session.StartedAt.ToString(Date, CultureInfo.InvariantCulture)}, {session.StartResult}",
+        };
+        foreach (Io.FirmwareFolder folder in new[] { Io.FirmwareLayout.Themes, Io.FirmwareLayout.CustomThemes })
+        {
+            string host = folder.Host(fsRoot);
+            string[] directories = Directory.Exists(host) ? Directory.GetDirectories(host) : [];
+            foreach (string directory in directories.Order(StringComparer.Ordinal))
+            {
+                string id = folder.Guest(Path.GetFileName(directory));
+                if (Package.ThemeOrigin.InstalledAt(directory) is not { } installed)
+                {
+                    lines.Add($"theme installed: {id}, date unknown (not installed by VitaSharp)");
+                    continue;
+                }
+
+                string order = session == null ? "" : installed > session.StartedAt ? ", AFTER the Vita System started" : ", before the Vita System started";
+                lines.Add($"theme installed: {id}, {installed.ToString(Date, CultureInfo.InvariantCulture)}{order}");
+            }
+        }
+
+        List<string>? rows = Package.CustomTheme.RegisteredRows(fsRoot);
+        if (rows is not { Count: > 0 })
+        {
+            lines.Add(rows == null ? "theme row: none (no app.db with a list of themes)" : "theme row: none (the list is empty)");
+            return lines;
+        }
+
+        lines.AddRange(rows.Select(row => "theme row: " + row));
+        return lines;
     }
 }

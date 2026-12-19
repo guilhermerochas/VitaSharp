@@ -476,6 +476,31 @@ int fd, long offset, int whence)
         return DoSync(GuestMemory.ReadCString(device));
     }
 
+    /// <summary>The process ended and its threads are gone: its open files are written out and closed now, not when the
+    /// host collects them.</summary>
+    internal void CloseHostFiles()
+    {
+        foreach (OpenFile file in _files.Values)
+        {
+            if (file.Stream == null)
+            {
+                continue;
+            }
+
+            lock (file)
+            {
+                try
+                {
+                    file.Stream.Dispose();
+                }
+                catch (IOException e)
+                {
+                    Log.Warn($"{file.VitaPath}: not written out at the end ({e.GetType().Name})");
+                }
+            }
+        }
+    }
+
     int DoSync(string device)
     {
         var (dev, _) = Io.Vfs.Split(device);

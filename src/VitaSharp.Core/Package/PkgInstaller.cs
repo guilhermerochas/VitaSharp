@@ -223,6 +223,10 @@ public static class PkgInstaller
         else if (type == PkgContentType.Theme)
         {
             ThemeOrigin.Write(dest, ThemeOrigin.Package);
+            if (Path.GetDirectoryName(Path.GetFullPath(Path.TrimEndingDirectorySeparator(ux0Root))) is { } fsRoot)
+            {
+                CustomTheme.Register(fsRoot, dest, log);
+            }
         }
 
         return new InstalledTitle(titleId, sfo.Title, dest, type) { Kind = kind };
