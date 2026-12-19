@@ -98,7 +98,7 @@ public sealed partial class SpirvDirectParityTests
         {
             GeneratedShader shader = Direct(pixel.Gxp, pixel.Hints, s_options);
             Match declared = Regex.Match(shader.Glsl, @", (rgba\w+)\) uniform coherent");
-            Assert.True(declared.Success && shader.Spirv != null, $"{pixel.Name}: {shader.GlslReason}\n{shader.Glsl}");
+            Assert.True(declared.Success && shader.Spirv != null, $"{pixel.Name}: {shader.NoModuleReason}\n{shader.Glsl}");
             uint[] words = [.. shader.Spirv.Chunk(4).Select(word => BinaryPrimitives.ReadUInt32LittleEndian(word))];
             var found = new List<uint>();
             for (int at = 5; at < words.Length; at += (int)(words[at] >> 16))

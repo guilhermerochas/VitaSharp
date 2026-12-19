@@ -201,7 +201,7 @@ public sealed partial class SpirvDirectParityTests
         foreach (string name in s_comparedMemoryPrograms)
         {
             GeneratedShader shader = Direct(s_memoryPrograms[name], s_noHints, options);
-            Assert.True(shader.Spirv != null, $"{name} not translated: {shader.GlslReason}");
+            Assert.True(shader.Spirv != null, $"{name} not translated: {shader.NoModuleReason}");
             modules.Add((name, scene.Spirv(new GxpProgram(s_memoryPrograms[name], 0x81000000), s_noHints, shader), shader.Spirv));
         }
 
@@ -228,7 +228,7 @@ public sealed partial class SpirvDirectParityTests
         foreach (string name in s_memoryPrograms.Keys)
         {
             GeneratedShader shader = Direct(s_memoryPrograms[name], s_noHints, s_options with { VectorLoads = true });
-            Assert.True(shader.Spirv != null, $"{name} not translated: {shader.GlslReason}");
+            Assert.True(shader.Spirv != null, $"{name} not translated: {shader.NoModuleReason}");
             // the programs of the index registers read constants only: no buffer, no binding
             if (Operands(shader.Spirv, 71).Any(operands => operands[1] == BindingDecoration))
             {
@@ -317,7 +317,7 @@ public sealed partial class SpirvDirectParityTests
     public void LoweredDynamicIndexingIsWrittenAsSpirv()
     {
         GeneratedShader shader = Direct(s_memoryPrograms["index 0x1: written and read"], s_noHints, s_options with { LowerDynamicIndexing = true });
-        Assert.True(shader.Spirv != null, shader.GlslReason);
+        Assert.True(shader.Spirv != null, shader.NoModuleReason);
         Assert.Contains("dynW_r(", shader.Glsl, StringComparison.Ordinal);
     }
 

@@ -174,7 +174,7 @@ public sealed unsafe partial class VulkanRenderer
                 }
                 else
                 {
-                    Log.WarnOnce($"clipzw{gxmVertexProgram.Info.Program.Hash:X16}", $"[clip-zw] vertex shader {gxmVertexProgram.Info.Program.Hash:X16}: the position range variant was not translated: {gen.GlslReason ?? "no reason given"}");
+                    Log.WarnOnce($"clipzw{gxmVertexProgram.Info.Program.Hash:X16}", $"[clip-zw] vertex shader {gxmVertexProgram.Info.Program.Hash:X16}: the position range variant was not translated: {gen.NoModuleReason ?? "no reason given"}");
                 }
             }
         }

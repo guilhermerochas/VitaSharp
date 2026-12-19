@@ -121,7 +121,7 @@ public sealed class ShaderOptionsReadTests
                 {
                     Assert.Equal(baseline.Glsl, changed.Glsl);
                     Assert.Equal(baseline.Spirv, changed.Spirv);
-                    Assert.Equal(baseline.GlslReason, changed.GlslReason);
+                    Assert.Equal(baseline.NoModuleReason, changed.NoModuleReason);
                 }
             }
         }

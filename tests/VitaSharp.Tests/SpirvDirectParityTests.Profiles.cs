@@ -100,7 +100,7 @@ public sealed partial class SpirvDirectParityTests
                 Assert.Equal(ShaderGenerator.Generate(new GxpProgram(gxp, 0x81000000), hints, options).Glsl, shader.Glsl);
                 if (shader.Spirv == null)
                 {
-                    refused.Add($"{profile}, {name}: {shader.GlslReason}");
+                    refused.Add($"{profile}, {name}: {shader.NoModuleReason}");
                     continue;
                 }
 

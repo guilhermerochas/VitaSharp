@@ -149,7 +149,7 @@ public sealed class ShaderCorpusTests
         GxpProgram cube = new(TextureReadPrograms.Fragment([TextureReadPrograms.Smp(dimensions: 3)], halves: false), 0x81000000);
         GeneratedShader written = ShaderGenerator.Generate(cube, new ShaderHints(Enumerable.Repeat(0x0C000000u, 16).ToArray(), [], 0), ShaderGenerator.CaptureDeviceOptions(), spirvDirect: true);
         Assert.NotNull(written.Spirv);
-        Assert.Null(written.GlslReason);
+        Assert.Null(written.NoModuleReason);
         ShaderCorpusEntry own = ShaderCorpusTable.Evaluate("TEST00001", cube);
         Assert.Equal((ShaderVerdict.Ok, "", ""), (own.Verdict, own.Detail, own.NoModule));
         ShaderCorpusEntry everywhere = ShaderCorpusTable.Evaluate("TEST00001", cube, ShaderCorpusTable.DeviceProfiles);

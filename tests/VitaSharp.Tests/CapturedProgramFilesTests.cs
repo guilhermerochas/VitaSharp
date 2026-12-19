@@ -188,7 +188,7 @@ public sealed class CapturedProgramFilesTests(GuestMemoryFixture fx)
     [Fact]
     public void AShaderWithoutAModuleHasItsReason()
     {
-        var refused = new GeneratedShader { IsVertex = false, Glsl = "", GlslReason = "a reason" };
+        var refused = new GeneratedShader { IsVertex = false, Glsl = "", NoModuleReason = "a reason" };
         Assert.Equal(ShaderOrigin.None, ShaderOrigins.Of(refused));
         Assert.Equal("FAILED", ShaderOrigins.Word(failed: true, ShaderOrigin.None));
         Assert.Equal("FAILED, not translated (a reason)", ShaderOrigins.Describe(failed: true, ShaderOrigin.None, refused));

@@ -20,7 +20,7 @@ public sealed class CanonicalHintsTests
     private static string Body(GxpProgram program, ShaderHints hints)
     {
         GeneratedShader generated = ShaderGenerator.Generate(program, hints, ShaderGenerator.CaptureDeviceOptions(), spirvDirect: true);
-        string module = generated.Spirv is { } spirv ? Convert.ToHexString(spirv) : "refused: " + generated.GlslReason;
+        string module = generated.Spirv is { } spirv ? Convert.ToHexString(spirv) : "refused: " + generated.NoModuleReason;
         return string.Join('\n', generated.Glsl.Split('\n').Where(line => !line.StartsWith("// gxp ", StringComparison.Ordinal))) + module;
     }
 

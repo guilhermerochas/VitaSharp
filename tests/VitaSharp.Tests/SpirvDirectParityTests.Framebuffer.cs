@@ -94,7 +94,7 @@ public sealed partial class SpirvDirectParityTests
             {
                 ShaderGenerator.DeviceOptions options = s_options with { PerSampleFramebufferFetch = perSample };
                 GeneratedShader shader = Direct(pixel.Gxp, pixel.Hints, options);
-                Assert.True(shader.Spirv != null, $"{pixel}: {shader.GlslReason}\n{shader.Glsl}");
+                Assert.True(shader.Spirv != null, $"{pixel}: {shader.NoModuleReason}\n{shader.Glsl}");
                 Assert.Contains(pixel.Glsl, shader.Glsl, StringComparison.Ordinal);
                 string name = PixelScene(pixel, perSample);
                 (FrozenShaders.Scene scene, byte[] frozen) = FrozenPixelAccess(family, name, pixel.Gxp, pixel.Hints, options, shader);

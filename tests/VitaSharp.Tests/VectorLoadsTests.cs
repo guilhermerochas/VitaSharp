@@ -229,7 +229,7 @@ public sealed class VectorLoadsTests
     {
         GeneratedShader shader = Generate(true, fragment, split ? 8192u : 256u, split);
 
-        Assert.True(shader.Spirv != null, $"not translated: {shader.GlslReason}");
+        Assert.True(shader.Spirv != null, $"not translated: {shader.NoModuleReason}");
         Assert.Null(ShaderCorpusTable.ModuleError(shader.Spirv));
     }
 }

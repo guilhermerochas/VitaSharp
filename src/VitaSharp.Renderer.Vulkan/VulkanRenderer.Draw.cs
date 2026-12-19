@@ -429,7 +429,7 @@ public sealed unsafe partial class VulkanRenderer
 
             if (spv == null)
             {
-                string reason = $"not translated: {gen.GlslReason ?? "no reason given"}";
+                string reason = $"not translated: {gen.NoModuleReason ?? "no reason given"}";
                 Log.Error($"Shader {program.Hash:X16} {reason}");
                 DumpShader(program, string.Join('\n', gen.Warnings.Prepend(reason)) + "\n");
             }

@@ -32,7 +32,7 @@ internal static class ShaderOrigins
     public static string Describe(bool failed, ShaderOrigin origin, GeneratedShader? shader) => Word(failed, origin) + origin switch
     {
         ShaderOrigin.Direct => ", SPIR-V written directly",
-        ShaderOrigin.None when shader?.GlslReason is { } reason => $", not translated ({reason})",
+        ShaderOrigin.None when shader?.NoModuleReason is { } reason => $", not translated ({reason})",
         _ => "",
     };
 }

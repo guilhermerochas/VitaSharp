@@ -240,11 +240,11 @@ public sealed partial class SpirvDirectParityTests
         {
             GeneratedShader shader = Direct(TextureReadPrograms.Fragment(code, halves: true), TextureReadPrograms.Hints((uint)TexBase.U8U8U8U8), options);
             Assert.Null(shader.Spirv);
-            Assert.Equal("half precision", shader.GlslReason);
+            Assert.Equal("half precision", shader.NoModuleReason);
             Assert.Equal("SMP: 2D texture read with 3 coordinates (the third is not used)", string.Join("; ", shader.Warnings));
             GeneratedShader full = Direct(TextureReadPrograms.Fragment(code, halves: true), TextureReadPrograms.Hints((uint)TexBase.U8U8U8U8), s_options);
             AssertValid(full);
-            Assert.Null(full.GlslReason);
+            Assert.Null(full.NoModuleReason);
             Assert.Equal(string.Join("; ", shader.Warnings), string.Join("; ", full.Warnings));
         }
 

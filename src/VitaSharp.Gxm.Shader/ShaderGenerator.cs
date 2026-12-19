@@ -329,7 +329,7 @@ public sealed class GeneratedShader
     /// GLSL has to be compiled.</summary>
     public byte[]? Spirv { get; init; }
     /// <summary>When the SPIR-V was asked for, everything in the shader that still needs the GLSL compiler ("a + b").</summary>
-    public string? GlslReason { get; init; }
+    public string? NoModuleReason { get; init; }
     /// <summary>Time spent writing <see cref="Spirv"/>, in stopwatch ticks.</summary>
     public long SpirvTicks { get; init; }
 }
@@ -1753,7 +1753,7 @@ float packC10(vec3 c) {
         {
             Glsl = glsl,
             Spirv = spirv,
-            GlslReason = direct?.Unsupported,
+            NoModuleReason = direct?.Unsupported,
             SpirvTicks = spirvTicks,
             IsVertex = vertex,
             UniformBytes = result.UniformBytes,

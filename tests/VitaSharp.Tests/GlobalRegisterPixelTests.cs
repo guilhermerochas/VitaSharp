@@ -226,7 +226,7 @@ public sealed class GlobalRegisterPixelTests
         GeneratedShader on = WithPixelPositions(true, () => Translate(program));
         GeneratedShader off = WithPixelPositions(false, () => Translate(program));
         Assert.Equal(0ul, on.OptionsRead & ShaderOptions.PixelPositionRegisters);
-        Assert.True(on.Spirv != null && off.Spirv != null, $"not translated: {on.GlslReason ?? off.GlslReason}");
+        Assert.True(on.Spirv != null && off.Spirv != null, $"not translated: {on.NoModuleReason ?? off.NoModuleReason}");
         Assert.Equal(off.Spirv, on.Spirv);
     }
 

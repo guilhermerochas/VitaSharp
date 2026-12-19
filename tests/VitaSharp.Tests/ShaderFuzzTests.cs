@@ -103,7 +103,7 @@ public sealed class ShaderFuzzTests
         var errors = new List<string>();
         foreach ((string name, _, _, GeneratedShader? shader, _) in all)
         {
-            string? error = shader!.Spirv is { } module ? ShaderCorpusTable.ModuleError(module) : $"not translated: {shader.GlslReason}";
+            string? error = shader!.Spirv is { } module ? ShaderCorpusTable.ModuleError(module) : $"not translated: {shader.NoModuleReason}";
             if (error != null)
             {
                 errors.Add($"{name}: {error}");

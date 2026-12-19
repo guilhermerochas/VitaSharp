@@ -190,7 +190,7 @@ public sealed partial class SpirvDirectParityTests
             modules.Add((name, shader));
             if (shader.Spirv == null)
             {
-                refused.Add($"{name}: {shader.GlslReason}");
+                refused.Add($"{name}: {shader.NoModuleReason}");
             }
         }
 

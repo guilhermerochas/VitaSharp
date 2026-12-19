@@ -272,7 +272,7 @@ public sealed partial class SpirvDirectParityTests
 {
     private static SpirvReader Reader(GeneratedShader shader)
     {
-        Assert.True(shader.Spirv != null, $"not translated: {shader.GlslReason}");
+        Assert.True(shader.Spirv != null, $"not translated: {shader.NoModuleReason}");
         return SpirvReader.Read(shader.Spirv);
     }
 

@@ -65,7 +65,7 @@ internal sealed class ShaderPathTimes(double stalledFrameMs)
         }
         else
         {
-            _refusals.AddOrUpdate(shader.GlslReason ?? "no reason given", 1, (_, count) => count + 1);
+            _refusals.AddOrUpdate(shader.NoModuleReason ?? "no reason given", 1, (_, count) => count + 1);
         }
     }
 

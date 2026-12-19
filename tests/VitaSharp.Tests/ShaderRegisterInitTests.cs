@@ -109,8 +109,8 @@ public sealed class ShaderRegisterInitTests(ITestOutputHelper output)
             SpirvReader? module = generated.Spirv == null ? null : SpirvReader.Read(generated.Spirv);
             if (module == null)
             {
-                Assert.False(string.IsNullOrEmpty(generated.GlslReason), name);
-                byGlsl.Add($"{name}: {generated.GlslReason}");
+                Assert.False(string.IsNullOrEmpty(generated.NoModuleReason), name);
+                byGlsl.Add($"{name}: {generated.NoModuleReason}");
             }
 
             foreach (string bank in s_banks)

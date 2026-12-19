@@ -73,9 +73,9 @@ public sealed class ShaderPathTimesTests
     {
         var times = new ShaderPathTimes(16.7);
         times.CountShader(new GeneratedShader { IsVertex = false, Glsl = "", Spirv = [] });
-        times.CountShader(new GeneratedShader { IsVertex = false, Glsl = "", GlslReason = "texture read" });
-        times.CountShader(new GeneratedShader { IsVertex = false, Glsl = "", GlslReason = "instruction VLDST + texture read" });
-        times.CountShader(new GeneratedShader { IsVertex = false, Glsl = "", GlslReason = "instruction VLDST + texture read" });
+        times.CountShader(new GeneratedShader { IsVertex = false, Glsl = "", NoModuleReason = "texture read" });
+        times.CountShader(new GeneratedShader { IsVertex = false, Glsl = "", NoModuleReason = "instruction VLDST + texture read" });
+        times.CountShader(new GeneratedShader { IsVertex = false, Glsl = "", NoModuleReason = "instruction VLDST + texture read" });
 
         Assert.StartsWith("shader path: direct (1 direct, 3 not translated: instruction VLDST + texture read 2, texture read 1), ", times.Describe());
     }

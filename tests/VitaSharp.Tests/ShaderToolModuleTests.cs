@@ -19,7 +19,7 @@ public sealed class ShaderToolModuleTests(GuestMemoryFixture fx)
     private static GxpProgram Sampling() => new(RendererTextureTests.SamplingFragmentGxp(), 0x81000000);
 
     /// <summary>A translation without a module: no program of the games gives one, so it is made here.</summary>
-    private static GeneratedShader Refused() => new() { IsVertex = false, Glsl = "", GlslReason = "a reason" };
+    private static GeneratedShader Refused() => new() { IsVertex = false, Glsl = "", NoModuleReason = "a reason" };
 
     private static byte[] TranslatorsModule(GxpProgram program) =>
         ShaderGenerator.Generate(program, s_neutral, ShaderGenerator.CaptureDeviceOptions(), spirvDirect: true).Spirv!;

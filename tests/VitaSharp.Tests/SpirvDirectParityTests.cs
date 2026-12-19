@@ -222,11 +222,11 @@ public sealed partial class SpirvDirectParityTests(GuestMemoryFixture fx)
         ShaderHints hints = TextureReadPrograms.Hints((uint)TexBase.U8U8U8U8);
         GeneratedShader direct = ShaderGenerator.Generate(sampling, hints, s_options, spirvDirect: true);
         AssertValid(direct);
-        Assert.Null(direct.GlslReason);
+        Assert.Null(direct.NoModuleReason);
         Assert.Empty(direct.Warnings);
         GeneratedShader plain = ShaderGenerator.Generate(sampling, hints, s_options);
         Assert.Null(plain.Spirv);
-        Assert.Null(plain.GlslReason);
+        Assert.Null(plain.NoModuleReason);
         Assert.Contains("uniform sampler2D ftex3;", plain.Glsl, StringComparison.Ordinal);
         Assert.Equal(plain.Glsl.Replace("uniform sampler2D ftex3;", "uniform samplerCube ftex3;", StringComparison.Ordinal), direct.Glsl);
 
@@ -234,9 +234,9 @@ public sealed partial class SpirvDirectParityTests(GuestMemoryFixture fx)
         ShaderGenerator.DeviceOptions relaxed = s_options with { RelaxHalfPrecision = true };
         GeneratedShader kept = ShaderGenerator.Generate(halves, hints, relaxed, spirvDirect: true);
         Assert.Null(kept.Spirv);
-        Assert.Equal("half precision", kept.GlslReason);
+        Assert.Equal("half precision", kept.NoModuleReason);
         GeneratedShader plainHalves = ShaderGenerator.Generate(halves, hints, relaxed);
-        Assert.Null(plainHalves.GlslReason);
+        Assert.Null(plainHalves.NoModuleReason);
         Assert.Equal(plainHalves.Glsl, kept.Glsl);
     }
 

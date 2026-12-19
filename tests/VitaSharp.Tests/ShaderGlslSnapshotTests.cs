@@ -204,7 +204,7 @@ public sealed class ShaderGlslSnapshotTests
         try
         {
             GeneratedShader shader = ShaderGenerator.Generate(program, hints, options, spirvDirect: true);
-            return shader.Spirv is { } spirv ? XxHash64.HashToUInt64(spirv).ToString("X16") : "refused: " + shader.GlslReason;
+            return shader.Spirv is { } spirv ? XxHash64.HashToUInt64(spirv).ToString("X16") : "refused: " + shader.NoModuleReason;
         }
         catch (Exception e) when (e is not OutOfMemoryException)
         {

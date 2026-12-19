@@ -94,14 +94,14 @@ public static class ShaderCorpusTable
         try
         {
             generated = ShaderGenerator.Generate(program, hints, ShaderGenerator.CaptureDeviceOptions(), spirvDirect: true);
-            noModule = Clean(devices == null ? generated.GlslReason ?? "" : NoModuleOn(devices, program, hints));
+            noModule = Clean(devices == null ? generated.NoModuleReason ?? "" : NoModuleOn(devices, program, hints));
         }
         catch (Exception ex)
         {
             return new ShaderCorpusEntry(title, program.Hash, stage, ShaderVerdict.TranslateException, Clean($"{ex.GetType().Name}: {ex.Message}"));
         }
 
-        string? error = generated.Spirv is { } module ? (checkModule ?? ModuleError)(module) : $"not translated: {generated.GlslReason}";
+        string? error = generated.Spirv is { } module ? (checkModule ?? ModuleError)(module) : $"not translated: {generated.NoModuleReason}";
         if (error != null)
         {
             return new ShaderCorpusEntry(title, program.Hash, stage, ShaderVerdict.InvalidSpirv, Clean(FirstLine(error)), noModule);
@@ -134,7 +134,7 @@ public static class ShaderCorpusTable
         var reasons = new List<string>();
         foreach ((string name, ShaderGenerator.DeviceOptions options) in devices)
         {
-            if (ShaderGenerator.Generate(program, hints, options, spirvDirect: true).GlslReason is { } reason)
+            if (ShaderGenerator.Generate(program, hints, options, spirvDirect: true).NoModuleReason is { } reason)
             {
                 reasons.Add($"{name}: {reason}");
             }

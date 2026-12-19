@@ -62,8 +62,8 @@ public sealed class InvalidTextureReadTests(GuestMemoryFixture fx)
 
     private static void AssertValid(string name, GeneratedShader shader)
     {
-        Assert.True(shader.Spirv != null, $"{name}: no module ({shader.GlslReason})");
-        Assert.Null(shader.GlslReason);
+        Assert.True(shader.Spirv != null, $"{name}: no module ({shader.NoModuleReason})");
+        Assert.Null(shader.NoModuleReason);
         AssertValid(name, shader.Spirv);
     }
 

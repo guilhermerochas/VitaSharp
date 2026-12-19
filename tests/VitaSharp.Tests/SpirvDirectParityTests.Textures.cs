@@ -129,7 +129,7 @@ public sealed partial class SpirvDirectParityTests
             foreach (TextureCase read in reads)
             {
                 GeneratedShader shader = Translate(read);
-                Assert.True(shader.Spirv != null, $"{read.Name}: {shader.GlslReason}\n{shader.Glsl}");
+                Assert.True(shader.Spirv != null, $"{read.Name}: {shader.NoModuleReason}\n{shader.Glsl}");
                 Assert.Contains(read.Function, shader.Glsl[shader.Glsl.IndexOf("void main", StringComparison.Ordinal)..]);
                 modules.Add((read, scene.Spirv(new GxpProgram(read.Gxp, 0x81000000), Hints((uint)read.Format), shader), shader));
             }
@@ -155,7 +155,7 @@ public sealed partial class SpirvDirectParityTests
         {
             GeneratedShader shader = ShaderGenerator.Generate(new GxpProgram(gxp, 0x81000000), Hints((uint)TexBase.U8U8U8U8), s_options, spirvDirect: true);
             AssertValid(shader);
-            Assert.Null(shader.GlslReason);
+            Assert.Null(shader.NoModuleReason);
             Assert.Contains(Interface(shader.Spirv!), line => line.StartsWith("TypeImage 3 ", StringComparison.Ordinal)); // a cube
             return string.Join("; ", shader.Warnings);
         }

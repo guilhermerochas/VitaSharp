@@ -138,7 +138,7 @@ public sealed partial class SpirvDirectParityTests
 
     private static void AssertValid(GeneratedShader shader, string name = "")
     {
-        Assert.True(shader.Spirv != null, $"{name} not translated: {shader.GlslReason}\n{shader.Glsl}");
+        Assert.True(shader.Spirv != null, $"{name} not translated: {shader.NoModuleReason}\n{shader.Glsl}");
         if (Validator() is { } validator)
         {
             string error = Validate(validator, shader.Spirv!);
@@ -196,7 +196,7 @@ public sealed partial class SpirvDirectParityTests
         AssertValid(planes);
         GeneratedShader vertex = ShaderGenerator.Generate(ShaderGlslSnapshotTests.CodeProgram([Kill()], fragment: false), plain, s_options, spirvDirect: true);
         AssertValid(vertex);
-        Assert.Null(vertex.GlslReason);
+        Assert.Null(vertex.NoModuleReason);
         Assert.Contains("KILL in a vertex program (left out)", vertex.Warnings);
         Assert.DoesNotContain((uint)SpirvOp.Kill, Opcodes(vertex.Spirv!));
     }
