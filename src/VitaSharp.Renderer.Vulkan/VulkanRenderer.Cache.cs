@@ -15,8 +15,8 @@ namespace VitaSharp.Renderer.Vulkan;
 /// Per-title persistent caches, under &lt;ShaderCacheDir&gt;/titles/&lt;TITLEID&gt;/:
 /// <list type="bullet">
 /// <item>shaders.pack: (GXP program hash, shader hints, generator version, the values of the generator options that
-/// shader's translation read, shaderc level) → translation metadata + SPIR-V, so a known program skips GLSL generation
-/// and compilation entirely. A new or changed option invalidates only the shaders that read it (see
+/// shader's translation read, <see cref="CompilerKey"/>) → translation metadata + SPIR-V, so a known program skips the
+/// translation entirely. A new or changed option invalidates only the shaders that read it (see
 /// <see cref="ShaderPackKey"/>);</item>
 /// <item>pipelines.list: every pipeline the title used (see <see cref="PipelineRecipe"/>: shader identities,
 /// fixed-function state, guest vertex attributes/streams), in first-use order. Independent of the generator version.
@@ -88,7 +88,7 @@ public sealed unsafe partial class VulkanRenderer
     /// <summary>A stall this long loses more than a whole 30 Hz frame: the hitch a player sees in any game.</summary>
     private const double SevereHitchMs = 50;
 
-    /// <summary>Translation, shaderc and driver time of the session and of the stalled frames (session line, stall lines
+    /// <summary>Translation and driver time of the session and of the stalled frames (session line, stall lines
     /// and F8 renderer description).</summary>
     private readonly ShaderPathTimes _shaderPath = new(LongHitchMs);
 
@@ -334,8 +334,8 @@ public sealed unsafe partial class VulkanRenderer
     /// <summary>
     /// Key of a shader in the pack: the program, its hints, and only what changes that shader's SPIR-V besides the
     /// generator version (the pack's own version): the generator options its translation read
-    /// (<paramref name="optionMask"/>, <see cref="GeneratedShader.OptionsRead"/>) with their values, and the shaderc
-    /// level. An option a shader never reads, a GPU quirk that only changes pipeline state (descriptor layout, render
+    /// (<paramref name="optionMask"/>, <see cref="GeneratedShader.OptionsRead"/>) with their values, and
+    /// <see cref="CompilerKey"/>. An option a shader never reads, a GPU quirk that only changes pipeline state (descriptor layout, render
     /// passes) or a new option added to the generator keeps the shader's key, so the pack is not rebuilt for it; a
     /// changed option recompiles the shaders that read it. Ryujinx and yuzu version their disk caches the same way, per
     /// shader. The mask is the union of the options every stored translation of the shader read (its option record):
@@ -369,11 +369,12 @@ public sealed unsafe partial class VulkanRenderer
             : null;
     }
 
-    /// <summary>What compiled a shader, in its pack key: the shaderc level and, in bit 8, the direct SPIR-V path (the
-    /// two paths' modules never replace each other).</summary>
-    private uint CompilerLevel => CompilerKey((uint)_compiler.OptLevel, _spirvDirect);
+    private uint CompilerLevel => CompilerKey(_builtinLevel);
 
-    internal static uint CompilerKey(uint shadercLevel, bool spirvDirect) => shadercLevel | (spirvDirect ? 0x100u : 0u);
+    /// <summary>What wrote a shader, in its pack key. Bit 8 is the translator: the modules older versions compiled from GLSL
+    /// have it clear and are never taken for its own. The level changes none of its modules any more; it stays in the key so
+    /// that the packs players have remain valid.</summary>
+    internal static uint CompilerKey(BuiltinShaderLevel level) => (uint)level | 0x100u;
 
     /// <summary>The option record of a shader (cached per session), or null when the pack has none.</summary>
     private ShaderPackOptions? PackOptions(BlobPack pack, ulong programHash, ulong hintKey)
@@ -464,7 +465,7 @@ public sealed unsafe partial class VulkanRenderer
 
             stale++;
             string reason = ShaderOptions.DescribeChanges(options.Mask, options.LastWord, current);
-            reason = reason.Length > 0 ? reason : "shader path, shaderc level or an older variant";
+            reason = reason.Length > 0 ? reason : "shader path, shader level or an older variant";
             staleBy[reason] = staleBy.GetValueOrDefault(reason) + 1;
         }
         _statPackNotStored = notStored;
@@ -615,15 +616,6 @@ public sealed unsafe partial class VulkanRenderer
 
         return false;
     }
-
-    /// <summary>Whether the translator writes the SPIR-V itself: VITASHARP_SHADER_SPIRV_DIRECT (1 or 0), else on a computer
-    /// and not on the phone, whose GPU has not run a game with these modules yet.</summary>
-    internal static bool WritesSpirv(string? setting, bool phone) => setting?.Trim() switch
-    {
-        "1" or "on" => true,
-        "0" or "off" => false,
-        _ => !phone,
-    };
 
     /// <summary>The SPIR-V the shader pack has for a program under the current options, or null (the F8 capture's copy of a
     /// shader loaded from the pack).</summary>
@@ -951,7 +943,7 @@ public sealed unsafe partial class VulkanRenderer
     /// Before the prewarm (every shader of the title is in the pack, so nothing will be translated): translates one recorded
     /// vertex and one fragment program and drops the result, so the translator's code is compiled by the JIT here and
     /// not when the game first meets a new shader (the first translation of a process took 42-55 ms, the next ones
-    /// 0.3-10 ms; it came on top of glslang's start-up, see <see cref="ShaderCompiler.WarmProcessInBackground"/>).
+    /// 0.3-10 ms).
     /// </summary>
     private void WarmTranslator(List<ShaderRecipe> recipes)
     {
@@ -1457,8 +1449,8 @@ public sealed unsafe partial class VulkanRenderer
                 + $" built or linked there: tile-word {_statGpuPipelineKinds[0]}, fetch pass {_statGpuPipelineKinds[1]}, integer view {_statGpuPipelineKinds[2]}, MSAA {_statGpuPipelineKinds[3]}, other {_statGpuPipelineKinds[4]});"
                 + $" built-in pipelines on the GPU thread: {_statBuiltinPipelines} ({Ms(_statBuiltinTicks):F1} ms, worst {Ms(_statBuiltinMaxTicks):F1} ms), MSAA load built by the workers {_statMsLoadPrebuilt} ({_statMsLoadPrebuiltUsed} used);"
                 + $" frames stalled >= {HitchMs} ms by shader/pipeline work: {_statHitchFrames}, >= {LongHitchMs} ms: {_statLongHitchFrames}, >= {SevereHitchMs} ms: {_statSevereHitchFrames} (worst {Ms(_statWorstFrameStallTicks):F1} ms);"
-                + $" shaderc ({_compiler.OptLevel}): {ShaderCompiler.Compiled} compiled in {Ms(ShaderCompiler.CompileTicks):F0} ms, {ShaderCompiler.DiskHits} .spv disk hits; prefetch: {_statAsyncQueued} shaders queued to {(_shaderWorkers == null ? 0 : _workerBudget.Steady)}-{(_shaderWorkers?.Length ?? 0)} workers ({_statJobsInStall} jobs beyond {_workerBudget.Steady} while the GPU thread waited), {_statAsyncWaited} waited for by the GPU thread; {_statPipelinesPrefetched} pipelines prefetched, {_statPipelineWaits} waited for ({Ms(_statPipelineWaitTicks):F0} ms)"
-                + $"; rebuild: {_rebuildSummary ?? (_rebuildActive ? "still running" : "not needed")}" + PipelineLibraryReport() + ProgramLoadReport() + GpuThreadPredictionReport() + $"; {_workerPipelineTimes.Describe()}; {_shaderPath.Describe()}; {BuiltinShaders.Describe()}; {ShadercUse.Current.Describe()}");
+                + $" prefetch: {_statAsyncQueued} shaders queued to {(_shaderWorkers == null ? 0 : _workerBudget.Steady)}-{(_shaderWorkers?.Length ?? 0)} workers ({_statJobsInStall} jobs beyond {_workerBudget.Steady} while the GPU thread waited), {_statAsyncWaited} waited for by the GPU thread; {_statPipelinesPrefetched} pipelines prefetched, {_statPipelineWaits} waited for ({Ms(_statPipelineWaitTicks):F0} ms)"
+                + $"; rebuild: {_rebuildSummary ?? (_rebuildActive ? "still running" : "not needed")}" + PipelineLibraryReport() + ProgramLoadReport() + GpuThreadPredictionReport() + $"; {_workerPipelineTimes.Describe()}; {_shaderPath.Describe()}; {BuiltinShaders.Describe()}");
         }
 
         if (_titleId != null)

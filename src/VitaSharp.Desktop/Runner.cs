@@ -537,7 +537,7 @@ public static class Runner
             FrameFindings findings = _flicker = new FrameFindings();
             rendererOptions.FrameSink = (n, px, w, h) => findings.Add(FlickerFrame(n), px, w, h);
         }
-        if (rendererOptions.ShaderOptimization is { } so && ShaderCompiler.ParseOptLevel(so) == null)
+        if (rendererOptions.ShaderOptimization is { } so && BuiltinShaders.ParseLevel(so) == null)
         {
             Log.Warn($"--shaderc-opt={so} not recognised (use zero, size or perf): using the default");
         }

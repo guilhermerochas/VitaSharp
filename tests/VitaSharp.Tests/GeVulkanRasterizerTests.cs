@@ -19,7 +19,6 @@ public class GeVulkanRasterizerTests : IDisposable
 
     private readonly IDisposable? _driver;
     private readonly VkCore? _core;
-    private readonly ShaderCompiler? _compiler;
     private readonly GeVulkanRasterizer? _rasterizer;
     private readonly GeTestMemory _memory = new();
     private readonly GeEngine _engine;
@@ -41,8 +40,7 @@ public class GeVulkanRasterizerTests : IDisposable
 
         _driver = SoftwareVulkan.Use();
         _core = new VkCore(null, false, gpuProfile, gpuQuirks);
-        _compiler = new ShaderCompiler(null);
-        _rasterizer = new GeVulkanRasterizer(_core, _compiler);
+        _rasterizer = new GeVulkanRasterizer(_core);
         _engine.Rasterizer = _rasterizer;
     }
 
@@ -58,17 +56,17 @@ public class GeVulkanRasterizerTests : IDisposable
     protected virtual void Dispose(bool disposing)
     {
         _rasterizer?.Dispose();
-        _compiler?.Dispose();
         _core?.Dispose();
         _driver?.Dispose();
     }
 
     /// <summary>The rasterizer's shaders come from the embedded SPIR-V.</summary>
     [SoftwareVulkanFact]
-    public void ItsShadersNeedNoShaderc()
+    public void ItsShadersAreTheEmbeddedOnes()
     {
-        Assert.NotNull(_rasterizer);
-        Assert.False(_compiler!.UsedShaderc);
+        long embedded = BuiltinShaders.Embedded;
+        using var another = new GeVulkanRasterizer(_core!);
+        Assert.True(BuiltinShaders.Embedded > embedded, BuiltinShaders.Describe());
     }
 
     private GeListBuilder Setup(int pixelFormat = GePixels.Format8888, int scissorRight = 479, int scissorBottom = 271)

@@ -120,7 +120,7 @@ public sealed class RendererTileWordTests(GuestMemoryFixture fx)
                         harness.Emu.Gpu.Submit(new PresentCommand { Frame = new DisplayFrame(workload.Data, W, W, H, DisplayPixelFormat.A8B8G8R8) });
                         Assert.Equal(0, Call(gxm, "sceGxmFinish", workload.Ctx));
                         harness.Emu.Gpu.WaitIdle();
-                        Assert.Matches(@"shader path: direct \(\d+ direct, 0 by GLSL\)", renderer.DescribeForDiagnostics());
+                        Assert.Matches(@"shader path: direct \(\d+ direct, 0 not translated\)", renderer.DescribeForDiagnostics());
                     }
                     finally
                     {

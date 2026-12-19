@@ -14,13 +14,13 @@ public sealed class BuiltinShadersTests
 
     private static string Folder => Path.Combine(TestRepoRoot.Get(), "src", "VitaSharp.Renderer.Vulkan", "Shaders");
 
-    public static TheoryData<OptimizationLevel> Levels => [.. BuiltinShaders.Levels];
+    public static TheoryData<BuiltinShaderLevel> Levels => [.. BuiltinShaders.Levels];
 
     /// <summary>Every shader the renderer can ask for, at every level a setting can ask for, has its module, and the F8
     /// report's line counts them.</summary>
     [Theory]
     [MemberData(nameof(Levels))]
-    public void EveryVariantHasItsModule(OptimizationLevel level)
+    public void EveryVariantHasItsModule(BuiltinShaderLevel level)
     {
         IReadOnlyList<BuiltinShader> variants = [.. BuiltinShaders.Variants()];
         long embedded = BuiltinShaders.Embedded;
@@ -41,8 +41,8 @@ public sealed class BuiltinShadersTests
     {
         foreach (BuiltinShader shader in BuiltinShaders.All())
         {
-            byte[] module = BuiltinShaders.Load(shader, OptimizationLevel.Zero);
-            Assert.Equal(module, BuiltinShaders.Load(shader with { Glsl = shader.Glsl + "\n// edited\n" }, OptimizationLevel.Zero));
+            byte[] module = BuiltinShaders.Load(shader, BuiltinShaderLevel.Zero);
+            Assert.Equal(module, BuiltinShaders.Load(shader with { Glsl = shader.Glsl + "\n// edited\n" }, BuiltinShaderLevel.Zero));
         }
     }
 
@@ -52,9 +52,9 @@ public sealed class BuiltinShadersTests
     {
         BuiltinShader shader = BuiltinShaders.MsaaLoadVertex;
         long missing = BuiltinShaders.Missing;
-        InvalidOperationException name = Assert.Throws<InvalidOperationException>(() => BuiltinShaders.Load(shader with { Name = "absent" }, OptimizationLevel.Zero));
+        InvalidOperationException name = Assert.Throws<InvalidOperationException>(() => BuiltinShaders.Load(shader with { Name = "absent" }, BuiltinShaderLevel.Zero));
         Assert.Contains("absent.vert.o0.spv", name.Message, StringComparison.Ordinal);
-        InvalidOperationException stage = Assert.Throws<InvalidOperationException>(() => BuiltinShaders.Load(shader with { Stage = BuiltinShaderStage.Fragment }, OptimizationLevel.Zero));
+        InvalidOperationException stage = Assert.Throws<InvalidOperationException>(() => BuiltinShaders.Load(shader with { Stage = BuiltinShaderStage.Fragment }, BuiltinShaderLevel.Zero));
         Assert.Contains("msaa-load.frag.o0.spv", stage.Message, StringComparison.Ordinal);
         Assert.InRange(BuiltinShaders.Missing, missing + 2, long.MaxValue);
     }
@@ -64,7 +64,7 @@ public sealed class BuiltinShadersTests
     [Fact]
     public void ShadersWithTheSameNameAreTheSame()
     {
-        foreach (IGrouping<string, BuiltinShader> sameName in BuiltinShaders.Variants().GroupBy(shader => BuiltinShaders.FileName(shader, OptimizationLevel.Zero)))
+        foreach (IGrouping<string, BuiltinShader> sameName in BuiltinShaders.Variants().GroupBy(shader => BuiltinShaders.FileName(shader, BuiltinShaderLevel.Zero)))
         {
             Assert.True(sameName.Distinct().Count() == 1, sameName.Key + " stands for different shaders");
         }
@@ -73,9 +73,9 @@ public sealed class BuiltinShadersTests
     /// <summary>Compiled again now, every variant gives the embedded bytes.</summary>
     [ShadercTheory]
     [MemberData(nameof(Levels))]
-    public void TheEmbeddedSpirvIsWhatShadercMakes(OptimizationLevel level)
+    public void TheEmbeddedSpirvIsWhatShadercMakes(BuiltinShaderLevel level)
     {
-        using var compiler = new GlslCompiler(level);
+        using var compiler = new GlslCompiler((OptimizationLevel)(int)level);
         foreach (BuiltinShader shader in BuiltinShaders.All())
         {
             byte[] now = BuiltinShaderModules.Compile(compiler, shader);

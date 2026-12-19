@@ -21,7 +21,7 @@ static class ShaderTest
         var shader = ToolShader.Of(generated);
         string? error = shader.Spirv is { } module
             ? ShaderCorpusTable.ModuleError(module) ?? validate?.Invoke(module)
-            : $"not translated: {shader.GlslReason ?? "no reason given"}";
+            : $"not translated: {shader.Reason ?? "no reason given"}";
         return new Outcome(shader, error);
     }
 
@@ -102,7 +102,7 @@ static class ShaderTest
             }
             else
             {
-                string reason = shader.GlslReason ?? "no reason given";
+                string reason = shader.Reason ?? "no reason given";
                 refused[reason] = refused.GetValueOrDefault(reason) + 1;
             }
 

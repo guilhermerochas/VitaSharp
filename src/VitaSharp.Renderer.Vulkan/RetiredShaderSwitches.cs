@@ -23,6 +23,21 @@ public static class RetiredShaderSwitches
             Note(EnvVars.ShaderUniformLoop, "1", "the uniforms are always copied word by word");
         }
 
+        if (read(EnvVars.ShaderSpirvDirect)?.Trim() is ("0" or "off") and { } direct)
+        {
+            Note(EnvVars.ShaderSpirvDirect, direct, "there is no GLSL path to go back to, the translator writes the SPIR-V of every shader");
+        }
+
+        if (read(EnvVars.ShaderFp16)?.Trim() == "half")
+        {
+            Note(EnvVars.ShaderFp16, "half", "the shaders always keep full precision");
+        }
+
+        if (read(EnvVars.ShadercWarm)?.Trim() is ("0" or "off") and { } warm)
+        {
+            Note(EnvVars.ShadercWarm, warm, "no shader compiler is started any more");
+        }
+
         return notes;
     }
 }

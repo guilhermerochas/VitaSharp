@@ -523,13 +523,14 @@ public static class EnvVars
     /// <summary>1 (default on the phone, PhoneDefaults; 0: off): a guest memory access looks the thread's address space up only while a thread works
     /// in another space than the first, instead of always once a second space exists (Memory.ThreadSpaces).</summary>
     public const string ThreadSpaces = "VITASHARP_THREAD_SPACES";
+    /// <summary>zero|size|perf: which embedded modules of the renderer's own shaders are used (BuiltinShaderLevel; the name is
+    /// from when they and the shaders of games were compiled by shaderc).</summary>
     public const string ShadercOpt = "VITASHARP_SHADERC_OPT";
-    /// <summary>0 (A/B): no background shaderc warm-up at renderer start (ShaderCompiler.WarmProcessInBackground); there is
-    /// none either while VITASHARP_SHADER_SPIRV_DIRECT is on.</summary>
+    /// <summary>No effect any more (0 gives a warning in the log): it turned off the start of the GLSL compiler.</summary>
     public const string ShadercWarm = "VITASHARP_SHADERC_WARM";
     public const string ShaderRebuild = "VITASHARP_SHADER_REBUILD";
-    /// <summary>1 (default; on Android 0): the translator writes the SPIR-V of the shaders it fully covers itself
-    /// (Gxm.Shader SpirvEmitter); every other shader still goes through GLSL and shaderc.</summary>
+    /// <summary>No effect any more (0 gives a warning in the log): it sent every shader through GLSL and shaderc. The
+    /// translator always writes the SPIR-V itself (Gxm.Shader SpirvEmitter).</summary>
     public const string ShaderSpirvDirect = "VITASHARP_SHADER_SPIRV_DIRECT";
     public const string ShaderWorkers = "VITASHARP_SHADER_WORKERS";
     public const string ShaderWorkerPrio = "VITASHARP_SHADER_WORKER_PRIO";
@@ -855,8 +856,7 @@ public static class EnvVars
     /// guest code instead of sceGxmNotificationWait
     /// (Killzone Mercenary's render job waits for the previous frame's first scene). Renderer.Vulkan EndScene.</summary>
     public const string GpuSubmitAtNotification = "VITASHARP_GPU_SUBMIT_AT_NOTIFICATION";
-    /// <summary>half (A/B): the generated shaders declare the GXP's half-register values, F16 varyings and F16/U8/C10
-    /// colour outputs mediump (RelaxedPrecision), as Vita3K does. Default off (everything highp).</summary>
+    /// <summary>No effect any more (half gives a warning in the log): it declared half-register values mediump in the GLSL.</summary>
     public const string ShaderFp16 = "VITASHARP_SHADER_FP16";
     /// <summary>1: a CPU transfer that reads a writeback still in flight runs when that frame retires (in order with the
     /// later sync points and transfers) instead of the GPU worker waiting for the frame. Copies and downscales of 32-bit

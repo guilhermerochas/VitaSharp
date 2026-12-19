@@ -1,7 +1,7 @@
 namespace VitaSharp.Renderer.Vulkan;
 
 /// <summary>
-/// How many shader workers (GLSL translation, shaderc and the driver's pipeline builds) may run at once, from the CPU
+/// How many shader workers (translation and the driver's pipeline builds) may run at once, from the CPU
 /// budget: the process keeps the whole machine at or below 90% of its logical processors, and more cores are used when
 /// they are free. <see cref="Steady"/> workers run while the GPU thread is working: the guest CPU thread and the GPU
 /// thread keep a core each. <see cref="Stall"/> workers run while the GPU thread is waiting for shader or pipeline work

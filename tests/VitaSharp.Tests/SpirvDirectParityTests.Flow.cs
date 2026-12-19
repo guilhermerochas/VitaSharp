@@ -138,7 +138,7 @@ public sealed partial class SpirvDirectParityTests
 
     private static void AssertValid(GeneratedShader shader, string name = "")
     {
-        Assert.True(shader.Spirv != null, $"{name} by GLSL: {shader.GlslReason}\n{shader.Glsl}");
+        Assert.True(shader.Spirv != null, $"{name} not translated: {shader.GlslReason}\n{shader.Glsl}");
         if (Validator() is { } validator)
         {
             string error = Validate(validator, shader.Spirv!);

@@ -130,7 +130,7 @@ public sealed class ShaderRegisterInitTests(ITestOutputHelper output)
         }
 
         Assert.True(vertex > 0 && fragment > 0, $"cases: {vertex} vertex, {fragment} fragment");
-        output.WriteLine($"{byGlsl.Count} of {vertex + fragment} by GLSL: {string.Join("; ", byGlsl)}");
+        output.WriteLine($"{byGlsl.Count} of {vertex + fragment} not translated: {string.Join("; ", byGlsl)}");
         Assert.True(undefined.Count == 0, $"{undefined.Count} register banks start undefined, e.g. {string.Join("; ", undefined.Take(8))}");
     }
 

@@ -19,7 +19,6 @@ internal sealed class MaliCostCommand : IPerfCommand
         Console.WriteLine("vitasharp-perf mali-cost <dump.vsgd> [options]");
         Console.WriteLine("  --gpu <core>           malioc core (default Mali-G57)");
         Console.WriteLine("  --frames a-b           present numbers to report (as frame_N.png of replay-gpu; the replay stops after b)");
-        Console.WriteLine("  --fp16-whatif          also compile mediump variants (half registers; every fragment float as an upper bound)");
         Console.WriteLine("  --gpu-profile <p>      renderer device profile (default mali: the shaders the phone runs)");
         Console.WriteLine("  --shader-cache <dir>   shader cache (default <out>/shadercache); malioc results go to <dir>/malioc/<core>");
         Console.WriteLine("  --out <dir>            report folder (default <dump>_perf); mali_cost.txt");
@@ -33,6 +32,11 @@ internal sealed class MaliCostCommand : IPerfCommand
         if (perfArgs.Positional.Count != 1)
         {
             throw new PerfArgsException("mali-cost needs one dump file");
+        }
+
+        if (perfArgs.Has("--fp16-whatif"))
+        {
+            throw new PerfArgsException("--fp16-whatif is gone: it edited the GLSL of the shaders, which no longer exists");
         }
 
         string path = Path.GetFullPath(perfArgs.Positional[0]);
@@ -49,7 +53,7 @@ internal sealed class MaliCostCommand : IPerfCommand
             Malioc: MaliCost.FindMalioc(perfArgs.Get("--malioc")) ?? throw new PerfArgsException("malioc not found: install Arm Performance Studio (mali_offline_compiler) or pass --malioc / VITASHARP_MALIOC"),
             CacheDir: cacheDir, OutDir: outDir,
             Mhz: perfArgs.Double("--mhz", 950), Cores: perfArgs.Double("--cores", 2), Gbps: perfArgs.Double("--gbps", 8), Scale: perfArgs.Double("--scale", 1),
-            FirstFrame: first, LastFrame: last, Fp16WhatIf: perfArgs.Has("--fp16-whatif"));
+            FirstFrame: first, LastFrame: last);
 
         GpuDumpHeader header;
         using (var r = new GpuDumpReader(path))

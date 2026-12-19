@@ -84,7 +84,6 @@ internal static unsafe partial class RetroCore
         RetroPorts.Declare();
         // the native libraries of the core are next to it, not next to the frontend
         string? ownFolder = Path.GetDirectoryName(EnvironmentPath(RetroApi.EnvironmentGetLibretroPath));
-        ShadercLoader.LibraryFolder = ownFolder;
         FFmpegLoader.LibraryFolder = ownFolder;
         CoreLibraries.LookIn(ownFolder);
         CoreLibraries.LogOrigins();

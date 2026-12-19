@@ -491,7 +491,6 @@ public sealed class InvalidTextureReadTests(GuestMemoryFixture fx)
                 VSync = false,
                 AsyncShaders = false,
                 AsyncPipelines = false,
-                SpirvDirect = true,
                 ResScale = resScale,
                 DumpFramesDir = folder,
                 DumpEvery = 1,

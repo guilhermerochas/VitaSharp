@@ -238,7 +238,18 @@ public sealed partial class SpirvDirectParityTests(GuestMemoryFixture fx)
         GeneratedShader plainHalves = ShaderGenerator.Generate(halves, hints, relaxed);
         Assert.Null(plainHalves.GlslReason);
         Assert.Equal(plainHalves.Glsl, kept.Glsl);
-        Assert.NotEqual(VulkanRenderer.CompilerKey(0, false), VulkanRenderer.CompilerKey(0, true));
+    }
+
+    /// <summary>The part of the shader pack's key that says what wrote the module: the value that the direct path has always had,
+    /// so that the packs players have stay valid, and never one of the modules compiled from GLSL (bit 8 clear).</summary>
+    [Fact]
+    public void TheShaderPacksOfTheDirectPathStayValid()
+    {
+        Assert.Equal([0x100u, 0x101u, 0x102u], BuiltinShaders.Levels.Select(VulkanRenderer.CompilerKey));
+        Assert.Equal(BuiltinShaderLevel.Zero, BuiltinShaders.ParseLevel("zero"));
+        Assert.Equal(BuiltinShaderLevel.Size, BuiltinShaders.ParseLevel("size"));
+        Assert.Equal(BuiltinShaderLevel.Performance, BuiltinShaders.ParseLevel("perf"));
+        Assert.Null(BuiltinShaders.ParseLevel("fast"));
     }
 
     /// <summary>
@@ -338,22 +349,22 @@ public sealed partial class SpirvDirectParityTests(GuestMemoryFixture fx)
     }
 
     /// <summary>The renderer took at least <paramref name="shaders"/> shaders from the translator's own SPIR-V (the scenes
-    /// have others: the workload's own programs), and these needed GLSL.</summary>
-    private static void AssertDirect(string report, int shaders, string byGlsl = "0 by GLSL")
+    /// have others: the workload's own programs), and these have no module.</summary>
+    private static void AssertDirect(string report, int shaders, string refused = "0 not translated")
     {
-        Match path = Regex.Match(report, @"shader path: direct \((\d+) direct, (\d+ by GLSL[^)]*)\)");
-        Assert.True(path.Success && int.Parse(path.Groups[1].Value, CultureInfo.InvariantCulture) >= shaders && path.Groups[2].Value == byGlsl, path.Success ? path.Value : report);
+        Match path = Regex.Match(report, @"shader path: direct \((\d+) direct, (\d+ not translated[^)]*)\)");
+        Assert.True(path.Success && int.Parse(path.Groups[1].Value, CultureInfo.InvariantCulture) >= shaders && path.Groups[2].Value == refused, path.Success ? path.Value : report);
     }
 
-    /// <summary>Draws and presents one frame of <see cref="Render(byte[][], bool, out string, string, float, DrawFrame?)"/>.</summary>
+    /// <summary>Draws and presents one frame of <see cref="Render(byte[][], out string, string, float, DrawFrame?)"/>.</summary>
     private delegate void DrawFrame(HleHarness harness, RendererTextureTests.Workload workload, Gxm gxm, uint[] programs, int index, uint triangle, uint texture);
 
     /// <summary>Draws every scene of <paramref name="drawings"/>, one frame each.</summary>
     /// <param name="adjust">changes the generator options of the device</param>
     /// <param name="reference">the frozen modules to draw with instead of the renderer's own</param>
-    private List<byte[]> Render(Drawing[] drawings, bool direct, out string report, string gpuQuirks = "",
+    private List<byte[]> Render(Drawing[] drawings, out string report, string gpuQuirks = "",
         Func<ShaderGenerator.DeviceOptions, ShaderGenerator.DeviceOptions>? adjust = null, FrozenShaders.Scene? reference = null) =>
-        RenderFrames(direct, out report, gpuQuirks, drawings.Length, (harness, workload, gxm) =>
+        RenderFrames(out report, gpuQuirks, drawings.Length, (harness, workload, gxm) =>
         {
             uint passThrough = workload.Vp;
             var textures = new Dictionary<(TexBase, bool), uint>();
@@ -376,8 +387,8 @@ public sealed partial class SpirvDirectParityTests(GuestMemoryFixture fx)
     /// the modules and neither with a GLSL compiler (but for a recording).</summary>
     private (List<byte[]> Frozen, List<byte[]> Direct) RenderBoth(Drawing[] drawings, FrozenShaders.Scene scene, string gpuQuirks = "")
     {
-        List<byte[]> frozen = Render(drawings, direct: true, out string frozenReport, gpuQuirks, scene.Pin, scene);
-        List<byte[]> spirv = Render(drawings, direct: true, out string report, gpuQuirks, scene.Pin);
+        List<byte[]> frozen = Render(drawings, out string frozenReport, gpuQuirks, scene.Pin, scene);
+        List<byte[]> spirv = Render(drawings, out string report, gpuQuirks, scene.Pin);
         int shaders = drawings.Select(drawing => drawing.Gxp).Distinct().Count() + 1; // the programs and their vertex program
         AssertDirect(frozenReport, shaders);
         AssertDirect(report, shaders);
@@ -388,10 +399,10 @@ public sealed partial class SpirvDirectParityTests(GuestMemoryFixture fx)
     /// the programs, their vertex program and the four of the workload (texture reads).</summary>
     private (List<byte[]> Frozen, List<byte[]> Direct) RenderProgramsBoth(byte[][] programs, FrozenShaders.Scene scene, DrawFrame? draw = null)
     {
-        List<byte[]> frozen = Render(programs, direct: true, out string frozenReport, draw: draw, adjust: scene.Pin, reference: scene);
-        List<byte[]> spirv = Render(programs, direct: true, out string report, draw: draw, adjust: scene.Pin);
-        AssertShaderPath($"direct ({programs.Length + 5} direct, 0 by GLSL)", frozenReport);
-        AssertShaderPath($"direct ({programs.Length + 5} direct, 0 by GLSL)", report);
+        List<byte[]> frozen = Render(programs, out string frozenReport, draw: draw, adjust: scene.Pin, reference: scene);
+        List<byte[]> spirv = Render(programs, out string report, draw: draw, adjust: scene.Pin);
+        AssertShaderPath($"direct ({programs.Length + 5} direct, 0 not translated)", frozenReport);
+        AssertShaderPath($"direct ({programs.Length + 5} direct, 0 not translated)", report);
         return (frozen, spirv);
     }
 
@@ -399,9 +410,9 @@ public sealed partial class SpirvDirectParityTests(GuestMemoryFixture fx)
     /// <param name="draw">the frame of each program (null: a triangle with it)</param>
     /// <param name="adjust">changes the generator options of the device</param>
     /// <param name="reference">the frozen modules to draw with instead of the renderer's own</param>
-    private List<byte[]> Render(byte[][] programs, bool direct, out string report, string gpuQuirks = "", float firstW = 1, DrawFrame? draw = null,
+    private List<byte[]> Render(byte[][] programs, out string report, string gpuQuirks = "", float firstW = 1, DrawFrame? draw = null,
         Func<ShaderGenerator.DeviceOptions, ShaderGenerator.DeviceOptions>? adjust = null, ManualResetEventSlim? workersHeld = null, FrozenShaders.Scene? reference = null) =>
-        RenderFrames(direct, out report, gpuQuirks, programs.Length, (harness, workload, gxm) =>
+        RenderFrames(out report, gpuQuirks, programs.Length, (harness, workload, gxm) =>
         {
             uint texture = workload.Textures[workload.TextureFormats.IndexOf(TexBase.U8U8U8U8)];
             uint triangle = RendererNearPlaneTests.Triangle(harness, 0.5f, [firstW, 1, 1]);
@@ -426,7 +437,7 @@ public sealed partial class SpirvDirectParityTests(GuestMemoryFixture fx)
     /// <param name="gpuProfile">the device profile (null: the software GPU as it is)</param>
     /// <param name="resScale">the internal resolution (0: native)</param>
     /// <param name="reference">the frozen modules to draw with instead of the renderer's own</param>
-    private List<byte[]> RenderFrames(bool direct, out string report, string gpuQuirks, int frames, Action<HleHarness, RendererTextureTests.Workload, Gxm> drawAll,
+    private List<byte[]> RenderFrames(out string report, string gpuQuirks, int frames, Action<HleHarness, RendererTextureTests.Workload, Gxm> drawAll,
         Func<ShaderGenerator.DeviceOptions, ShaderGenerator.DeviceOptions>? adjust = null, ManualResetEventSlim? workersHeld = null, string? gpuProfile = null,
         float resScale = 0, FrozenShaders.Scene? reference = null)
     {
@@ -438,7 +449,6 @@ public sealed partial class SpirvDirectParityTests(GuestMemoryFixture fx)
                 VSync = false,
                 AsyncShaders = false,
                 AsyncPipelines = false,
-                SpirvDirect = direct,
                 GpuQuirks = gpuQuirks,
                 GpuProfile = gpuProfile,
                 ResScale = resScale,

@@ -1,4 +1,4 @@
-<!-- pair: developer-tools.md sha256=6082ae4a2c43b765c2ae297a84e88898b3f2b001690ec8e068943ca3d9a5a7d1 -->
+<!-- pair: developer-tools.md sha256=c93b1d11185ebfd8603d525aa66dc17de968b4b8fc3bb05528467bc024c96ba3 -->
 # Versão de desenvolvedor (`-p:VitaSharpDeveloper=true`)
 
 *English: [developer-tools.md](developer-tools.md).*
@@ -54,12 +54,12 @@ Timestamps em volta de draws isolados dentro de um pass não significam nada num
 diferença.
 
 **Variantes** (`bench/variants/NOME/`, tudo lido em tempo de execução):
-- Shaders: `HASH_HINT.frag` / `.vert` (GLSL), ou o mesmo nome + `.spv` (SPIR-V), substitui o shader traduzido que tem
-  aquele hash de programa e chave de hint. `HASH.frag` substitui o shader para todos os hints do programa. A interface do
+- Shaders: `HASH_HINT.frag.spv` / `.vert.spv` (SPIR-V) substitui o shader traduzido que tem
+  aquele hash de programa e chave de hint. `HASH.frag.spv` substitui o shader para todos os hints do programa. A interface do
   tradutor (bindings, saídas) continua a mesma. `vitasharp-perf bench shaders --root bench --fixture NOME` grava os
   shaders traduzidos da fixture em `variants/_translated/NOME/`, prontos para copiar e editar: o módulo do tradutor
-  (`.spv`: o `spirv-dis` e o `spirv-as` do Vulkan SDK o transformam em texto e de volta), ou GLSL para um shader sem módulo
-  e, com `VITASHARP_SHADER_SPIRV_DIRECT=0`, para todos. Com os dois arquivos numa variante, vale o `.spv`.
+  (`.spv`: o `spirv-dis` e o `spirv-as` do Vulkan SDK o transformam em texto e de volta). Um arquivo
+  GLSL (`.frag` ou `.vert` sem `.spv`) é um erro: compile-o antes com o `glslc` do SDK.
 - `params.txt`: linhas `chave=valor`, as mesmas chaves dos parâmetros do bench:
   - `depthload=clear|dontcare`: load op de profundidade dos renderings que não carregam profundidade.
   - `depthstore=store|dontcare`: store op de profundidade dos renderings em tiles.

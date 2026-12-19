@@ -20,7 +20,7 @@ internal sealed class BenchCommand : IPerfCommand
 
         Console.WriteLine("vitasharp-perf bench run --root DIR --fixtures a,b [--variants base,v1] [--rounds 4] [--reps 3] [--param k=v;k=v] [--run ID]");
         Console.WriteLine("    one process per (fixture, variant, round), interleaved A/B/A/B, affinity 0x0F, below normal priority; prints the table");
-        Console.WriteLine("vitasharp-perf bench shaders --root DIR --fixture a [--out DIR]   writes the fixture's translated shaders to edit as a variant (HASH_HINT.vert.spv|frag.spv; GLSL without .spv under VITASHARP_SHADER_SPIRV_DIRECT=0)");
+        Console.WriteLine("vitasharp-perf bench shaders --root DIR --fixture a [--out DIR]   writes the fixture's translated shaders to edit as a variant (HASH_HINT.vert.spv|frag.spv)");
         Console.WriteLine("vitasharp-perf bench table <results.tsv>... [--base base] [--scenes N]   median, spread and delta vs the base variant");
         Console.WriteLine("vitasharp-perf bench --child \"fixture=a;variant=v;reps=3;...\" --root DIR   one run in this process (what run starts)");
         Console.WriteLine("  parameters: reps warm draw drawmode=without|only depthload=clear|dontcare depthstore=store|dontcare barrier=full");

@@ -196,7 +196,7 @@ public sealed partial class SpirvDirectParityTests
 
         // compared as F32 the registers are denormals, which a driver may flush: not drawn
         modules.AddRange(s_pixelRegisters.Select(register => ($"G{register} as F32", Direct(FlowGxp([Load(4, 0), Load(5, 0), TestPixelRegister(register, halves: false, 0), Kill(0)]), s_noHints, s_options))));
-        Assert.True(refused.Count == 0, $"{refused.Count} of {modules.Count} programs by GLSL:\n{string.Join('\n', refused)}");
+        Assert.True(refused.Count == 0, $"{refused.Count} of {modules.Count} programs not translated:\n{string.Join('\n', refused)}");
         foreach ((string name, GeneratedShader shader) in modules)
         {
             AssertValid(shader, name);
@@ -247,7 +247,7 @@ public sealed partial class SpirvDirectParityTests
         return (frozen, spirv, frozenReport, directReport);
 
         List<byte[]> Draw(FrozenShaders.Scene? reference, out string report) =>
-            RenderFrames(direct: true, out report, gpuQuirks: "", programs.Length, (harness, workload, gxm) =>
+            RenderFrames(out report, gpuQuirks: "", programs.Length, (harness, workload, gxm) =>
             {
                 uint texture = workload.Textures[workload.TextureFormats.IndexOf(TexBase.U8U8U8U8)];
                 uint triangle = RendererNearPlaneTests.Triangle(harness, 0.5f, [1, 1, 1]);
@@ -272,9 +272,9 @@ public sealed partial class SpirvDirectParityTests
         FrozenShaders.Scene scene = ColourReference(ColourScene);
         (List<byte[]> frozen, List<byte[]> spirv, string frozenReport, string directReport) = RenderWithFrozen(programs, scene, ProgramScene);
         Assert.Empty(scene.Problems());
-        // the programs, their vertex program and the workload's four, none by GLSL
-        AssertShaderPath($"direct ({programs.Length + 5} direct, 0 by GLSL)", frozenReport);
-        AssertShaderPath($"direct ({programs.Length + 5} direct, 0 by GLSL)", directReport);
+        // the programs, their vertex program and the workload's four, all translated
+        AssertShaderPath($"direct ({programs.Length + 5} direct, 0 not translated)", frozenReport);
+        AssertShaderPath($"direct ({programs.Length + 5} direct, 0 not translated)", directReport);
         string[] different = [.. tested.Where((_, i) => !frozen[i].SequenceEqual(spirv[i])).Select(program => program.Name)];
         Assert.True(different.Length == 0, $"{different.Length} of {programs.Length} programs draw other pixels: {string.Join(", ", different)}");
         int pictures = frozen.Select(image => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(image))).Distinct().Count();
@@ -329,19 +329,14 @@ public sealed partial class SpirvDirectParityTests
         scene.Keep();
     }
 
-    /// <summary>The registers hold the pixel's place in its 16-pixel tile and the tile, by the numbers: both paths.</summary>
-    [SoftwareVulkanTheory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void ThePixelRegistersHoldThePixelsPosition(bool direct)
+    /// <summary>The registers hold the pixel's place in its 16-pixel tile and the tile, by the numbers.</summary>
+    [SoftwareVulkanFact]
+    public void ThePixelRegistersHoldThePixelsPosition()
     {
         using IDisposable driver = SoftwareVulkan.Use();
         byte[][] programs = [.. s_pixelRegisters.Select(register => FlowGxp(WholePixelRegister(register, signed: false)))];
-        List<byte[]> images = Render(programs, direct, out string report);
-        if (direct)
-        {
-            AssertDirect(report, programs.Length + 1); // the programs and their vertex program
-        }
+        List<byte[]> images = Render(programs, out string report);
+        AssertDirect(report, programs.Length + 1); // the programs and their vertex program
 
         int side = (int)Math.Sqrt(images[0].Length / 3);
         Assert.Equal(side * side * 3, images[0].Length);

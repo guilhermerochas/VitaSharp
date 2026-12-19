@@ -407,7 +407,7 @@ public sealed unsafe partial class VulkanRenderer
         return PublishModule(key, entry);
     }
 
-    /// <summary>GXP → GLSL → SPIR-V (or GXP → SPIR-V, VulkanRendererOptions.SpirvDirect) → module, stored in the shader pack (thread-safe: also run by the shader workers).</summary>
+    /// <summary>GXP → SPIR-V → module, stored in the shader pack (thread-safe: also run by the shader workers).</summary>
     private ModuleEntry TranslateAndCompile(GxpProgram program, ulong hintKey, ShaderHints hints, bool background)
     {
         GeneratedShader? gen = null;
@@ -416,23 +416,22 @@ public sealed unsafe partial class VulkanRenderer
         try
         {
             long tg = System.Diagnostics.Stopwatch.GetTimestamp();
-            gen = ShaderGenerator.Generate(program, hints, _generatorOptions, _spirvDirect);
+            gen = ShaderGenerator.Generate(program, hints, _generatorOptions, spirvDirect: true);
             long tc = System.Diagnostics.Stopwatch.GetTimestamp();
             FrameLedger.Add(background ? FrameLedger.Cat.BgShaderTranslate : FrameLedger.Cat.ShaderTranslate, tc - tg);
-            string? err = null;
-            byte[]? spv = _referenceSpirv?.Invoke(program, hints, gen) ?? gen.Spirv ?? _compiler.Compile(gen.Glsl, gen.IsVertex, out err, new ShadercNeed(program.Hash, gen.GlslReason ?? "direct SPIR-V off"));
-            built = new ShaderBuildTimes(tg, tc, System.Diagnostics.Stopwatch.GetTimestamp());
-            FrameLedger.Add(background ? FrameLedger.Cat.BgShaderCompile : FrameLedger.Cat.ShaderCompile, built.CompileEnd - tc);
+            built = new ShaderBuildTimes(tg, tc);
+            byte[]? spv = _referenceSpirv?.Invoke(program, hints, gen) ?? gen.Spirv;
             _shaderPath.CountShader(gen);
             if (gen.Spirv != null)
             {
-                ShaderCompiler.CountWritten();
+                TranslatedShaders.Add();
             }
 
             if (spv == null)
             {
-                Log.Error($"Shader {program.Hash:X16} failed to compile: {err}");
-                DumpShader(program, gen.Glsl + "\n/*\n" + err + "\n*/");
+                string reason = $"not translated: {gen.GlslReason ?? "no reason given"}";
+                Log.Error($"Shader {program.Hash:X16} {reason}");
+                DumpShader(program, string.Join('\n', gen.Warnings.Prepend(reason)) + "\n");
             }
             else
             {
@@ -570,7 +569,7 @@ public sealed unsafe partial class VulkanRenderer
         {
             string dir = Path.Combine(_options.ShaderCacheDir, "failed");
             Directory.CreateDirectory(dir);
-            File.WriteAllText(Path.Combine(dir, $"{program.Hash:x16}.{(program.IsVertex ? "vert" : "frag")}"), text);
+            File.WriteAllText(Path.Combine(dir, $"{program.Hash:x16}.{(program.IsVertex ? "vert" : "frag")}.txt"), text);
             File.WriteAllBytes(Path.Combine(dir, $"{program.Hash:x16}.gxp"), program.Data);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
@@ -743,16 +742,10 @@ public sealed unsafe partial class VulkanRenderer
     private static Func<DrawCommand, uint, ShaderHints> WithFragmentClipHints(Func<DrawCommand, uint, ShaderHints> plain, uint fragmentClip) =>
         (dd, extra) => plain(dd, extra) with { FragmentClip = fragmentClip };
 
-    /// <summary>The texture units a program's shader reads as cubes: the ones its parameters name and, in the SPIR-V the
-    /// translator writes, the ones a program without symbols reads with three coordinates (but for a unit with a
-    /// reinterpreted render target, which stays 2D), as ShaderGenerator declares them.</summary>
+    /// <summary>The texture units a program's shader reads as cubes: the ones its parameters name and
+    /// the ones a program without symbols reads with three coordinates (but for a unit with a reinterpreted render target, which stays 2D), as ShaderGenerator declares them.</summary>
     private uint CubeSamplersOf(GxmProgramInfo info, uint[]? rtBits)
     {
-        if (!_spirvDirect)
-        {
-            return info.CubeSamplers;
-        }
-
         uint unnamed = info.Program.UnnamedCubeSamplers;
         for (int unit = 0; unnamed != 0 && unit < (rtBits?.Length ?? 0); unit++)
         {
@@ -2751,8 +2744,7 @@ public sealed unsafe partial class VulkanRenderer
         }
         if (_diagActive is { } capture)
         {
-            // capture: the list goes to draws.txt, each program once to shaders/ (shaders loaded from the per-title pack
-            // carry no GLSL: translated again here, without compiling)
+            // capture: the list goes to draws.txt, each program once to shaders/
             capture.DrawCount++;
             TraceLine(sb.ToString());
             string dir = Path.Combine(capture.Dir, "shaders");
@@ -2762,7 +2754,6 @@ public sealed unsafe partial class VulkanRenderer
             {
                 string file = Path.Combine(dir, $"{vs.ProgramHash:x16}_{vs.HintKey:x16}.vert");
                 WriteTraceProgram(file, d.VertexProgram.Info.Program, vs.HintKey, vs.Gen, vs.Origin, vs.Failed, vertexHints);
-                WriteTraceGlsl(file, d.VertexProgram.Info.Program, vs.Gen, vertexHints);
             }
 
             uint colorFormat = _renderTarget?.ColorFormat ?? 0;
@@ -2771,7 +2762,6 @@ public sealed unsafe partial class VulkanRenderer
             {
                 string file = Path.Combine(dir, $"{fs.ProgramHash:x16}_{fs.HintKey:x16}.frag");
                 WriteTraceProgram(file, d.FragmentProgram.Info.Program, fs.HintKey, fs.Gen, fs.Origin, fs.Failed, fragmentHints);
-                WriteTraceGlsl(file, d.FragmentProgram.Info.Program, fs.Gen, fragmentHints);
             }
 
             return;
@@ -2783,16 +2773,6 @@ public sealed unsafe partial class VulkanRenderer
             Directory.CreateDirectory(dir);
             string vertexFile = Path.Combine(dir, $"{d.VertexProgram.Info.Program.Hash:x16}.vert");
             string fragmentFile = Path.Combine(dir, $"{d.FragmentProgram.Info.Program.Hash:x16}.frag");
-            if (!string.IsNullOrEmpty(vs.Gen?.Glsl))
-            {
-                File.WriteAllText(vertexFile, vs.Gen!.Glsl);
-            }
-
-            if (!string.IsNullOrEmpty(fs.Gen?.Glsl))
-            {
-                File.WriteAllText(fragmentFile, fs.Gen!.Glsl);
-            }
-
             _traceShadersWritten ??= [];
             if (_traceShadersWritten.Add((vs.ProgramHash, vs.HintKey)))
             {
@@ -2809,7 +2789,7 @@ public sealed unsafe partial class VulkanRenderer
         }
     }
 
-    /// <summary>What explains a shader without its GLSL, next to <paramref name="file"/>: the game's program (.gxp), its
+    /// <summary>What explains a shader, each file named <paramref name="file"/> and its own extension: the game's program (.gxp), its
     /// instructions and the origin of the module as text (.usse.txt), and the module the draw ran (.spv).</summary>
     private void WriteTraceProgram(string file, GxpProgram program, ulong hintKey, GeneratedShader? gen, ShaderOrigin origin, bool failed, Func<ShaderHints> hints)
     {
@@ -2829,18 +2809,6 @@ public sealed unsafe partial class VulkanRenderer
         catch (Exception e)
         {
             Log.Warn($"[diag] program {program.Hash:X16} not written: {e.Message}");
-        }
-    }
-
-    private void WriteTraceGlsl(string file, GxpProgram program, GeneratedShader? gen, Func<ShaderHints> hints)
-    {
-        try
-        {
-            File.WriteAllText(file, !string.IsNullOrEmpty(gen?.Glsl) ? gen!.Glsl : ShaderGenerator.Generate(program, hints(), _generatorOptions).Glsl);
-        }
-        catch (Exception e)
-        {
-            Log.Warn($"[diag] GLSL of {program.Hash:X16} not written: {e.Message}");
         }
     }
 

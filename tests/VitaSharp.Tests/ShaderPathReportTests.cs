@@ -12,7 +12,7 @@ namespace VitaSharp.Tests;
 [Collection("guest")]
 public sealed partial class ShaderPathReportTests(GuestMemoryFixture fx)
 {
-    [GeneratedRegex(@"shader path: direct \(2 direct, 0 by GLSL\), direct emit ([\d.]+) ms \([\d.]+/shader, in translate\); translate ([\d.]+) ms \(([\d.]+)/shader\), shaderc 0\.00 ms \(0\.00/shader\), (\d+) shaders, driver pipelines ([\d.]+) ms \(all threads\); frames stalled >= 16\.7 ms by a new shader: \d+")]
+    [GeneratedRegex(@"shader path: direct \(2 direct, 0 not translated\), direct emit ([\d.]+) ms \([\d.]+/shader, in translate\); translate ([\d.]+) ms \(([\d.]+)/shader\), (\d+) shaders, driver pipelines ([\d.]+) ms \(all threads\); frames stalled >= 16\.7 ms by a new shader: \d+")]
     private static partial Regex ShaderPathText();
 
     [SoftwareVulkanFact]
@@ -21,19 +21,26 @@ public sealed partial class ShaderPathReportTests(GuestMemoryFixture fx)
     [SoftwareVulkanFact]
     public void TheSessionLineAndTheCaptureSplitTheWorkersShaders() => CheckSplit(async: true);
 
-    /// <summary>On a computer the translator writes the shaders without a setting; 0 gives them to shaderc, and the phone
-    /// waits for its own measure.</summary>
-    [Theory]
-    [InlineData(null, false, true)]
-    [InlineData("", false, true)]
-    [InlineData("0", false, false)]
-    [InlineData("off", false, false)]
-    [InlineData("1", false, true)]
-    [InlineData(null, true, false)]
-    [InlineData("1", true, true)]
-    [InlineData("0", true, false)]
-    public void TheDirectPathIsTheDefaultAndZeroTurnsItOff(string? setting, bool phone, bool direct) =>
-        Assert.Equal(direct, VulkanRenderer.WritesSpirv(setting, phone));
+    /// <summary>The switch that sent the shaders through GLSL is accepted, named in the log once for each renderer, and changes
+    /// nothing.</summary>
+    [SoftwareVulkanFact]
+    public void ZeroNoLongerTurnsTheDirectPathOff()
+    {
+        using IDisposable driver = SoftwareVulkan.Use();
+        string? before = Environment.GetEnvironmentVariable(EnvVars.ShaderSpirvDirect);
+        Environment.SetEnvironmentVariable(EnvVars.ShaderSpirvDirect, "0");
+        try
+        {
+            string description = "";
+            List<string> lines = LogCapture.Lines(LogLevel.Info, () => description = DrawWithTwoShaders(async: false));
+            AssertSplit(description);
+            Assert.Contains(lines, line => line.Contains("VITASHARP_SHADER_SPIRV_DIRECT=0 has no effect", StringComparison.Ordinal));
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(EnvVars.ShaderSpirvDirect, before);
+        }
+    }
 
     /// <summary>A shader the translator writes is loading work: the detector of a game that waits for input and the
     /// phone's start screen count them.</summary>
@@ -41,10 +48,10 @@ public sealed partial class ShaderPathReportTests(GuestMemoryFixture fx)
     public void EveryShaderBuiltCountsAsLoadingWork()
     {
         using IDisposable driver = SoftwareVulkan.Use();
-        long built = ShaderCompiler.Built;
+        long built = TranslatedShaders.Count;
         string description = DrawWithTwoShaders(async: false);
-        Assert.True(ShaderCompiler.Built - built >= 2, $"{ShaderCompiler.Built - built} shaders built: {description}");
-        Assert.Contains("shader path: direct (2 direct, 0 by GLSL", description);
+        Assert.True(TranslatedShaders.Count - built >= 2, $"{TranslatedShaders.Count - built} shaders built: {description}");
+        Assert.Contains("shader path: direct (2 direct, 0 not translated", description);
     }
 
     private void CheckSplit(bool async)

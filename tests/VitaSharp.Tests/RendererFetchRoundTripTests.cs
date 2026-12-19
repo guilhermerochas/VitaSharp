@@ -334,7 +334,7 @@ public sealed class RendererFetchRoundTripTests(GuestMemoryFixture fx)
             }
         }
 
-        Assert.Matches(@"shader path: direct \(\d+ direct, 0 by GLSL\)", directPath);
+        Assert.Matches(@"shader path: direct \(\d+ direct, 0 not translated\)", directPath);
         return failures;
     }
 

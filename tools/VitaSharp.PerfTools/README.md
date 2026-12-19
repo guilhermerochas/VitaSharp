@@ -6,12 +6,12 @@ packages: `build/publish.ps1` / `build/publish.sh` publish `VitaSharp.Desktop` o
 ```
 dotnet build tools/VitaSharp.PerfTools -c Release -m:2 -o <dir>
 <dir>/vitasharp-perf --help
-<dir>/vitasharp-perf mali-cost <dump.vsgd> [--gpu Mali-G57] [--frames a-b] [--fp16-whatif]
+<dir>/vitasharp-perf mali-cost <dump.vsgd> [--gpu Mali-G57] [--frames a-b]
 ```
 
 | Command | What it does | Docs |
 |---|---|---|
-| `mali-cost` | replays a GPU dump (`.vsgd`: a Gravar tudo capture's `gpu.vsgd` or `--gpu-dump-at`) headless and estimates each frame's GPU time on a Mali GPU with Arm's Mali Offline Compiler (`malioc`), from the SPIR-V the translator wrote: per-draw fragments and vertices, top draws, bound units, spilling shaders, tile load/store bytes, an fp16 what-if | [mobile-gpu.md](../../docs/notes/mobile-gpu.md#mali-cost-estimator-vitasharp-perf-mali-cost) |
+| `mali-cost` | replays a GPU dump (`.vsgd`: a Gravar tudo capture's `gpu.vsgd` or `--gpu-dump-at`) headless and estimates each frame's GPU time on a Mali GPU with Arm's Mali Offline Compiler (`malioc`), from the SPIR-V the translator wrote: per-draw fragments and vertices, top draws, bound units, spilling shaders, tile load/store bytes | [mobile-gpu.md](../../docs/notes/mobile-gpu.md#mali-cost-estimator-vitasharp-perf-mali-cost) |
 | `flicker` | flags one-frame flashes and stale frames in a `frame_N.png` sequence (replays, test runs, phone screen recordings) | [Android README](../../docs/android/README.md#phone-run-3-correctness-tooling-god-of-war-flicker-31102026) |
 | `audio-check` | silent gaps, repeated grains and clicks in guest audio WAV dumps (`VITASHARP_AUDIO_DUMP` on Android, `--audio-dump` on the desktop) | this file |
 

@@ -62,13 +62,12 @@ public sealed partial class SystemGesture : HleModule
     [VitaSharp.Core.SaveState.SnapshotIgnore] // a count of the session's presents, not the guest's state
     internal Func<long> PresentedFrames = static () => Display.FramesPresented;
 
-    /// <summary>The ledger's host-only causes (pipeline creation, shader translation, compilation, pack load and wait)
+    /// <summary>The ledger's host-only causes (pipeline creation, shader translation, pack load and wait)
     /// plus the pause, in guest microseconds (the guest's speed applied).</summary>
     static ulong DefaultHostStallMicroseconds()
     {
         long ticks = Util.FrameLedger.Total(Util.FrameLedger.Cat.PipelineCreate)
             + Util.FrameLedger.Total(Util.FrameLedger.Cat.ShaderTranslate)
-            + Util.FrameLedger.Total(Util.FrameLedger.Cat.ShaderCompile)
             + Util.FrameLedger.Total(Util.FrameLedger.Cat.ShaderPackLoad)
             + Util.FrameLedger.Total(Util.FrameLedger.Cat.ShaderWait)
             + EmulationPause.PausedHostTicks;

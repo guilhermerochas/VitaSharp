@@ -93,7 +93,7 @@ public sealed class ShaderToolModuleTests(GuestMemoryFixture fx)
         Assert.StartsWith("bad module: ", ShaderCorpusTable.ModuleError([.. judged!, 0, 0, 0, 0]), StringComparison.Ordinal);
     }
 
-    /// <summary>mali-cost and bench: the file is the module, named as malioc and the bench know a SPIR-V file; GLSL otherwise.</summary>
+    /// <summary>mali-cost and bench: the file is the module, named as malioc and the bench know a SPIR-V file.</summary>
     [Fact]
     public void TheFileOfAShaderIsItsModule()
     {
@@ -101,22 +101,16 @@ public sealed class ShaderToolModuleTests(GuestMemoryFixture fx)
         var module = ToolShader.Of(ShaderGenerator.Generate(program, s_neutral, ShaderGenerator.CaptureDeviceOptions(), spirvDirect: true));
         Assert.True(module.Spirv != null, WrittenByTheTranslator);
         Assert.Equal("a.frag.spv", module.FileName("a"));
-        Assert.Equal(TranslatorsModule(program), module.Content);
-        Assert.True(module.MaliocTakesTheModule(editsText: false));
-        Assert.False(module.MaliocTakesTheModule(editsText: true));
+        Assert.Equal(TranslatorsModule(program), module.Spirv);
+        Assert.Null(module.MaliocRefusal);
+        Assert.Equal("not translated: a reason", new ToolShader(null, "a reason", IsVertex: false).MaliocRefusal);
 
-        GeneratedShader text = ShaderGenerator.Generate(program, s_neutral);
-        ToolShader glsl = ToolShader.OfTranslated(text)!;
-        Assert.Equal("a.frag", glsl.FileName("a"));
-        Assert.Equal(System.Text.Encoding.UTF8.GetBytes(text.Glsl), glsl.Content);
-        Assert.False(glsl.MaliocTakesTheModule(editsText: false));
-
-        // a shader of the pack has neither
+        // a shader of the pack has no module with it
         Assert.Null(ToolShader.OfTranslated(new GeneratedShader { IsVertex = false, Glsl = "" }));
         Assert.Null(ToolShader.OfTranslated(null));
     }
 
-    /// <summary>mali-cost: malioc crashes on clip distances, which are taken out of the text: such a module is not given to it.
+    /// <summary>mali-cost: malioc crashes on clip distances: such a module is not given to it.
     /// A vertex shader of the Mali profile writes none.</summary>
     [Fact]
     public void AModuleWithClipDistancesIsNotForMalioc()
@@ -127,9 +121,9 @@ public sealed class ShaderToolModuleTests(GuestMemoryFixture fx)
             profile => ToolShader.Of(ShaderGenerator.Generate(program, hints, profile.Options, spirvDirect: true)));
         Assert.All(shaders.Values, shader => Assert.True(shader.Spirv != null, WrittenByTheTranslator));
         Assert.True(shaders["PC"].WritesClipDistance);
-        Assert.False(shaders["PC"].MaliocTakesTheModule(editsText: false));
+        Assert.Contains("clip distances", shaders["PC"].MaliocRefusal, StringComparison.Ordinal);
         Assert.False(shaders["Mali"].WritesClipDistance);
-        Assert.True(shaders["Mali"].MaliocTakesTheModule(editsText: false));
+        Assert.Null(shaders["Mali"].MaliocRefusal);
         Assert.Equal("a.vert.spv", shaders["Mali"].FileName("a"));
     }
 

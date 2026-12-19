@@ -26,13 +26,11 @@ public sealed class GeVulkanRasterizerDevice : IGeRasterizer, IDisposable
     private static VkCore? s_offered;
 
     private readonly VkCore _core;
-    private readonly ShaderCompiler _compiler;
     private readonly GeVulkanRasterizer _rasterizer;
 
-    private GeVulkanRasterizerDevice(VkCore core, ShaderCompiler compiler, GeVulkanRasterizer rasterizer, bool shared)
+    private GeVulkanRasterizerDevice(VkCore core, GeVulkanRasterizer rasterizer, bool shared)
     {
         _core = core;
-        _compiler = compiler;
         _rasterizer = rasterizer;
         Shared = shared;
     }
@@ -63,7 +61,7 @@ public sealed class GeVulkanRasterizerDevice : IGeRasterizer, IDisposable
     }
 
     /// <summary>The device and its rasterizer: on the renderer's second queue when there is one, else on a device of
-    /// its own; null (logged) when Vulkan or the shader compiler is not available.</summary>
+    /// its own; null (logged) when Vulkan is not available.</summary>
     public static IGeRasterizer? Create()
     {
         string? choice = Environment.GetEnvironmentVariable(EnvVars.GeDevice)?.Trim();
@@ -101,18 +99,15 @@ public sealed class GeVulkanRasterizerDevice : IGeRasterizer, IDisposable
     /// which has one queue (nothing else submits there in the test).</summary>
     internal static GeVulkanRasterizerDevice? CreateOn(VkCore core, Silk.NET.Vulkan.Queue queue, object queueLock, bool shared = true)
     {
-        ShaderCompiler? compiler = null;
         try
         {
-            compiler = new ShaderCompiler(null);
-            GeVulkanRasterizer rasterizer = new(core, compiler, queue, queueLock, reclaim: false);
+            GeVulkanRasterizer rasterizer = new(core, queue, queueLock, reclaim: false);
             Log.Info($"GE: rasterizer on {core.DeviceName} ({(shared ? "the renderer's device, its second queue" : "a device of its own")})");
-            return new GeVulkanRasterizerDevice(core, compiler, rasterizer, shared);
+            return new GeVulkanRasterizerDevice(core, rasterizer, shared);
         }
         catch (Exception failure) when (failure is InvalidOperationException or DllNotFoundException or EntryPointNotFoundException)
         {
             Log.Error($"GE: no Vulkan rasterizer ({failure.Message}): the GE's draws are dropped");
-            compiler?.Dispose();
             core.Dispose();
             return null;
         }
@@ -147,7 +142,6 @@ public sealed class GeVulkanRasterizerDevice : IGeRasterizer, IDisposable
     public void Dispose()
     {
         _rasterizer.Dispose();
-        _compiler.Dispose();
         _core.Dispose();
     }
 }

@@ -113,7 +113,7 @@ public sealed partial class SpirvDirectParityTests
     public void EveryVertexAttributeIsWrittenAsValidSpirv()
     {
         string[] uncovered = [.. s_drawnAttributes.Concat(AllAttributes()).Where(attribute => Direct(attribute.Program(), attribute.Hints(), s_options).Spirv == null).Select(attribute => attribute.Name)];
-        Assert.True(uncovered.Length == 0, "by GLSL: " + string.Join(", ", uncovered));
+        Assert.True(uncovered.Length == 0, "not translated: " + string.Join(", ", uncovered));
         foreach (VertexAttribute attribute in s_drawnAttributes.Concat(AllAttributes().Where((_, i) => i % 5 == 0)))
         {
             AssertValid(Direct(attribute.Program(), attribute.Hints(), s_options), attribute.Name);

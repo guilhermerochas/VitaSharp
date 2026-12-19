@@ -167,8 +167,8 @@ public sealed partial class SpirvDirectParityTests
     private (List<byte[]> Frozen, List<byte[]> Direct) RenderFramesOfBoth(FrozenShaders.Scene scene, string[] names, int shaders,
         Action<HleHarness, RendererTextureTests.Workload, Gxm> draw, string gpuQuirks = "", string? gpuProfile = null, float resScale = 0)
     {
-        List<byte[]> frozen = RenderFrames(true, out string frozenReport, gpuQuirks, names.Length, draw, scene.Pin, gpuProfile: gpuProfile, resScale: resScale, reference: scene);
-        List<byte[]> direct = RenderFrames(true, out string report, gpuQuirks, names.Length, draw, scene.Pin, gpuProfile: gpuProfile, resScale: resScale);
+        List<byte[]> frozen = RenderFrames(out string frozenReport, gpuQuirks, names.Length, draw, scene.Pin, gpuProfile: gpuProfile, resScale: resScale, reference: scene);
+        List<byte[]> direct = RenderFrames(out string report, gpuQuirks, names.Length, draw, scene.Pin, gpuProfile: gpuProfile, resScale: resScale);
         Assert.Empty(scene.Problems());
         AssertDirect(frozenReport, shaders);
         AssertDirect(report, shaders);
@@ -241,7 +241,7 @@ public sealed partial class SpirvDirectParityTests
             }
         }
 
-        List<byte[]> spirv = RenderFrames(true, out string report, "", names.Length, Draw, WithStores, gpuProfile: "mali");
+        List<byte[]> spirv = RenderFrames(out string report, "", names.Length, Draw, WithStores, gpuProfile: "mali");
         AssertDirect(report, names.Length);
         Assert.True(spirv[0].SequenceEqual(spirv[1]), "a cut fragment stored its word");
         Assert.False(spirv[0].SequenceEqual(spirv[2]), "a fragment inside the plane stored nothing");

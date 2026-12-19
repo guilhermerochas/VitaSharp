@@ -147,7 +147,7 @@ public sealed unsafe partial class VulkanRenderer
     /// <summary>GPU time of the submits since the renderer started (the PERF gpu line's sum), in ms.</summary>
     public double DevGpuMsTotal => _gpuNs / 1e6;
 
-    /// <summary>A module from <see cref="GpuBenchState.ShaderDir"/>: HASH_HINT.vert|frag (GLSL) or the same + .spv, or HASH.vert|frag[.spv]
+    /// <summary>A module from <see cref="GpuBenchState.ShaderDir"/>: HASH_HINT.vert.spv|frag.spv, or HASH.vert.spv|frag.spv
     /// for every hint of the program. Null: none there (the translated shader is used).</summary>
     ModuleEntry? DevShaderOverride(GxpProgram program, ulong hintKey, Func<DrawCommand, uint, ShaderHints> hints, DrawCommand d, uint colorFormat)
     {
@@ -160,7 +160,7 @@ public sealed unsafe partial class VulkanRenderer
         string ext = program.IsVertex ? "vert" : "frag";
         if (GpuBenchState.FragmentDiscard && !program.IsVertex)
         {
-            var g = ShaderGenerator.Generate(program, hints(d, colorFormat), _generatorOptions);
+            var g = ShaderGenerator.Generate(program, hints(d, colorFormat), _generatorOptions, spirvDirect: true);
             return _devShaders[key] = new ModuleEntry(CreateBuiltinModule(BuiltinShaders.BenchDiscard), g);
         }
         string dir = GpuBenchState.ShaderDir ?? "";
@@ -175,8 +175,7 @@ public sealed unsafe partial class VulkanRenderer
             }
             if (File.Exists(Path.Combine(dir, name)))
             {
-                file = Path.Combine(dir, name);
-                break;
+                throw new InvalidOperationException($"bench shader {name}: GLSL is not compiled any more, give its SPIR-V as {name}.spv");
             }
         }
         if (file == null)
@@ -185,32 +184,15 @@ public sealed unsafe partial class VulkanRenderer
             return null;
         }
         // the translator's interface data (bindings, outputs) stays; only the code changes
-        var gen = ShaderGenerator.Generate(program, hints(d, colorFormat), _generatorOptions);
-        byte[]? spv;
-        string? err = null;
-        if (file.EndsWith(".spv", StringComparison.Ordinal))
-        {
-            spv = File.ReadAllBytes(file);
-        }
-        else
-        {
-            spv = _compiler.Compile(File.ReadAllText(file), program.IsVertex, out err);
-        }
-
-        if (spv == null)
-        {
-            throw new InvalidOperationException($"bench shader {file}: {err}");
-        }
-
-        e = new ModuleEntry(CreateShaderModule(spv), gen);
+        var gen = ShaderGenerator.Generate(program, hints(d, colorFormat), _generatorOptions, spirvDirect: true);
+        e = new ModuleEntry(CreateShaderModule(File.ReadAllBytes(file)), gen);
         Log.Info($"[bench] shader {Path.GetFileName(file)} replaces {program.Hash:X16}/{hintKey:X16}");
         _devShaders[key] = e;
         return e;
     }
 
-    /// <summary>Writes every translated shader as HASH_HINT.vert.spv|frag.spv, the module the renderer draws with, or as
-    /// HASH_HINT.vert|frag (GLSL) when the translator wrote none: the files a variant edits. Never both: the bench takes the
-    /// .spv first, so a changed GLSL beside it would do nothing.</summary>
+    /// <summary>Writes every translated shader as HASH_HINT.vert.spv|frag.spv, the module the renderer draws with:
+    /// the files a variant edits.</summary>
     public int DevDumpShaders(string dir)
     {
         Directory.CreateDirectory(dir);
@@ -219,7 +201,7 @@ public sealed unsafe partial class VulkanRenderer
         {
             if (ToolShader.OfTranslated(m.Gen) is { } shader)
             {
-                File.WriteAllBytes(Path.Combine(dir, shader.FileName($"{k.Item1:X16}_{k.Item2:X16}")), shader.Content);
+                File.WriteAllBytes(Path.Combine(dir, shader.FileName($"{k.Item1:X16}_{k.Item2:X16}")), shader.Spirv!);
                 n++;
             }
         }

@@ -1,6 +1,4 @@
-using System.Collections;
 using System.Globalization;
-using System.Reflection;
 using System.Runtime.CompilerServices;
 using VitaSharp.Core.Gpu;
 using VitaSharp.Core.Gxm.Shader;
@@ -10,22 +8,17 @@ using VitaSharp.Renderer.Vulkan;
 namespace VitaSharp.Tests;
 
 /// <summary>
-/// The F8 capture and the first-use lines explain a shader without its GLSL: every program drawn has its .gxp, its USSE
-/// instructions with the origin of the module, and the SPIR-V its draws ran. Before, an empty GLSL text was what said
-/// "from the shader pack", and the GLSL was the only readable text of a program.
+/// The F8 capture and the first-use lines explain each shader: every program drawn has its .gxp, its USSE
+/// instructions with the origin of the module, and the SPIR-V its draws ran.
 /// </summary>
 [Collection("guest")]
 public sealed class CapturedProgramFilesTests(GuestMemoryFixture fx)
 {
-    /// <summary>Both ways of making the SPIR-V, with and without a shader pack, in the session that translates the shaders
-    /// and in the next one. The directly written shaders lose their GLSL text before they are captured, as they will have
-    /// none once the translator stops writing it.</summary>
+    /// <summary>With and without a shader pack, in the session that translates the shaders and in the next one.</summary>
     [SoftwareVulkanTheory]
-    [InlineData(true, true)]
-    [InlineData(true, false)]
-    [InlineData(false, true)]
-    [InlineData(false, false)]
-    public void TheCaptureExplainsAShaderWithoutGlsl(bool direct, bool pack)
+    [InlineData(true)]
+    [InlineData(false)]
+    public void TheCaptureExplainsAShaderWithoutGlsl(bool pack)
     {
         using IDisposable driver = SoftwareVulkan.Use();
         using var h = new HleHarness(fx, "vkcapnoglsl");
@@ -44,7 +37,7 @@ public sealed class CapturedProgramFilesTests(GuestMemoryFixture fx)
         void CheckSession(string session, bool fromPack)
         {
             string dir = Path.Combine(h.Root, session);
-            List<string> lines = LogCapture.Lines(LogLevel.Info, () => Capture(h, workload, dir, cache, direct));
+            List<string> lines = LogCapture.Lines(LogLevel.Info, () => Capture(h, workload, dir, cache));
             string word = fromPack ? "from the shader pack" : "translated";
             foreach (string stage in new[] { "vertex", "fragment" })
             {
@@ -53,14 +46,12 @@ public sealed class CapturedProgramFilesTests(GuestMemoryFixture fx)
                 Assert.All(firstUse, line => Assert.EndsWith(word, line));
             }
 
-            string[] programs = [.. Directory.GetFiles(Path.Combine(dir, "shaders")).Where(file => Path.GetExtension(file) is ".vert" or ".frag")];
+            string[] files = Directory.GetFiles(Path.Combine(dir, "shaders"));
+            Assert.DoesNotContain(files, file => Path.GetExtension(file) is ".vert" or ".frag"); // the GLSL's names
+            string[] programs = [.. files.Where(file => file.EndsWith(".gxp", StringComparison.Ordinal)).Select(file => file[..^".gxp".Length])];
             Assert.True(programs.Length > 1, $"{programs.Length} programs");
-            string origin = fromPack ? word : direct ? word + ", SPIR-V written directly" : word + ", SPIR-V compiled from GLSL (direct SPIR-V off)";
-            foreach (string file in programs)
-            {
-                Assert.True(new FileInfo(file).Length > 0, $"{file}: no GLSL");
-                CheckProgram(file, origin, hasModule: direct || pack);
-            }
+            string origin = fromPack ? word : word + ", SPIR-V written directly";
+            Assert.All(programs, file => CheckProgram(file, origin));
         }
     }
 
@@ -83,14 +74,14 @@ public sealed class CapturedProgramFilesTests(GuestMemoryFixture fx)
                     Directory.Delete(trace, recursive: true);
                 }
 
-                WithRenderer(h, new VulkanRendererOptions { VSync = false, AsyncShaders = false, AsyncPipelines = false, ShaderCacheDir = cache, SpirvDirect = true, TraceDrawsFrame = 1 }, renderer =>
+                WithRenderer(h, new VulkanRendererOptions { VSync = false, AsyncShaders = false, AsyncPipelines = false, ShaderCacheDir = cache, TraceDrawsFrame = 1 }, renderer =>
                 {
                     renderer.BeginTitle("TEST00002");
                     workload.Run(4);
                 });
                 string[] programs = [.. Directory.GetFiles(trace, "*.gxp").Select(file => file[..^".gxp".Length])];
                 Assert.True(programs.Length > 1, $"session {session}: {programs.Length} programs");
-                Assert.All(programs, file => CheckProgram(file, "translated, SPIR-V written directly", hasModule: true));
+                Assert.All(programs, file => CheckProgram(file, "translated, SPIR-V written directly"));
             }
         }
         finally
@@ -136,7 +127,7 @@ public sealed class CapturedProgramFilesTests(GuestMemoryFixture fx)
         });
     }
 
-    private static void Capture(HleHarness h, RendererTextureTests.Workload workload, string dir, string? cache, bool direct)
+    private static void Capture(HleHarness h, RendererTextureTests.Workload workload, string dir, string? cache)
     {
         if (Directory.Exists(dir))
         {
@@ -147,16 +138,11 @@ public sealed class CapturedProgramFilesTests(GuestMemoryFixture fx)
         (uint vertex, uint fragment) = (workload.Vp, workload.Fp);
         try
         {
-            WithRenderer(h, new VulkanRendererOptions { VSync = false, AsyncShaders = false, AsyncPipelines = false, CompileOnProgramLoad = false, ShaderCacheDir = cache, SpirvDirect = direct }, renderer =>
+            WithRenderer(h, new VulkanRendererOptions { VSync = false, AsyncShaders = false, AsyncPipelines = false, CompileOnProgramLoad = false, ShaderCacheDir = cache }, renderer =>
             {
                 renderer.BeginTitle("TEST00001");
                 workload.Run(4);
                 h.Emu.Gpu.WaitIdle();
-                if (direct)
-                {
-                    EraseGlsl(renderer);
-                }
-
                 // the same programs in new objects: their first use finds the modules above
                 workload.Vp = workload.CreateVertexProgram(RendererTextureTests.VertexGxp());
                 workload.Fp = workload.CreateFragmentProgram(RendererTextureTests.SamplingFragmentGxp(), 0);
@@ -176,7 +162,7 @@ public sealed class CapturedProgramFilesTests(GuestMemoryFixture fx)
 
     /// <summary>The .gxp is the program of the file's name, the text has its origin and all its instructions, and the .spv
     /// is a module.</summary>
-    private static void CheckProgram(string file, string origin, bool hasModule)
+    private static void CheckProgram(string file, string origin)
     {
         Assert.True(File.Exists(file + ".gxp"), $"{Path.GetFileName(file)}: no .gxp");
         var program = new GxpProgram(File.ReadAllBytes(file + ".gxp"), 0);
@@ -194,27 +180,18 @@ public sealed class CapturedProgramFilesTests(GuestMemoryFixture fx)
             Assert.Contains(text, line => line == start || line.StartsWith(start + " ", StringComparison.Ordinal));
         }
 
-        Assert.Equal(hasModule, File.Exists(file + ".spv"));
-        Assert.Contains(text, line => line.StartsWith(hasModule ? "module: the .spv" : "module: not kept", StringComparison.Ordinal));
-        if (hasModule)
-        {
-            Assert.Equal(0x07230203u, BitConverter.ToUInt32(File.ReadAllBytes(file + ".spv")));
-        }
+        Assert.Contains(text, line => line.StartsWith("module: the .spv", StringComparison.Ordinal));
+        Assert.Equal(0x07230203u, BitConverter.ToUInt32(File.ReadAllBytes(file + ".spv")));
     }
 
-    private static void EraseGlsl(VulkanRenderer renderer)
+    /// <summary>A shader with no module says so and why, in the capture and in the first-use line.</summary>
+    [Fact]
+    public void AShaderWithoutAModuleHasItsReason()
     {
-        var modules = (IEnumerable)typeof(VulkanRenderer).GetField("_modules", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(renderer)!;
-        int erased = 0;
-        foreach (object pair in modules)
-        {
-            object entry = pair.GetType().GetProperty("Value")!.GetValue(pair)!;
-            var shader = (GeneratedShader)entry.GetType().GetProperty("Gen")!.GetValue(entry)!;
-            typeof(GeneratedShader).GetProperty(nameof(GeneratedShader.Glsl))!.SetValue(shader, "");
-            erased++;
-        }
-
-        Assert.True(erased > 1, $"{erased} shaders");
+        var refused = new GeneratedShader { IsVertex = false, Glsl = "", GlslReason = "a reason" };
+        Assert.Equal(ShaderOrigin.None, ShaderOrigins.Of(refused));
+        Assert.Equal("FAILED", ShaderOrigins.Word(failed: true, ShaderOrigin.None));
+        Assert.Equal("FAILED, not translated (a reason)", ShaderOrigins.Describe(failed: true, ShaderOrigin.None, refused));
     }
 
     private static void Trace(HleHarness h, VulkanRenderer renderer, string dir, Action draw)

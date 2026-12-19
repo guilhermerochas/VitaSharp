@@ -303,7 +303,7 @@ public sealed unsafe partial class VulkanRenderer
     // causes that stall the GPU thread or the guest within a frame (background work and idle time excluded)
     private static readonly FrameLedger.Cat[] s_hitchCauses =
     [
-        FrameLedger.Cat.ShaderTranslate, FrameLedger.Cat.ShaderCompile, FrameLedger.Cat.ShaderPackLoad, FrameLedger.Cat.PipelineCreate,
+        FrameLedger.Cat.ShaderTranslate, FrameLedger.Cat.ShaderPackLoad, FrameLedger.Cat.PipelineCreate,
         FrameLedger.Cat.TextureUpload, FrameLedger.Cat.FenceWait, FrameLedger.Cat.Writeback, FrameLedger.Cat.GuestGpuWait,
         FrameLedger.Cat.FileIo, FrameLedger.Cat.ShaderWait,
     ];
@@ -379,11 +379,11 @@ public sealed unsafe partial class VulkanRenderer
         sb.AppendLine($"Vulkan API: {physicalDeviceProperties.ApiVersion >> 22}.{(physicalDeviceProperties.ApiVersion >> 12) & 0x3FF}.{physicalDeviceProperties.ApiVersion & 0xFFF}");
         sb.AppendLine($"Driver: {DriverDescription()}");
         sb.AppendLine($"MSAA: {_msaaSetting} (VITASHARP_MSAA), programmable blending in MSAA scenes: {(_msaaInputFetch ? "input attachment" : "copy")} (VITASHARP_MSAA_FETCH), sample-rate shading {_core.SampleRateShading}");
-        sb.AppendLine($"Shaders: shaderc {_compiler.OptLevel} (setting {_options.ShaderOptimization ?? "default"}), async shaders {_asyncShaders}, async pipelines {_asyncPipelines}, workers setting {_options.ShaderWorkers}, generator v{ShaderGenerator.GeneratorVersion}, debug overrides {ShaderGenerator.DebugOverridesActive}");
+        sb.AppendLine($"Shaders: built-in level {_builtinLevel} (setting {_options.ShaderOptimization ?? "default"}), async shaders {_asyncShaders}, async pipelines {_asyncPipelines}, workers setting {_options.ShaderWorkers}, generator v{ShaderGenerator.GeneratorVersion}, debug overrides {ShaderGenerator.DebugOverridesActive}");
         sb.AppendLine($"Shader cache: {_options.ShaderCacheDir ?? "(none)"}, title {_titleId ?? "-"}, pack {(_shaderPack != null ? "in use" : "not used")}"
             + $", missing at boot: {_packCheckSummary ?? "none"}");
         sb.AppendLine($"Pipelines so far: {_statGpuPipelines} compiled on the GPU thread, worst {Ms(_statGpuPipelineMaxTicks):F1} ms, frames stalled by shader/pipeline work >= {HitchMs} ms {_statHitchFrames}, >= {LongHitchMs} ms {_statLongHitchFrames}, >= {SevereHitchMs} ms {_statSevereHitchFrames} (worst {Ms(_statWorstFrameStallTicks):F1} ms), {_statPipelineWaits} waited for, {Volatile.Read(ref _statFailedPipelines)} refused by the driver; shaders {_statShaderPackHits} from cache, {_statShaderMisses} translated+compiled, rebuilt for a Global register: {_packPixelRegisters.Refreshed}, {Volatile.Read(ref _statPromotedJobs)} queued shaders moved ahead by a draw; {_workerPipelineTimes.Describe()}{GpuThreadPredictionReport()}");
-        sb.AppendLine($"Shader times: {_shaderPath.Describe()}; {BuiltinShaders.Describe()}; {ShadercUse.Current.Describe()}");
+        sb.AppendLine($"Shader times: {_shaderPath.Describe()}; {BuiltinShaders.Describe()}");
         sb.AppendLine($"Graphics pipeline library: {_pipelineLibraryState}");
         sb.AppendLine($"Shader options: {ShaderOptions.DescribeWord(ShaderGenerator.OptionWord(_generatorOptions))} (each shader is cached by the ones its translation read)");
         sb.AppendLine($"VSync {_options.VSync}, validation {_options.Validation}, presented frame {_lastFrameW}x{_lastFrameH}, swapchain {(_swapchain.Handle != 0 ? "yes" : "no (headless)")}");

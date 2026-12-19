@@ -57,7 +57,7 @@ public sealed unsafe partial class VulkanRenderer
         }
 
         _shaderWorkerCount = _workerBudget.Stall;
-        Log.Info($"[gpu] shaders: shaderc optimisation {_compiler.OptLevel}, background compilation "
+        Log.Info($"[gpu] shaders: built-in level {_builtinLevel}, background compilation "
             + (_asyncShaders
                 ? $"on ({_workerBudget.Steady} workers, {_workerBudget.Stall} while the GPU thread waits for them, the {_workerBudget.Spare} above {_workerBudget.Steady} at below-normal priority; {Environment.ProcessorCount} logical processors; pipelines {(_asyncPipelines ? "on" : "off")})"
                 : "off"));

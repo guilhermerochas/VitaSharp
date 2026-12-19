@@ -45,7 +45,16 @@ public sealed class DebugOverrideShaderTests(GuestMemoryFixture fx)
     public void ARetiredSwitchIsAcceptedWithANote()
     {
         Assert.Empty(RetiredShaderSwitches.Notes(_ => null));
-        var set = new Dictionary<string, string> { [EnvVars.DebugFs] = "01:vec4(1.0)", [EnvVars.ShaderUniformLoop] = "1" };
+        var defaults = new Dictionary<string, string> { [EnvVars.ShaderSpirvDirect] = "1", [EnvVars.ShadercWarm] = "1", [EnvVars.ShaderUniformLoop] = "0" };
+        Assert.Empty(RetiredShaderSwitches.Notes(defaults.GetValueOrDefault));
+        var set = new Dictionary<string, string>
+        {
+            [EnvVars.DebugFs] = "01:vec4(1.0)",
+            [EnvVars.ShaderUniformLoop] = "1",
+            [EnvVars.ShaderSpirvDirect] = "0",
+            [EnvVars.ShaderFp16] = "half",
+            [EnvVars.ShadercWarm] = "off",
+        };
         IReadOnlyList<string> notes = RetiredShaderSwitches.Notes(set.GetValueOrDefault);
         Assert.Equal(set.Keys, notes.Select(note => note[..note.IndexOf('=', StringComparison.Ordinal)]));
         Assert.All(notes, note => Assert.Contains("has no effect", note, StringComparison.Ordinal));

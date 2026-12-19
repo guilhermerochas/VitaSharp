@@ -25,8 +25,9 @@ public sealed class VulkanRendererOptions
     public List<(long Frame, byte[] Rgba)>? Thumbnails;
     /// <summary>Automated tests: decode every uploaded texture on the CPU and warn when it looks like garbage.</summary>
     public bool InspectTextures;
-    /// <summary>shaderc optimisation level: "zero" (default: fast compiles, less stutter when new shaders appear),
-    /// "size" or "perf". VITASHARP_SHADERC_OPT overrides it.</summary>
+    /// <summary>Which of the embedded modules of the renderer's own shaders to use: "zero" (default), "size" or "perf"
+    /// (BuiltinShaderLevel). VITASHARP_SHADERC_OPT overrides it. The shaders of games do not depend on it, but it is part of
+    /// their key in the shader pack.</summary>
     public string? ShaderOptimization;
     /// <summary>Translate/compile new shaders and build their pipelines on worker threads as soon as the guest submits
     /// the draws (VITASHARP_ASYNC_SHADERS=0|1 overrides it).</summary>
@@ -70,9 +71,6 @@ public sealed class VulkanRendererOptions
     /// <summary>Changes the shader generator options the renderer picked for its device (null = as picked): tests run
     /// one option on the software device without touching the process defaults.</summary>
     public Func<Core.Gxm.Shader.ShaderGenerator.DeviceOptions, Core.Gxm.Shader.ShaderGenerator.DeviceOptions>? AdjustGeneratorOptions;
-    /// <summary>Write the SPIR-V of the shaders the translator fully covers without shaderc (null =
-    /// VITASHARP_SHADER_SPIRV_DIRECT, on by default except on Android).</summary>
-    public bool? SpirvDirect;
     /// <summary>Tests: the SPIR-V to draw a translated shader with instead of the renderer's own (a null answer keeps the
     /// renderer's). Called on the thread that translates it, also a shader worker. Null outside the tests.</summary>
     internal Func<Core.Gxm.Shader.GxpProgram, Core.Gxm.Shader.ShaderHints, Core.Gxm.Shader.GeneratedShader, byte[]?>? ReferenceSpirv { get; set; }
@@ -236,7 +234,7 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
     private readonly VkCmd _cmd;
     private readonly VulkanRendererOptions _options;
     private readonly ImageMemoryPool _imagePool;
-    private readonly ShaderCompiler _compiler;
+    private readonly BuiltinShaderLevel _builtinLevel;
 
     private sealed class Frame
     {
@@ -372,7 +370,6 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
             _generatorOptions = adjust(_generatorOptions);
         }
 
-        _spirvDirect = options.SpirvDirect ?? WritesSpirv(Environment.GetEnvironmentVariable(EnvVars.ShaderSpirvDirect), OperatingSystem.IsAndroid());
         _referenceSpirv = options.ReferenceSpirv;
         foreach (string note in RetiredShaderSwitches.Notes(Environment.GetEnvironmentVariable))
         {
@@ -382,12 +379,10 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
         // the GXM HLE packs the uniform data in the layout this renderer binds: publish it, put back by Dispose
         _savedSplitUniformSlots = Core.Gxm.Shader.ShaderGenerator.SplitUniformSlots;
         Core.Gxm.Shader.ShaderGenerator.SplitUniformSlots = _generatorOptions.SplitUniformSlots;
-        // VITASHARP_DEBUG_NAN=draws: the instrumented SPIR-V stays out of the on-disk cache
-        _compiler = new ShaderCompiler(Core.Gxm.Shader.ShaderGenerator.NanDraws ? null : options.ShaderCacheDir, ShaderCompiler.ResolveOptLevel(options.ShaderOptimization));
+        _builtinLevel = BuiltinShaders.ResolveLevel(options.ShaderOptimization);
         ConfigureAsyncShaders(options);
         ConfigureProgramLoad(options);
         InitPipelineLibrary(options.PipelineLibrary);
-        ShaderCompiler.WarmProcessInBackground(_spirvDirect); // glslang's one-time initialisation off the first new shader's frame
         InitTrace();
         for (int i = 0; i < s_framesInFlight; i++)
         {
@@ -3276,8 +3271,6 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
     /// the uniform layout (<see cref="_savedSplitUniformSlots"/>).</summary>
     private readonly Core.Gxm.Shader.ShaderGenerator.DeviceOptions _generatorOptions;
 
-    private readonly bool _spirvDirect;
-
     /// <summary><see cref="VulkanRendererOptions.ReferenceSpirv"/>: null outside the tests.</summary>
     private readonly Func<Core.Gxm.Shader.GxpProgram, Core.Gxm.Shader.ShaderHints, Core.Gxm.Shader.GeneratedShader, byte[]?>? _referenceSpirv;
 
@@ -3311,7 +3304,7 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
             FarPlane: farPlane,
             VertexStores: core.VertexStores,
             FragmentStores: core.FragmentStores,
-            RelaxHalfPrecision: Environment.GetEnvironmentVariable(EnvVars.ShaderFp16)?.Trim() == "half",
+            RelaxHalfPrecision: false,
             UncheckedUniformLoads: uncheckedUniformLoads,
             VectorLoads: Environment.GetEnvironmentVariable(EnvVars.ShaderVec4Loads)?.Trim() == "1",
             SplitUniformSlots: splitUniformSlots);
@@ -3439,7 +3432,6 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
             _vk.DestroyImage(_dev, splash.Image, null);
         }
         _imagePool.Dispose();
-        _compiler.Dispose();
         // without a window (headless) the device is kept only for the renderer that replaces this one
         // (DisposeForReplacement): a plain Dispose there ends the session and destroys it
         if (_options.KeepDevice && (_options.Surface != null || _disposingForReplacement) && !_deviceLost)

@@ -3,7 +3,6 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
-using System.Text.RegularExpressions;
 using VitaSharp.Core.Util;
 using VitaSharp.Renderer.Vulkan;
 
@@ -12,16 +11,15 @@ namespace VitaSharp.PerfTools.Mali;
 /// <summary>
 /// Estimates the GPU time of replayed frames on a Mali GPU. Every draw is counted by the renderer (vertices from the
 /// dump, fragments from a precise occlusion query: VulkanRenderer.DrawCost.cs); the module the translator wrote for each of
-/// its shaders (the GLSL where it wrote none) goes through Arm's Mali Offline Compiler (malioc), cached per shader; a draw costs fragments x the
+/// its shaders goes through Arm's Mali Offline Compiler (malioc), cached per shader; a draw costs fragments x the
 /// fragment shader's bound cycles + vertices x the vertex shader's (position + varying variants), spread over the GPU's
-/// cores at its clock, plus the frame's tile load/store bytes over the memory bandwidth. The fp16 what-if recompiles
-/// the shaders with the GXP's half-precision values (and, as an upper bound, every fragment float) relaxed to mediump.
+/// cores at its clock, plus the frame's tile load/store bytes over the memory bandwidth.
 /// See docs/notes/mobile-gpu.md ("Mali cost estimator").
 /// </summary>
 internal sealed class MaliCost(MaliCost.Settings s)
 {
     public sealed record Settings(string Core, string Malioc, string CacheDir, string OutDir, double Mhz, double Cores, double Gbps, double Scale,
-        long FirstFrame, long LastFrame, bool Fp16WhatIf);
+        long FirstFrame, long LastFrame);
 
     private static readonly CultureInfo s_inv = CultureInfo.InvariantCulture;
     private static readonly string[] s_units = ["arith_total", "load_store", "varying", "texture"];
@@ -98,42 +96,34 @@ internal sealed class MaliCost(MaliCost.Settings s)
         _copies = r.DrawCostCopies.Where(c => c.Present >= s.FirstFrame && c.Present <= s.LastFrame).ToList();
     }
 
-    // =========================================================== GLSL variants (what-if)
-
-    /// <summary>Upper bound: every float of a fragment shader mediump (would break 32-bit values; cost only).</summary>
-    internal static string RelaxAll(string glsl)
-    {
-        int nl = glsl.IndexOf('\n');
-        return nl < 0 ? glsl : glsl[..(nl + 1)] + "precision mediump float;\n" + glsl[(nl + 1)..];
-    }
-
     // =========================================================== malioc
 
     private readonly ConcurrentDictionary<string, Lazy<Stats>> _compiled = new();
 
-    private Stats Compile(ulong hash, ulong hint, bool vertex, string variant, ToolShader shader)
+    private Stats Compile(ulong hash, ulong hint, ToolShader? shader)
     {
-        if (shader.Content.Length == 0)
+        if (shader?.Spirv is not { } module || shader.MaliocRefusal != null)
         {
-            return new Stats(new double[4], -1, false, 100, 0, 0, "no GLSL");
+            return new Stats(new double[4], -1, false, 100, 0, 0, shader?.MaliocRefusal ?? "not kept by the renderer");
         }
-        // the source's own hash in the name: a generator or what-if change compiles again
-        string textHash = Convert.ToHexStringLower(System.Security.Cryptography.SHA1.HashData(shader.Content))[..8];
-        string name = $"{hash:x16}_{hint:x16}{(variant.Length > 0 ? "_" + variant : "")}_{textHash}";
+
+        // the module's own hash in the name: a generator change compiles again
+        string moduleHash = Convert.ToHexStringLower(System.Security.Cryptography.SHA1.HashData(module))[..8];
+        string name = $"{hash:x16}_{hint:x16}_{moduleHash}";
         // one malioc run per name (two workers may ask for the same shader at once)
-        return _compiled.GetOrAdd(name, n => new Lazy<Stats>(() => CompileOnce(n, shader))).Value;
+        return _compiled.GetOrAdd(name, n => new Lazy<Stats>(() => CompileOnce(shader.FileName(n), n, module))).Value;
     }
 
-    private Stats CompileOnce(string name, ToolShader shader)
+    private Stats CompileOnce(string file, string name, byte[] module)
     {
-        string src = Path.Combine(_cacheDir, shader.FileName(name)), json = Path.Combine(_cacheDir, name + ".json");
+        string src = Path.Combine(_cacheDir, file), json = Path.Combine(_cacheDir, name + ".json");
         if (File.Exists(json))
         {
             return Parse(File.ReadAllText(json));
         }
 
         // .vert.spv and .frag.spv: malioc finds the stage and the entry point in the module (its user guide, "Compiling Vulkan shaders")
-        File.WriteAllBytes(src, shader.Content);
+        File.WriteAllBytes(src, module);
         var psi = new ProcessStartInfo(s.Malioc) { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, CreateNoWindow = true };
         foreach (string? a in new[] { "-c", s.Core, "--vulkan", "--format", "json", src })
         {
@@ -275,48 +265,26 @@ internal sealed class MaliCost(MaliCost.Settings s)
         }
 
         var keys = draws.SelectMany(d => new[] { (d.VsHash, d.VsHint, true), (d.FsHash, d.FsHint, false) }).Distinct().ToList();
-        string[] variants = s.Fp16WhatIf ? ["", "half", "allmp"] : [""];
-        var stats = new ConcurrentDictionary<(ulong, ulong, bool, string), Stats>();
+        var stats = new ConcurrentDictionary<(ulong, ulong, bool), Stats>();
         var sw = Stopwatch.StartNew();
         // two malioc processes at a time (CPU cap)
-        Parallel.ForEach(keys.SelectMany(k => variants.Where(v => v != "allmp" || !k.Item3).Select(v => (k, v))), new ParallelOptions { MaxDegreeOfParallelism = 2 }, kv =>
+        Parallel.ForEach(keys, new ParallelOptions { MaxDegreeOfParallelism = 2 }, key =>
         {
-            ((ulong h, ulong hint, bool vertex), string? v) = kv;
-            ToolShader? shader = _shaders.GetValueOrDefault((h, hint, vertex));
-            if (shader != null && shader.MaliocTakesTheModule(editsText: s.Fp16WhatIf))
-            {
-                stats[(h, hint, vertex, v)] = Compile(h, hint, vertex, "", shader);
-                return;
-            }
-
-            string glsl = shader?.Glsl ?? "";
-            // Mali Bifrost/Valhall has no clip distances (the device path is FarPlaneDiscard) and malioc crashes on them
-            if (vertex)
-            {
-                glsl = Regex.Replace(glsl, @"^\s*gl_ClipDistance\[\d\] = [^;]*;\r?\n", "", RegexOptions.Multiline);
-            }
-
-            string src = v switch
-            {
-                "half" => VitaSharp.Core.Gxm.Shader.ShaderGenerator.RelaxHalf(glsl),
-                "allmp" => RelaxAll(glsl),
-                _ => glsl
-            };
-            // a variant identical to the base shader compiles under the base name
-            stats[(h, hint, vertex, v)] = Compile(h, hint, vertex, src == glsl ? "" : v, new ToolShader(null, src, null, vertex));
+            (ulong hash, ulong hint, bool _) = key;
+            stats[key] = Compile(hash, hint, _shaders.GetValueOrDefault(key));
         });
-        Stats S(ulong h, ulong hint, bool vertex, string v) => stats.TryGetValue((h, hint, vertex, v), out Stats? st) ? st : stats[(h, hint, vertex, "")];
-        sb.AppendLine($"{keys.Count} shaders ({keys.Count(k => k.Item3)} vertex, {keys.Count(k => !k.Item3)} fragment; {keys.Count(k => _shaders.GetValueOrDefault(k)?.MaliocTakesTheModule(s.Fp16WhatIf) == true)} as the translator's SPIR-V, the others as GLSL), malioc {sw.Elapsed.TotalSeconds:F1} s (cached in {_cacheDir})");
-        foreach (((ulong, ulong, bool) k, Stats st) e in keys.Select(k => (k, st: S(k.Item1, k.Item2, k.Item3, ""))).Where(x => x.st.Error != null).Take(10))
+        Stats S(ulong h, ulong hint, bool vertex) => stats[(h, hint, vertex)];
+        sb.AppendLine($"{keys.Count} shaders ({keys.Count(k => k.Item3)} vertex, {keys.Count(k => !k.Item3)} fragment; {keys.Count(k => _shaders.GetValueOrDefault(k) is { MaliocRefusal: null })} of them a module malioc takes), malioc {sw.Elapsed.TotalSeconds:F1} s (cached in {_cacheDir})");
+        foreach (((ulong, ulong, bool) k, Stats st) e in keys.Select(k => (k, st: S(k.Item1, k.Item2, k.Item3))).Where(x => x.st.Error != null).Take(10))
         {
             sb.AppendLine($"  malioc failed on {e.k.Item1:x16}/{e.k.Item2:x16} {(e.k.Item3 ? "vert" : "frag")}: {e.st.Error}");
         }
 
         double cyclesPerMs = s.Cores * s.Mhz * 1000 / s.Scale;
-        DrawCost Cost(DrawCostRecord drawCostRecord, string v)
+        DrawCost Cost(DrawCostRecord drawCostRecord)
         {
-            Stats vs = S(drawCostRecord.VsHash, drawCostRecord.VsHint, true, v == "allmp" ? "" : v);
-            Stats fs = S(drawCostRecord.FsHash, drawCostRecord.FsHint, false, v);
+            Stats vs = S(drawCostRecord.VsHash, drawCostRecord.VsHint, true);
+            Stats fs = S(drawCostRecord.FsHash, drawCostRecord.FsHint, false);
             // unmeasured (a programmable-blending draw split into pieces with a visibility test): a quarter of the target
             double frags = drawCostRecord.Samples < 0 ? (double)drawCostRecord.RtW * drawCostRecord.RtH * 0.25 : (double)drawCostRecord.Samples / Math.Max(1, drawCostRecord.SampleCount);
             return new DrawCost(drawCostRecord, drawCostRecord.Vertices * vs.BoundCycles / cyclesPerMs, frags * fs.BoundCycles / cyclesPerMs, vs, fs);
@@ -325,34 +293,26 @@ internal sealed class MaliCost(MaliCost.Settings s)
 
         var frames = draws.GroupBy(d => d.Present).OrderBy(g => g.Key).ToList();
         sb.AppendLine();
-        sb.AppendLine("frame  draws  unmeasured  vertices   fragments   vertex ms  fragment ms  tile MB (load/store)  tile ms  Mali ms" + (s.Fp16WhatIf ? "  | fp16 half: ms (saving)  | all-fragment mediump: ms" : ""));
-        var totals = new List<(long Present, double Ms, double Half, double All)>();
+        sb.AppendLine("frame  draws  unmeasured  vertices   fragments   vertex ms  fragment ms  tile MB (load/store)  tile ms  Mali ms");
+        var totals = new List<(long Present, double Ms)>();
         foreach (IGrouping<long, DrawCostRecord>? g in frames)
         {
-            var c = g.Select(d => Cost(d, "")).ToList();
+            var c = g.Select(d => Cost(d)).ToList();
             double vms = c.Sum(x => x.VsMs), fms = c.Sum(x => x.FsMs), tms = TileMs(g.Key);
             double ms = vms + fms + tms;
-            double half = s.Fp16WhatIf ? g.Sum(d => Cost(d, "half").Ms) + tms : ms, all = s.Fp16WhatIf ? g.Sum(d => Cost(d, "allmp").Ms) + tms : ms;
             (long LoadBytes, long StoreBytes) t = _tile.GetValueOrDefault(g.Key);
-            totals.Add((g.Key, ms, half, all));
-            sb.Append(s_inv, $"{g.Key,5} {g.Count(),6} {g.Count(d => d.Samples < 0),11} {g.Sum(d => d.Vertices),9} {g.Sum(d => Math.Max(0, d.Samples) / (double)Math.Max(1, d.SampleCount)),11:F0} {vms,11:F2} {fms,12:F2} {t.LoadBytes / 1048576.0,9:F1}/{t.StoreBytes / 1048576.0,-9:F1} {tms,9:F2} {ms,8:F2}");
-            sb.AppendLine(s.Fp16WhatIf ? string.Create(s_inv, $"  | {half,8:F2} ({(ms - half) / Math.Max(ms, 1e-9) * 100,5:F1}%)    | {all,8:F2}") : "");
+            totals.Add((g.Key, ms));
+            sb.AppendLine(s_inv, $"{g.Key,5} {g.Count(),6} {g.Count(d => d.Samples < 0),11} {g.Sum(d => d.Vertices),9} {g.Sum(d => Math.Max(0, d.Samples) / (double)Math.Max(1, d.SampleCount)),11:F0} {vms,11:F2} {fms,12:F2} {t.LoadBytes / 1048576.0,9:F1}/{t.StoreBytes / 1048576.0,-9:F1} {tms,9:F2} {ms,8:F2}");
         }
         double avg = totals.Average(t => t.Ms);
-        sb.Append(s_inv, $"average {avg:F2} ms over {totals.Count} frames");
-        if (s.Fp16WhatIf)
-        {
-            double avgHalf = totals.Average(t => t.Half), avgAll = totals.Average(t => t.All);
-            sb.Append(s_inv, $"; fp16 on half registers {avgHalf:F2} ms ({(avg - avgHalf) / avg * 100:F1}% less); every fragment float mediump {avgAll:F2} ms ({(avg - avgAll) / avg * 100:F1}% less, upper bound)");
-        }
-        sb.AppendLine();
+        sb.AppendLine(s_inv, $"average {avg:F2} ms over {totals.Count} frames");
         var inRange = totals.Select(t => t.Present).ToHashSet();
         long allLoad = _tile.Where(k => inRange.Contains(k.Key)).Sum(k => k.Value.LoadBytes), allStore = _tile.Where(k => inRange.Contains(k.Key)).Sum(k => k.Value.StoreBytes);
         sb.AppendLine(s_inv, $"tile load/store bytes, all frames: {allLoad / 1048576.0:F1} MB load, {allStore / 1048576.0:F1} MB store ({(allLoad + allStore) / 1048576.0 / totals.Count:F1} MB per frame)");
 
         // the most expensive frame's top draws
-        (long Present, double Ms, double Half, double All) worst = totals.MaxBy(t => t.Ms);
-        var top = frames.First(g => g.Key == worst.Present).Select(d => Cost(d, "")).OrderByDescending(x => x.Ms).Take(10).ToList();
+        (long Present, double Ms) worst = totals.MaxBy(t => t.Ms);
+        var top = frames.First(g => g.Key == worst.Present).Select(d => Cost(d)).OrderByDescending(x => x.Ms).Take(10).ToList();
         sb.AppendLine();
         sb.AppendLine(s_inv, $"top 10 draws of frame {worst.Present} ({worst.Ms:F2} ms):");
         sb.AppendLine("  draw   ms     %   vertices  fragments  stage bound  vs hash           fs hash           fs cycles A/LS/V/T");
@@ -368,7 +328,7 @@ internal sealed class MaliCost(MaliCost.Settings s)
         var tsv = new StringBuilder("present\tdraw\tscene\tprim\tindices\tunique\tfragments\tvs\tfs\tvertex_ms\tfragment_ms\n");
         foreach (DrawCostRecord d in draws)
         {
-            DrawCost c = Cost(d, "");
+            DrawCost c = Cost(d);
             tsv.Append(s_inv, $"{d.Present}\t{d.Serial}\t{d.Scene}\t{d.PrimitiveType}\t{d.Vertices}\t{d.UniqueVertices}\t{(d.Samples < 0 ? -1 : d.Samples / Math.Max(1, d.SampleCount))}\t{d.VsHash:x16}\t{d.FsHash:x16}\t{c.VsMs:F4}\t{c.FsMs:F4}\n");
         }
 
@@ -376,7 +336,7 @@ internal sealed class MaliCost(MaliCost.Settings s)
         File.WriteAllText(Path.Combine(s.OutDir, "draws.tsv"), tsv.ToString());
 
         // the draws with the most vertex work in that frame: how many shader invocations the indices really need
-        var frameCosts = frames.First(g => g.Key == worst.Present).Select(d => Cost(d, "")).ToList();
+        var frameCosts = frames.First(g => g.Key == worst.Present).Select(d => Cost(d)).ToList();
         long heavyScene = frameCosts.GroupBy(x => x.D.Scene).OrderByDescending(g => g.Sum(x => x.VsMs)).First().Key;
         // the heaviest draws, then the lightest of the scene with the most vertex work (a draw's fixed cost on the GPU)
         var vtop = frameCosts.OrderByDescending(x => x.VsMs).Take(20)
@@ -406,12 +366,12 @@ internal sealed class MaliCost(MaliCost.Settings s)
 
         // shaders that spill or run below full occupancy, weighted by their share of the estimate
         var share = new Dictionary<(ulong, ulong, bool), double>();
-        foreach (DrawCost? x in draws.Select(d => Cost(d, "")))
+        foreach (DrawCost? x in draws.Select(d => Cost(d)))
         {
             share[(x.D.VsHash, x.D.VsHint, true)] = share.GetValueOrDefault((x.D.VsHash, x.D.VsHint, true)) + x.VsMs;
             share[(x.D.FsHash, x.D.FsHint, false)] = share.GetValueOrDefault((x.D.FsHash, x.D.FsHint, false)) + x.FsMs;
         }
-        var bad = keys.Select(k => (k, st: S(k.Item1, k.Item2, k.Item3, ""))).Where(x => x.st.Spills || x.st.Occupancy < 100).OrderByDescending(x => share.GetValueOrDefault(x.k)).ToList();
+        var bad = keys.Select(k => (k, st: S(k.Item1, k.Item2, k.Item3))).Where(x => x.st.Spills || x.st.Occupancy < 100).OrderByDescending(x => share.GetValueOrDefault(x.k)).ToList();
         sb.AppendLine();
         sb.AppendLine($"shaders that spill or run at reduced occupancy: {bad.Count} of {keys.Count}");
         foreach (((ulong, ulong, bool) k, Stats? st) in bad.Take(20))
@@ -419,12 +379,7 @@ internal sealed class MaliCost(MaliCost.Settings s)
             sb.AppendLine(s_inv, $"  {k.Item1:x16}/{k.Item2:x16} {(k.Item3 ? "vert" : "frag")}: {(st.Spills ? "spills, " : "")}occupancy {st.Occupancy}%, {st.WorkRegisters} work registers, {share.GetValueOrDefault(k) / totals.Count:F3} ms per frame");
         }
 
-        ReportScenes(sb, draws.Select(d => Cost(d, "")).ToList(), totals.Count);
-
-        if (s.Fp16WhatIf)
-        {
-            sb.AppendLine($"fp16 what-if: {keys.Count(k => S(k.Item1, k.Item2, k.Item3, "half").Fp16 > S(k.Item1, k.Item2, k.Item3, "").Fp16)} of {keys.Count} shaders gain 16-bit arithmetic from the half-register relaxation");
-        }
+        ReportScenes(sb, draws.Select(d => Cost(d)).ToList(), totals.Count);
 
         Write(sb);
     }

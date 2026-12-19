@@ -27,7 +27,7 @@ internal sealed partial class PixelModule
 
     private PixelModule(GeneratedShader shader)
     {
-        Assert.True(shader.Spirv != null, $"by GLSL: {shader.GlslReason}");
+        Assert.True(shader.Spirv != null, $"not translated: {shader.GlslReason}");
         Shader = shader;
         Reader = SpirvReader.Read(shader.Spirv);
     }

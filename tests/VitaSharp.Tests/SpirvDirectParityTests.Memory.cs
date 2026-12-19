@@ -201,7 +201,7 @@ public sealed partial class SpirvDirectParityTests
         foreach (string name in s_comparedMemoryPrograms)
         {
             GeneratedShader shader = Direct(s_memoryPrograms[name], s_noHints, options);
-            Assert.True(shader.Spirv != null, $"{name} by GLSL: {shader.GlslReason}");
+            Assert.True(shader.Spirv != null, $"{name} not translated: {shader.GlslReason}");
             modules.Add((name, scene.Spirv(new GxpProgram(s_memoryPrograms[name], 0x81000000), s_noHints, shader), shader.Spirv));
         }
 
@@ -228,7 +228,7 @@ public sealed partial class SpirvDirectParityTests
         foreach (string name in s_memoryPrograms.Keys)
         {
             GeneratedShader shader = Direct(s_memoryPrograms[name], s_noHints, s_options with { VectorLoads = true });
-            Assert.True(shader.Spirv != null, $"{name} by GLSL: {shader.GlslReason}");
+            Assert.True(shader.Spirv != null, $"{name} not translated: {shader.GlslReason}");
             // the programs of the index registers read constants only: no buffer, no binding
             if (Operands(shader.Spirv, 71).Any(operands => operands[1] == BindingDecoration))
             {
@@ -332,7 +332,7 @@ public sealed partial class SpirvDirectParityTests
     /// <summary>One frame for each program; every shader is the translator's and no pipeline is refused.</summary>
     private List<byte[]> RenderPrograms(byte[][] programs, DrawFrame draw, Func<ShaderGenerator.DeviceOptions, ShaderGenerator.DeviceOptions> adjust, FrozenShaders.Scene? reference)
     {
-        List<byte[]> images = RenderFrames(direct: true, out string report, gpuQuirks: "", programs.Length, (harness, workload, gxm) =>
+        List<byte[]> images = RenderFrames(out string report, gpuQuirks: "", programs.Length, (harness, workload, gxm) =>
         {
             uint texture = workload.Textures[workload.TextureFormats.IndexOf(TexBase.U8U8U8U8)];
             uint triangle = RendererNearPlaneTests.Triangle(harness, 0.5f, [1, 1, 1]);
@@ -342,7 +342,7 @@ public sealed partial class SpirvDirectParityTests
                 draw(harness, workload, gxm, created, i, triangle, texture);
             }
         }, adjust, reference: reference);
-        AssertShaderPath($"direct ({programs.Length + 5} direct, 0 by GLSL)", report); // with the vertex program and the workload's four
+        AssertShaderPath($"direct ({programs.Length + 5} direct, 0 not translated)", report); // with the vertex program and the workload's four
         Assert.Contains(", 0 refused by the driver;", report);
         return images;
     }
@@ -388,8 +388,8 @@ public sealed partial class SpirvDirectParityTests
         using IDisposable driver = SoftwareVulkan.Use();
         byte[][] programs = StorePrograms();
         using var workersHeld = new ManualResetEventSlim(false);
-        Render(programs, direct: true, out string report, draw: StoreScene, workersHeld: workersHeld);
-        AssertShaderPath($"direct ({programs.Length + 5} direct, 0 by GLSL)", report); // with the vertex program and the workload's four
+        Render(programs, out string report, draw: StoreScene, workersHeld: workersHeld);
+        AssertShaderPath($"direct ({programs.Length + 5} direct, 0 not translated)", report); // with the vertex program and the workload's four
     }
 
     /// <summary>Each storing program, then a program that reads the word it stored (a 16- and an 8-bit store share the

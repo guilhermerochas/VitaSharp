@@ -328,12 +328,12 @@ public sealed unsafe partial class VulkanRenderer
     {
         try
         {
-            return ToolShader.Of(ShaderGenerator.Generate(program, hints(), _generatorOptions, _spirvDirect));
+            return ToolShader.Of(ShaderGenerator.Generate(program, hints(), _generatorOptions, spirvDirect: true));
         }
         catch (Exception e)
         {
             Log.WarnOnce($"cost-gen-{program.Hash:x16}", $"[cost] shader {program.Hash:x16} not translated again: {e.Message}");
-            return new ToolShader(null, "", null, program.IsVertex);
+            return new ToolShader(null, e.Message, program.IsVertex);
         }
     }
 

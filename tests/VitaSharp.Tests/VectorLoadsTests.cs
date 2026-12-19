@@ -198,7 +198,7 @@ public sealed class VectorLoadsTests
             // the banks in the order the reader names them
             Bank[] banks = [Bank.PrimAttr, Bank.SecAttr, Bank.Temp, Bank.Output, Bank.FpInternal];
             byte[]? spirv = emitter.Build(vertex: false, banks.ToDictionary(bank => bank, _ => 16));
-            Assert.True(spirv != null, $"by GLSL: {emitter.Unsupported}");
+            Assert.True(spirv != null, $"not translated: {emitter.Unsupported}");
             return SpirvReader.Read(spirv);
         }
         finally

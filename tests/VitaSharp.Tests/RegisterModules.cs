@@ -20,7 +20,7 @@ internal static class RegisterModules
     /// <summary>The module of a shader; one the translator leaves to the GLSL compiler fails with its reason.</summary>
     public static SpirvReader Read(GeneratedShader shader)
     {
-        Assert.True(shader.Spirv != null, $"by GLSL: {shader.GlslReason}");
+        Assert.True(shader.Spirv != null, $"not translated: {shader.GlslReason}");
         return SpirvReader.Read(shader.Spirv);
     }
 

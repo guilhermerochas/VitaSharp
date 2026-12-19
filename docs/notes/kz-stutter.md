@@ -30,25 +30,15 @@ Remaining cold hitches: the mission-load burst (~3.3 s, ~30 s of worker CPU for 
 loading frames that are present warm too (boot, menu transitions, level load: gpuIdle/jit/fileIo/texUpload).
 
 ## What the branch changes
-- shaderc optimisation level defaults to Zero (`VITASHARP_SHADERC_OPT=perf|size|zero`); the level is part of the
-  .spv disk cache name. spirv-opt was ~85% of the GLSL->SPIR-V time; O0 SPIR-V costs the driver ~20% more per
-  pipeline.
-- `VITASHARP_SHADER_SPIRV_DIRECT` (default 1; on Android 0): the translator writes the SPIR-V of the shaders it fully covers,
-  without shaderc; the rest goes through GLSL, and the log and the F8 report count both and say why. The path is part
-  of the shader pack key.
-  A read or a value with no valid form (SMP with a reserved number of coordinates, a third coordinate over a 2D texture,
-  KILL in a vertex program) does not send a shader to GLSL: the module is written without it, with a warning in the log and
-  in the F8 table. Three coordinates over a sampler without a name (a program without symbols) are a cube read.
-  The `shader path` line names, for each shader left to GLSL, everything that keeps it there ("instruction VLDST +
-  texture read 3"), and counts the shaders under that set. Covered: the float and integer arithmetic, bitwise
-  instructions, integer multiply-adds, tests, masks and conditional moves, control flow, the fragment depth, every
-  vertex attribute form, the mapped uniform buffer pointer, the point coordinate, the facing register and the raw
-  colour outputs. Still GLSL: textures (SMP), memory (VLDST), framebuffer fetch, index registers, C10 and the pixel
-  position registers.
-- The shaderc library is loaded by the first shader that is really compiled (or by the warm-up at renderer start, which
-  only runs with `VITASHARP_SHADER_SPIRV_DIRECT=0`). The `[shadercache] session` line and the F8 report's "Shader
-  times" line say whether the process loaded it, when, and the first shader that needed it ("shaderc library: ...").
-- Per-thread shaderc compilers (the old global lock serialised all compiles).
+- The translator writes the SPIR-V of every shader itself; there is no GLSL and no shader compiler in the emulator (shaderc,
+  with its spirv-opt, was most of the time of a new shader when this was measured). `VITASHARP_SHADER_SPIRV_DIRECT=0`,
+  `VITASHARP_SHADER_FP16=half` and `VITASHARP_SHADERC_WARM=0` are accepted with a warning in the log and do nothing.
+- A read or a value with no valid form (SMP with a reserved number of coordinates, a third coordinate over a 2D texture,
+  KILL in a vertex program) is left out of the module, with a warning in the log and in the F8 table. Three coordinates over a
+  sampler without a name (a program without symbols) are a cube read. A shader that cannot be translated at all is not drawn:
+  the `shader path` line counts it under its reason.
+- `VITASHARP_SHADERC_OPT=perf|size|zero` (`--shaderc-opt`) only chooses which embedded modules of the renderer's own shaders are
+  used; it is still part of the shader pack's key, so that older packs stay valid.
 - Prefetch (`VulkanRenderer.AsyncShaders.cs`): `IGpuBackend.Prefetch` runs on the submitting thread for every
   command. Draws with unknown modules queue translation+compile jobs to 4 workers; each new draw signature queues a
   pipeline job that predicts the pipeline key from the last BeginScene (format, gamma view, native MSAA samples)

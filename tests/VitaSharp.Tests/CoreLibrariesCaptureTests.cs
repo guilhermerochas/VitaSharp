@@ -24,11 +24,10 @@ public sealed class CoreLibrariesCaptureTests(GuestMemoryFixture fixture) : IDis
     public void TheCaptureHasEachNativeLibrary()
     {
         string[] lines = Lines();
-        Assert.Equal(4, lines.Length);
+        Assert.Equal(3, lines.Length);
         Assert.Matches(@"^library: SQLite 3\.\d+\.\d+, from (inside the core|next to the core|the system)$", lines[0]);
-        Assert.StartsWith("library: shaderc", lines[1], StringComparison.Ordinal);
-        Assert.StartsWith("library: FFmpeg", lines[2], StringComparison.Ordinal);
-        Assert.StartsWith("library: OpenAL", lines[3], StringComparison.Ordinal);
+        Assert.StartsWith("library: FFmpeg", lines[1], StringComparison.Ordinal);
+        Assert.StartsWith("library: OpenAL", lines[2], StringComparison.Ordinal);
     }
 
     [Fact]
