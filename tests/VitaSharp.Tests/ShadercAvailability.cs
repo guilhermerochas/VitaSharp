@@ -27,7 +27,28 @@ public static class ShadercAvailability
 
     private static readonly Lazy<string?> s_reason = new(Probe);
 
-    public static string? SkipReason => s_reason.Value;
+    /// <summary>The reason of <see cref="Without"/> on the thread that called it.</summary>
+    [ThreadStatic]
+    private static string? s_without;
+
+    public static string? SkipReason => s_without ?? s_reason.Value;
+
+    /// <summary>Until it is disposed this thread sees a computer without shaderc: <see cref="SkipReason"/> is
+    /// <paramref name="reason"/>. Only for what asks this class (the attributes); the loader is not changed.</summary>
+    internal static IDisposable Without(string reason)
+    {
+        var restore = new Restore(s_without);
+        s_without = reason;
+        return restore;
+    }
+
+    private sealed class Restore(string? before) : IDisposable
+    {
+        public void Dispose()
+        {
+            s_without = before;
+        }
+    }
 
     /// <summary>Loads shaderc as the renderer does (once per process: the library stays loaded) and returns null, or why
     /// it cannot be loaded.</summary>
