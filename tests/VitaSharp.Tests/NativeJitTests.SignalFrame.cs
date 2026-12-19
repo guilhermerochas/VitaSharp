@@ -27,6 +27,13 @@ public sealed unsafe partial class NativeJitTests
 
     private static readonly Lazy<(FaultFrame Store, FaultFrame Load)?> s_faultFrames = new(ReadFaultFrames);
 
+    /// <summary>
+    /// The bits of <see cref="CpuState.AbortStatus"/> a test compares with the interpreter's: all of them, except the write
+    /// bit under a qemu-user whose signal frame has no ESR record. Without qemu a missing record is a failure.
+    /// </summary>
+    private static uint ComparedStatusBits =>
+        Arm64Runner.Native && HostCodeCoherence.QemuVersion != null && s_faultFrames.Value is { Store.Esr: null } ? ~DataAborts.WriteNotRead : ~0u;
+
     private static (FaultFrame Store, FaultFrame Load)? ReadFaultFrames()
     {
         if (!Arm64Runner.Native || OperatingSystem.IsWindows() || Arm64Runner.SkipReason != null || !HostFaultAborts.Supported || !HostFaultAborts.EnsureInstalled())

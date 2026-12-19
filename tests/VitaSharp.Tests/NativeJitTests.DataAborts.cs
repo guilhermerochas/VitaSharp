@@ -84,7 +84,7 @@ public sealed unsafe partial class NativeJitTests
 
     /// <summary>The armed block faults with the state from before the faulting instruction; with a mapped base it
     /// matches the interpreter without guards exactly.</summary>
-    private void CheckDataAborts(string backend, BlockRunner run)
+    private void CheckDataAborts(string backend, BlockRunner run, uint statusBits = ~0u)
     {
         EnsureGuestPages();
         Assert.Equal(0, GuestMemory.MappedTable(GuestMemory.Base)[AbortTestAddress >> 12]);
@@ -115,7 +115,7 @@ public sealed unsafe partial class NativeJitTests
             Assert.Equal(CodeBase + 6, s->R[15]);
             Assert.Equal(CodeBase + 6, s->SvcPc);
             Assert.Equal(AbortTestAddress, s->AbortAddr);
-            Assert.Equal(DataAborts.TranslationFault | DataAborts.WriteNotRead, s->AbortStatus);
+            Assert.Equal((DataAborts.TranslationFault | DataAborts.WriteNotRead) & statusBits, s->AbortStatus & statusBits);
             Assert.Equal(7u, s->R[0]);
             Assert.Equal(AbortTestAddress, s->R[1]);
             Assert.Equal((0u, 1u, 1u, 0u), (s->N, s->Z, s->C, s->V));
@@ -209,7 +209,7 @@ public sealed unsafe partial class NativeJitTests
     public void NativeArm64RaisesPreciseDataAborts()
     {
         using IArm64Runner sb = Arm64Runner.Create();
-        CheckDataAborts("arm64", (s, b) => RunArm64(sb, s, NativeArm64Compiler.Instance.Compile(b, sb.Stubs)!.NativeEntry));
+        CheckDataAborts("arm64", (s, b) => RunArm64(sb, s, NativeArm64Compiler.Instance.Compile(b, sb.Stubs)!.NativeEntry), ComparedStatusBits);
     }
 
     /// <summary>Without a data abort handler the translation is what it always was: no guard op in the IR (no cost),
