@@ -356,6 +356,7 @@ pending ones it lists.
 | Service | State | From |
 |---|---|---|
 | Touch, front and rear | works | `RETRO_DEVICE_POINTER`, several fingers. Rear panel: RetroPad R2 held, or the right mouse button (as the desktop) |
+| Touch with the controller's touchpad | works | DualShock 4 and DualSense, read by the core itself (The controller's touchpad, below); core option `vitasharp_touchpad`, on by default |
 | Motion | works | sensor interface, turned on when the game first reads motion, or for the AR cards. Without sensors: the keypad and the middle mouse button (Tilting, below) |
 | Vibration (PS TV) | works | rumble interface |
 | Cameras, AR cards | works | the PC's webcam (`VitaSharp.HostDevices`, shared with the desktop), opened by the game. The AR cards have the desktop's controls and panel (AR cards, below) |
@@ -383,6 +384,30 @@ next to it, or the system's. Without one the microphone is silent and the log sa
 A Native AOT build finds webcams through Media Foundation on Windows, as the desktop's does (no DirectShow). After the menu
 no key is held (`CoreDevices.Update`): the frontend does not tell the core what was released in it. A frontend
 that lies idle in its menu keeps an open microphone or camera open until the game closes it.
+
+#### The controller's touchpad
+
+libretro has no touchpad, so the core reads the one of a DualShock 4 or DualSense itself, with the desktop's rule
+(`InputMapper.AddTouchpad`): a finger touches the screen at the same place, L2 held moves it to the rear panel and R2 to both, and the
+one that is used so is not a button of the game, nor the AR cards', meanwhile. L2 and R2 are the first player's, as the frontend gives them.
+
+- `HidTouchpads` (`VitaSharp.HostDevices`) reads the controllers' HID input reports (`TouchpadReport`). It is not SDL, as on the
+  desktop: the core stays one file, RetroArch can have an SDL of its own in the same process, and SDL writes to the controllers it
+  opens. Nothing is sent to a controller here, and each is opened for reading, shared with the frontend.
+- The places of the fingers in each report are the Linux driver's (`drivers/hid/hid-playstation.c`), the size of the touchpad is SDL's
+  (1920x920 and 1920x1070; the driver has 942 and 1080 lines), so a finger is where the desktop app puts it. The checksum of the
+  full Bluetooth reports is not checked.
+- No library to install: `cfgmgr32` and `kernel32` on Windows, `/sys/class/hidraw` and `/dev/hidraw*` on Linux (they need a udev rule,
+  docs/libretro-install.md), IOKit on macOS.
+- A thread looks for controllers every two seconds and each one has a thread that waits for its reports. `retro_run` only copies the
+  last fingers. A controller that comes back is found again.
+- Over Bluetooth a controller sends short reports without the touchpad until a program asks for the full ones. Linux' driver does.
+  On Windows the core does not: the controller then stays in that mode, and DirectInput, which RetroArch uses for it, cannot read it.
+- A program that gives the controller to games as another one can hide it or keep it for itself: the log says that there is none, or
+  that it cannot be opened.
+- An open dialog has the fingers first, as with the pointer.
+- The lines `libretro: touchpad:` of the log say which controller was found or why there is no touchpad, and have the first ten
+  touches with their panel and whether a dialog took them. The capture's report has the same as it is at that moment.
 
 #### Tilting
 

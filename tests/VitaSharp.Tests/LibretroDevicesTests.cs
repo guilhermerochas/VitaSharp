@@ -8,6 +8,7 @@ using VitaSharp.Core;
 using VitaSharp.Core.Host;
 using VitaSharp.Core.Host.ArCards;
 using VitaSharp.Core.Util;
+using VitaSharp.HostDevices;
 using VitaSharp.Libretro;
 
 namespace VitaSharp.Tests;
@@ -47,6 +48,7 @@ public sealed unsafe partial class LibretroDevicesTests : IDisposable
     private readonly IDisposable _noVulkan = SoftwareVulkan.Without();
     private readonly Func<AdhocMedium?> _startAdhoc = CoreDevices.StartAdhoc;
     private readonly Func<Func<string, nint>?> _loadOpenAl = CoreDevices.LoadOpenAl;
+    private readonly Func<Action<string>, ITouchpadSource?> _startTouchpad = CoreTouchpad.StartSource;
 
     public LibretroDevicesTests(GuestMemoryFixture fixture)
     {
@@ -70,6 +72,7 @@ public sealed unsafe partial class LibretroDevicesTests : IDisposable
         HostPointer.IsShown = static () => true; // whatever is on this computer's screen
         HostPointer.IsHeld = static _ => false;
         CoreDevices.LoadOpenAl = static () => throw new InvalidOperationException("the computer's microphone is not for tests");
+        CoreTouchpad.StartSource = static _ => null; // the computer's controllers are not for tests
         Set("retro_set_environment", (nint)(delegate* unmanaged[Cdecl]<uint, void*, byte>)&Environment);
         Set("retro_set_input_state", (nint)(delegate* unmanaged[Cdecl]<uint, uint, uint, uint, short>)&InputState);
         Set("retro_set_video_refresh", 0);
@@ -85,6 +88,7 @@ public sealed unsafe partial class LibretroDevicesTests : IDisposable
         Set("retro_set_input_state", 0);
         CoreDevices.StartAdhoc = _startAdhoc;
         CoreDevices.LoadOpenAl = _loadOpenAl;
+        CoreTouchpad.StartSource = _startTouchpad;
         HostPointer.IsShown = _isShown;
         HostPointer.IsHeld = _isHeld;
         HostPointer.Place = _place;

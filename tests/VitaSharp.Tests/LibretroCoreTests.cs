@@ -14,6 +14,7 @@ using VitaSharp.Core.Package;
 using VitaSharp.Core.RetroArch;
 using VitaSharp.Core.Storage;
 using VitaSharp.Core.Util;
+using VitaSharp.HostDevices;
 using VitaSharp.Libretro;
 using VitaSharp.Renderer.Vulkan;
 
@@ -57,6 +58,7 @@ public sealed unsafe partial class LibretroCoreTests : IDisposable
     private readonly nint _systemDirectory;
     private readonly GuestMemoryFixture _fixture;
     private readonly string? _shadercFolder = ShadercLoader.LibraryFolder;
+    private readonly Func<Action<string>, ITouchpadSource?> _startTouchpad = CoreTouchpad.StartSource;
     // no Vulkan driver is found while it lives: these tests never use the GPU of the computer
     private readonly IDisposable _noVulkan = SoftwareVulkan.Without();
 
@@ -69,6 +71,7 @@ public sealed unsafe partial class LibretroCoreTests : IDisposable
         Directory.CreateDirectory(_root);
         _systemDirectory = Marshal.StringToCoTaskMemUTF8(_root);
         s_systemDirectory = _systemDirectory;
+        CoreTouchpad.StartSource = static _ => null; // the computer's controllers are not for tests
         s_libretroPath = 0;
         s_takesPixelFormat = true;
         s_pixelFormat = -1;
@@ -95,6 +98,7 @@ public sealed unsafe partial class LibretroCoreTests : IDisposable
         Call("retro_deinit");
         ((delegate* unmanaged[Cdecl]<nint, void>)Function("retro_set_environment"))(0);
         ShadercLoader.LibraryFolder = _shadercFolder;
+        CoreTouchpad.StartSource = _startTouchpad;
         _noVulkan.Dispose();
         Marshal.FreeCoTaskMem(_systemDirectory);
         TempFolder.DeleteQuietly(_root);

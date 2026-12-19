@@ -14,6 +14,7 @@ internal static unsafe class CoreOptions
     public const string ArCards = "vitasharp_ar_cards";
     public const string Location = "vitasharp_location";
     public const string Adhoc = "vitasharp_adhoc_lan";
+    public const string Touchpad = "vitasharp_touchpad";
     public const string KeyboardMouse = "vitasharp_keyboard_mouse";
     public const string Pointer = "vitasharp_pointer";
     public const string MouseStick = "vitasharp_mouse_stick";
@@ -40,6 +41,7 @@ internal static unsafe class CoreOptions
         new(Location, "Location", "CoreOptionLocationDetail", true, ("none", "LocationOff"), ("system", "CoreOptionLocationSystem")),
         new(Adhoc, "AdhocLan", "CoreOptionAdhocDetail", true, ("off", "MOff"), ("on", "MOn")),
         new(Pointer, "CoreOptionPointer", "CoreOptionPointerDetail", false, ("on", "MOn"), ("off", "MOff")),
+        new(Touchpad, "CoreOptionTouchpad", "CoreOptionTouchpadDetail", false, ("on", "MOn"), ("off", "MOff")),
         new(KeyboardMouse, "BluetoothKeyboardMouse", "CoreOptionKeyboardMouseDetail", true, ("off", "MOff"), ("on", "MOn")),
         new(MouseStick, "CsHeaderMouseStick", "CoreOptionMouseStickDetail", false, ("off", "CsOff"), ("right", "CsModeRight"), ("left", "CsModeLeft")),
         new(Capture, "CoreOptionCapture", "CoreOptionCaptureDetail", false, ("off", "MOff"), ("on", "MOn")),

@@ -206,7 +206,8 @@ internal sealed class CoreCapture : IDisposable
         }
     }
 
-    private static string Info(Emulator emulator)
+    /// <summary>What the capture's report says of this run.</summary>
+    internal static string Info(Emulator emulator)
     {
         var text = new StringBuilder();
         text.AppendLine(CultureInfo.InvariantCulture, $"build: {SaveStateFile.EmulatorVersion} (libretro core)");
@@ -214,6 +215,7 @@ internal sealed class CoreCapture : IDisposable
         text.AppendLine(CultureInfo.InvariantCulture, $"cpu: {Core.Cpu.Jit.Describe()}, {Core.Cpu.CpuCore.InstructionsPerSecond / 1_000_000} MHz pacing (0 = unpaced)");
         text.AppendLine(CultureInfo.InvariantCulture, $"debug-mode: {(DebugMode.Enabled ? "on" : "off")}");
         text.AppendLine(CultureInfo.InvariantCulture, $"frontend: internal resolution {RetroCore.InternalResolution}x");
+        text.AppendLine(CultureInfo.InvariantCulture, $"touchpad: {CoreTouchpad.Describe()}");
         if (emulator.Gpu.Backend is VulkanRenderer renderer)
         {
             foreach (string line in renderer.DescribeForDiagnostics().Split('\n'))

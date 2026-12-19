@@ -274,6 +274,33 @@ public static class InputMapper
         return v;
     }
 
+    /// <summary>Whether a finger is on the touch pad.</summary>
+    public static bool HasFinger(PadSnapshot pad) => pad.FingerDown.AsSpan().Contains(true);
+
+    /// <summary>Puts the fingers on the touch pad on the Vita's panels: the screen, the rear panel with
+    /// <paramref name="rear"/>, or the two with <paramref name="both"/>.</summary>
+    public static void AddTouchpad(ref MappedInput mapped, PadSnapshot pad, bool rear, bool both)
+    {
+        for (int finger = 0; finger < PadSnapshot.MaxFingers; finger++)
+        {
+            if (!pad.FingerDown[finger])
+            {
+                continue;
+            }
+
+            var touch = new TouchPoint(MappedInput.FingerId + finger, Math.Clamp(pad.FingerX[finger], 0f, 1f), Math.Clamp(pad.FingerY[finger], 0f, 1f));
+            if (both || !rear)
+            {
+                mapped.AddTouch(false, touch);
+            }
+
+            if (both || rear)
+            {
+                mapped.AddTouch(true, touch);
+            }
+        }
+    }
+
     /// <summary>Maps a device's current state through its profile.</summary>
     public static MappedInput Map(CompiledProfile compiledProfile, PadSnapshot? pad, IReadOnlySet<string>? keys)
     {
@@ -287,13 +314,7 @@ public static class InputMapper
         InputBinding? usedRear = null, usedBoth = null;
         if (controllerProfile.TouchpadEnabled && pad is { HasTouchpad: true })
         {
-            bool any = false;
-            for (int f = 0; f < PadSnapshot.MaxFingers; f++)
-            {
-                any |= pad.FingerDown[f];
-            }
-
-            if (any)
+            if (HasFinger(pad))
             {
                 bool rear = compiledProfile.RearModifier is { } rm && Value(rm, pad, keys) >= threshold;
                 bool both = compiledProfile.BothModifier is { } bm && Value(bm, pad, keys) >= threshold;
@@ -307,24 +328,7 @@ public static class InputMapper
                     usedBoth = compiledProfile.BothModifier;
                 }
 
-                for (int f = 0; f < PadSnapshot.MaxFingers; f++)
-                {
-                    if (!pad.FingerDown[f])
-                    {
-                        continue;
-                    }
-
-                    var t = new TouchPoint(MappedInput.FingerId + f, Math.Clamp(pad.FingerX[f], 0f, 1f), Math.Clamp(pad.FingerY[f], 0f, 1f));
-                    if (both || !rear)
-                    {
-                        r.AddTouch(false, t);
-                    }
-
-                    if (both || rear)
-                    {
-                        r.AddTouch(true, t);
-                    }
-                }
+                AddTouchpad(ref r, pad, rear, both);
             }
         }
 
