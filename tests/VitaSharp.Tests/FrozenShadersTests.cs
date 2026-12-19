@@ -65,7 +65,7 @@ public sealed class FrozenShadersTests : IDisposable
         return module;
     }
 
-    private static GeneratedShader Shader(ulong optionsRead = 0) => new() { Glsl = "", IsVertex = false, OptionsRead = optionsRead };
+    private static GeneratedShader Shader(ulong optionsRead = 0) => new() { IsVertex = false, OptionsRead = optionsRead };
 
     private static GxpProgram Program(byte[] gxp) => new(gxp, 0x81000000);
 

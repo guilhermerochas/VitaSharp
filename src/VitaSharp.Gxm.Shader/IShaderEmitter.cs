@@ -1,24 +1,19 @@
 namespace VitaSharp.Core.Gxm.Shader;
 
 /// <summary>
-/// What the translator writes a shader through: typed values and the statements that use them. <see cref="GlslEmitter"/>
-/// writes GLSL; <see cref="SpirvEmitter"/> also keeps the operations, to write SPIR-V without a GLSL compiler. What has no
-/// method here yet is GLSL text (<see cref="Raw"/>, or a <see cref="Val"/> built from text): only shaderc compiles it.
+/// What the translator writes a shader through: typed values and the statements that use them. <see cref="SpirvEmitter"/>
+/// keeps their operations and writes them as SPIR-V.
 /// </summary>
 public interface IShaderEmitter
 {
-    /// <summary>The GLSL statements so far.</summary>
-    string Body { get; }
-
     /// <summary>Nesting of the current statement (1: the top level of main).</summary>
-    int Depth { get; set; }
+    int Depth { get; }
 
-    /// <summary>What is being translated, the reason reported when the shader needs GLSL.</summary>
+    /// <summary>What is being translated, named in the warnings.</summary>
     string Context { get; set; }
 
-    /// <param name="isName">the GLSL is a plain number or word (<see cref="Val.IsName"/>), not one with a sign, an exponent or a
-    /// conversion</param>
-    Val Constant(string glsl, char kind, uint bits, bool isName = true);
+    /// <param name="isName">see <see cref="Val.IsName"/>: false for a number with a sign, an exponent or a conversion</param>
+    Val Constant(char kind, uint bits, bool isName = true);
 
     /// <summary>One operator of <see cref="ShaderOp"/> (<see cref="ShaderOp.Abs"/> and after).</summary>
     Val Apply(ShaderOp op, char kind, int count, params ReadOnlySpan<Val> args);
@@ -38,13 +33,13 @@ public interface IShaderEmitter
     /// <summary>Predicate register <paramref name="index"/> (0-3), a bool.</summary>
     Val Predicate(int index);
 
-    Val Input(string name, int location, char kind, int count, bool centroid);
+    Val Input(int location, char kind, int count, bool centroid);
 
-    Val Output(string name, int location, char kind = 'f', int count = 4);
+    Val Output(int location, char kind = 'f', int count = 4);
 
     /// <summary>The one variable declared outside main that is neither input nor output: the colour while it is not (or not
     /// only) the stage's output.</summary>
-    Val Global(string name, char kind, int count);
+    Val Global(char kind, int count);
 
     Val BuiltIn(ShaderBuiltIn builtIn);
 
@@ -72,9 +67,8 @@ public interface IShaderEmitter
     /// statement.</summary>
     void EndPixelInterlock(PixelImage image, Val colour);
 
-    /// <summary>The <paramref name="word"/>-th uint of the storage buffer at <paramref name="binding"/> of set 0, which the GLSL
-    /// names <paramref name="glsl"/>.</summary>
-    Val BufferWord(string glsl, int binding, int word);
+    /// <summary>The <paramref name="word"/>-th uint of the storage buffer at <paramref name="binding"/> of set 0.</summary>
+    Val BufferWord(int binding, int word);
 
     /// <summary>Index register <paramref name="index"/> (0 or 1, <c>idx</c>), an int.</summary>
     Val IndexRegister(int index);
@@ -105,12 +99,11 @@ public interface IShaderEmitter
     void StoreMemory(Val address, Val value, int bits);
 
     /// <summary>Combines the uint <paramref name="value"/> into the <paramref name="index"/>-th uint of the writable storage
-    /// buffer at <paramref name="binding"/> of set 0, which the GLSL names <paramref name="glsl"/>, as one atomic operation. A
-    /// shader has one such buffer at most.</summary>
-    void UpdateWord(string glsl, int binding, Val index, Val value, WordUpdate update);
+    /// buffer at <paramref name="binding"/> of set 0, as one atomic operation. A shader has one such buffer at most.</summary>
+    void UpdateWord(int binding, Val index, Val value, WordUpdate update);
 
     /// <summary>Declares a local variable holding <paramref name="value"/>.</summary>
-    Val Declare(Val value, string name);
+    Val Declare(Val value);
 
     /// <summary>Writes a variable, a register word or a component of either.</summary>
     void Assign(Val target, Val value);
@@ -121,8 +114,7 @@ public interface IShaderEmitter
 
     void If(Val condition);
 
-    /// <param name="sameLine">the GLSL closes the first part on the line of the <c>else</c></param>
-    void Else(bool sameLine = false);
+    void Else();
 
     void EndIf();
 
@@ -141,21 +133,8 @@ public interface IShaderEmitter
     /// <summary>Ends the fragment without its outputs, when <paramref name="condition"/> holds (null: always).</summary>
     void Discard(Val? condition = null);
 
-    void Comment(string text);
-
-    /// <summary>Copies uniform words to consecutive secondary attribute words from <paramref name="firstWord"/> on;
-    /// <paramref name="glsl"/> is the statement that does it.</summary>
-    void CopyUniforms(string glsl, int firstWord, IReadOnlyList<UniformWord> words);
-
-    /// <summary>A GLSL statement the module does without: what it does is in the values that follow.</summary>
-    void GlslOnly(string glsl);
-
-    /// <summary>A GLSL statement as text.</summary>
-    /// <param name="reason">what it is, when that is not the <see cref="Context"/></param>
-    void Raw(string glsl, string? reason = null);
-
-    /// <summary>A value as GLSL text: <paramref name="reason"/> is why the shader needs GLSL.</summary>
-    Val Text(string glsl, char kind, int count, string reason);
+    /// <summary>Copies uniform words to consecutive secondary attribute words from <paramref name="firstWord"/> on.</summary>
+    void CopyUniforms(int firstWord, IReadOnlyList<UniformWord> words);
 }
 
 /// <summary>How <see cref="IShaderEmitter.UpdateWord"/> combines a value with the word in the buffer.</summary>
@@ -167,32 +146,17 @@ public enum WordUpdate : byte
     Or,
 }
 
-/// <summary>The register banks' names and the text helpers both emitters share.</summary>
+/// <summary>The helpers of the translator and its emitter.</summary>
 internal static class ShaderEmitterText
 {
     public const string Components = "xyzw";
 
     public const int LoopLimit = 65536;
 
-    public static string BankName(Bank bank) => bank switch
-    {
-        Bank.Temp => "r",
-        Bank.PrimAttr => "pa",
-        Bank.Output => "o",
-        Bank.SecAttr => "sa",
-        Bank.FpInternal => "fi",
-        _ => "",
-    };
-
-    /// <summary>The banks a program can write to by number or index: the arrays of words of the shader (those with a
-    /// <see cref="BankName"/>).</summary>
+    /// <summary>The banks a program can write to by number or index: the arrays of words of the shader.</summary>
     public static bool IsRegisterBank(Bank bank) => bank is Bank.Temp or Bank.PrimAttr or Bank.Output or Bank.SecAttr or Bank.FpInternal;
 
-    /// <summary>GLSL's <c>value.components</c>.</summary>
+    /// <summary>The <paramref name="components"/> (of <c>xyzw</c>) of <paramref name="value"/>, a name when it is one.</summary>
     public static Val Swizzle(this IShaderEmitter emitter, Val value, string components) =>
-        emitter.Compose([.. components.Select(component => emitter.Component(value, Components.IndexOf(component)))], value.K).As($"{value}.{components}", value.IsName);
-
-    /// <summary>The same value with the GLSL text the shader always had, where it differs from the operators' own.</summary>
-    /// <param name="isName">the text is still a name or components of one (<see cref="Val.IsName"/>)</param>
-    public static Val As(this Val value, string glsl, bool isName = false) => value with { E = glsl, IsName = isName };
+        emitter.Compose([.. components.Select(component => emitter.Component(value, Components.IndexOf(component)))], value.K) with { IsName = value.IsName };
 }

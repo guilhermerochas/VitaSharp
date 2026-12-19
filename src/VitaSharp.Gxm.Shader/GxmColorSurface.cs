@@ -42,14 +42,6 @@ public static class GxmColorSurface
         };
     }
 
-    /// <summary>The GLSL component letter of <see cref="StoredComponent"/>.</summary>
-    public static char ComponentLetter(int component) => component switch
-    {
-        Green => 'g',
-        Alpha => 'a',
-        _ => 'r',
-    };
-
     /// <summary>
     /// The write mask and blend that apply the guest's <paramref name="mask"/> and <paramref name="blend"/> of the stored
     /// component to the red channel of the host's one-channel image (the shader writes that component to red). For

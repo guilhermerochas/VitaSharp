@@ -1,12 +1,11 @@
 namespace VitaSharp.Core.Gxm.Shader;
 
 /// <summary>
-/// Keeps the operations behind the GLSL text and writes them as SPIR-V, the way glslang's unoptimised output has them
-/// (register banks as private arrays, a load and a store per statement), so the pixels are the same. The register banks'
-/// sizes are known only at the end of the translation: the statements are recorded and written by <see cref="Build"/>.
-/// What is only GLSL text by intent (<see cref="Raw"/>) is noted in <see cref="Unsupported"/>, the reasons the shader needs
-/// shaderc. Anything else with no operation does not cost the shader: it is left out, reads zero and is a warning
-/// (<see cref="LeftOut"/>).
+/// Keeps the operations of the program and writes them as SPIR-V, the way glslang's unoptimised output has them (register
+/// banks as private arrays, a load and a store per statement). The register banks' sizes are known only at the end of the
+/// translation: the statements are recorded and written by <see cref="Build"/>. What has no operation does not cost the
+/// shader: it is left out, reads zero and is a warning (<see cref="LeftOut"/>). What leaves the shader without a module is
+/// in <see cref="Unsupported"/>.
 /// </summary>
 internal sealed partial class SpirvEmitter : IShaderEmitter
 {
@@ -41,12 +40,10 @@ internal sealed partial class SpirvEmitter : IShaderEmitter
     [ThreadStatic]
     private static SpirvModuleBuilder? s_builder;
 
-    private readonly GlslEmitter _glsl = new();
     private readonly List<Statement> _statements = [];
     private readonly List<ShaderExpression> _temporaries = [];
     private readonly SortedSet<string> _notCovered = new(StringComparer.Ordinal);
     private readonly SortedSet<string> _leftOut = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, string> _textReasons = new(StringComparer.Ordinal); // GLSL of Text values, their reasons
     private int _clipDistances;
 
     // while building
@@ -55,45 +52,42 @@ internal sealed partial class SpirvEmitter : IShaderEmitter
     private readonly Dictionary<int, (uint Variable, uint Length)> _uniformBuffers = []; // by binding; length 0: not asked yet
     private SpirvModuleBuilder _module = null!;
 
-    public string Body => _glsl.Body;
-
-    public int Depth
-    {
-        get => _glsl.Depth;
-        set => _glsl.Depth = value;
-    }
+    public int Depth { get; private set; } = 1;
 
     public string Context { get; set; } = "";
 
-    /// <summary>Everything in this shader that needs the GLSL compiler, in alphabetical order, or null while all of it has an
-    /// operation.</summary>
+    /// <summary>A statement uses a value unpacked from two halves (<see cref="ShaderOp.UnpackHalf"/>).</summary>
+    public bool UnpacksHalves { get; private set; }
+
+    /// <summary>Everything that leaves this shader without a module, in alphabetical order, or null while nothing does.</summary>
     public string? Unsupported => _notCovered.Count == 0 ? null : string.Join(" + ", _notCovered);
 
-    /// <summary>Notes why the shader needs the GLSL compiler (each reason once).</summary>
+    /// <summary>Notes why the shader gets no module (each reason once).</summary>
     public void NotCovered(string reason) => _notCovered.Add(reason);
 
     /// <summary>The warnings about what the module does not have: the program's other instructions are all there.</summary>
     public IReadOnlyCollection<string> LeftOut => _leftOut;
 
-    /// <summary>Notes that <paramref name="value"/> has no operation: the reasons of the <see cref="Text"/> values in it need the
-    /// GLSL compiler, anything else is left out of the module.</summary>
-    private void LeaveOut(Val value)
+    /// <summary>Notes that something the program does has no operation.</summary>
+    private void LeaveOut() => _leftOut.Add($"{Context}: a part with no operation is left out (0)");
+
+    /// <summary>Notes what the statement being written uses.</summary>
+    private void Use(Val value) => UnpacksHalves |= value.UnpacksHalf;
+
+    private static bool AnyUnpacksHalf(ReadOnlySpan<Val> values)
     {
-        bool found = false;
-        foreach ((string glsl, string reason) in _textReasons)
+        foreach (Val value in values)
         {
-            if (value.E.Contains(glsl, StringComparison.Ordinal))
+            if (value.UnpacksHalf)
             {
-                NotCovered(reason);
-                found = true;
+                return true;
             }
         }
 
-        if (!found)
-        {
-            _leftOut.Add($"{Context}: a part with no operation is left out (0)");
-        }
+        return false;
     }
+
+    private static Val Name(char kind, int count) => new(kind, count) { IsName = true };
 
     /// <summary>The operation of <paramref name="value"/> as <paramref name="count"/> components of <paramref name="kind"/>;
     /// zero, with a warning, when it has none.</summary>
@@ -104,7 +98,7 @@ internal sealed partial class SpirvEmitter : IShaderEmitter
             return fitted;
         }
 
-        LeaveOut(value);
+        LeaveOut();
         return Filled(0, kind, count);
     }
 
@@ -128,10 +122,10 @@ internal sealed partial class SpirvEmitter : IShaderEmitter
         return count <= 1 ? scalar : new ShaderExpression(ShaderOp.Splat, kind, count, [scalar]);
     }
 
-    private static Val With(Val text, ShaderOp op, ShaderExpression[] args, uint data = 0, int index = 0) =>
-        text with { Node = new ShaderExpression(op, text.K, text.N, args, data, index) };
+    private static Val With(Val value, ShaderOp op, ShaderExpression[] args, uint data = 0, int index = 0) =>
+        value with { Node = new ShaderExpression(op, value.K, value.N, args, data, index) };
 
-    /// <summary>The operations of <paramref name="values"/>, or null when one of them is only text.</summary>
+    /// <summary>The operations of <paramref name="values"/>, or null when one of them has none.</summary>
     private static ShaderExpression[]? Nodes(ReadOnlySpan<Val> values)
     {
         var nodes = new ShaderExpression[values.Length];
@@ -148,12 +142,12 @@ internal sealed partial class SpirvEmitter : IShaderEmitter
         return nodes;
     }
 
-    public Val Constant(string glsl, char kind, uint bits, bool isName = true) => With(_glsl.Constant(glsl, kind, bits, isName), ShaderOp.Constant, [], bits);
+    public Val Constant(char kind, uint bits, bool isName = true) => With(new Val(kind, 1) { IsName = isName }, ShaderOp.Constant, [], bits);
 
     public Val Apply(ShaderOp op, char kind, int count, params ReadOnlySpan<Val> args)
     {
-        Val text = _glsl.Apply(op, kind, count, args);
-        return Nodes(args) is { } nodes && (!MixesTypes(op, args) || Unify(op, text, nodes)) ? With(text, op, nodes) : text;
+        var result = new Val(kind, count) { UnpacksHalf = op == ShaderOp.UnpackHalf || AnyUnpacksHalf(args) };
+        return Nodes(args) is { } nodes && (!MixesTypes(op, args) || Unify(op, result, nodes)) ? With(result, op, nodes) : result;
     }
 
     /// <summary>GLSL spreads a scalar operand over a vector one, converts an int one to uint and takes the first component
@@ -231,134 +225,133 @@ internal sealed partial class SpirvEmitter : IShaderEmitter
 
     public Val Convert(Val value, char kind)
     {
-        Val text = _glsl.Convert(value, kind);
+        var result = new Val(kind, value.N) { UnpacksHalf = value.UnpacksHalf };
         if (value.Node is not { } node)
         {
-            return text;
+            return result;
         }
 
         if (node.Kind != 'b')
         {
-            return With(text, ShaderOp.Convert, [node]);
+            return With(result, ShaderOp.Convert, [node]);
         }
 
         // a bool is the number 1 or 0
         uint one = kind == 'f' ? BitConverter.SingleToUInt32Bits(1f) : 1;
-        return kind == 'b' ? text with { Node = node } : With(text, ShaderOp.Select, [node, Filled(one, kind, node.Count), Filled(0, kind, node.Count)]);
+        return kind == 'b' ? result with { Node = node } : With(result, ShaderOp.Select, [node, Filled(one, kind, node.Count), Filled(0, kind, node.Count)]);
     }
 
     public Val Splat(Val scalar, int count)
     {
-        Val text = _glsl.Splat(scalar, count);
-        return count > 1 && scalar.Node is { } node ? With(text, ShaderOp.Splat, [node]) : text;
+        if (count == 1)
+        {
+            return scalar;
+        }
+
+        var result = new Val(scalar.K, count) { UnpacksHalf = scalar.UnpacksHalf };
+        return count > 1 && scalar.Node is { } node ? With(result, ShaderOp.Splat, [node]) : result;
     }
 
     public Val Compose(IReadOnlyList<Val> components, char kind)
     {
-        Val text = _glsl.Compose(components, kind);
-        if (Nodes([.. components]) is not { } nodes)
+        Val[] parts = [.. components];
+        var result = new Val(kind, parts.Length) { IsName = parts.Length == 1 && parts[0].IsName, UnpacksHalf = AnyUnpacksHalf(parts) };
+        if (Nodes(parts) is not { } nodes)
         {
-            return text;
+            return result;
         }
 
         for (int i = 0; i < nodes.Length; i++)
         {
             if (nodes[i].Count != 1 || Fitted(nodes[i], kind) is not { } component)
             {
-                return text;
+                return result;
             }
 
             nodes[i] = component;
         }
 
-        return nodes.Length == 1 ? text with { Node = nodes[0] } : With(text, ShaderOp.Compose, nodes);
+        return nodes.Length == 1 ? result with { Node = nodes[0] } : With(result, ShaderOp.Compose, nodes);
     }
 
     public Val Component(Val value, int index)
     {
-        Val text = _glsl.Component(value, index);
-        return value.N > 1 && value.Node is { } node ? With(text, ShaderOp.Component, [node], index: Math.Min(index, value.N - 1)) : text;
+        if (value.N == 1)
+        {
+            return value;
+        }
+
+        ArgumentOutOfRangeException.ThrowIfZero(value.N, nameof(value)); // the program is refused, not drawn with a made up value
+        var result = new Val(value.K, 1) { IsName = value.IsName, UnpacksHalf = value.UnpacksHalf };
+        return value.Node is { } node ? With(result, ShaderOp.Component, [node], index: Math.Min(index, value.N - 1)) : result;
     }
 
-    public Val Word(Bank bank, int word) => With(_glsl.Word(bank, word), ShaderOp.Word, [], (uint)bank, word);
+    public Val Word(Bank bank, int word) => With(Name('f', 1), ShaderOp.Word, [], (uint)bank, word);
 
-    public Val Input(string name, int location, char kind, int count, bool centroid) =>
-        With(_glsl.Input(name, location, kind, count, centroid), ShaderOp.Input, [], (uint)location, centroid ? 1 : 0);
+    public Val Input(int location, char kind, int count, bool centroid) =>
+        With(Name(kind, count), ShaderOp.Input, [], (uint)location, centroid ? 1 : 0);
 
-    public Val Output(string name, int location, char kind = 'f', int count = 4) =>
-        With(_glsl.Output(name, location, kind, count), ShaderOp.Output, [], (uint)location);
+    public Val Output(int location, char kind = 'f', int count = 4) =>
+        With(Name(kind, count), ShaderOp.Output, [], (uint)location);
 
-    public Val BuiltIn(ShaderBuiltIn builtIn) => With(_glsl.BuiltIn(builtIn), ShaderOp.BuiltIn, [], (uint)builtIn);
+    public Val BuiltIn(ShaderBuiltIn builtIn)
+    {
+        Val value = builtIn switch
+        {
+            ShaderBuiltIn.Position or ShaderBuiltIn.FragCoord => Name('f', 4),
+            ShaderBuiltIn.PointCoord => Name('f', 2),
+            ShaderBuiltIn.PointSize or ShaderBuiltIn.FragDepth => Name('f', 1),
+            ShaderBuiltIn.FrontFacing => Name('b', 1),
+            _ => Name('i', 1),
+        };
+        return With(value, ShaderOp.BuiltIn, [], (uint)builtIn);
+    }
 
     public Val ClipDistance(int index)
     {
         _clipDistances = Math.Max(_clipDistances, index + 1);
-        return With(_glsl.ClipDistance(index), ShaderOp.ClipDistance, [], index: index);
+        return With(Name('f', 1), ShaderOp.ClipDistance, [], index: index);
     }
 
-    public Val RenderInfo(RenderInfoField field) => With(_glsl.RenderInfo(field), ShaderOp.RenderInfo, [], index: (int)field);
+    public Val RenderInfo(RenderInfoField field) => With(Name('f', 1), ShaderOp.RenderInfo, [], index: (int)field);
 
-    public Val Declare(Val value, string name)
+    public Val Declare(Val value)
     {
-        Val declared = With(_glsl.Declare(value, name), ShaderOp.Temporary, [], (uint)_temporaries.Count);
+        Val declared = With(Name(value.K, value.N), ShaderOp.Temporary, [], (uint)_temporaries.Count);
         _temporaries.Add(declared.Node!);
         Record(declared, value);
         return declared;
     }
 
-    public void Assign(Val target, Val value)
-    {
-        _glsl.Assign(target, value);
-        Record(target, value);
-    }
+    public void Assign(Val target, Val value) => Record(target, value);
 
     private void Record(Val target, Val value)
     {
+        Use(target);
+        Use(value);
         if (target.Node is { } to)
         {
             _statements.Add(new Statement(StatementKind.Assign, to, NodeOf(value, to.Kind, to.Count)));
         }
         else
         {
-            LeaveOut(target);
+            LeaveOut();
         }
     }
 
-    public void ClearBank(Bank bank)
-    {
-        _glsl.ClearBank(bank);
-        _statements.Add(new Statement(StatementKind.ClearBank, Bank: bank));
-    }
+    public void ClearBank(Bank bank) => _statements.Add(new Statement(StatementKind.ClearBank, Bank: bank));
 
-    public void Comment(string text) => _glsl.Comment(text);
-
-    public void CopyUniforms(string glsl, int firstWord, IReadOnlyList<UniformWord> words)
+    public void CopyUniforms(int firstWord, IReadOnlyList<UniformWord> words)
     {
-        _glsl.CopyUniforms(glsl, firstWord, words);
         for (int i = 0; i < words.Count; i++)
         {
             _statements.Add(new Statement(StatementKind.CopyUniform, Word(Bank.SecAttr, firstWord + i).Node, Uniform: words[i]));
         }
     }
 
-    public void GlslOnly(string glsl) => _glsl.Raw(glsl);
-
-    public void Raw(string glsl, string? reason = null)
-    {
-        _glsl.Raw(glsl);
-        NotCovered(reason ?? Context);
-    }
-
-    // a value without an operation: the reason counts once something written uses it (a value read and dropped does not)
-    public Val Text(string glsl, char kind, int count, string reason)
-    {
-        _textReasons.TryAdd(glsl, reason);
-        return _glsl.Text(glsl, kind, count, reason);
-    }
-
     // ------------------------------------------------------------------ SPIR-V
 
-    /// <summary>The module, or null when the shader needs GLSL (<see cref="Unsupported"/>).</summary>
+    /// <summary>The module, or null when the shader gets none (<see cref="Unsupported"/>).</summary>
     /// <param name="bankSizes">vec4 registers of each bank</param>
     /// <param name="earlyTests">the fragment's depth and stencil tests run before it (a program that stores to memory)</param>
     public byte[]? Build(bool vertex, IReadOnlyDictionary<Bank, int> bankSizes, bool earlyTests = false)
@@ -392,7 +385,7 @@ internal sealed partial class SpirvEmitter : IShaderEmitter
             _variables[(ShaderOp.Temporary, temporary.Data)] = new Variable(_module.LocalVariable(type), SpirvStorage.Function);
         }
 
-        // the GLSL has these two start at zero in their declarations
+        // these two start at zero
         Clear(Bank.PrimAttr, bankSizes);
         Clear(Bank.SecAttr, bankSizes);
         ClearPredicates();

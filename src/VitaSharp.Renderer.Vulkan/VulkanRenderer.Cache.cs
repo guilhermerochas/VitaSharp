@@ -686,7 +686,6 @@ public sealed unsafe partial class VulkanRenderer
 
         var gen = new GeneratedShader
         {
-            Glsl = "",
             IsVertex = vertex,
             UsesFragColor = (flags & 2) != 0,
             WritesDepth = (flags & 4) != 0,

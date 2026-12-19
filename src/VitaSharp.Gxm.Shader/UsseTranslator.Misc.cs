@@ -99,7 +99,7 @@ public sealed partial class UsseTranslator
         bool eq = zeroTest == 1;
         if (signTest == 3)
         {
-            return _emitter.Constant("true", 'b', 1);
+            return _emitter.Constant('b', 1);
         }
 
         ShaderOp comparison = signTest switch
@@ -112,11 +112,7 @@ public sealed partial class UsseTranslator
     }
 
     /// <summary>A comparison of two values, by component.</summary>
-    private Val Compare(ShaderOp comparison, Val left, Val right)
-    {
-        Val test = _emitter.Apply(comparison, 'b', left.N, left, right);
-        return left.N == 1 ? test.As($"({test})") : test;
-    }
+    private Val Compare(ShaderOp comparison, Val left, Val right) => _emitter.Apply(comparison, 'b', left.N, left, right);
 
     private void Vtst(UsseInst i)
     {
@@ -149,7 +145,7 @@ public sealed partial class UsseTranslator
         pred.Bank = Bank.Predicate;
         pred.Num = (int)i['n'];
         Val res = TestImpl(op, isSub, src1, src2, (int)i['z'], (int)i['i'], loadMask, out Val alu);
-        Store(pred, res.N == 1 ? res : new Val($"any({res})", 'b', 1), 1);
+        Store(pred, res.N == 1 ? res : new Val('b', 1) { UnpacksHalf = res.UnpacksHalf }, 1);
         // test_wben: the ALU result the test was made on is also written to the destination register (channel chan_cc),
         // in the test's data type. Vita3K ignores this; Skullgirls' sprite programs depend on it: VTST.F16
         // "i0.x * 8.0 < 0" with writeback to r0.x, then FRC/floor of r0.x (as F16) pick the palette ramp column. Without
@@ -289,7 +285,7 @@ public sealed partial class UsseTranslator
                 if (i.Bit('i'))
                 {
                     Val inverted = Bitwise(ShaderOp.Complement, s2);
-                    s2 = dt == DataType.UInt16 ? LowHalf(inverted) : inverted.As($"({inverted})");
+                    s2 = dt == DataType.UInt16 ? LowHalf(inverted) : inverted;
                 }
             }
             Val a = Load(src1, 1, RepeatOffset(src1, r, RepeatMode.Slmsi));
@@ -300,7 +296,7 @@ public sealed partial class UsseTranslator
                 VOp.Xor => Bitwise(ShaderOp.Xor, a, s2),
                 VOp.Shl => Bitwise(ShaderOp.ShiftLeft, a, s2),
                 VOp.Shr => Bitwise(ShaderOp.ShiftRight, a, s2),
-                VOp.Asr => _emitter.Convert(_emitter.Apply(ShaderOp.SignedShiftRight, 'i', 1, a, s2), 'u').As($"uint(int({a}) >> int({s2}))"),
+                VOp.Asr => _emitter.Convert(_emitter.Apply(ShaderOp.SignedShiftRight, 'i', 1, a, s2), 'u'),
                 _ => RotateLeft(a, Bitwise(ShaderOp.And, s2, Literal(31u))),
             };
             int destOff = RepeatOffset(dest, r, RepeatMode.Slmsi);
@@ -316,7 +312,7 @@ public sealed partial class UsseTranslator
 
     private Val Bitwise(ShaderOp op, params ReadOnlySpan<Val> args) => _emitter.Apply(op, 'u', 1, args);
 
-    private Val LowHalf(Val value) => Bitwise(ShaderOp.And, value, _emitter.Constant("0xFFFFu", 'u', 0xFFFF));
+    private Val LowHalf(Val value) => Bitwise(ShaderOp.And, value, _emitter.Constant('u', 0xFFFF));
 
     /// <param name="count">0 to 31</param>
     private Val RotateLeft(Val value, Val count)
@@ -546,7 +542,7 @@ public sealed partial class UsseTranslator
             Val add = Load(src0, 0b1111, RepeatOffset(src0, r, RepeatMode.Slmsi));
             Val product = _emitter.Apply(ShaderOp.Multiply, 'u', 4, m1, m2);
             Val result = i.Bit('k')
-                ? _emitter.Apply(ShaderOp.Subtract, 'u', 4, product, add).As($"({m1} * {m2} - {add})")
+                ? _emitter.Apply(ShaderOp.Subtract, 'u', 4, product, add)
                 : _emitter.Apply(ShaderOp.MultiplyAdd, 'u', 4, m1, m2, add);
             Store(dest, result, 0b1111, RepeatOffset(dest, r, RepeatMode.Slmsi));
         }

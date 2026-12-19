@@ -420,8 +420,7 @@ public sealed partial class SpirvDirectParityTests
         Assert.Equal([names[0], names[1]], names.Where((_, i) => !frozen[i].SequenceEqual(direct[i])));
     }
 
-    /// <summary>The GLSL of the dynR_/dynW_ helpers, and a module where a switch picks the component, never a computed
-    /// index.</summary>
+    /// <summary>A switch picks the component, never a computed index.</summary>
     [Fact]
     public void TheSwitchOperationNamesEveryComponentByAConstant()
     {
@@ -429,12 +428,10 @@ public sealed partial class SpirvDirectParityTests
         var emitter = new SpirvEmitter();
         emitter.ClearIndexRegisters();
         Val index = emitter.IndexRegister(1);
-        emitter.AssignBySwitch(Bank.Temp, index, emitter.Constant("1.0", 'f', BitConverter.SingleToUInt32Bits(1f)));
+        emitter.AssignBySwitch(Bank.Temp, index, emitter.Constant('f', BitConverter.SingleToUInt32Bits(1f)));
         Val read = emitter.WordBySwitch(Bank.Temp, index);
-        emitter.Assign(emitter.Output("out_color", 0), emitter.Splat(read, 4));
+        emitter.Assign(emitter.Output(0), emitter.Splat(read, 4));
 
-        Assert.Equal("dynR_r(idx[1])", read.E);
-        Assert.Contains("dynW_r(idx[1], 1.0);", emitter.Body, StringComparison.Ordinal);
         byte[]? module = emitter.Build(vertex: false, new Dictionary<Bank, int> { [Bank.PrimAttr] = 8, [Bank.SecAttr] = 8, [Bank.Temp] = 64, [Bank.Output] = 8, [Bank.FpInternal] = 8 });
         Assert.True(module != null, emitter.Unsupported);
         Assert.Equal("", Validator() is { } validator ? Validate(validator, module) : "");

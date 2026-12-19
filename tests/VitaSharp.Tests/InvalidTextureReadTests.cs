@@ -221,9 +221,9 @@ public sealed class InvalidTextureReadTests(GuestMemoryFixture fx)
     public void TheEmitterWritesWhatHasNoOperation()
     {
         var emitter = new SpirvEmitter { Context = "test" };
-        Val one = emitter.Constant("1.0", 'f', BitConverter.SingleToUInt32Bits(1f));
-        Val integer = emitter.Constant("2", 'i', 2);
-        Val colour = emitter.Output("out_color", 0);
+        Val one = emitter.Constant('f', BitConverter.SingleToUInt32Bits(1f));
+        Val integer = emitter.Constant('i', 2);
+        Val colour = emitter.Output(0);
         Val vector = emitter.Splat(one, 4);
         Val isLess = emitter.Apply(ShaderOp.Less, 'b', 1, one, one);
         emitter.Assign(colour, emitter.Apply(ShaderOp.Add, 'f', 4, vector, one));

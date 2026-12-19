@@ -13,8 +13,15 @@ public sealed partial class UsseTranslator
     /// <see cref="ReinterpretedTexel"/>.</summary>
     internal readonly Dictionary<uint, uint> ReinterpretHints = [];
 
-    /// <summary>A read at <paramref name="uv"/> through the function <see cref="ShaderGenerator.RtFetchHelper"/> writes: the
-    /// same operations, one for each of its statements (there is why), with its names.</summary>
+    /// <summary>
+    /// Samples a reinterpreted render target at <paramref name="uv"/>, above native the way nearest sampling does at native resolution.
+    /// A game computes the texel of such a pass for native pixels: Resistance offsets its uv by half a U8x4 texel so it
+    /// lands on the centre of the first half of each F16x4 pixel. Upscaled, the same uv lands on texel edges (2x) or on
+    /// the other half (3x, 4x), and the bytes decode as another value. Like PCSX2's sample_depth (texelFetch of the
+    /// native texel, times the scale factor), this computes the native texel the hardware would read for the
+    /// native pixel this fragment belongs to (the uv moved back to that pixel's centre with the screen-space
+    /// derivatives), then reads that texel's copy in the scaled alias at the fragment's sub-pixel position.
+    /// </summary>
     internal Val ReinterpretedTexel(SamplerUse sampler, Val uv)
     {
         uint hint = ReinterpretHints[sampler.Index];
@@ -25,40 +32,40 @@ public sealed partial class UsseTranslator
         Val FloorToInt(Val value) => _emitter.Convert(_emitter.Apply(ShaderOp.Floor, 'f', 2, value), 'i');
 
         Val zero = Pair(Literal(0)), one = Pair(Literal(1)), half = SplatLiteral(0.5f, 2);
-        Val size = _emitter.Sample(ShaderOp.QuerySize, sampler, 0, Literal(0)).As("sz", isName: true);
-        Val nativeSize = _emitter.Convert(_emitter.Apply(ShaderOp.Divide, 'i', 2, size, Pair(Literal(scale))), 'f').As("nsz", isName: true);
-        Val place = Float(ShaderOp.Multiply, uv, nativeSize).As("p", isName: true);
-        Val multiplier = Pair(_emitter.RenderInfo(RenderInfoField.ResMultiplier)).As("m", isName: true);
+        Val size = _emitter.Sample(ShaderOp.QuerySize, sampler, 0, Literal(0));
+        Val nativeSize = _emitter.Convert(_emitter.Apply(ShaderOp.Divide, 'i', 2, size, Pair(Literal(scale))), 'f');
+        Val place = Float(ShaderOp.Multiply, uv, nativeSize);
+        Val multiplier = Pair(_emitter.RenderInfo(RenderInfoField.ResMultiplier));
         Val pixel = Float(ShaderOp.Divide, _emitter.Swizzle(_emitter.BuiltIn(ShaderBuiltIn.FragCoord), "xy"), multiplier);
-        Val offset = Float(ShaderOp.Subtract, _emitter.Apply(ShaderOp.Fract, 'f', 2, pixel), half).As("d", isName: true);
+        Val offset = Float(ShaderOp.Subtract, _emitter.Apply(ShaderOp.Fract, 'f', 2, pixel), half);
         Val across = Float(ShaderOp.Multiply, _emitter.Apply(ShaderOp.DerivativeX, 'f', 2, place), Pair(Comp(offset, 0)));
         Val down = Float(ShaderOp.Multiply, _emitter.Apply(ShaderOp.DerivativeY, 'f', 2, place), Pair(Comp(offset, 1)));
-        Val centre = Float(ShaderOp.Subtract, place, Float(ShaderOp.Multiply, Float(ShaderOp.Add, across, down), multiplier)).As("pc", isName: true);
+        Val centre = Float(ShaderOp.Subtract, place, Float(ShaderOp.Multiply, Float(ShaderOp.Add, across, down), multiplier));
         Val lastNative = _emitter.Apply(ShaderOp.Subtract, 'i', 2, _emitter.Convert(nativeSize, 'i'), one);
-        Val texel = _emitter.Apply(ShaderOp.Clamp, 'i', 2, FloorToInt(centre), zero, lastNative).As("t", isName: true);
+        Val texel = _emitter.Apply(ShaderOp.Clamp, 'i', 2, FloorToInt(centre), zero, lastNative);
         if (scale != 1)
         {
             Val texelsPerPixel = _emitter.Compose([Literal((float)ratio), Literal(1f)], 'f');
-            Val inside = Float(ShaderOp.Divide, Float(ShaderOp.Subtract, place, centre), texelsPerPixel).As("ds", isName: true);
+            Val inside = Float(ShaderOp.Divide, Float(ShaderOp.Subtract, place, centre), texelsPerPixel);
             Val copy = FloorToInt(Float(ShaderOp.Multiply, Float(ShaderOp.Add, inside, half), SplatLiteral(scale, 2)));
-            Val sub = _emitter.Apply(ShaderOp.Clamp, 'i', 2, copy, zero, Pair(Literal(scale - 1))).As("sub", isName: true);
+            Val sub = _emitter.Apply(ShaderOp.Clamp, 'i', 2, copy, zero, Pair(Literal(scale - 1)));
             Val column = Int(ShaderOp.Add, Int(ShaderOp.Multiply, Int(ShaderOp.Divide, Comp(texel, 0), Literal(ratio)), Literal(scale)), Comp(sub, 0));
             Val x = Int(ShaderOp.Add, Int(ShaderOp.Multiply, column, Literal(ratio)), Int(ShaderOp.Remainder, Comp(texel, 0), Literal(ratio)));
             Val y = Int(ShaderOp.Add, Int(ShaderOp.Multiply, Comp(texel, 1), Literal(scale)), Comp(sub, 1));
             texel = _emitter.Apply(ShaderOp.Clamp, 'i', 2, _emitter.Compose([x, y], 'i'), zero, _emitter.Apply(ShaderOp.Subtract, 'i', 2, size, one));
         }
 
-        return _emitter.Sample(ShaderOp.FetchTexel, sampler, 0, texel, Literal(0)).As($"{sampler.RtFetchName}({uv})");
+        return _emitter.Sample(ShaderOp.FetchTexel, sampler, 0, texel, Literal(0));
     }
 
     /// <summary>A texture fetch (port of do_fetch_texture).</summary>
     private Val FetchTexture(SamplerUse samplerUse, Val coords, DataType destType, int lodMode, Val extra1, Val extra2, int gatherComp = -1)
     {
         Val v;
-        // a reinterpreted render target above native: one texel at the native mapping (ShaderGenerator.RtFetchHelper)
+        // a reinterpreted render target above native: one texel at the native mapping (ReinterpretedTexel)
         if (samplerUse.Reinterpreted && gatherComp < 0 && !samplerUse.IsCube)
         {
-            v = ReinterpretedTexel(samplerUse, _emitter.Swizzle(coords, "xy").As($"({coords}).xy"));
+            v = ReinterpretedTexel(samplerUse, _emitter.Swizzle(coords, "xy"));
         }
         else if (gatherComp >= 0)
         {
@@ -88,7 +95,7 @@ public sealed partial class UsseTranslator
         }
 
         Val query = _emitter.Sample(ShaderOp.QueryLod, sampler, 0, coords);
-        return Comp(query, 0).As($"{query}.x");
+        return Comp(query, 0);
     }
 
     /// <summary>Where <paramref name="coords"/> falls between the four texels a linear filter reads at level <paramref name="lod"/>.</summary>
@@ -97,7 +104,7 @@ public sealed partial class UsseTranslator
         Val size = _emitter.Convert(_emitter.Sample(ShaderOp.QuerySize, sampler, 0, _emitter.Convert(lod, 'i')), 'f');
         Val texel = _emitter.Apply(ShaderOp.Multiply, 'f', 2, _emitter.Swizzle(coords, "xy"), size);
         Val corner = _emitter.Apply(ShaderOp.Subtract, 'f', 2, texel, SplatLiteral(0.5f, 2));
-        return _emitter.Apply(ShaderOp.Fract, 'f', 2, corner).As($"fract({coords}.xy * {size} - vec2(0.5))");
+        return _emitter.Apply(ShaderOp.Fract, 'f', 2, corner);
     }
 
     /// <summary>The registers of a read that cannot be made: zero, with the stores of the read itself.</summary>
@@ -178,20 +185,20 @@ public sealed partial class UsseTranslator
         Val c = Load(src0, coordMask);
         if (dim == 1)
         {
-            c = _emitter.Compose([c, Literal(0f)], 'f').As($"vec2({c}, 0.0)");
+            c = _emitter.Compose([c, Literal(0f)], 'f');
             dim = 2;
         }
         if (sampler.IsCube && dim == 2)
         {
             Warnings.Add("cube sampled with 2D coords");
-            c = _emitter.Compose([Comp(c, 0), Comp(c, 1), Literal(1f)], 'f').As($"vec3({c}, 1.0)");
+            c = _emitter.Compose([Comp(c, 0), Comp(c, 1), Literal(1f)], 'f');
         }
         // a reinterpreted target's texel is fetched by x and y: that read was always written
         bool dropsThird = FixesInvalidReads && dim == 3 && !sampler.IsCube && !(sampler.Reinterpreted && sbMode == 0);
         if (dropsThird)
         {
             Warnings.Add("SMP: 2D texture read with 3 coordinates (the third is not used)");
-            c = _emitter.Swizzle(c, "xy").As($"({c}).xy");
+            c = _emitter.Swizzle(c, "xy") with { IsName = false };
         }
 
         c = Bind(c with { N = sampler.IsCube ? 3 : dropsThird ? 2 : dim, Sources = null });
@@ -206,7 +213,7 @@ public sealed partial class UsseTranslator
             Val trilinear = _emitter.Convert(_emitter.Apply(ShaderOp.Round, 'f', 1, between), 'u');
             Val v = _emitter.Compose([Comp(position, 0), Comp(position, 1), trilinear, _emitter.Convert(lod, 'u')], 'u');
             dest.Type = DataType.UInt8;
-            Store(dest, v.As($"uvec4(uvec2(round(clamp({uv}, 0.0, 1.0) * 255.0)), uint(round(fract({lod}) * 255.0)), uint({lod}))"), 0b1111);
+            Store(dest, v, 0b1111);
             return;
         }
 
@@ -290,8 +297,7 @@ public sealed partial class UsseTranslator
                 Val right = Comp(uv, 0), bottom = Comp(uv, 1);
                 Val left = _emitter.Apply(ShaderOp.Subtract, 'f', 1, Literal(1f), right), top = _emitter.Apply(ShaderOp.Subtract, 'f', 1, Literal(1f), bottom);
                 Val Weight(Val horizontal, Val vertical) => _emitter.Apply(ShaderOp.Multiply, 'f', 1, horizontal, vertical);
-                Val coeffs = _emitter.Compose([Weight(left, top), Weight(right, top), Weight(right, bottom), Weight(left, bottom)], 'f')
-                    .As($"vec4(vec2(1.0 - {uv}.x, {uv}.x) * {uv}.y, vec2(1.0 - {uv}.x, {uv}.x) * (1.0 - {uv}.y)).zwyx");
+                Val coeffs = _emitter.Compose([Weight(left, top), Weight(right, top), Weight(right, bottom), Weight(left, bottom)], 'f');
                 dest.Type = DataType.F16;
                 Store(dest, coeffs, 0b1111);
             }
@@ -374,25 +380,24 @@ public sealed partial class UsseTranslator
             int regIndexBase = thread ? 0x1000000 : 0x10000;
             if (src1.Bank != Bank.Immediate)
             {
-                addr = _emitter.Apply(ShaderOp.Subtract, 'i', 1, addr, Literal(regIndexBase)).As($"({addr} - {regIndexBase})");
+                addr = _emitter.Apply(ShaderOp.Subtract, 'i', 1, addr, Literal(regIndexBase));
             }
 
             if (!moeExpand)
             {
-                addr = Plus(addr, Literal(4), "4");
+                addr = Plus(addr, Literal(4));
             }
 
             if (!isStore)
             {
                 Val offset = Int(Load(src2, 1));
-                addr = Plus(addr, offset, offset.E);
+                addr = Plus(addr, offset);
             }
 
             if (thread)
             {
                 UsesThreadBuffer = true;
-                Val index = _emitter.Apply(ShaderOp.ShiftRight, 'i', 1, Plus(addr, Literal(ThreadBufferBase), $"{ThreadBufferBase}"), Literal(2));
-                index = index.As($"(({addr} + {ThreadBufferBase}) >> 2)");
+                Val index = _emitter.Apply(ShaderOp.ShiftRight, 'i', 1, Plus(addr, Literal(ThreadBufferBase)), Literal(2));
                 if (isStore)
                 {
                     _emitter.Assign(_emitter.ThreadWord(index), Load(toStore, 1, storeOff));
@@ -404,7 +409,7 @@ public sealed partial class UsseTranslator
 
                 continue;
             }
-            Val baseAddr = Bind(Plus(Int(b0), addr, addr.E));
+            Val baseAddr = Bind(Plus(Int(b0), addr));
             if (isStore)
             {
                 // memory written by the program (Croixleur Sigma skins its meshes in a vertex program that stores the
@@ -433,11 +438,11 @@ public sealed partial class UsseTranslator
                 // Compile-time addresses stay word loads: the driver promotes those to uniform registers
                 for (; k + 4 <= words; k += 4)
                 {
-                    Val quad = Bind(_emitter.MemoryQuad(Plus(baseAddr, Literal(4 * k), $"{4 * k}", parenthesised: false)));
+                    Val quad = Bind(_emitter.MemoryQuad(Plus(baseAddr, Literal(4 * k))));
                     UsesVectorLoads = true;
                     for (int c = 0; c < 4; c++)
                     {
-                        Store(toStore, _emitter.Component(quad, c).As($"{quad}.{"xyzw"[c]}", quad.IsName), 1);
+                        Store(toStore, _emitter.Component(quad, c), 1);
                         toStore.Num += 1;
                     }
                 }
@@ -445,17 +450,14 @@ public sealed partial class UsseTranslator
 
             for (; k < words; k++)
             {
-                Store(toStore, _emitter.MemoryWord(Plus(baseAddr, Literal(4 * k), $"{4 * k}", parenthesised: false)), 1);
+                Store(toStore, _emitter.MemoryWord(Plus(baseAddr, Literal(4 * k))), 1);
                 toStore.Num += 1;
             }
         }
         ResetRepeatMultiplier();
     }
 
-    /// <summary><c>int(value)</c>, the text a memory address or a narrow stored value has.</summary>
-    private Val Int(Val value) => _emitter.Convert(value, 'i').As($"int({value})");
+    private Val Int(Val value) => _emitter.Convert(value, 'i');
 
-    /// <summary>first + second, written <c>(first + text)</c> (or without the parentheses).</summary>
-    private Val Plus(Val first, Val second, string text, bool parenthesised = true) =>
-        _emitter.Apply(ShaderOp.Add, 'i', 1, first, second).As(parenthesised ? $"({first} + {text})" : $"{first} + {text}");
+    private Val Plus(Val first, Val second) => _emitter.Apply(ShaderOp.Add, 'i', 1, first, second);
 }

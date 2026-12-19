@@ -25,10 +25,6 @@ public static class GlobalRegisters
     /// <summary>The pixel tile size of <see cref="TileXY"/> (and the range of <see cref="QuadrantX"/>/<see cref="TileY"/>).</summary>
     public const int TileSize = 16;
 
-    /// <summary>The pixel in guest (unscaled) coordinates, from the host fragment position: above native scale several
-    /// fragments have the same one, below it (0.75x) some guest pixels have no fragment.</summary>
-    private const string Pixel = "uvec2(gl_FragCoord.xy / rinfo.res_multiplier)";
-
     private static readonly string[] s_names =
     [
         "G0", "G1", "G2", "G3", "G4", "G5", "G6", "G7", "G8", "G9", "G10", "G11", "G12", "G13", "G14", "G15",
@@ -42,19 +38,15 @@ public static class GlobalRegisters
     /// <summary>The SGX543 name of global register <paramref name="number"/>.</summary>
     public static string Name(int number) => number >= 0 && number < s_names.Length ? s_names[number] : $"G{number}";
 
-    /// <summary>The GLSL (uint) of a pixel-position register in a fragment program, or null for the other registers.</summary>
-    public static string? PixelPositionValue(int number) => number switch
-    {
-        QuadrantX => $"({Pixel}.x & {TileSize - 1}u)",
-        TileY => $"({Pixel}.y & {TileSize - 1}u)",
-        TileXY => $"(({Pixel}.x / {TileSize}u) & 0xFFu | (({Pixel}.y / {TileSize}u) & 0xFFu) << 8)",
-        _ => null,
-    };
+    /// <summary>The register gives the pixel's position in a fragment program.</summary>
+    public static bool HasPixelPosition(int number) => number is QuadrantX or TileY or TileXY;
 
-    /// <summary>The same value with its operations, or null for the other registers.</summary>
+    /// <summary>The value (uint) of a pixel-position register in a fragment program, or null for the other registers. The pixel is in
+    /// guest (unscaled) coordinates, from the host fragment position: above native scale several fragments have the same one,
+    /// below it (0.75x) some guest pixels have no fragment.</summary>
     internal static Val? PixelPosition(IShaderEmitter emitter, int number)
     {
-        if (PixelPositionValue(number) is not { } glsl)
+        if (!HasPixelPosition(number))
         {
             return null;
         }
@@ -62,15 +54,14 @@ public static class GlobalRegisters
         Val position = emitter.Swizzle(emitter.BuiltIn(ShaderBuiltIn.FragCoord), "xy");
         Val scale = emitter.Splat(emitter.RenderInfo(RenderInfoField.ResMultiplier), 2);
         Val pixel = emitter.Convert(emitter.Apply(ShaderOp.Divide, 'f', 2, position, scale), 'u');
-        Val value = number switch
+        return number switch
         {
             QuadrantX => InTile(0),
             TileY => InTile(1),
             _ => Apply(ShaderOp.Or, Tile(0), Apply(ShaderOp.ShiftLeft, Tile(1), Number(8))),
         };
-        return value.As(glsl);
 
-        Val Number(uint number) => emitter.Constant($"{number}u", 'u', number);
+        Val Number(uint number) => emitter.Constant('u', number);
         Val Apply(ShaderOp op, Val left, Val right) => emitter.Apply(op, 'u', 1, left, right);
         Val InTile(int axis) => Apply(ShaderOp.And, emitter.Component(pixel, axis), Number(TileSize - 1));
         Val Tile(int axis) => Apply(ShaderOp.And, Apply(ShaderOp.ShiftRight, emitter.Component(pixel, axis), Number((uint)BitOperations.Log2(TileSize))), Number(0xFF));
@@ -107,7 +98,7 @@ public static class GlobalRegisters
             return "facing of the primitive";
         }
 
-        if (!pixelPositions || PixelPositionValue(number) == null)
+        if (!pixelPositions || !HasPixelPosition(number))
         {
             return "0 (no value)";
         }

@@ -1,7 +1,7 @@
 namespace VitaSharp.Core.Gxm.Shader;
 
-/// <summary>The operations an <see cref="IShaderEmitter"/> builds values from. The GLSL text of the operators is in
-/// <see cref="GlslEmitter"/>, their SPIR-V in <see cref="SpirvEmitter"/>.</summary>
+/// <summary>The operations an <see cref="IShaderEmitter"/> builds values from. Their SPIR-V is in
+/// <see cref="SpirvEmitter"/>.</summary>
 public enum ShaderOp : byte
 {
     // leaves and constructors (built by their own emitter methods)
@@ -130,7 +130,7 @@ public enum RenderInfoField
 public readonly record struct UniformWord(int Binding, int Word, bool Checked, bool Missing);
 
 /// <summary>
-/// The operation behind a <see cref="Val"/>. Evaluated where the statement that uses it stands, as the GLSL text is: a
+/// The operation behind a <see cref="Val"/>. Evaluated where the statement that uses it stands: a
 /// register named by two statements is read by each of them. Never changed after it is built.
 /// </summary>
 /// <param name="Kind">f/i/u/b, as <see cref="Val.K"/></param>

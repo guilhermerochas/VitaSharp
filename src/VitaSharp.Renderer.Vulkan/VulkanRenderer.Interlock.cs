@@ -50,7 +50,7 @@ public sealed unsafe partial class VulkanRenderer
     }
 
     /// <summary>A render target in <paramref name="format"/> gets STORAGE usage: pixel interlock is on and the format
-    /// is one the interlock shaders declare (ShaderGenerator.InterlockStorageFormat: rgba8, rgba16f).</summary>
+    /// is one the interlock shaders declare (ShaderGenerator.InterlockImageFormat: rgba8, rgba16f).</summary>
     private bool InterlockSurfaceFormat(Format format) =>
         _core.PixelInterlock && format is Format.R8G8B8A8Unorm or Format.R16G16B16A16Sfloat && StorageFormatSupported(format);
 

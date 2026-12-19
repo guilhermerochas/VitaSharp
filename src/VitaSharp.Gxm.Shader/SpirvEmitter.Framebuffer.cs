@@ -15,14 +15,14 @@ internal sealed partial class SpirvEmitter
 
     public Val ReadPixel(PixelImage image, Val sample)
     {
-        Val text = _glsl.ReadPixel(image, sample);
+        var pixel = new Val(image.Kind, 4) { UnpacksHalf = sample.UnpacksHalf };
         if (sample.Node is not { } node)
         {
-            return text;
+            return pixel;
         }
 
         _readsSampleId |= image.Multisampled && node.Op == ShaderOp.BuiltIn;
-        return With(text, ShaderOp.ReadPixel, [node], (uint)IndexOf(image));
+        return With(pixel, ShaderOp.ReadPixel, [node], (uint)IndexOf(image));
     }
 
     private int IndexOf(PixelImage image)
@@ -39,22 +39,21 @@ internal sealed partial class SpirvEmitter
 
     public Val Choose(Val condition, Val then, Val otherwise)
     {
-        Val text = _glsl.Choose(condition, then, otherwise);
-        return then.K == otherwise.K && then.N == otherwise.N && Nodes([condition, then, otherwise]) is { } nodes ? With(text, ShaderOp.Choose, nodes) : text;
+        var chosen = new Val(then.K, then.N) { UnpacksHalf = condition.UnpacksHalf || then.UnpacksHalf || otherwise.UnpacksHalf };
+        return then.K == otherwise.K && then.N == otherwise.N && Nodes([condition, then, otherwise]) is { } nodes ? With(chosen, ShaderOp.Choose, nodes) : chosen;
     }
 
-    public Val Global(string name, char kind, int count) => With(_glsl.Global(name, kind, count), ShaderOp.Global, []);
+    public Val Global(char kind, int count) => With(Name(kind, count), ShaderOp.Global, []);
 
     public void BeginPixelInterlock()
     {
         _pixelInterlock = true;
-        _glsl.BeginPixelInterlock();
         _statements.Add(new Statement(StatementKind.BeginPixelInterlock));
     }
 
     public void EndPixelInterlock(PixelImage image, Val colour)
     {
-        _glsl.EndPixelInterlock(image, colour);
+        Use(colour);
         _readsSampleId |= image.Multisampled;
         _interlockImage = IndexOf(image);
         _statements.Add(new Statement(StatementKind.EndPixelInterlock, Value: NodeOf(colour, colour.K, colour.N)));

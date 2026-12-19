@@ -194,12 +194,12 @@ public sealed class FetchInterlockTests
 
     /// <summary>The storage format follows the surface: RGBA8, F16F16F16F16 as floats or as its 16-bit halves.</summary>
     [Theory]
-    [InlineData(0x00000000u, false, "rgba8")]
-    [InlineData(0x01000000u, false, "rgba16f")]
-    [InlineData(0x01000000u, true, "rgba16ui")]
-    public void TheStorageImageFormatFollowsTheSurface(uint colorFormat, bool rawHalves, string format)
+    [InlineData(0x00000000u, false, PixelImageFormat.Rgba8)]
+    [InlineData(0x01000000u, false, PixelImageFormat.Rgba16Float)]
+    [InlineData(0x01000000u, true, PixelImageFormat.Rgba16Uint)]
+    public void TheStorageImageFormatFollowsTheSurface(uint colorFormat, bool rawHalves, PixelImageFormat format)
     {
-        Assert.Equal(format, ShaderGenerator.InterlockStorageFormat(colorFormat, rawHalves));
+        Assert.Equal(format, ShaderGenerator.InterlockImageFormat(colorFormat, rawHalves));
     }
 
     [Fact]
