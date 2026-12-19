@@ -72,6 +72,17 @@ public class AndroidNativeLibraryGuardTests
         Assert.Contains("!Exists('$(VitaSharpAdrenotoolsArm64)')", (string)target.Attribute("Condition")!);
     }
 
+    /// <summary>The app's own native libraries: libadrenotools with its hooks, and the validation layer of a diagnostic
+    /// build. The build asks for no other one.</summary>
+    [Fact]
+    public void TheAppPackagesAndAsksForNoOtherLibrary()
+    {
+        XDocument project = Project();
+        Assert.Equal(["$(VitaSharpValidationLayer)", @"..\..\third_party\android-adrenotools\libs\arm64-v8a\*.so"],
+            project.Descendants("AndroidNativeLibrary").Select(item => (string)item.Attribute("Include")!).Order(StringComparer.Ordinal));
+        Assert.DoesNotContain(Targets(project).Elements("Error"), error => (string?)error.Attribute("Code") == "VITASHARP001");
+    }
+
     [Fact]
     public void ShadercIsPackagedFromTheGuardedPath()
     {

@@ -5,8 +5,8 @@ namespace VitaSharp.Tests;
 
 /// <summary>
 /// The CI's arm64 APK check (build/AndroidApkCheck, run by build/build-android-apk.sh / .ps1): synthetic zips with the
-/// entry layout of a .NET for Android APK. The app packages libshaderc and libadrenotools only when they were built, so
-/// the build alone never fails without them; the check must.
+/// entry layout of a .NET for Android APK. The app packages libadrenotools only when it was built, so the build alone never
+/// fails without it; the check must. shaderc must not be there: the app writes its shaders as SPIR-V itself.
 /// </summary>
 public sealed class AndroidApkContentsTests : IDisposable
 {
@@ -32,7 +32,6 @@ public sealed class AndroidApkContentsTests : IDisposable
         "META-INF/MANIFEST.MF",
         "lib/arm64-v8a/libVitaSharp.Android.so",
         "lib/arm64-v8a/libe_sqlite3.so",
-        "lib/arm64-v8a/libshaderc_shared.so",
         "lib/arm64-v8a/libadrenotools.so",
         "lib/arm64-v8a/libfile_redirect_hook.so",
         "lib/arm64-v8a/libgsl_alloc_hook.so",
@@ -59,6 +58,18 @@ public sealed class AndroidApkContentsTests : IDisposable
     public void GoodApkPasses()
     {
         Assert.Empty(ApkContents.Problems(WriteZip(GoodApk())));
+    }
+
+    /// <summary>A shaderc left over from an older checkout (third_party) or brought by a package, for any ABI.</summary>
+    [Theory]
+    [InlineData("arm64-v8a")]
+    [InlineData("x86_64")]
+    public void ApkWithShadercIsRefused(string abi)
+    {
+        List<string> entries = GoodApk();
+        entries.Add($"lib/{abi}/libshaderc_shared.so");
+
+        Assert.Contains($"lib/{abi}/libshaderc_shared.so is there: the app compiles no GLSL", ApkContents.Problems(WriteZip(entries)));
     }
 
     [Fact]
