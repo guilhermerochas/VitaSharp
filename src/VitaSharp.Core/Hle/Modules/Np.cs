@@ -321,13 +321,42 @@ public sealed partial class NpManager : HleModule
     /// connect. VitaSharp has no trophy network service, so the sync is always skipped.</summary>
     [Hle("sceNpManager_A775A452", Nid = 0xA775A452, Library = "SceNpManager", Cost = HleCost.ServiceCall)] int sceNpManagerSysTrophySyncAllowed() => 0;
 
-    /// <summary>Requests 0xA0000 (int *out: NID_B24FC028), 0xA0005 (32 bytes: NID_CFAEB050), 0xB0015 (0x148 bytes:
-    /// NID_E45E4003): the system user's account record, which is empty without an account (all zero: no account id,
-    /// not signed in). Messages reads NID_B24FC028 and offers "Sign up" on 0 (an error leaves it waiting); the daily
-    /// checker, the console-information sender and the activity poster skip their PSN work.</summary>
-    [Hle("sceNpManager_B24FC028", Nid = 0xB24FC028, Library = "SceNpManager", Cost = HleCost.ServiceCall)] int sceNpManagerSysGetAccountInt(uint p) => ZeroRecord(p, 4);
+    /// <summary>(int *isBound), request 0xA0000; Content Manager's log calls it sceNpUtilIsAccountBound: 1 when the
+    /// console has an account, which the service takes from the account id being set (shell.self 3.74 0x81329E30). With 0,
+    /// Messages and Content Manager (once a PC is connected) offer "Sign up"; an error leaves Messages waiting.</summary>
+    [Hle("sceNpManager_B24FC028", Nid = 0xB24FC028, Library = "SceNpManager", Cost = HleCost.ServiceCall)]
+    int sceNpManagerSysIsAccountBound(uint isBound)
+    {
+        if (isBound == 0)
+        {
+            return MGR_INVALID_ARGUMENT;
+        }
+
+        bool signedIn = PsnAccount.Current.SignedIn;
+        Log.InfoOnce(signedIn ? "np-account-bound" : "np-account-unbound", $"the system software asked for a PSN account: {(signedIn ? "yes" : "no")}");
+        GuestMemory.W32(isBound, signedIn ? 1u : 0u);
+        return 0;
+    }
+
+    /// <summary>Request 0xA0005 (32 bytes: NID_CFAEB050): an identifier the service derives from the time, the account id
+    /// and the console's ids (shell.self 3.74 0x812214B4), for the requests to Sony's servers. Empty: the daily checker,
+    /// the console-information sender and the activity poster skip their PSN work.</summary>
     [Hle("sceNpManager_CFAEB050", Nid = 0xCFAEB050, Library = "SceNpManager", Cost = HleCost.ServiceCall)] int sceNpManagerSysGetAccountData(uint p) => ZeroRecord(p, 0x20);
-    [Hle("sceNpManager_E45E4003", Nid = 0xE45E4003, Library = "SceNpManager", Cost = HleCost.ServiceCall)] int sceNpManagerSysGetAccountInfo(uint p) => ZeroRecord(p, 0x148);
+
+    /// <summary>Request 0xB0015 (0x148 bytes: NID_E45E4003): the signed-in account's cached profile: +0 its SceNpId
+    /// (np_webapi 3.74 makes its requests with that online id), +0x38 its avatar URL (none here). Empty without an account.</summary>
+    [Hle("sceNpManager_E45E4003", Nid = 0xE45E4003, Library = "SceNpManager", Cost = HleCost.ServiceCall)]
+    int sceNpManagerSysGetAccountInfo(uint profile)
+    {
+        int result = ZeroRecord(profile, 0x148);
+        PsnAccount account = PsnAccount.Current;
+        if (result == 0 && account.SignedIn)
+        {
+            WriteNpId(profile, account.OnlineId);
+        }
+
+        return result;
+    }
 
     static int ZeroRecord(uint p, uint size)
     {
@@ -336,17 +365,53 @@ public sealed partial class NpManager : HleModule
         return 0;
     }
 
-    /// <summary>(void *info, SceNpId *npId, SceNpAccountId *accountId): request 0xB001C, three optional outputs (0x44,
-    /// 0x24 and 8 bytes; NULL ones go to a scratch buffer). Like the records above it is empty without an account (all
-    /// zero, success): the shell's trophy server job reads the account id into TRPUSER.DAT and, on an error, deletes
-    /// the file and Trophy Collection shows "Could not restore the trophy information (NP-2042-8)".</summary>
+    /// <summary>(char signInId[0x44], char password[0x24], SceNpAccountId *accountId), request 0xB001C; Content Manager's
+    /// log calls it sceNpManagerGetCredentialFromRegistry: the registry's /CONFIG/NP login_id, password and account_id
+    /// (shell.self 3.74 0x81327004), each output optional. Without an account they are empty (all zero, success): the
+    /// shell's trophy server job reads the account id into TRPUSER.DAT and, on an error, deletes the file and Trophy
+    /// Collection shows "Could not restore the trophy information (NP-2042-8)". With one, Content Manager gives the
+    /// account id to the PC. An emulated account the registry does not have is the one of the local tickets. The password
+    /// is always empty: nothing here checks it and a program that reads it would only send it to a server.</summary>
     [Hle("sceNpManager_DDF30B0E", Nid = 0xDDF30B0E, Library = "SceNpManager", Cost = HleCost.ServiceCall)]
-    int sceNpManagerSysGetAccountIds(uint info, uint npId, uint accountId)
+    int sceNpManagerSysGetAccountIds(uint signInId, uint password, uint accountId)
     {
-        if (info != 0) GuestMemory.Fill(info, 0, 0x44);
-        if (npId != 0) GuestMemory.Fill(npId, 0, 0x24);
-        if (accountId != 0) GuestMemory.Fill(accountId, 0, 8);
+        const int SignInIdSize = 0x44, PasswordSize = 0x24, SignInIdLength = 0x40;
+        PsnAccount account = PsnAccount.Current;
+        if (signInId != 0)
+        {
+            GuestMemory.Fill(signInId, 0, SignInIdSize);
+            if (account.SignedIn)
+            {
+                ReadOnlySpan<byte> stored = Firmware.Registry.For(Emu.Options.FsRoot).Get("/CONFIG/NP", "login_id");
+                int end = stored.IndexOf((byte)0);
+                ReadOnlySpan<byte> text = end < 0 ? stored : stored[..end];
+                if (text.IsEmpty)
+                {
+                    text = System.Text.Encoding.ASCII.GetBytes(account.OnlineId);
+                }
+
+                text[..Math.Min(text.Length, SignInIdLength)].CopyTo(GuestMemory.Span(signInId, SignInIdLength));
+            }
+        }
+
+        if (password != 0)
+        {
+            GuestMemory.Fill(password, 0, PasswordSize);
+        }
+
+        if (accountId != 0)
+        {
+            GuestMemory.Write(accountId, account.SignedIn ? AccountIdOf(account) : 0ul);
+        }
+
         return 0;
+    }
+
+    /// <summary>The signed-in account's id: the registry's, else the one the local PSN services' tickets carry.</summary>
+    ulong AccountIdOf(PsnAccount account)
+    {
+        ulong stored = SystemServicesVsh.RegistryAccountId(Emu.Options.FsRoot);
+        return stored != 0 ? stored : NpTicket.AccountIdOf(account.OnlineId);
     }
 
     /// <summary>(void *a, void *b, void *c, void *d): account details with optional outputs (NULL ones go to a scratch
