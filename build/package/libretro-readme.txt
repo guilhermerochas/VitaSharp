@@ -22,7 +22,7 @@ macOS: antes de tudo, rode no Terminal, na pasta em que você descompactou:
 
 Licenças: o VitaSharp é GPL v3 (arquivo LICENSE). Dentro dele ou ao lado há partes de outros projetos:
    FFmpeg (LGPL; o arquivo FFmpeg do seu sistema e a pasta ffmpeg), SQLite (domínio público), SQLitePCLRaw (Apache 2.0),
-   shaderc (Apache 2.0), Silk.NET, Avalonia, VGAudio e Iced (MIT), fonte Inter (SIL OFL 1.1).
+   Silk.NET, Avalonia, VGAudio e Iced (MIT), fonte Inter (SIL OFL 1.1).
    A lista completa, com os endereços: https://github.com/guilhermerochas/VitaSharp#license
 
 
@@ -50,5 +50,5 @@ macOS: before anything else, run in the Terminal, in the folder where you unpack
 
 Licenses: VitaSharp is GPL v3 (file LICENSE). Inside it or next to it are parts of other projects:
    FFmpeg (LGPL; your system's FFmpeg file and the folder ffmpeg), SQLite (public domain), SQLitePCLRaw (Apache 2.0),
-   shaderc (Apache 2.0), Silk.NET, Avalonia, VGAudio and Iced (MIT), the font Inter (SIL OFL 1.1).
+   Silk.NET, Avalonia, VGAudio and Iced (MIT), the font Inter (SIL OFL 1.1).
    The whole list, with their addresses: https://github.com/guilhermerochas/VitaSharp#license

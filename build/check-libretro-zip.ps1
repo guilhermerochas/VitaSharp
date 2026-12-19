@@ -21,7 +21,7 @@ function Test-Needed([string]$name) { if (-not (Test-Has $name)) { $problems.Add
 # the same list as build\publish -Libretro and build\libretro-zip fill
 $belongs = '^(LICENSE|LEIA-ME-README\.txt|FFmpeg-(LICENSE-LGPL|Windows|Linux|macOS)\.txt' +
     '|VitaSharp-Instalador-(Windows\.exe|Linux|macOS)|core/vitasharp_libretro\.(info|dll|so|dylib)' +
-    '|core/(shaderc_shared|e_sqlite3)\.dll|core/lib(shaderc_shared|e_sqlite3)\.(so|dylib)' +
+    '|core/e_sqlite3\.dll|core/libe_sqlite3\.(so|dylib)' +
     '|core/ffmpeg/(LICENSE\.txt|(avcodec|avformat|avutil|swresample|swscale)-[0-9]+\.dll|lib(avcodec|avformat|avutil|swresample|swscale)\.so\.[0-9]+))$'
 
 $archive = [IO.Compression.ZipFile]::OpenRead($Zip)
@@ -42,9 +42,9 @@ finally { $archive.Dispose() }
 
 foreach ($name in 'LICENSE', 'LEIA-ME-README.txt', 'core/vitasharp_libretro.info') { Test-Needed $name }
 $systems = @(
-    @{ Name = 'Windows'; Installer = 'VitaSharp-Instalador-Windows.exe'; Core = 'vitasharp_libretro.dll'; Codec = 'avcodec-[0-9]+\.dll'; Shaderc = '' }
-    @{ Name = 'Linux'; Installer = 'VitaSharp-Instalador-Linux'; Core = 'vitasharp_libretro.so'; Codec = 'libavcodec\.so\.[0-9]+'; Shaderc = 'libshaderc_shared.so' }
-    @{ Name = 'macOS'; Installer = 'VitaSharp-Instalador-macOS'; Core = 'vitasharp_libretro.dylib'; Codec = ''; Shaderc = 'libshaderc_shared.dylib' }
+    @{ Name = 'Windows'; Installer = 'VitaSharp-Instalador-Windows.exe'; Core = 'vitasharp_libretro.dll'; Codec = 'avcodec-[0-9]+\.dll' }
+    @{ Name = 'Linux'; Installer = 'VitaSharp-Instalador-Linux'; Core = 'vitasharp_libretro.so'; Codec = 'libavcodec\.so\.[0-9]+' }
+    @{ Name = 'macOS'; Installer = 'VitaSharp-Instalador-macOS'; Core = 'vitasharp_libretro.dylib'; Codec = '' }
 )
 $count = 0
 foreach ($system in $systems) {
@@ -53,8 +53,6 @@ foreach ($system in $systems) {
     if (@($own | Where-Object { Test-Has $_ }).Count -eq 0) { Write-Host "$folder.zip has no $($system.Name)"; continue }
     $count++
     foreach ($name in $own) { Test-Needed $name }
-    # shaderc may be inside Windows's core only
-    if ($system.Shaderc) { Test-Needed "core/$($system.Shaderc)" }
     if ($system.Codec) {
         Test-Needed 'core/ffmpeg/LICENSE.txt'
         if (@($files.Keys | Where-Object { $_ -cmatch "^core/ffmpeg/$($system.Codec)$" }).Count -eq 0) {

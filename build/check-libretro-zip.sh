@@ -40,7 +40,6 @@ belongs() {
     LICENSE | LEIA-ME-README.txt | FFmpeg-LICENSE-LGPL.txt | FFmpeg-Windows.txt | FFmpeg-Linux.txt | FFmpeg-macOS.txt) ;;
     VitaSharp-Instalador-Windows.exe | VitaSharp-Instalador-Linux | VitaSharp-Instalador-macOS) ;;
     core/vitasharp_libretro.info | core/vitasharp_libretro.dll | core/vitasharp_libretro.so | core/vitasharp_libretro.dylib) ;;
-    core/shaderc_shared.dll | core/libshaderc_shared.so | core/libshaderc_shared.dylib) ;;
     core/e_sqlite3.dll | core/libe_sqlite3.so | core/libe_sqlite3.dylib) ;;
     *) [[ "$1" =~ ^core/ffmpeg/(LICENSE\.txt|(avcodec|avformat|avutil|swresample|swscale)-[0-9]+\.dll|lib(avcodec|avformat|avutil|swresample|swscale)\.so\.[0-9]+)$ ]] ;;
   esac
@@ -49,13 +48,12 @@ belongs() {
 #######################################
 # Checks one system's files.
 # Arguments:
-#   System, installer, core, a pattern of its avcodec in the folder ffmpeg ("" when it has none), shaderc ("" when it may be
-#   inside the core).
+#   System, installer, core, a pattern of its avcodec in the folder ffmpeg ("" when it has none).
 # Returns:
 #   1 when the zip has nothing of that system.
 #######################################
 check_system() {
-  local system="$1" installer="$2" core="$3" codec="$4" shaderc="$5"
+  local system="$1" installer="$2" core="$3" codec="$4"
   if ! has "${installer}" && ! has "core/${core}" && ! has "FFmpeg-${system}.txt"; then
     echo "${FOLDER}.zip has no ${system}"
     return 1
@@ -63,9 +61,6 @@ check_system() {
   need "${installer}"
   need "core/${core}"
   need "FFmpeg-${system}.txt"
-  if [[ -n "${shaderc}" ]]; then
-    need "core/${shaderc}"
-  fi
   if [[ -n "${codec}" ]]; then
     need core/ffmpeg/LICENSE.txt
     if ! grep -qE "^[1-9][0-9]* ${FOLDER}/core/ffmpeg/${codec}\$" <<< "${FILES}"; then
@@ -108,9 +103,9 @@ main() {
   need LICENSE
   need LEIA-ME-README.txt
   need core/vitasharp_libretro.info
-  if check_system Windows VitaSharp-Instalador-Windows.exe vitasharp_libretro.dll 'avcodec-[0-9]+\.dll' ''; then systems=$((systems + 1)); fi
-  if check_system Linux VitaSharp-Instalador-Linux vitasharp_libretro.so 'libavcodec\.so\.[0-9]+' libshaderc_shared.so; then systems=$((systems + 1)); fi
-  if check_system macOS VitaSharp-Instalador-macOS vitasharp_libretro.dylib '' libshaderc_shared.dylib; then systems=$((systems + 1)); fi
+  if check_system Windows VitaSharp-Instalador-Windows.exe vitasharp_libretro.dll 'avcodec-[0-9]+\.dll'; then systems=$((systems + 1)); fi
+  if check_system Linux VitaSharp-Instalador-Linux vitasharp_libretro.so 'libavcodec\.so\.[0-9]+'; then systems=$((systems + 1)); fi
+  if check_system macOS VitaSharp-Instalador-macOS vitasharp_libretro.dylib ''; then systems=$((systems + 1)); fi
   if ((systems == 0)); then
     refuse "no system's core"
   fi
