@@ -378,6 +378,13 @@ public static class ShaderGenerator
         _ => "rgba8",
     };
 
+    /// <summary><see cref="InterlockStorageFormat"/> as a value.</summary>
+    public static PixelImageFormat InterlockImageFormat(uint colorFormat, bool rawHalves) => (colorFormat & 0xF1800000) switch
+    {
+        0x01000000 => rawHalves ? PixelImageFormat.Rgba16Uint : PixelImageFormat.Rgba16Float,
+        _ => PixelImageFormat.Rgba8,
+    };
+
     /// <summary>The storage image of an interlock shader.</summary>
     private static PixelImage InterlockImage(ShaderHints hints, GeneratedShader result) =>
         PixelImage.Storage(InterlockStorageFormat(hints.ColorFormat, result.FetchesRawWords), hints.InterlockSamples);
@@ -1014,6 +1021,10 @@ float packC10(vec3 c) {
 
         return n;
     }
+
+    /// <summary>A slot is read in place: the only memory a store of the program can land in (the rest of the uniform data is a
+    /// per-draw copy).</summary>
+    internal static bool HasMappedSlot(List<UniformBufferSlot> slots) => slots.Count > 0;
 
     private static (List<UniformBufferSlot> Slots, int Bytes) UniformLayout(ProgramInput input)
     {

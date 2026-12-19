@@ -49,6 +49,23 @@ public sealed record PixelImage(string Name, int Binding, string Type, char Kind
         return new PixelImage("last_frag_img", ShaderGenerator.InterlockColorBinding, type, words ? 'u' : 'f', PixelImageAccess.Storage, samples, Format: format);
     }
 
+    /// <summary>The surface as a storage image of <paramref name="format"/>.</summary>
+    public static PixelImage Storage(PixelImageFormat format, bool samples)
+    {
+        bool words = false;
+        string type = (words ? "uimage2D" : "image2D") + (samples ? "MS" : "");
+        return new PixelImage("last_frag_img", ShaderGenerator.InterlockColorBinding, type, words ? 'u' : 'f', PixelImageAccess.Storage, samples, Format: GlslFormat(format));
+    }
+
+    /// <summary>GLSL's name of a storage image format.</summary>
+    public static string GlslFormat(PixelImageFormat format) => format switch
+    {
+        PixelImageFormat.Rgba16Float => "rgba16f",
+        PixelImageFormat.Rgba8 => "rgba8",
+        PixelImageFormat.Rgba16Uint => "rgba16ui",
+        _ => "",
+    };
+
     /// <summary>The GLSL declaration.</summary>
     public string Declaration => Access switch
     {
@@ -56,6 +73,16 @@ public sealed record PixelImage(string Name, int Binding, string Type, char Kind
         PixelImageAccess.Storage => $"layout(set = 3, binding = {Binding}, {Format}) uniform coherent {Type} {Name};",
         _ => $"layout(set = 3, binding = {Binding}) uniform {Type} {Name};",
     };
+}
+
+/// <summary>The format of a storage image (the values are SPIR-V's Image Format numbers).</summary>
+public enum PixelImageFormat : byte
+{
+    /// <summary>Not a storage image.</summary>
+    Unknown = 0,
+    Rgba16Float = 2,
+    Rgba8 = 4,
+    Rgba16Uint = 31,
 }
 
 public enum PixelImageAccess : byte
