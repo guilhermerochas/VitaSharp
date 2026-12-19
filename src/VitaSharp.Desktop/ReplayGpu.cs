@@ -28,7 +28,7 @@ static class ReplayGpu
         Console.WriteLine("    --draw-limit=N[@F]     execute only the first N draws behind frame_F.png (default --frame), to bisect a bad draw");
         Console.WriteLine("                           (frames_index.txt: which draws of the dump each present shows; games that run ahead of their");
         Console.WriteLine("                           display queue issue them one or two presents earlier)");
-        Console.WriteLine("    --msaa=native|ss|off   VITASHARP_MSAA; --debug-fs=<hash>:<expr> VITASHARP_DEBUG_FS; --debug-tex0=<mode>");
+        Console.WriteLine("    --msaa=native|ss|off   VITASHARP_MSAA; --debug-tex0=<mode>");
         Console.WriteLine("    --env=KEY=VALUE        any renderer/shader environment switch (repeatable); --no-recorded-env ignores the recorded ones");
         Console.WriteLine("    --res-scale=2|3|4|0.75|0.5  internal resolution (VITASHARP_RES_SCALE), as in run/test");
         Console.WriteLine("    --compare=<dir>        compare the written frames with frame_N.png of another run (compare.txt, diff_N.png)");
@@ -95,11 +95,6 @@ static class ReplayGpu
         if (Opt(options, "--gpu-profile") is { } gp)
         {
             set[EnvVars.GpuProfile] = gp;
-        }
-
-        if (Opt(options, "--debug-fs") is { } dfs)
-        {
-            set[EnvVars.DebugFs] = dfs;
         }
 
         if (Opt(options, "--debug-tex0") is { } dt)

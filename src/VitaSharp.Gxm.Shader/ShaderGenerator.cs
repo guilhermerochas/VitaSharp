@@ -900,14 +900,10 @@ public static class ShaderGenerator
     }
 
     /// <summary>
-    /// A debug environment variable (VITASHARP_DEBUG_TEX0 / VITASHARP_DEBUG_FS) changes the generated code: the
+    /// A debug environment variable (VITASHARP_DEBUG_TEX0, VITASHARP_DEBUG_NAN=draws) changes the generated code: the
     /// output must not be read from or written to persistent shader caches.
     /// </summary>
-    public static bool DebugOverridesActive => s_debugTex0 || s_debugId || s_debugHash || s_debugFs != null || NanDraws || ProgramInput.UnboundedUbsActive || s_uniformLoop;
-
-    /// <summary>VITASHARP_SHADER_UNIFORM_LOOP=1: register-resident uniforms are copied into SA by a loop (generator v19
-    /// output, for A/B runs; bypasses the persistent caches like the debug overrides).</summary>
-    private static readonly bool s_uniformLoop = Environment.GetEnvironmentVariable(ShaderEnvVars.ShaderUniformLoop) == "1";
+    public static bool DebugOverridesActive => s_debugTex0 || s_debugId || s_debugHash || NanDraws || ProgramInput.UnboundedUbsActive;
 
     private const string PushConstants = """
 layout(push_constant) uniform RenderInfo {
@@ -1364,11 +1360,6 @@ float packC10(vec3 c) {
                         (uncheckedSplit ? $"uintBitsToFloat(us{bb.Split}[{j}]);" : $"fetchMemory({splitBase + j * 4});")));
                     t.Emitter.CopyUniforms(copy, start + k, CopiedWords((int)splitBase, k, Math.Min(4, count - k), uncheckedSplit));
                 }
-            }
-            else if (s_uniformLoop)
-            {
-                t.Line($"for (int k = 0; k < {count}; k++) {{ int w = {start} + k; sa[w >> 2][w & 3] = fetchMemory({bb.Base} + k * 4); }}");
-                MarkUniformWords(t, result, vertex && !bb.Mapped, start, count, bb.Base);
             }
             else
             {
@@ -2700,64 +2691,132 @@ float packC10(vec3 c) {
                 Store(emitter.Compose([.. clamped, emitter.Component(current, 3)], 'f').As("vec4(max(out_color.rgb, vec3(0.0)), out_color.a)"));
             }
         }
-        // a debug override replaced the colour of a raw-output program: store it as the surface's halves/bytes/floats
-        bool overridden = false;
-        void Override(string statement)
+        emitter.Context = "debug output";
+        Val shown = rawBits == 0 ? stored : usseTranslator.SplatLiteral(0f, 4);
+        Val? replaced = DebugColour(program, usseTranslator, result, shown);
+        if (replaced is { } colourShown)
         {
-            usseTranslator.Line(statement);
-            overridden = true;
-        }
-
-        // debug bisection (VITASHARP_DEBUG_TEX0=1): show the raw first texture at the first coordinate, bypassing the
-        // shader math, to tell texture/coordinate problems from lighting/fog problems
-        if (s_debugTex0 && usseTranslator.Body.Contains("texture(ftex0, v_TexCoord0") && decl.ToString().Contains("in vec4 v_TexCoord0;"))
-        {
-            Override(s_debugUv ? "out_color = vec4(fract(v_TexCoord0.xy), fract(v_TexCoord0.x * 0.0625), out_color.a);" : s_debugLod ? "out_color = vec4(clamp(textureQueryLod(ftex0, v_TexCoord0.xy).y / 16.0 + 0.5, 0.0, 1.0), clamp(log2(max(fwidth(v_TexCoord0.x), fwidth(v_TexCoord0.y)) * float(textureSize(ftex0, 0).x)) / 16.0 + 0.5, 0.0, 1.0), float(textureSize(ftex0, 0).x) / 1024.0, 1.0);" : s_debugAlpha ? "out_color = vec4(texture(ftex0, v_TexCoord0.xy).aaa, 1.0);" : "out_color = vec4(texture(ftex0, v_TexCoord0.xy).rgb, out_color.a);");
-        }
-        // VITASHARP_DEBUG_FS=<hash>:<glsl vec4 expression>: replace one fragment program's output (term bisection)
-        // several programs: separate the entries with '|'
-        if (s_debugFs != null)
-        {
-            foreach (string dfs in s_debugFs.Split('|'))
+            shown = emitter.Declare(colourShown, "debug_color");
+            if (rawBits != 0)
             {
-                if (dfs.StartsWith($"{program.Hash:X16}:", StringComparison.OrdinalIgnoreCase))
-                {
-                    Override($"out_color = {dfs[17..]};");
-                }
+                // a raw-output program: stored as the surface's halves, bytes or floats
+                Val raw = result.InterlockColor ? emitter.Global("out_raw", 'u', 4) : emitter.Output("out_raw", 0, 'u');
+                emitter.Assign(raw, DebugRawColour(usseTranslator, shown, rawBits));
+            }
+            else if (floatBits)
+            {
+                stored = shown;
+                emitter.GlslOnly("out_color = debug_color;");
+            }
+            else
+            {
+                emitter.Assign(result.InterlockColor ? emitter.Global("out_color", 'f', 4) : emitter.Output("out_color", 0), shown);
             }
         }
-        // VITASHARP_DEBUG_TEX0=hash: every pixel shows the fragment program that wrote it (low 3 bytes of its hash as RGB)
-        if (s_debugHash)
-        {
-            Override($"out_color = vec4({program.Hash & 0xFF}.0, {(program.Hash >> 8) & 0xFF}.0, {(program.Hash >> 16) & 0xFF}.0, 255.0) / 255.0;");
-        }
-        // VITASHARP_DEBUG_TEX0=id: every pixel shows the number of the draw that wrote it, 4 bits per channel (R low, G mid, B high), so it survives packed float targets
-        if (s_debugId)
-        {
-            Override("{ uint did = uint(rinfo.draw_id); out_color = vec4(float(did & 15u) / 15.0, float((did >> 4) & 15u) / 15.0, float((did >> 8) & 15u) / 15.0, 1.0); }");
-        }
+
         // VITASHARP_DEBUG_NAN=draws: count the fragments whose colour output has a NaN/Inf component, per draw
         // (rinfo.draw_id), in the renderer's per-frame buffer (VulkanRenderer.NanCheck.cs). Raw-bit outputs carry
-        // packed data, not colours, unless a debug override above replaced them.
-        if (NanDraws && (rawBits == 0 || overridden))
+        // packed data, not colours, unless a debug colour above replaced them.
+        if (NanDraws && (rawBits == 0 || replaced != null))
         {
-            EmitNanDrawCheck(decl, usseTranslator, hints.ColorFormat);
+            EmitNanDrawCheck(decl, usseTranslator, hints.ColorFormat, shown);
         }
 
         if (floatBits)
         {
             emitter.Assign(emitter.Output("out_raw", 0, 'u'), emitter.Apply(ShaderOp.FloatBitsToUint, 'u', 4, stored).As("floatBitsToUint(out_color)"));
         }
+    }
 
-        if (rawBits != 0 && overridden)
+    /// <summary>The colour VITASHARP_DEBUG_TEX0 shows in place of the program's, or null. 1, uv, alpha and lod show the first
+    /// texture at the first coordinate, past the program's own math (a texture or coordinate problem against a lighting or fog
+    /// one); hash shows which fragment program wrote the pixel (the low 3 bytes of its hash as RGB) and id which draw, 4 bits per
+    /// channel (R low, G mid, B high), so it survives packed float targets.</summary>
+    private static Val? DebugColour(GxpProgram program, UsseTranslator usseTranslator, GeneratedShader result, Val colour)
+    {
+        IShaderEmitter emitter = usseTranslator.Emitter;
+        Val one = usseTranslator.Literal(1f);
+        if (s_debugHash)
         {
-            usseTranslator.Line(rawBits switch
-            {
-                32 => "out_raw = floatBitsToUint(out_color);",
-                16 => "out_raw = uvec4(packHalf2x16(out_color.xy) & 0xFFFFu, packHalf2x16(out_color.xy) >> 16, packHalf2x16(out_color.zw) & 0xFFFFu, packHalf2x16(out_color.zw) >> 16);",
-                _ => "out_raw = uvec4(round(clamp(out_color, 0.0, 1.0) * 255.0));",
-            });
+            return emitter.Compose([.. Enumerable.Range(0, 3).Select(i => usseTranslator.Literal((byte)(program.Hash >> (8 * i)) / 255f)), one], 'f');
         }
+
+        if (s_debugId)
+        {
+            Val draw = emitter.Convert(emitter.RenderInfo(RenderInfoField.DrawId), 'u');
+            Val Digit(int shift)
+            {
+                Val shifted = shift == 0 ? draw : emitter.Apply(ShaderOp.ShiftRight, 'u', 1, draw, usseTranslator.Literal(shift));
+                Val digit = emitter.Apply(ShaderOp.And, 'u', 1, shifted, Number(emitter, 'u', 15));
+                return emitter.Apply(ShaderOp.Divide, 'f', 1, emitter.Convert(digit, 'f'), usseTranslator.Literal(15f));
+            }
+
+            return emitter.Compose([Digit(0), Digit(4), Digit(8), one], 'f');
+        }
+
+        return s_debugTex0 && ReadsFirstCoordinate(program) && result.Textures.Contains((0u, false)) ? DebugTexture(usseTranslator, colour) : null;
+    }
+
+    /// <summary>The fragment program has the first texture coordinate as an input, its own or of a texture read before it runs.</summary>
+    private static bool ReadsFirstCoordinate(GxpProgram program)
+    {
+        return program.FragmentAttributeDescriptors().Any(input => (input.AttributeInfo & 0x4000F000) == 0 || (input.AttributeInfo & 0x40F) == 0);
+    }
+
+    private static Val DebugTexture(UsseTranslator usseTranslator, Val colour)
+    {
+        IShaderEmitter emitter = usseTranslator.Emitter;
+        var sampler = new UsseTranslator.SamplerUse("ftex0", 0, false, DataType.F32, 4);
+        Val coordinate = emitter.Input("v_TexCoord0", 4, 'f', 4, centroid: true);
+        Val x = emitter.Component(coordinate, 0), y = emitter.Component(coordinate, 1);
+        Val one = usseTranslator.Literal(1f), alpha = emitter.Component(colour, 3);
+        if (s_debugUv)
+        {
+            Val tile = emitter.Apply(ShaderOp.Multiply, 'f', 1, x, usseTranslator.Literal(0.0625f));
+            return emitter.Compose([.. new[] { x, y, tile }.Select(value => emitter.Apply(ShaderOp.Fract, 'f', 1, value)), alpha], 'f');
+        }
+
+        Val uv = emitter.Compose([x, y], 'f');
+        if (s_debugLod)
+        {
+            Val width = emitter.Convert(emitter.Component(emitter.Sample(ShaderOp.QuerySize, sampler, 0, usseTranslator.Literal(0)), 0), 'f');
+            Val Change(Val value) => emitter.Apply(ShaderOp.Add, 'f', 1, emitter.Apply(ShaderOp.Abs, 'f', 1, emitter.Apply(ShaderOp.DerivativeX, 'f', 1, value)),
+                emitter.Apply(ShaderOp.Abs, 'f', 1, emitter.Apply(ShaderOp.DerivativeY, 'f', 1, value)));
+            Val Level(Val level) => emitter.Apply(ShaderOp.Clamp, 'f', 1, emitter.Apply(ShaderOp.Add, 'f', 1,
+                emitter.Apply(ShaderOp.Divide, 'f', 1, level, usseTranslator.Literal(16f)), usseTranslator.Literal(0.5f)), usseTranslator.Literal(0f), one);
+            Val largest = emitter.Apply(ShaderOp.Max, 'f', 1, Change(x), Change(y));
+            Val own = emitter.Apply(ShaderOp.Log2, 'f', 1, emitter.Apply(ShaderOp.Multiply, 'f', 1, largest, width));
+            Val driver = emitter.Component(emitter.Sample(ShaderOp.QueryLod, sampler, 0, uv), 1);
+            return emitter.Compose([Level(driver), Level(own), emitter.Apply(ShaderOp.Divide, 'f', 1, width, usseTranslator.Literal(1024f)), one], 'f');
+        }
+
+        Val texel = emitter.Declare(emitter.Sample(ShaderOp.Sample, sampler, 0, uv), "debug_texel");
+        if (s_debugAlpha)
+        {
+            Val shown = emitter.Component(texel, 3);
+            return emitter.Compose([shown, shown, shown, one], 'f');
+        }
+
+        return emitter.Compose([.. Enumerable.Range(0, 3).Select(i => emitter.Component(texel, i)), alpha], 'f');
+    }
+
+    /// <summary>A colour as the unsigned components of <paramref name="bits"/> bits a raw output stores: floats, halves or bytes.</summary>
+    private static Val DebugRawColour(UsseTranslator usseTranslator, Val colour, int bits)
+    {
+        IShaderEmitter emitter = usseTranslator.Emitter;
+        if (bits == 32)
+        {
+            return emitter.Apply(ShaderOp.FloatBitsToUint, 'u', 4, colour);
+        }
+
+        if (bits == 16)
+        {
+            Val Halves(int first) => emitter.Apply(ShaderOp.PackHalf, 'u', 1, emitter.Compose([emitter.Component(colour, first), emitter.Component(colour, first + 1)], 'f'));
+            return RawParts(emitter, emitter.Declare(emitter.Compose([Halves(0), Halves(2)], 'u'), "debug_halves"), 16);
+        }
+
+        Val bytes = emitter.Apply(ShaderOp.QuantizeNormalized, 'f', 4, colour, usseTranslator.SplatLiteral(0f, 4), usseTranslator.SplatLiteral(1f, 4), usseTranslator.SplatLiteral(255f, 4));
+        return emitter.Convert(bytes, 'u');
     }
 
     /// <summary>The <paramref name="bits"/>-bit parts of the first words of <paramref name="words"/>, the low part first.</summary>
@@ -2929,27 +2988,26 @@ float packC10(vec3 c) {
 
     private static readonly bool s_debugTex0 = Environment.GetEnvironmentVariable(ShaderEnvVars.DebugTex0) is "1" or "uv" or "alpha" or "lod";
     private static readonly bool s_debugHash = Environment.GetEnvironmentVariable(ShaderEnvVars.DebugTex0) == "hash";
-    private static readonly string? s_debugFs = Environment.GetEnvironmentVariable(ShaderEnvVars.DebugFs);
     private static readonly bool s_debugLod = Environment.GetEnvironmentVariable(ShaderEnvVars.DebugTex0) == "lod";
     private static readonly bool s_debugAlpha = Environment.GetEnvironmentVariable(ShaderEnvVars.DebugTex0) == "alpha";
     private static readonly bool s_debugUv = Environment.GetEnvironmentVariable(ShaderEnvVars.DebugTex0) == "uv";
     private static readonly bool s_debugId = Environment.GetEnvironmentVariable(ShaderEnvVars.DebugTex0) == "id";
 
-    /// <summary>Some generated shader reads the push constants' draw number (VITASHARP_DEBUG_TEX0=id, VITASHARP_DEBUG_NAN=draws,
-    /// or a VITASHARP_DEBUG_FS expression); otherwise the renderer leaves it 0, so equal push constants are not pushed again.</summary>
-    public static bool ReadsDrawId => s_debugId || NanDraws || s_debugFs != null;
+    /// <summary>Some generated shader reads the push constants' draw number (VITASHARP_DEBUG_TEX0=id, VITASHARP_DEBUG_NAN=draws);
+    /// otherwise the renderer leaves it 0, so equal push constants are not pushed again.</summary>
+    public static bool ReadsDrawId => s_debugId || NanDraws;
 
     /// <summary>
     /// VITASHARP_DEBUG_NAN=draws (debug, chosen at launch): every generated fragment shader checks its colour output
     /// and records NaN/Inf fragments per draw id in a storage buffer (set 0, <see cref="NanDrawBinding"/>). The output
-    /// itself is unchanged, but the GLSL differs, so it counts as a debug override (persistent caches bypassed).
+    /// itself is unchanged, but the module differs, so it counts as a debug override (persistent caches bypassed).
     /// </summary>
     public static readonly bool NanDraws = string.Equals(Environment.GetEnvironmentVariable(ShaderEnvVars.DebugNan), "draws", StringComparison.OrdinalIgnoreCase);
     /// <summary>Set 0 binding of the NaN draw buffer, and its entries (4 uints per draw id: fragments, flags 1 = NaN
     /// 2 = Inf, 0xFFFFFFFF - first pixel (y &lt;&lt; 16 | x), unused); draw ids at or above the last slot share it.</summary>
     public const int NanDrawBinding = 4, NanDrawSlots = 4096;
 
-    private static void EmitNanDrawCheck(StringBuilder decl, UsseTranslator usseTranslator, uint colorFormat)
+    private static void EmitNanDrawCheck(StringBuilder decl, UsseTranslator usseTranslator, uint colorFormat, Val value)
     {
         // only the components the colour surface stores (an F32F32 target ignores .zw, F11F11F10 has no alpha)
         int stored = (colorFormat & 0xF1800000) switch
@@ -2959,27 +3017,53 @@ float packC10(vec3 c) {
             0x30000000 or 0x21000000 or 0x31000000 => 3,
             _ => 4,
         };
-        string v = stored switch
-        {
-            1 => "vec4(out_color.x)",
-            2 => "out_color.xyxy",
-            3 => "out_color.xyzx",
-            _ => "out_color"
-        };
         decl.AppendLine($"layout(std430, set = 0, binding = {NanDrawBinding}) buffer NanDrawHits {{ uint nan_hits[]; }} nanh;");
+        IShaderEmitter emitter = usseTranslator.Emitter;
+        Val Constant(int bits) => Number(emitter, 'u', bits);
+        Val colour = emitter.Declare(value, "nan_out");
+        // the bits without the sign tell the kinds apart: past infinity's are the NaNs, and finite values sort as their bits
+        Val[] magnitudes =
+        [
+            .. Enumerable.Range(0, stored).Select(i => emitter.Declare(
+                emitter.Apply(ShaderOp.And, 'u', 1, emitter.Apply(ShaderOp.FloatBitsToUint, 'u', 1, emitter.Component(colour, i)), Constant(0x7FFFFFFF)), $"nan_bits{i}")),
+        ];
+        Val Either(Val first, Val second) => emitter.Apply(ShaderOp.Or, 'b', 1, first, second);
+        Val Any(ShaderOp comparison, int bits) => magnitudes.Select(magnitude => emitter.Apply(comparison, 'b', 1, magnitude, Constant(bits))).Aggregate(Either);
+        const int Infinity = 0x7F800000;
+        Val nan = emitter.Declare(Any(ShaderOp.Greater, Infinity), "nan_any");
+        Val infinite = emitter.Declare(Any(ShaderOp.Equal, Infinity), "nan_inf");
+        Val notFinite = Either(nan, infinite);
         // 16-bit and packed float surfaces also flag huge finite values (>= 65000, the scan's threshold): a value
         // past the F16 range is stored as Inf or clamped to 65504 depending on the host GPU
         bool f32 = (colorFormat & 0xF1800000) is 0x10800000 or 0x11000000;
-        string huge = f32 ? "false" : "any(greaterThanEqual(abs(nan_out), vec4(65000.0)))";
-        usseTranslator.Line($"vec4 nan_out = {v};");
-        usseTranslator.Line($"bool nan_huge = !any(isnan(nan_out)) && !any(isinf(nan_out)) && {huge};");
-        usseTranslator.Open("if (any(isnan(nan_out)) || any(isinf(nan_out)) || nan_huge)");
-        usseTranslator.Line($"uint nan_slot = min(uint(rinfo.draw_id), {NanDrawSlots - 1}u) * 4u;");
-        usseTranslator.Line("uvec2 nan_px = uvec2(gl_FragCoord.xy / max(rinfo.res_multiplier, 1.0));");
-        usseTranslator.Line("atomicAdd(nanh.nan_hits[nan_slot], 1u);");
-        usseTranslator.Line("atomicOr(nanh.nan_hits[nan_slot + 1u], (any(isnan(nan_out)) ? 1u : 0u) | (any(isinf(nan_out)) ? 2u : 0u) | (nan_huge ? 4u : 0u));");
-        usseTranslator.Line("atomicMax(nanh.nan_hits[nan_slot + 2u], 0xFFFFFFFFu - ((min(nan_px.y, 0xFFFFu) << 16) | min(nan_px.x, 0xFFFFu)));");
-        usseTranslator.Close();
+        Val Flag(Val condition, int flag) => emitter.Apply(ShaderOp.Select, 'u', 1, condition, Constant(flag), Constant(0));
+        Val flags = emitter.Apply(ShaderOp.Or, 'u', 1, Flag(nan, 1), Flag(infinite, 2));
+        Val reported = notFinite;
+        if (!f32)
+        {
+            Val large = Any(ShaderOp.GreaterOrEqual, BitConverter.SingleToInt32Bits(65000f));
+            Val huge = emitter.Declare(emitter.Apply(ShaderOp.And, 'b', 1, emitter.Apply(ShaderOp.Not, 'b', 1, notFinite), large), "nan_huge");
+            flags = emitter.Apply(ShaderOp.Or, 'u', 1, flags, Flag(huge, 4));
+            reported = Either(notFinite, huge);
+        }
+
+        emitter.If(reported);
+        Val draw = emitter.Apply(ShaderOp.Min, 'u', 1, emitter.Convert(emitter.RenderInfo(RenderInfoField.DrawId), 'u'), Constant(NanDrawSlots - 1));
+        Val slot = emitter.Declare(emitter.Apply(ShaderOp.Multiply, 'u', 1, draw, Constant(4)), "nan_slot");
+        Val scale = emitter.Apply(ShaderOp.Max, 'f', 1, emitter.RenderInfo(RenderInfoField.ResMultiplier), usseTranslator.Literal(1f));
+        Val Pixel(int axis)
+        {
+            Val position = emitter.Apply(ShaderOp.Divide, 'f', 1, emitter.Component(emitter.BuiltIn(ShaderBuiltIn.FragCoord), axis), scale);
+            return emitter.Apply(ShaderOp.Min, 'u', 1, emitter.Convert(position, 'u'), Constant(0xFFFF));
+        }
+
+        // the first pixel in reading order: the highest complement of y << 16 | x
+        Val pixel = emitter.Apply(ShaderOp.Or, 'u', 1, emitter.Apply(ShaderOp.ShiftLeft, 'u', 1, Pixel(1), usseTranslator.Literal(16)), Pixel(0));
+        Val Word(int word) => word == 0 ? slot : emitter.Apply(ShaderOp.Add, 'u', 1, slot, Constant(word));
+        emitter.UpdateWord("nanh.nan_hits", NanDrawBinding, Word(0), Constant(1), WordUpdate.Add);
+        emitter.UpdateWord("nanh.nan_hits", NanDrawBinding, Word(1), flags, WordUpdate.Or);
+        emitter.UpdateWord("nanh.nan_hits", NanDrawBinding, Word(2), emitter.Apply(ShaderOp.Complement, 'u', 1, pixel), WordUpdate.Highest);
+        emitter.EndIf();
     }
 
     /// <summary><see cref="ShaderHints.FragmentClip"/>: the fragment is dropped where a clip distance is negative.
@@ -3298,7 +3382,7 @@ float packC10(vec3 c) {
             for (int word = i * 2; word <= i * 2 + 1; word++)
             {
                 Val index = emitter.Apply(ShaderOp.Add, 'u', 1, slot, Number((uint)word)).As($"posr_slot + {word}u");
-                emitter.StoreExtreme("posr.pos_range", PositionRangeBinding, index, ordered, highest: word % 2 != 0);
+                emitter.UpdateWord("posr.pos_range", PositionRangeBinding, index, ordered, word % 2 != 0 ? WordUpdate.Highest : WordUpdate.Lowest);
             }
         }
     }

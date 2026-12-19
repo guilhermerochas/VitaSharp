@@ -101,6 +101,7 @@ internal enum SpirvOp : ushort
     BitFieldUExtract = 203,
     DPdx = 207,
     DPdy = 208,
+    AtomicIAdd = 234,
     AtomicUMin = 237,
     AtomicUMax = 239,
     AtomicAnd = 240,

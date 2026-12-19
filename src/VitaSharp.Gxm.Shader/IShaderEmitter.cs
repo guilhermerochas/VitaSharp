@@ -104,10 +104,10 @@ public interface IShaderEmitter
     /// <paramref name="address"/> of the mapped memory (<c>storeMemory</c>).</summary>
     void StoreMemory(Val address, Val value, int bits);
 
-    /// <summary>Keeps the lowest (or <paramref name="highest"/>) of the uint <paramref name="value"/> and the
-    /// <paramref name="index"/>-th uint of the writable storage buffer at <paramref name="binding"/> of set 0, which the GLSL
-    /// names <paramref name="glsl"/>, as one atomic operation.</summary>
-    void StoreExtreme(string glsl, int binding, Val index, Val value, bool highest);
+    /// <summary>Combines the uint <paramref name="value"/> into the <paramref name="index"/>-th uint of the writable storage
+    /// buffer at <paramref name="binding"/> of set 0, which the GLSL names <paramref name="glsl"/>, as one atomic operation. A
+    /// shader has one such buffer at most.</summary>
+    void UpdateWord(string glsl, int binding, Val index, Val value, WordUpdate update);
 
     /// <summary>Declares a local variable holding <paramref name="value"/>.</summary>
     Val Declare(Val value, string name);
@@ -156,6 +156,15 @@ public interface IShaderEmitter
 
     /// <summary>A value as GLSL text: <paramref name="reason"/> is why the shader needs GLSL.</summary>
     Val Text(string glsl, char kind, int count, string reason);
+}
+
+/// <summary>How <see cref="IShaderEmitter.UpdateWord"/> combines a value with the word in the buffer.</summary>
+public enum WordUpdate : byte
+{
+    Lowest,
+    Highest,
+    Add,
+    Or,
 }
 
 /// <summary>The register banks' names and the text helpers both emitters share.</summary>

@@ -334,7 +334,7 @@ internal sealed class SpirvReader
             case SpirvOp.ConstantComposite or FunctionCall or SpirvOp.AccessChain or InBoundsAccessChain or CopyObject or Phi:
             case SpirvOp.CompositeConstruct or SpirvOp.Image or (>= SpirvOp.ImageQuerySizeLod and <= SpirvOp.ImageQueryLod):
             case >= SpirvOp.ConvertFToU and <= SpirvOp.DPdy:
-            case SpirvOp.AtomicUMin or SpirvOp.AtomicUMax or SpirvOp.AtomicAnd or SpirvOp.AtomicOr or SpirvOp.Branch or ReturnValue:
+            case SpirvOp.AtomicIAdd or SpirvOp.AtomicUMin or SpirvOp.AtomicUMax or SpirvOp.AtomicAnd or SpirvOp.AtomicOr or SpirvOp.Branch or ReturnValue:
                 return _ => true;
             case SpirvOp.TypePointer or SpirvOp.Variable or SpirvOp.Function:
                 return index => index == 1;

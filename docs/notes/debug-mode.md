@@ -727,7 +727,7 @@ presented-image anomalies it arms at the **next** present (no 1 s post-roll), so
 
 **Layer 2, "which draw produced it": `VITASHARP_DEBUG_NAN=draws`** (environment, chosen at launch; heavier, works with
 or without debug mode, use both for captures). Every generated fragment shader gets, after its output (and after
-the `VITASHARP_DEBUG_FS`/`DEBUG_TEX0` overrides):
+the `VITASHARP_DEBUG_TEX0` override):
 
 ```glsl
 if (any(isnan(out_color)) || any(isinf(out_color))) { atomics into nan_hits[draw_id]: fragments, NaN/Inf flags, first pixel }
@@ -756,16 +756,16 @@ its draws (40 lines per submission at most); the per-submission summary at most 
   65504 depending on the host GPU (the GTX 1650 clamps, so its scans show `huge` rather than `Inf`). Programs that
   blend in the shader (they read the destination) repeat the huge values of earlier draws, so the first draw of the
   present in the list is the one to look at.
-- the instrumented GLSL counts as a debug override (`ShaderGenerator.DebugOverridesActive`): `shaders.pack`,
-  `programs.pack` and `pipelines.list` are bypassed exactly as for `VITASHARP_DEBUG_FS`, the SPIR-V is not written to
+- the instrumented module counts as a debug override (`ShaderGenerator.DebugOverridesActive`): `shaders.pack`,
+  `programs.pack` and `pipelines.list` are bypassed exactly as for `VITASHARP_DEBUG_TEX0`, the SPIR-V is not written to
   the loose `.spv` cache and the driver pipeline cache file is loaded but not saved, so the normal caches never
   see an instrumented shader. The normal generator output is unchanged (no `GeneratorVersion` bump), and with the
   variable unset the set 0 layout keeps its 4 bindings.
 - it is a launch switch rather than a runtime toggle (Shift+F9) because switching would need a second variant of
   every shader and pipeline at runtime.
 
-**Test injection.** `VITASHARP_DEBUG_FS=<fragment program hash>:vec4(uintBitsToFloat(0x7FC00000u))` forces a NaN
-output in one fragment program (all its draws). With `--debug-mode` the scan reports the target and auto-captures;
+**Test injection.** `VITASHARP_DEBUG_FS=<fragment program hash>:<GLSL expression>` forced a NaN output in one fragment
+program (all its draws); it went with the GLSL path and is accepted without effect. With `--debug-mode` the scan reports the target and auto-captures;
 with `VITASHARP_DEBUG_NAN=draws` as well, the `[nan-draw]` lines name exactly that program's draws.
 
 Verified on Killzone kz_skin with `91AB29A92F527931` (vs 8029D59D2F677BE2, 30-index sprites into the HDR scene): the
@@ -911,7 +911,7 @@ GPU work is one full-resolution read of each float target per scene (960x544 F16
 the noise above. Memory: 2 KB host-visible buffer per frame slot (66 KB in draws mode). Debug off: one static flag
 test per scene end and one null test per retire. Draws mode costs mostly through the cache bypass (every shader
 and pipeline translated/compiled in the session: ~1 s of GPU-thread compile time over the route, same as
-`VITASHARP_DEBUG_FS`) and late depth testing of every instrumented fragment shader.
+`VITASHARP_DEBUG_TEX0`) and late depth testing of every instrumented fragment shader.
 ### Draw ring cost
 
 Same route and machine (2026-10-23), branch `feat/diag-drawring` against main 0836830; other agents' emulators were

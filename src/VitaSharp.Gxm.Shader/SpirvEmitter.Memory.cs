@@ -73,15 +73,15 @@ internal sealed partial class SpirvEmitter
         }
     }
 
-    private int _extremesBinding = -1;
+    private int _updatedBinding = -1;
 
-    public void StoreExtreme(string glsl, int binding, Val index, Val value, bool highest)
+    public void UpdateWord(string glsl, int binding, Val index, Val value, WordUpdate update)
     {
-        _glsl.StoreExtreme(glsl, binding, index, value, highest);
-        _extremesBinding = binding;
+        _glsl.UpdateWord(glsl, binding, index, value, update);
+        _updatedBinding = binding;
         if (index.Node is { Kind: 'u', Count: 1 } at && value.Node is { Kind: 'u', Count: 1 } stored)
         {
-            _statements.Add(new Statement(highest ? StatementKind.StoreHighest : StatementKind.StoreLowest, at, stored));
+            _statements.Add(new Statement(StatementKind.UpdateWord, at, stored, Update: update));
         }
         else
         {
@@ -91,13 +91,19 @@ internal sealed partial class SpirvEmitter
 
     // ------------------------------------------------------------------ SPIR-V
 
-    private void BuildStoreExtreme(in Statement statement)
+    private void BuildUpdateWord(in Statement statement)
     {
         uint uintType = _module.Type('u', 1);
         uint index = Evaluate(statement.Target!), value = Evaluate(statement.Value!);
-        uint buffer = BufferAt(_extremesBinding).Variable;
+        uint buffer = BufferAt(_updatedBinding).Variable;
         uint pointer = _module.Emit(SpirvOp.AccessChain, _module.PointerType(SpirvStorage.Uniform, uintType), buffer, Index(0), index);
-        SpirvOp op = statement.Kind == StatementKind.StoreHighest ? SpirvOp.AtomicUMax : SpirvOp.AtomicUMin;
+        SpirvOp op = statement.Update switch
+        {
+            WordUpdate.Lowest => SpirvOp.AtomicUMin,
+            WordUpdate.Highest => SpirvOp.AtomicUMax,
+            WordUpdate.Add => SpirvOp.AtomicIAdd,
+            _ => SpirvOp.AtomicOr,
+        };
         _module.Emit(op, uintType, pointer, UintConstant(DeviceScope), UintConstant(RelaxedSemantics), value);
     }
 

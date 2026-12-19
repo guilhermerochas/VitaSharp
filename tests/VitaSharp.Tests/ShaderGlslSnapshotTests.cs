@@ -265,7 +265,7 @@ public sealed class ShaderGlslSnapshotTests
     [Fact]
     public void TheGlslOfEverySyntheticProgramIsUnchanged()
     {
-        Assert.False(ShaderGenerator.DebugOverridesActive, "VITASHARP_DEBUG_FS / debug overrides change the GLSL: run without them");
+        Assert.False(ShaderGenerator.DebugOverridesActive, "VITASHARP_DEBUG_TEX0 / debug overrides change the GLSL: run without them");
         Dictionary<string, string> hashes = Hashes(Translate);
         string[] changed = [.. hashes.Where(e => s_recorded.GetValueOrDefault(e.Key) != e.Value).Select(e => $"        [\"{e.Key}\"] = \"{e.Value}\",")];
         Assert.True(changed.Length == 0 && hashes.Count == s_recorded.Count, "the GLSL of these groups changed:\n" + string.Join('\n', changed));

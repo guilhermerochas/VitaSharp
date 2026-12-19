@@ -191,8 +191,8 @@ internal sealed class GlslEmitter : IShaderEmitter
     public void StoreMemory(Val address, Val value, int bits) =>
         Raw($"{bits switch { 16 => "storeMemory16", 8 => "storeMemory8", _ => "storeMemory" }}({address.E}, {value.E});");
 
-    public void StoreExtreme(string glsl, int binding, Val index, Val value, bool highest) =>
-        Raw($"{(highest ? "atomicMax" : "atomicMin")}({glsl}[{index.E}], {value.E});");
+    public void UpdateWord(string glsl, int binding, Val index, Val value, WordUpdate update) =>
+        Raw($"{update switch { WordUpdate.Lowest => "atomicMin", WordUpdate.Highest => "atomicMax", WordUpdate.Add => "atomicAdd", _ => "atomicOr" }}({glsl}[{index.E}], {value.E});");
 
     public Val Declare(Val value, string name)
     {

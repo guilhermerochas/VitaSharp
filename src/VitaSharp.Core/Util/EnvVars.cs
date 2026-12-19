@@ -238,7 +238,8 @@ public static class EnvVars
     /// <summary>The text file with the PSP compat core's KIRK keys (src/VitaSharp.Compat/Psp/KirkKeys.cs, value in CompatEnvVars); default: keys/kirk.txt in the
     /// data folder. The keys are the user's and never in the repository (docs/notes/psp-compat.md, "KIRK").</summary>
     public const string KirkKeys = Compat.CompatEnvVars.KirkKeys;
-    public const string DebugFs = Gxm.Shader.ShaderEnvVars.DebugFs;
+    /// <summary>No effect any more (a warning in the log): it replaced the output of one fragment program by a GLSL expression.</summary>
+    public const string DebugFs = "VITASHARP_DEBUG_FS";
     public const string DebugInject = "VITASHARP_DEBUG_INJECT";
     public const string DebugMode = "VITASHARP_DEBUG_MODE";
     public const string DebugNan = Gxm.Shader.ShaderEnvVars.DebugNan;
@@ -256,8 +257,8 @@ public static class EnvVars
     /// on GPUs with VK_EXT_fragment_shader_interlock pixel interlock and no rasterization-order access, instead of
     /// reading and writing the colour as a storage image in an interlock critical section (VulkanRenderer.Interlock.cs).</summary>
     public const string FetchInterlock = "VITASHARP_FETCH_INTERLOCK";
-    /// <summary>=1: generated shaders copy register-resident uniforms into SA with a loop, as generator v19 did (A/B runs).</summary>
-    public const string ShaderUniformLoop = Gxm.Shader.ShaderEnvVars.ShaderUniformLoop;
+    /// <summary>No effect any more (a warning in the log): =1 copied register-resident uniforms with a loop, as generator v19 did.</summary>
+    public const string ShaderUniformLoop = "VITASHARP_SHADER_UNIFORM_LOOP";
     /// <summary>1/0: other draws of the scene keep rendering in an open fetch pass instead of ending it (default on
     /// tile-based GPUs; VulkanRenderer.SingleFetch.cs).</summary>
     public const string FetchPassJoin = "VITASHARP_FETCH_PASS_JOIN";

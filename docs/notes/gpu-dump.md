@@ -44,7 +44,7 @@ VitaSharp.Desktop replay-gpu <dump.vsgd> [options]
 | `--trace-draws=N` | full capture of the draws behind `frame_N.png` into `<out>/trace_N/` with the F10 writer: `draws.txt` (ids = the draw numbers of `--draw-limit`), `shaders/`, `targets/` (+ `targets.txt`, taken right after the frame's last scene), `textures/`, `screenshot.png` (the frame presented last at that point) |
 | `--draw-limit=N[@F]` | execute only the first N draws behind `frame_F.png` (default `--frame`); the rest of that frame's draws are skipped. Combine with `--trace-draws=F` to see the targets at that point (the presented image keeps older content where the skipped passes would have drawn) |
 | `--msaa=native\|ss\|off` | `VITASHARP_MSAA` |
-| `--debug-fs=<hash>:<expr>`, `--debug-tex0=<mode>` | `VITASHARP_DEBUG_FS`, `VITASHARP_DEBUG_TEX0` |
+| `--debug-tex0=<mode>` | `VITASHARP_DEBUG_TEX0`: `1` the first texture, `uv`, `alpha`, `lod`, `hash` (a colour per fragment program), `id` (a colour per draw) |
 | `--env=KEY=VALUE` | any other environment switch (repeatable) |
 | `--no-recorded-env` | by default the `VITASHARP_*` variables of the recording session are set again (unless set in the replay's own environment or by the options above); this skips them |
 | `--compare=<dir>` | compares the written frames with the same-named `frame_N.png` of another run: `compare.txt` (identical %, % off by more than 8, mean and max channel difference) and `diff_N.png` (difference x8) |

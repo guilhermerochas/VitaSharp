@@ -374,6 +374,11 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
 
         _spirvDirect = options.SpirvDirect ?? WritesSpirv(Environment.GetEnvironmentVariable(EnvVars.ShaderSpirvDirect), OperatingSystem.IsAndroid());
         _referenceSpirv = options.ReferenceSpirv;
+        foreach (string note in RetiredShaderSwitches.Notes(Environment.GetEnvironmentVariable))
+        {
+            Log.Warn($"[shadercache] {note}");
+        }
+
         // the GXM HLE packs the uniform data in the layout this renderer binds: publish it, put back by Dispose
         _savedSplitUniformSlots = Core.Gxm.Shader.ShaderGenerator.SplitUniformSlots;
         Core.Gxm.Shader.ShaderGenerator.SplitUniformSlots = _generatorOptions.SplitUniformSlots;

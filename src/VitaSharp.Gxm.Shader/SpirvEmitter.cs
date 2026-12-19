@@ -29,12 +29,12 @@ internal sealed partial class SpirvEmitter : IShaderEmitter
         EndPixelInterlock,
         ClearIndexRegisters,
         StoreMemory,
-        StoreLowest,
-        StoreHighest,
+        UpdateWord,
         AssignBySwitch,
     }
 
-    private readonly record struct Statement(StatementKind Kind, ShaderExpression? Target = null, ShaderExpression? Value = null, Bank Bank = default, UniformWord Uniform = default);
+    private readonly record struct Statement(StatementKind Kind, ShaderExpression? Target = null, ShaderExpression? Value = null, Bank Bank = default, UniformWord Uniform = default,
+        WordUpdate Update = default);
 
     private readonly record struct Variable(uint Id, SpirvStorage Storage);
 
@@ -428,9 +428,8 @@ internal sealed partial class SpirvEmitter : IShaderEmitter
                 case StatementKind.StoreMemory:
                     BuildStoreMemory(statement.Target!, statement.Value!);
                     break;
-                case StatementKind.StoreLowest:
-                case StatementKind.StoreHighest:
-                    BuildStoreExtreme(statement);
+                case StatementKind.UpdateWord:
+                    BuildUpdateWord(statement);
                     break;
                 case StatementKind.AssignBySwitch:
                     BuildAssignBySwitch(statement.Target!, statement.Value!);

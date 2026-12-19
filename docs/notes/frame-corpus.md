@@ -69,5 +69,5 @@ It is what the player saw, by present number, so a replay of the dump on another
 read back, the report line, the comparison (changed, missing, new, unstable, replaced and new dumps, a different
 device), the table read back; on the software device: a synthetic capture's analysis writes frames.tsv, and
 `framecorpus` over a corpus with that capture is the baseline (2 runs, every frame stable), the same on a second run
-(exit 0) and lists the changed frames (exit 1) when a renderer switch (`VITASHARP_DEBUG_FS`) paints the scene's
+(exit 0) and lists the changed frames (exit 1) when a renderer switch (`VITASHARP_DEBUG_TEX0=hash`) paints the scene's
 fragment program one colour.

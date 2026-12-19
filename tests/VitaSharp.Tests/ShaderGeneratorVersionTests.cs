@@ -177,7 +177,7 @@ public sealed class ShaderGeneratorVersionTests
     [Fact]
     public void GlslChangesOnlyWithAGeneratorVersionBump()
     {
-        Assert.False(ShaderGenerator.DebugOverridesActive, "VITASHARP_DEBUG_FS / debug overrides change the GLSL: run without them");
+        Assert.False(ShaderGenerator.DebugOverridesActive, "VITASHARP_DEBUG_TEX0 / debug overrides change the GLSL: run without them");
         string hash = TranslationHash();
         Assert.True(ShaderGenerator.GeneratorVersion == RecordedVersion,
             $"GeneratorVersion is {ShaderGenerator.GeneratorVersion}, the hash was recorded for {RecordedVersion}: record RecordedVersion = {ShaderGenerator.GeneratorVersion} and RecordedHash = \"{hash}\"");

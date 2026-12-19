@@ -11,7 +11,7 @@ internal sealed partial class SpirvEmitter
         if (!_uniformBuffers.TryGetValue(binding, out (uint Variable, uint Length) buffer))
         {
             // the mapped memory of a program that stores to it is writable, for its loads too (one block in the GLSL)
-            bool writable = binding == _extremesBinding || (_storesMemory && _hasMapped && binding == MappedBinding);
+            bool writable = binding == _updatedBinding || (_storesMemory && _hasMapped && binding == MappedBinding);
             buffer = (_module.StorageBuffer(binding, 1, writable), 0);
             _uniformBuffers.Add(binding, buffer);
         }
