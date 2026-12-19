@@ -204,7 +204,9 @@ public sealed partial class SystemServicesVsh : HleModule
     /// <summary>The driver's state word (SceWlanBt 3.74 0x8100981C). libmtp only pairs with a PC, and only connects to
     /// one, with bit 0 or 2 set. Without the host's network the last request is kept.</summary>
     [Hle]
-    int sceWlanGetConfiguration() => NetConfig.Current.Real ? Emu.Vita.Wlan.Word(Emu.Options.FsRoot) : _wlanConfig;
+    int sceWlanGetConfiguration() => WlanStateWord();
+
+    private int WlanStateWord() => NetConfig.Current.Real ? Emu.Vita.Wlan.Word(Emu.Options.FsRoot) : _wlanConfig;
 
     /// <summary>context.txt's line of what the Content Manager connects with: the Wi-Fi state and its origin, why a search
     /// found nobody and a port this computer refused.</summary>
@@ -233,7 +235,7 @@ public sealed partial class SystemServicesVsh : HleModule
             Emu.Vita.Wlan.Apply(Emu.Options.FsRoot, config, ProcessScope.CurrentPid);
         }
 
-        Emu.Vita.Wlan.Notify(Emu.Vita.Objects, sceWlanGetConfiguration());
+        Emu.Vita.Wlan.Notify(Emu.Vita.Objects, WlanStateWord());
         return 0;
     }
 
