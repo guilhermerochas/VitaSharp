@@ -69,4 +69,47 @@ public class IndexRegisterTests
         Assert.Contains("sa[((idx[0] * 2 + 28)", glsl);
         Assert.DoesNotContain("pa[((idx[0]", glsl);
     }
+
+    // Jak and Daxter's alpha test (fs D1302A9E4A2A4EAD and seven more programs of one frame), 31: VBW i0.x = sa[idx0] | 0
+    private const ulong AlphaTestTable = 0x508300082F803000;
+    // the same read with its offset field at 4: VBW i0.x = sa[idx0 + 4] | 0
+    private const ulong AlphaTestTableOffset = 0x508300082F803200;
+
+    /// <summary>An index register counts registers of the operand's own width: a 32-bit operand steps one word, a double
+    /// (64-bit) one a pair. Jak and Daxter's alpha test keeps its result for less, equal and greater in three words next
+    /// to each other, followed by the reference value and then the fog colour, and picks one with an index of 0 to 2.
+    /// Counted in pairs, "greater" read the fog colour: where that was 0 every opaque pixel was discarded, and the sails
+    /// of the boat in the opening were missing.</summary>
+    [Theory]
+    [InlineData(AlphaTestTable, 0)]
+    [InlineData(AlphaTestTableOffset, 4)]
+    public void A32BitIndexedOperandStepsOneWord(ulong instruction, int offset)
+    {
+        string glsl = Generate([instruction]);
+        Assert.Contains($"sa[((idx[0] + {offset})", glsl);
+        Assert.DoesNotContain("idx[0] * 2", glsl);
+    }
+
+    // LIMM r[idx0 + 1] = 0x12345678
+    private const ulong IndexedWordWrite = 0xFC20411300345678;
+    // V16NMAD pa0..pa1 = r[idx0 * 2 + 4] and the word after it, the read of the test game's alu_index_pair
+    private const ulong IndexedPairRead = 0x10C1478A00121002;
+
+    /// <summary>A 32-bit write through an index register steps one word, as the read does: a word written and read with the
+    /// same index is the same word. No game program with such a write was found; that it steps as the read is assumed.</summary>
+    [Fact]
+    public void A32BitIndexedWriteStepsOneWord()
+    {
+        string glsl = Generate([IndexedWordWrite]);
+        Assert.Contains("r[((idx[0] + 1)", glsl);
+        Assert.DoesNotContain("idx[0] * 2", glsl);
+    }
+
+    /// <summary>The index of a 64-bit operand counts pairs of words, in the temporaries as in the secondary attributes of
+    /// <see cref="IndexedOperandsKeepTheirBankInEveryFieldWidth"/>.</summary>
+    [Fact]
+    public void A64BitIndexedOperandStepsAPair()
+    {
+        Assert.Contains("r[((idx[0] * 2 + 4)", Generate([IndexedPairRead]));
+    }
 }
