@@ -16,6 +16,7 @@ public sealed class NoPackageCarriesShadercTests
     private static readonly string[] s_packagingFiles =
     [
         "build/publish.sh", "build/publish.ps1", "build/libretro-zip.sh", "build/libretro-zip.ps1",
+        "build/check-libretro-zip.sh", "build/check-libretro-zip.ps1",
         "build/build-android-apk.sh", "build/build-android-apk.ps1",
     ];
 

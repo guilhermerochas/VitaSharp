@@ -45,9 +45,9 @@ public sealed class LibretroReleaseTests : IDisposable
 
         (string name, string rid, string library, string program) = ThisSystem();
         string core = "core/vitasharp_libretro." + library;
-        string[] copied = [core, "core/" + InfoFile, "core/ffmpeg/LICENSE.txt", "core/ffmpeg/codec", "core/" + Shaderc(library)];
+        string[] copied = [core, "core/" + InfoFile, "core/ffmpeg/LICENSE.txt", "core/ffmpeg/codec"];
         string source = Path.Combine(_root, rid + "-libretro");
-        foreach (string file in copied.Concat(["core/vitasharp_libretro.pdb", "core/vitasharp_libretro.so.dbg", "core/other.json",
+        foreach (string file in copied.Concat(["core/vitasharp_libretro.pdb", "core/vitasharp_libretro.so.dbg", "core/other.json", "core/" + Shaderc(library),
                      "setup/VitaSharp.LibretroSetup" + program, "setup/VitaSharp.LibretroSetup.pdb"]))
         {
             Write(Path.Combine(source, file), file);
@@ -95,7 +95,7 @@ public sealed class LibretroReleaseTests : IDisposable
     public void APackageWithoutOneOfItsFilesIsRefused(string script)
     {
         string[] needed = ["LICENSE", "LEIA-ME-README.txt", "FFmpeg-LICENSE-LGPL.txt", "FFmpeg-Linux.txt", "VitaSharp-Instalador-Linux",
-            "core/" + InfoFile, "core/vitasharp_libretro.so", "core/libshaderc_shared.so", "core/ffmpeg/LICENSE.txt"];
+            "core/" + InfoFile, "core/vitasharp_libretro.so", "core/ffmpeg/LICENSE.txt"];
         foreach (string file in needed)
         {
             Dictionary<string, string> package = Package("Linux", "Windows");
@@ -118,7 +118,8 @@ public sealed class LibretroReleaseTests : IDisposable
         Assert.Equal(1, exit);
         Assert.Contains("missing or empty: core/vitasharp_libretro.dll", output, StringComparison.Ordinal);
 
-        string[] foreign = ["core/vitasharp_libretro.pdb", "core/data-root.txt", "core/ffmpeg/ffmpeg.exe", "work.bin", "core/LICENSE", "a file.txt"];
+        string[] foreign = ["core/vitasharp_libretro.pdb", "core/data-root.txt", "core/ffmpeg/ffmpeg.exe", "work.bin", "core/LICENSE", "a file.txt",
+            "core/shaderc_shared.dll", "core/libshaderc_shared.so", "core/libshaderc_shared.dylib"];
         foreach (string file in foreign)
         {
             package = Package("Windows");
@@ -154,6 +155,7 @@ public sealed class LibretroReleaseTests : IDisposable
         Assert.InRange(check, release.IndexOf("- name: Checksums\n", StringComparison.Ordinal), release.IndexOf("- name: Publish\n", StringComparison.Ordinal));
     }
 
+    /// <summary>The compiler that older cores had next to them: an old build's file does not go into a package.</summary>
     private static string Shaderc(string library)
     {
         return (library == "dll" ? "shaderc_shared." : "libshaderc_shared.") + library;
@@ -204,7 +206,6 @@ public sealed class LibretroReleaseTests : IDisposable
             files["VitaSharp-Instalador-" + system + (system == "Windows" ? ".exe" : "")] = "installer";
             files[$"FFmpeg-{system}.txt"] = inside;
             files["core/vitasharp_libretro." + library] = "core";
-            files["core/" + Shaderc(library)] = "shaderc";
             if (system != "macOS")
             {
                 files["core/ffmpeg/LICENSE.txt"] = "license";
