@@ -1,6 +1,7 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
+using Avalonia.Controls.Templates;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Layout;
@@ -140,7 +141,13 @@ public sealed class ControllerSettingsPanel : UserControl
         _profile = _store.KeyboardProfile();
         _compiled = new CompiledProfile(_profile);
 
-        _device = new ComboBox { MinWidth = 340, VerticalAlignment = VerticalAlignment.Center };
+        _device = new ComboBox
+        {
+            MinWidth = 340,
+            VerticalAlignment = VerticalAlignment.Center,
+            // a controller's name and family may be wider than a narrow page: they end in an ellipsis
+            ItemTemplate = new FuncDataTemplate<DeviceItem>(static (item, _) => new TextBlock { Text = item?.Label, TextTrimming = TextTrimming.CharacterEllipsis }),
+        };
         _device.SelectionChanged += (_, _) =>
         {
             if (!_updatingUi && _device.SelectedItem is DeviceItem d)
@@ -1051,9 +1058,11 @@ public sealed class ControllerSettingsPanel : UserControl
             CancelListen();
             EditProfile(profile, p => RemoveBinding(p, c, raw), refreshOptions: false);
         };
-        var content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2 };
-        content.Children.Add(new TextBlock { Text = (warn ? "\u26A0 " : "") + text, FontSize = 11.5, FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center, MaxWidth = 84, TextTrimming = TextTrimming.CharacterEllipsis });
+        // the text gives way in a narrow column (it ends in an ellipsis); the button keeps its whole width
+        var content = new DockPanel();
+        DockPanel.SetDock(remove, Dock.Right);
         content.Children.Add(remove);
+        content.Children.Add(new TextBlock { Text = (warn ? "\u26A0 " : "") + text, FontSize = 11.5, FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center, MaxWidth = 84, Margin = new Thickness(0, 0, 2, 0), TextTrimming = TextTrimming.CharacterEllipsis });
         var chip = new Border
         {
             Child = content,
