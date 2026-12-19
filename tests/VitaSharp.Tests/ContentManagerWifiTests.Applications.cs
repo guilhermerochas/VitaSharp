@@ -242,6 +242,7 @@ public sealed partial class ContentManagerWifiTests
             Assert.Equal(ContentManagerAttendant.InvalidData, ServeRequest(command, events, 5, restored).Result); // the place of a thumbnail
         });
         Assert.Equal(original.Tree(), restored.Tree());
+        Assert.EndsWith("last event 0xC107; last copy: application save to the console", Line);
     });
 
     /// <summary>A second copy of the same application replaces the first on the PC: a file it no longer has is gone.</summary>
@@ -292,17 +293,19 @@ public sealed partial class ContentManagerWifiTests
     });
 
     /// <summary>The user cancels on the console in the middle of an application going to the PC: both requests are reported,
-    /// the cut file is not kept, and the same copy then works.</summary>
+    /// the cut file is not kept, the capture tells what was being copied, and the same copy then works.</summary>
     [Fact]
     public Task AnApplicationToThePcCancelledInTheMiddleCanBeCopiedAgain() => WithPcFolderAsync(async folder =>
     {
         var storage = new ContentManagerStorage();
         uint application = AddApplication(storage);
+        string lineAfterTheCancel = "";
         await WithAttendantAsync(3, initiator => new ContentManagerAttendant(initiator, new ContentManagerLibrary(folder)), (command, events) =>
         {
             byte[] treat = Treat(ContentManagerLibrary.Applications, application);
             Notify(events, MtpInitiator.EventExport, 1);
             Assert.Equal(MtpInitiator.GeneralError, ServeRequest(command, events, 1, storage, treat, cancelWith: 2).Result);
+            lineAfterTheCancel = Line;
             Assert.Equal(MtpInitiator.Done, ServeRequest(command, events, 2, storage).Result);
             Assert.DoesNotContain(ContentManagerStorage.Tree(folder).Values, content => content != "folder");
 
@@ -310,6 +313,7 @@ public sealed partial class ContentManagerWifiTests
             Assert.Equal(MtpInitiator.Done, ServeRequest(command, events, 3, storage, treat).Result);
         });
         Assert.Equal(storage.Tree(), ContentManagerStorage.Tree(Path.Combine(folder, "APP")));
+        Assert.EndsWith("last cancel by the console (MTP 0x1009); last copy: application from the console", lineAfterTheCancel);
     });
 
     /// <summary>The same for an application coming from the PC, which stops sending when the cancel arrives.</summary>

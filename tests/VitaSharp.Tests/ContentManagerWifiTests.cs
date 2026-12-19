@@ -480,7 +480,7 @@ public sealed partial class ContentManagerWifiTests : IDisposable
             }
         });
         await BothSidesAsync(pc, console, PcSide());
-        Assert.Equal("content manager: connected; last operation MTP 0x1009, last code 0x2001, last event 0xC107", Line);
+        Assert.Equal("content manager: connected; last operation MTP 0x1009, last code 0x2001, last event 0xC107; last copy: video from the console", Line);
 
         async Task PcSide()
         {
@@ -555,7 +555,7 @@ public sealed partial class ContentManagerWifiTests : IDisposable
             Assert.Equal([Export, MtpInitiator.Done], _served);
         });
         await BothSidesAsync(pc, console, PcSide());
-        Assert.Equal("content manager: connected; last operation MTP 0x9518, last code 0x2001, last event 0xC122", Line);
+        Assert.Equal("content manager: connected; last operation MTP 0x9518, last code 0x2001, last event 0xC122; last copy: photo from the console", Line);
 
         async Task PcSide()
         {
@@ -603,7 +603,7 @@ public sealed partial class ContentManagerWifiTests : IDisposable
             Serve(command, MtpInitiator.GetObject, [], song);
         });
         await BothSidesAsync(pc, console, PcSide());
-        Assert.Equal("content manager: connected; last operation MTP 0x1009, last code 0x2001, last cancel by the PC (MTP 0x1009)", Line);
+        Assert.Equal("content manager: connected; last operation MTP 0x1009, last code 0x2001, last cancel by the PC (MTP 0x1009); last copy: music from the console", Line);
 
         async Task PcSide()
         {
@@ -645,7 +645,7 @@ public sealed partial class ContentManagerWifiTests : IDisposable
             Assert.Equal(song, Serve(command, MtpInitiator.SendObject, []));
         });
         await BothSidesAsync(pc, console, PcSide());
-        Assert.Equal("content manager: connected; last operation MTP 0x100D, last code 0x2001, last event 0xC107, last cancel by the console (MTP 0x100D)", Line);
+        Assert.Equal("content manager: connected; last operation MTP 0x100D, last code 0x2001, last event 0xC107, last cancel by the console (MTP 0x100D); last copy: music to the console", Line);
 
         async Task PcSide()
         {
@@ -693,8 +693,8 @@ public sealed partial class ContentManagerWifiTests : IDisposable
             Assert.Equal(song, Serve(command, MtpInitiator.SendObject, []));
         });
         await BothSidesAsync(pc, console, PcSide());
-        Assert.Equal("content manager: disconnected in the middle of MTP 0x100D; last operation MTP 0x100D, last code 0x2001", lineAfterTheDrop);
-        Assert.Equal("content manager: connected; last operation MTP 0x100D, last code 0x2001", Line);
+        Assert.Equal("content manager: disconnected in the middle of MTP 0x100D; last operation MTP 0x100D, last code 0x2001; copying music to the console", lineAfterTheDrop);
+        Assert.Equal("content manager: connected; last operation MTP 0x100D, last code 0x2001; last copy: music to the console", Line);
 
         async Task PcSide()
         {
