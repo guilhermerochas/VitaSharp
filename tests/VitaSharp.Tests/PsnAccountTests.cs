@@ -200,4 +200,122 @@ public sealed class PsnAccountTests(GuestMemoryFixture fx)
         Assert.Equal(NP_SIGNED_OUT, Call(np, "sceNpAuthGetTicket", 1, Alloc(16), 16u));
         Assert.Equal(NpCommunity.NO_LOGIN, NpCommunity.OfflineResult);
     });
+
+    private const uint Untouched = 0xCCCCCCCC;
+    private const string SignInIdKey = "/CONFIG/NP/login_id", PasswordKey = "/CONFIG/NP/password", AccountIdKey = "/CONFIG/NP/account_id";
+
+    /// <summary>An emulated console of its own (its registry), with <paramref name="account"/> as its account.</summary>
+    private void OnConsole(PsnAccount account, Action<HleHarness, NpManager> body)
+    {
+        PsnAccount saved = PsnAccount.Current; // the harness's emulator sets its own options' account
+        using var harness = new HleHarness(fx, "psnaccount");
+        try
+        {
+            PsnAccount.Current = account;
+            body(harness, harness.Module<NpManager>());
+        }
+        finally
+        {
+            PsnAccount.Current = saved;
+        }
+    }
+
+    /// <summary>np_manager 3.74 NID_B24FC028 (Content Manager's log names it sceNpUtilIsAccountBound): 1 with an account.
+    /// With 0, Content Manager shows its sign-up page in place of the PC's connection.</summary>
+    [Theory]
+    [InlineData(true, 1u)]
+    [InlineData(false, 0u)]
+    public void TheSystemSoftwareKnowsWhetherThereIsAnAccount(bool signedIn, uint bound) => OnConsole(PsnAccount.Create(signedIn, "Tester_01"), (harness, np) =>
+    {
+        uint isBound = Alloc(8, 0xCC);
+        Assert.Equal(0, HleHarness.Call(np, "sceNpManager_B24FC028", isBound));
+        Assert.Equal(bound, GuestMemory.R32(isBound));
+        Assert.Equal(Untouched, GuestMemory.R32(isBound + 4));
+        Assert.Equal(unchecked((int)0x80550503), HleHarness.Call(np, "sceNpManager_B24FC028", 0u));
+    });
+
+    /// <summary>NID_DDF30B0E: the account's sign-in id (0x44 bytes), password (0x24) and account id (8), each one
+    /// optional. The password stays empty: there is none, and the programs that read it would only send it away.</summary>
+    [Fact]
+    public void TheSystemSoftwareReadsTheSignedInAccount() => OnConsole(PsnAccount.Create(true, "Tester_01"), (harness, np) =>
+    {
+        uint signInId = Alloc(0x48, 0xCC), password = Alloc(0x28, 0xCC), accountId = Alloc(12, 0xCC);
+        Assert.Equal(0, HleHarness.Call(np, "sceNpManager_DDF30B0E", signInId, password, accountId));
+        Assert.Equal("Tester_01", GuestMemory.ReadCString(signInId, 0x41));
+        Assert.Equal(0u, GuestMemory.R32(signInId + 0x40));
+        Assert.Equal(Untouched, GuestMemory.R32(signInId + 0x44));
+        Assert.Equal(new byte[0x24], GuestMemory.Span(password, 0x24).ToArray());
+        Assert.Equal(Untouched, GuestMemory.R32(password + 0x24));
+        // the same account as the one in the tickets the local PSN services give
+        ulong id = GuestMemory.Read<ulong>(accountId);
+        Assert.Equal(VitaSharp.Core.Hle.Np.NpTicket.AccountIdOf("Tester_01"), id);
+        Assert.Equal(Untouched, GuestMemory.R32(accountId + 8));
+
+        uint alone = Alloc(8, 0xCC);
+        Assert.Equal(0, HleHarness.Call(np, "sceNpManager_DDF30B0E", 0u, 0u, alone));
+        Assert.Equal(id, GuestMemory.Read<ulong>(alone));
+    });
+
+    /// <summary>The service answers from the registry (shell.self 3.74 0x81327004), so an account the system software
+    /// stored there is the one reported, except for its password.</summary>
+    [Fact]
+    public void AnAccountInTheRegistryIsTheOneReported() => OnConsole(PsnAccount.Create(true, "Tester_01"), (harness, np) =>
+    {
+        StoreAccount(harness);
+        uint signInId = Alloc(0x44, 0xCC), password = Alloc(0x24, 0xCC), accountId = Alloc(8, 0xCC);
+        Assert.Equal(0, HleHarness.Call(np, "sceNpManager_DDF30B0E", signInId, password, accountId));
+        Assert.Equal("stored@example.invalid", GuestMemory.ReadCString(signInId, 0x41));
+        Assert.Equal(new byte[0x24], GuestMemory.Span(password, 0x24).ToArray());
+        Assert.Equal(0x1122334455667788ul, GuestMemory.Read<ulong>(accountId));
+    });
+
+    /// <summary>The neighbour: signed out (the default) the records stay empty, whatever the registry holds.</summary>
+    [Fact]
+    public void SignedOutTheAccountRecordsStayEmpty() => OnConsole(PsnAccount.Offline, (harness, np) =>
+    {
+        StoreAccount(harness);
+        uint signInId = Alloc(0x44, 0xCC), password = Alloc(0x24, 0xCC), accountId = Alloc(8, 0xCC), isBound = Alloc(4, 0xCC);
+        Assert.Equal(0, HleHarness.Call(np, "sceNpManager_B24FC028", isBound));
+        Assert.Equal(0u, GuestMemory.R32(isBound));
+        Assert.Equal(0, HleHarness.Call(np, "sceNpManager_DDF30B0E", signInId, password, accountId));
+        Assert.Equal(new byte[0x44], GuestMemory.Span(signInId, 0x44).ToArray());
+        Assert.Equal(new byte[0x24], GuestMemory.Span(password, 0x24).ToArray());
+        Assert.Equal(0ul, GuestMemory.Read<ulong>(accountId));
+    });
+
+    /// <summary>NID_E45E4003: the account's cached profile (0x148 bytes), whose first member is the SceNpId that np_webapi
+    /// makes its requests with; signed out it stays empty.</summary>
+    [Theory]
+    [InlineData(true, "Tester_01")]
+    [InlineData(false, "")]
+    public void TheProfileHoldsTheSignedInNpId(bool signedIn, string onlineId) => OnConsole(PsnAccount.Create(signedIn, "Tester_01"), (harness, np) =>
+    {
+        uint profile = Alloc(0x14C, 0xCC);
+        Assert.Equal(0, HleHarness.Call(np, "sceNpManager_E45E4003", profile));
+        Assert.Equal(onlineId, GuestMemory.ReadCString(profile, 16));
+        Assert.Equal(new byte[0x148 - 0x24], GuestMemory.Span(profile + 0x24, 0x148 - 0x24).ToArray());
+        Assert.Equal(Untouched, GuestMemory.R32(profile + 0x148));
+    });
+
+    /// <summary>The F8 capture tells whether there is an account, and not whose it is.</summary>
+    [Theory]
+    [InlineData(true, "PSN account: yes")]
+    [InlineData(false, "PSN account: no (--psn=on turns it on)")]
+    public void TheCaptureTellsWhetherThereIsAnAccount(bool signedIn, string expected) => OnConsole(PsnAccount.Create(signedIn, "Tester_01"), (harness, np) =>
+    {
+        string context = VitaSharp.Core.Capture.CaptureContext.Describe(harness.Emu, "start");
+        Assert.Equal(expected, Assert.Single(context.Split('\n').Select(line => line.TrimEnd('\r')), line => line.StartsWith("PSN account:", StringComparison.Ordinal)));
+        Assert.DoesNotContain("Tester_01", context);
+    });
+
+    private static void StoreAccount(HleHarness harness)
+    {
+        var registry = VitaSharp.Core.Firmware.Registry.For(harness.Emu.Options.FsRoot);
+        registry.Define(SignInIdKey, VitaSharp.Core.Firmware.Registry.KeyType.Str, 0x41);
+        registry.Define(PasswordKey, VitaSharp.Core.Firmware.Registry.KeyType.Str, 0x21);
+        registry.Define(AccountIdKey, VitaSharp.Core.Firmware.Registry.KeyType.Bin, 8);
+        Assert.True(registry.Set("/CONFIG/NP", "login_id", "stored@example.invalid"u8));
+        Assert.True(registry.Set("/CONFIG/NP", "password", "not-to-be-told"u8));
+        Assert.True(registry.Set("/CONFIG/NP", "account_id", BitConverter.GetBytes(0x1122334455667788ul)));
+    }
 }
