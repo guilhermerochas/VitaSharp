@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
-# Builds SQLite as a static library into third_party/sqlite/<version>/<RID>/ (not committed). On Windows the libretro core
-# has it inside itself (build/Sqlite.targets, build/build-sqlite.ps1); on Linux and macOS it still uses e_sqlite3 next to it.
+# Builds SQLite as a static library, which the libretro core has inside itself instead of libe_sqlite3 next to it
+# (build/Sqlite.targets), into third_party/sqlite/<version>/<RID>/ (not committed).
 # The source is sqlite.org's, of the version in the SourceGear.sqlite3 package and with its options
 # (build/sqlite-options.txt; SqliteBuildTests fails when the package changes). SHA-256 of sqlite3.c, whose SHA3-256 is the
 # one published in https://sqlite.org/releaselog/3_50_4.html.

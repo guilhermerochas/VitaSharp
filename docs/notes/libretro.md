@@ -19,10 +19,11 @@ linker step fails. The result is `vitasharp_libretro.dll`, `.so` or `.dylib`. Th
 instead, which `tests/VitaSharp.Tests/LibretroCoreTests.cs` drives through the exported functions' pointers with the
 callbacks of a fake frontend.
 
-On Windows SQLite can be inside the core: run `build/build-sqlite.ps1` once before the publish (it needs the same MSVC build
-tools, and internet for the source from sqlite.org). It adds about 1.5 MB, and `e_sqlite3.dll` is no longer used. Without that
-step, and on Linux and macOS, the core needs `e_sqlite3` next to it. When the SQLite package is updated, `SqliteBuildTests`
-says what to change in the scripts (`build/build-sqlite.sh` is the same build for Linux and macOS, not used by the core yet).
+SQLite can be inside the core: `build/build-sqlite.ps1` (Windows) or `build/build-sqlite.sh` (Linux and macOS), once before the
+publish, makes the static library that `build/Sqlite.targets` links (it needs the same build tools, and internet for the source
+from sqlite.org). On Windows it adds about 1.5 MB. `e_sqlite3` is then neither used nor published. `build/publish --libretro`, which
+makes the Releases page's core, does that step itself; when it fails, the core is built with `e_sqlite3` next to it, as without
+the step. When the SQLite package is updated, `SqliteBuildTests` says what to change in the scripts.
 
 shaderc can be inside too: run `build/build-shaderc.ps1` once before the publish. It needs git, Python 3, the MSVC build tools
 with their CMake, and takes about 10 minutes with two parallel compiles; 210 MB stay in `third_party/shaderc`.
@@ -33,7 +34,8 @@ that the code calls; `ShadercBuildTests` fails when that list, or the package's 
 is the same build for Linux and macOS, not used by the core yet.
 
 At its start the core logs each library's version and where it came from: `libretro: library: SQLite 3.50.4, from inside the core`
-("next to the core", "the system", or "missing").
+("next to the core", "the system", or "missing"). The capture's `session.txt` has the same lines, and those of FFmpeg and OpenAL,
+which are only loaded by the games that use them ("not asked for yet").
 
 ## The installer
 
@@ -194,8 +196,8 @@ What that takes for this core:
    16.04 with gcc 9, older than .NET 10 supports). A job may name another image: Vita3K's core, which is built there, uses
    Ubuntu 24.04 for Linux and cross-builds Windows on Linux with clang-cl. .NET has no supported build of a Windows library
    on Linux, so Windows needs a runner with MSVC 2022, which libretro would have to agree to, or an unofficial cross linker.
-3. One file. The jobs' artifact is `<name>_libretro.dll` or `.so` alone, and the downloader brings nothing else. On Windows SQLite
-   and shaderc can be inside the core; on Linux they are not yet. FFmpeg (130 MB) would be the system's or a smaller static build.
+3. One file. The jobs' artifact is `<name>_libretro.dll` or `.so` alone, and the downloader brings nothing else. SQLite can be
+   inside the core, and on Windows shaderc too; on Linux it is not yet. FFmpeg (130 MB) would be the system's or a smaller static build.
 4. Android: a Native AOT `.so` for `linux-bionic-arm64`, which was not tried for this project.
 
 The decision to ask for it is open.

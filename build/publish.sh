@@ -230,6 +230,27 @@ package_macos() {
 }
 
 #######################################
+# Makes the SQLite that goes inside the libretro core (build/Sqlite.targets), once. Without it (no internet, no compiler) the
+# core is built with SQLite next to it.
+# Arguments:
+#   Runtime identifier.
+#######################################
+build_core_sqlite() {
+  local version
+  version="$(sed -n 's:.*<SqliteVersion>\(.*\)</SqliteVersion>.*:\1:p' "${ROOT}/build/Sqlite.targets")"
+  if compgen -G "${ROOT}/third_party/sqlite/${version}/$1/*e_sqlite3.*" >/dev/null; then
+    return 0
+  fi
+  local -a build=(bash "${ROOT}/build/build-sqlite.sh")
+  if [[ "$1" == win-* ]]; then
+    build=(powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$(cygpath -w "${ROOT}/build/build-sqlite.ps1")")
+  fi
+  if ! "${build[@]}"; then
+    echo "warning: SQLite was not built, the core needs it next to itself" >&2
+  fi
+}
+
+#######################################
 # Publishes the libretro core (Native AOT) and the games' installer (one file) to <folder>/core and <folder>/setup.
 # Arguments:
 #   Runtime identifier, folder, extra properties for dotnet publish.
@@ -238,6 +259,7 @@ publish_libretro() {
   local rid="$1" dest="$2"
   shift 2
   rm -rf "${dest}"
+  build_core_sqlite "${rid}"
   dotnet publish "${LIBRETRO_CORE}" -c Release -r "${rid}" -p:VitaSharpAot=true "$@" -o "${dest}/core"
   dotnet publish "${LIBRETRO_SETUP}" -c Release -r "${rid}" --self-contained -p:PublishSingleFile=true \
     -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -p:DebugType=embedded "$@" \

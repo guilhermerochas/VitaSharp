@@ -19,6 +19,22 @@ public static class FFmpegLoader
     /// first use.</summary>
     public static string? LibraryFolder { get; set; }
 
+    /// <summary>The libraries in use: avcodec's version and the folder they came from ("" for the system's search); null
+    /// before the first use and when there are none.</summary>
+    public static (string Version, string Folder)? Loaded { get; private set; }
+
+    /// <summary>FFmpeg was looked for: a game (or the capture's reader) played or decoded something.</summary>
+    public static bool WasAskedFor
+    {
+        get
+        {
+            lock (s_lock)
+            {
+                return s_available != null;
+            }
+        }
+    }
+
     public static bool Available
     {
         get
@@ -117,7 +133,9 @@ public static class FFmpegLoader
             ffmpeg.RootPath = dir;
             uint v = ffmpeg.avcodec_version();
             ffmpeg.av_log_set_level(ffmpeg.AV_LOG_ERROR);
-            Log.Info($"FFmpeg avcodec {v >> 16}.{(v >> 8) & 0xFF}.{v & 0xFF} loaded from {(dir.Length > 0 ? dir : "the system library path")}");
+            string version = $"{v >> 16}.{(v >> 8) & 0xFF}.{v & 0xFF}";
+            Loaded = (version, dir);
+            Log.Info($"FFmpeg avcodec {version} loaded from {(dir.Length > 0 ? dir : "the system library path")}");
             return true;
         }
         catch (Exception e) when (e is DllNotFoundException or EntryPointNotFoundException or NotSupportedException)

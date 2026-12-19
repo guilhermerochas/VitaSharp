@@ -1,13 +1,15 @@
 <Project>
   <!--
-    SQLite inside the Native AOT libretro core: the static library that build/build-sqlite.ps1 makes, linked into it. .NET
-    calls it directly (DirectPInvoke), so e_sqlite3 next to the core is not used. Without the library the core is built as
-    before and needs e_sqlite3 next to it.
+    SQLite inside the Native AOT libretro core: the static library that build/build-sqlite (.ps1 on Windows, .sh on Linux and
+    macOS) makes for this system, linked into it. .NET calls it directly (DirectPInvoke), so e_sqlite3 next to the core is not
+    used, nor published. Without the library the core is built as before and needs e_sqlite3 next to it.
   -->
   <PropertyGroup>
     <SqliteVersion>3.50.4</SqliteVersion>
-    <SqliteLibrary>$([MSBuild]::NormalizePath('$(MSBuildThisFileDirectory)', '..', 'third_party', 'sqlite', '$(SqliteVersion)', '$(RuntimeIdentifier)', 'e_sqlite3.lib'))</SqliteLibrary>
-    <SqliteInside Condition="'$(RuntimeIdentifier)' == 'win-x64' and Exists('$(SqliteLibrary)')">true</SqliteInside>
+    <SqliteLibraryFile Condition="$(RuntimeIdentifier.StartsWith('win'))">e_sqlite3.lib</SqliteLibraryFile>
+    <SqliteLibraryFile Condition="'$(SqliteLibraryFile)' == ''">libe_sqlite3.a</SqliteLibraryFile>
+    <SqliteLibrary>$([MSBuild]::NormalizePath('$(MSBuildThisFileDirectory)', '..', 'third_party', 'sqlite', '$(SqliteVersion)', '$(RuntimeIdentifier)', '$(SqliteLibraryFile)'))</SqliteLibrary>
+    <SqliteInside Condition="'$(RuntimeIdentifier)' != '' and Exists('$(SqliteLibrary)')">true</SqliteInside>
   </PropertyGroup>
 
   <ItemGroup Condition="'$(SqliteInside)' == 'true'">
@@ -17,9 +19,16 @@
     <RuntimeHostConfigurationOption Include="VitaSharp.Libretro.SqliteInside" Value="true" Trim="true" />
   </ItemGroup>
 
-  <Target Name="VitaSharpSqliteMessage" BeforeTargets="PrepareForPublish" Condition="'$(RuntimeIdentifier)' == 'win-x64'">
+  <!-- the package's own e_sqlite3 stays out of the publish folder -->
+  <Target Name="VitaSharpSqliteOnlyInside" AfterTargets="ComputeResolvedFilesToPublishList" Condition="'$(SqliteInside)' == 'true'">
+    <ItemGroup>
+      <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)" Condition="'%(Filename)' == 'e_sqlite3' or '%(Filename)' == 'libe_sqlite3'" />
+    </ItemGroup>
+  </Target>
+
+  <Target Name="VitaSharpSqliteMessage" BeforeTargets="PrepareForPublish">
     <Message Importance="high" Condition="'$(SqliteInside)' == 'true'" Text="SQLite $(SqliteVersion) is inside the core" />
     <Message Importance="high" Condition="'$(SqliteInside)' != 'true'"
-             Text="SQLite was not built (build/build-sqlite.ps1): the core needs e_sqlite3 next to it" />
+             Text="SQLite was not built (build/build-sqlite): the core needs e_sqlite3 next to it" />
   </Target>
 </Project>

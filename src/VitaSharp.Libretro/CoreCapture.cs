@@ -216,6 +216,11 @@ internal sealed class CoreCapture : IDisposable
         text.AppendLine(CultureInfo.InvariantCulture, $"debug-mode: {(DebugMode.Enabled ? "on" : "off")}");
         text.AppendLine(CultureInfo.InvariantCulture, $"frontend: internal resolution {RetroCore.InternalResolution}x");
         text.AppendLine(CultureInfo.InvariantCulture, $"touchpad: {CoreTouchpad.Describe()}");
+        foreach (string line in CoreLibraries.CaptureLines())
+        {
+            text.AppendLine(line);
+        }
+
         if (emulator.Gpu.Backend is VulkanRenderer renderer)
         {
             foreach (string line in renderer.DescribeForDiagnostics().Split('\n'))

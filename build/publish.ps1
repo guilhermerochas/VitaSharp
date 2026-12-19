@@ -94,8 +94,19 @@ function New-WindowsPackage([string]$r, [string]$src) {
     Remove-Item -Recurse -Force (Join-Path $pkgDir 'stage')
 }
 
+# Makes the SQLite that goes inside the libretro core (build\Sqlite.targets), once. Without it (no internet, no compiler) the
+# core is built with SQLite next to it.
+function Build-CoreSqlite([string]$r) {
+    $sqlite = ([xml](Get-Content -Raw (Join-Path $PSScriptRoot 'Sqlite.targets'))).SelectSingleNode('//SqliteVersion').InnerText
+    if (Test-Path (Join-Path $root "third_party\sqlite\$sqlite\$r\e_sqlite3.lib")) { return }
+    if ($r -ne 'win-x64') { Write-Warning "SQLite was not built for $r, the core needs it next to itself"; return }
+    try { & (Join-Path $PSScriptRoot 'build-sqlite.ps1') }
+    catch { Write-Warning "SQLite was not built, the core needs it next to itself: $_" }
+}
+
 function Publish-Libretro([string]$r, [string]$dest) {
     if (Test-Path $dest) { Remove-Item -Recurse -Force $dest }
+    Build-CoreSqlite $r
     $core = Join-Path $root 'src\VitaSharp.Libretro\VitaSharp.Libretro.csproj'
     dotnet publish $core -c Release -r $r -p:VitaSharpAot=true @versionProps -o (Join-Path $dest 'core')
     if ($LASTEXITCODE -ne 0) { throw "publish of the $r libretro core failed" }

@@ -43,7 +43,7 @@
   <!-- FFmpeg for the games' movies: in "ffmpeg" next to the core (FFmpegLoader.LibraryFolder) -->
   <Import Project="..\..\build\FFmpeg.targets" Condition="'$(VitaSharpAot)' == 'true'" />
 
-  <!-- SQLite inside the core, when it was built (build/build-sqlite.ps1) -->
+  <!-- SQLite inside the core, when it was built (build/build-sqlite) -->
   <Import Project="..\..\build\Sqlite.targets" Condition="'$(VitaSharpAot)' == 'true'" />
 
   <!-- shaderc inside the core, when it was built (build/build-shaderc.ps1) -->
