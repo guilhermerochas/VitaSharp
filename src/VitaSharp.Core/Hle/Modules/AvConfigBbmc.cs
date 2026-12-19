@@ -260,7 +260,7 @@ public sealed partial class VshBridge
         string kept = _hdmiMonitorInfoKept
             ? $"yes (modes +0x1C 0x{_hdmiMonitorInfo[0x1C]:X2}, +0x24 0x{_hdmiMonitorInfo[0x24]:X2}, +0x2C 0x{_hdmiMonitorInfo[0x2C]:X2})"
             : "no";
-        return $"hdmi: monitor {(monitor ? "yes" : "no")}, resolution {resolution}, monitor info kept {kept}, last sceAVConfigHdmiGetMonitorInfo {last}";
+        return $"hdmi: monitor {(monitor ? "yes" : "no")}, resolution {resolution}, monitor info kept {kept}, last sceAVConfigHdmiGetMonitorInfo {last}{HdmiKernel.HdmiCecCaptureText}";
     }
 
     /// <summary>The picture of the resolution in use and, when it is not the one asked for, what was asked: "automatic ->

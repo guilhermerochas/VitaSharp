@@ -10,8 +10,9 @@ namespace VitaSharp.Core.Hle.Modules;
 // until a monitor's EDID was read (the buffer zeroed); the raw EDID 0x80370002 before any read. The CEC calls answer
 // 0x8037000E on a unit that is not a PS TV, and 0x8037000F while CEC is not running. The module keeps six callback
 // slots, the CEC statistics block (0x20 bytes, reset with the time of the reset), the time the CEC was last active
-// (a one-touch play within 8 s of it is refused while CEC is off) and a few plain settings. The emulated unit is a
-// PCH-1000 handheld: there is no transmitter to answer and no monitor; every setting the module keeps is kept.
+// (a one-touch play within 8 s of it is refused while CEC is off) and a few plain settings. On the handheld there is
+// no transmitter to answer and no monitor; every setting the module keeps is kept. The PS TV model has CEC with no
+// device on the bus: it turns on and off, and a one-touch play is queued and counted, which is all the calls tell.
 public sealed partial class SystemServicesVsh
 {
     /// <summary>SceHdmi: a bad argument (0x80370001).</summary>
@@ -43,6 +44,12 @@ public sealed partial class SystemServicesVsh
     /// <summary>The window after the CEC was last active in which a one-touch play is checked (8 s, in microseconds).</summary>
     const ulong HdmiCecActiveWindowUs = 8_000_000;
 
+    /// <summary>How long a one-touch play stays queued (the module's alarm, 5 s, in microseconds).</summary>
+    const ulong HdmiCecPlayQueuedUs = 5_000_000;
+
+    /// <summary>The statistics block's words: the time of the first play (two words) and the plays sent.</summary>
+    const int HdmiCecStatsTimeLow = 2, HdmiCecStatsTimeHigh = 3, HdmiCecStatsPlays = 4;
+
     /// <summary>The video mode codes of the module's table (the first word of the mode block).</summary>
     static ReadOnlySpan<ushort> HdmiVideoModeCodes =>
     [
@@ -61,6 +68,18 @@ public sealed partial class SystemServicesVsh
 
     [SnapshotMissing]
     ulong _hdmiCecLastActiveUs;
+
+    /// <summary>CEC is running (the module's state bit 0).</summary>
+    [SnapshotMissing]
+    bool _hdmiCecOn;
+
+    /// <summary>The last activity's one-touch play was counted (bit 0x1000; a new activity clears it).</summary>
+    [SnapshotMissing]
+    bool _hdmiCecActivityCounted;
+
+    /// <summary>Until when a one-touch play is queued (bit 0x4000, cleared by a 5 s alarm), in process time.</summary>
+    [SnapshotMissing]
+    ulong _hdmiCecPlayQueuedUntilUs;
 
     [SnapshotMissing]
     bool _hdmiPoweredOn;
@@ -302,25 +321,45 @@ public sealed partial class SystemServicesVsh
         return 0;
     }
 
-    /// <summary>ksceHdmiCecEnable(): not a PS TV (0x8037000E).</summary>
+    /// <summary>The unit has a CEC link: the PS TV model.</summary>
+    bool HdmiCecSupported => Emu.Options.Model == ConsoleModel.PsTv;
+
+    /// <summary>The CEC part of the F8 capture's hdmi: line: nothing while it is off.</summary>
+    internal string HdmiCecCaptureText => _hdmiCecOn
+        ? $", CEC on, no device, {_hdmiCecStats[HdmiCecStatsPlays]} one-touch plays"
+        : "";
+
+    /// <summary>ksceHdmiCecEnable(): CEC runs; 0, also when it already did. Not a PS TV: 0x8037000E.</summary>
     [Hle(Nid = 0xFA30ACFC, Library = "SceHdmiForDriver")]
     internal int ksceHdmiCecEnable()
     {
-        return HDMI_ERR_CEC_UNSUPPORTED;
+        if (!HdmiCecSupported)
+        {
+            return HDMI_ERR_CEC_UNSUPPORTED;
+        }
+
+        _hdmiCecOn = true;
+        return 0;
     }
 
-    /// <summary>ksceHdmiCecDisable(): not a PS TV (0x8037000E).</summary>
+    /// <summary>ksceHdmiCecDisable(): CEC stops; 0, also when it was off. Not a PS TV: 0x8037000E.</summary>
     [Hle(Nid = 0x291F000B, Library = "SceHdmiForDriver")]
     internal int ksceHdmiCecDisable()
     {
-        return HDMI_ERR_CEC_UNSUPPORTED;
+        if (!HdmiCecSupported)
+        {
+            return HDMI_ERR_CEC_UNSUPPORTED;
+        }
+
+        _hdmiCecOn = false;
+        return 0;
     }
 
-    /// <summary>ksceHdmiCecWakeup(): not a PS TV (0x8037000E).</summary>
+    /// <summary>ksceHdmiCecWakeup(): wakes the module's CEC thread while CEC runs; 0. Not a PS TV: 0x8037000E.</summary>
     [Hle(Nid = 0xD929E4E5, Library = "SceHdmiForDriver")]
     int ksceHdmiCecWakeup()
     {
-        return HDMI_ERR_CEC_UNSUPPORTED;
+        return HdmiCecSupported ? 0 : HDMI_ERR_CEC_UNSUPPORTED;
     }
 
     /// <summary>ksceHdmiSetControllerSetting(uint value): kept; 0.</summary>
@@ -332,22 +371,64 @@ public sealed partial class SystemServicesVsh
     }
 
     /// <summary>ksceHdmiCecOneTouchPlay(int kind): kind 1 and 2 need CEC running (0x8037000F); kind 0 is 0 more than
-    /// 8 s after the CEC was last active, else 0x8037000F; other kinds 0x80370001.</summary>
+    /// 8 s after the CEC was last active, else 0x8037000F; other kinds 0x80370001. While CEC runs the play is queued for
+    /// 5 s and the call is 0, with or without a device: kind 0 counts one play per activity, kind 1 none, kind 2 one
+    /// unless a play is still queued (then it is 0 and nothing changes).</summary>
     [Hle(Nid = 0x4C31F5E8, Library = "SceHdmiForDriver")]
     internal int ksceHdmiCecOneTouchPlay(uint kind)
     {
         if (kind == 0)
         {
             ulong sinceActive = Emu.Kernel.ProcessTimeUs - _hdmiCecLastActiveUs;
-            return sinceActive > HdmiCecActiveWindowUs ? 0 : HDMI_ERR_CEC_OFF;
+            if (sinceActive > HdmiCecActiveWindowUs)
+            {
+                return 0;
+            }
+        }
+        else if (kind > 2)
+        {
+            return HDMI_ERR_INVALID_ARGUMENT;
         }
 
-        if (kind <= 2)
+        ulong now = Emu.Kernel.ProcessTimeUs;
+        if (kind == 2 && now < _hdmiCecPlayQueuedUntilUs)
+        {
+            return 0;
+        }
+
+        if (!_hdmiCecOn)
         {
             return HDMI_ERR_CEC_OFF;
         }
 
-        return HDMI_ERR_INVALID_ARGUMENT;
+        if (kind == 2)
+        {
+            CountCecPlay(now);
+        }
+        else if (kind == 0 && !_hdmiCecActivityCounted)
+        {
+            CountCecPlay(now);
+            _hdmiCecActivityCounted = true;
+        }
+
+        _hdmiCecPlayQueuedUntilUs = now + HdmiCecPlayQueuedUs;
+        return 0;
+    }
+
+    /// <summary>One more play in the statistics block (the counter stops at its largest value), with the time when none
+    /// was kept.</summary>
+    void CountCecPlay(ulong now)
+    {
+        if (_hdmiCecStats[HdmiCecStatsTimeLow] == 0 && _hdmiCecStats[HdmiCecStatsTimeHigh] == 0)
+        {
+            _hdmiCecStats[HdmiCecStatsTimeLow] = (uint)now;
+            _hdmiCecStats[HdmiCecStatsTimeHigh] = (uint)(now >> 32);
+        }
+
+        if (_hdmiCecStats[HdmiCecStatsPlays] != uint.MaxValue)
+        {
+            _hdmiCecStats[HdmiCecStatsPlays]++;
+        }
     }
 
     /// <summary>ksceHdmiCecSetActive(int active): nonzero records the time the CEC was last active; 0.</summary>
@@ -357,6 +438,7 @@ public sealed partial class SystemServicesVsh
         if (active != 0)
         {
             _hdmiCecLastActiveUs = Emu.Kernel.ProcessTimeUs;
+            _hdmiCecActivityCounted = false;
         }
 
         return 0;
@@ -392,10 +474,11 @@ public sealed partial class SystemServicesVsh
         return 0;
     }
 
-    /// <summary>ksceHdmiCecGetPowerStatus(): CEC not running (-1).</summary>
+    /// <summary>ksceHdmiCecGetPowerStatus(): CEC not running (-1); running, the module polls the bus and is -1 only when
+    /// another device took it: with no device 0.</summary>
     [Hle(Nid = 0x6D2D10D8, Library = "SceHdmiForDriver")]
     int ksceHdmiCecGetPowerStatus()
     {
-        return -1;
+        return _hdmiCecOn ? 0 : -1;
     }
 }

@@ -1386,7 +1386,7 @@ jogos notem:
 
 | Função | Motivo para manter |
 | --- | --- |
-| sceCtrlSetActuator, sceCtrlSetLightBar, sceCtrlResetLightBar | Só valem para controles externos (PSTV/DS4). No portátil o FW devolve NOT_SUPPORTED 0x80340021 (Vita3K); 0 é inofensivo. |
+| sceCtrlSetActuator, sceCtrlSetLightBar, sceCtrlResetLightBar | Só valem para controles externos (PSTV/DS4). No portátil o FW devolve 0x80340021 (SceCtrl 3.74, sem driver de controles); mantido 0. No PS TV: portas 1-4 (senão 0x80340001). |
 | sceCtrlIsMultiControllerSupported (0), sceCtrlSingleControllerMode | Coerente com o portátil. |
 | sceCtrlSetAnalogStickCheckMode, sceCtrlSetButtonIntercept | Sem efeito visível; o primeiro passa a gravar o valor (ver P1 AnalogStickCheck). |
 | sceAudioOutGetAdopt (1), sceAudioOutSetAlcMode, sceAudioOutSetEffectType | Normalizador/EQ do BGM; não implementados no host. GetAdopt ganha estado em `SetAdopt_forUser`. |

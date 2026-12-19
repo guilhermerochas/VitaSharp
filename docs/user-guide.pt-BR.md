@@ -1,4 +1,4 @@
-<!-- pair: user-guide.md sha256=03ad9925d59b3be29a68c43ca77d73d4bea8459323f152df049de2d020357b0b -->
+<!-- pair: user-guide.md sha256=28f924876e7c4955ef264a6534b7298343221a614a523e109521d329287b40e0 -->
 # Guia do usuário
 
 [English](user-guide.md) | **Português**
@@ -176,7 +176,8 @@ pipeline): [`docs/development.pt-BR.md`](development.pt-BR.md#opções-de-desenv
 **Configurações > Emulação > Modelo** (ou `--model=pstv`, `VITASHARP_MODEL=pstv`) faz o aparelho emulado ser um
 PlayStation TV em vez do PS Vita portátil (PCH-1000, o padrão): os jogos veem um PS TV (vários controles suportados),
 cada controle conectado é um jogador nas portas 1-4 (o teclado joga junto com o primeiro controle) e a vibração chega
-aos controles. Um PS TV não tem câmeras, então os jogos não veem nenhuma. O software de sistema próprio do PS TV, os ajustes de HDMI e o USB host ainda não são emulados.
+aos controles. Um PS TV não tem câmeras nem sensor de movimento: os jogos não veem nenhum, e o giroscópio do controle
+não chega a eles. O software de sistema próprio do PS TV, os ajustes de HDMI e o USB host ainda não são emulados.
 
 ## Microfone
 
