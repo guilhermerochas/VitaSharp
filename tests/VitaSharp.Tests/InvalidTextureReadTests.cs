@@ -1,6 +1,9 @@
 using System.Buffers.Binary;
+using System.Collections;
 using System.Diagnostics;
+using System.Reflection;
 using System.Runtime.InteropServices;
+using VitaSharp.Core.Gpu;
 using VitaSharp.Core.Gxm;
 using VitaSharp.Core.Gxm.Shader;
 using VitaSharp.Core.Hle.Modules;
@@ -246,31 +249,58 @@ public sealed class InvalidTextureReadTests(GuestMemoryFixture fx)
         Assert.Equal((ShaderVerdict.TranslatorWarning, Reserved, ""), (entry.Verdict, entry.Detail, entry.NeedsGlsl));
     }
 
+    /// <summary>SMP whose texture state is in r4-r7, copied there from sa0-sa3 (Silent Hill: Book of Memories' blur passes).</summary>
+    private static ulong FromCopy(ulong smp) => (smp & ~(3ul << 30)) | 2ul << 7;
+
+    /// <summary>r4-r7 = sa0-sa3 | 0, the texture's state.</summary>
+    private static readonly ulong s_copyState = UsseEncoding.Encode("01ooopppsnrydecxaaaaittttthhbwkkffggjjjjjjjlllllllmmmmmmmqqqqqqq",
+        ('o', 2), ('b', 1), ('s', 1), ('a', 3), ('f', 3), ('x', 1), ('g', 2), ('j', 4));
+
+    /// <summary>A program without symbols that copies the texture's state before the read: a cube when every read has three
+    /// coordinates; with a read of two beside it nothing says which texture it is, and it stays 2D with the warning.</summary>
+    [Fact]
+    public void AReadThroughACopyOfTheStateIsACubeReadWhenNothingSaysOtherwise()
+    {
+        ulong two = FromCopy(Smp(dest: 4)), three = FromCopy(Smp(dimensions: 3));
+        (string Name, ulong[] Code, uint Dimensionality, string Warning)[] programs =
+        [
+            ("two coordinates", [s_copyState, two], 1, ""),
+            ("three coordinates", [s_copyState, three], CubeDimensionality, ""),
+            ("both", [s_copyState, two, three], 1, ThirdCoordinate),
+        ];
+        foreach ((string name, ulong[] code, uint dimensionality, string warning) in programs)
+        {
+            GeneratedShader shader = Translate(Fragment(code, halves: false));
+            AssertValid(name, shader);
+            Assert.Equal((name, dimensionality, warning), (name, Assert.Single(Dimensionalities(shader.Spirv!)), string.Join("; ", shader.Warnings)));
+        }
+    }
+
     /// <summary>The pictures: the third coordinate of a 2D texture changes nothing, a cube read without symbols is the named
-    /// one's, over a cube and over a 2D texture, and a reserved read gives black beside draws that stay.</summary>
+    /// one's, over a cube and over a 2D texture, and a reserved read draws its zeros over the picture under it.</summary>
     [SoftwareVulkanFact]
     public void TheDrawsWithAnInvalidReadAppear()
     {
         using IDisposable driver = SoftwareVulkan.Use();
         ulong two = Smp(), three = Smp(dimensions: 3);
-        byte[] reservedRead = Read(Smp(dimensions: 4));
-        (byte[] Gxp, bool Cube)[] draws =
+        byte[] reservedRead = Read(Smp(dimensions: 4)), picture = Read(two);
+        (byte[] Gxp, Source Source)[][] scenes =
         [
-            (ReadNamed2D(two), false),
-            (ReadNamed2D(three), false),
-            (Read(three, cube: true), true),
-            (Read(three), true),
-            (Read(three, cube: true), false),
-            (Read(three), false),
-            (reservedRead, false),
-            (Read(two), false),
+            [(ReadNamed2D(two), Source.Flat)],
+            [(ReadNamed2D(three), Source.Flat)],
+            [(Read(three, cube: true), Source.Cube)],
+            [(Read(three), Source.Cube)],
+            [(Read(three, cube: true), Source.Flat)],
+            [(Read(three), Source.Flat)],
+            [(picture, Source.Flat), (reservedRead, Source.Flat)],
+            [(reservedRead, Source.Flat), (picture, Source.Flat)],
         ];
         List<byte[]> frames = [];
         List<string> warnings = LogCapture.Warnings(() =>
         {
             // the log has one line for each program: unused bytes make this one new in every try
             BinaryPrimitives.WriteUInt64LittleEndian(reservedRead.AsSpan(0x1F0), (ulong)Stopwatch.GetTimestamp());
-            frames = Render(draws);
+            frames = Render(scenes).Frames;
         });
 
         Assert.True(frames[0].Distinct().Count() > 3, "the 2D texture draws no picture");
@@ -278,23 +308,191 @@ public sealed class InvalidTextureReadTests(GuestMemoryFixture fx)
         Assert.True(frames[2].Distinct().Count() > 3, "the cube draws no picture");
         Assert.True(frames[2].SequenceEqual(frames[3]), "the cube without a name draws other pixels");
         Assert.True(frames[4].SequenceEqual(frames[5]), "a 2D texture in the cube without a name draws other pixels");
-        Assert.True(frames[6].All(channel => channel == 0), "the reserved read is not zero");
+        Assert.True(frames[6].All(channel => channel == 0), "the picture is still there: the reserved read was not drawn, or is not zero");
         Assert.True(frames[7].SequenceEqual(frames[0]), "the draw after the reserved read changed");
         Assert.Contains(warnings, line => line.Contains(Reserved, StringComparison.Ordinal));
     }
 
-    /// <summary>A frame for each fragment program, over a cube or a 2D texture.</summary>
-    private List<byte[]> Render((byte[] Gxp, bool Cube)[] draws)
+    /// <summary>A cube with a colour on each face, read at (x, y, 0.5) of the screen by a program without symbols, directly and
+    /// through a copy of the state: five faces are seen, each where the cube's axes put it.</summary>
+    [SoftwareVulkanFact]
+    public void TheFacesOfACubeWithoutANameAreWhereTheyShouldBe()
+    {
+        using IDisposable driver = SoftwareVulkan.Use();
+        ulong three = Smp(dimensions: 3);
+        (List<byte[]> frames, List<DrawnShader> shaders) = Render(
+        [
+            [(Read(three), Source.Faces)],
+            [(Read(three, cube: true), Source.Faces)],
+            [(Fragment([s_copyState, FromCopy(three)], halves: false), Source.Faces)],
+        ]);
+        (string Face, int X, int Y, int Index)[] points = [("+X", 61, 32, 0), ("-X", 2, 32, 1), ("+Y", 32, 2, 2), ("-Y", 32, 61, 3), ("+Z", 32, 32, 4)];
+        foreach ((string face, int x, int y, int index) in points)
+        {
+            uint colour = s_faceColours[index];
+            int at = (y * (int)SceneSize + x) * 3;
+            for (int frame = 0; frame < frames.Count; frame++)
+            {
+                byte[] image = frames[frame];
+                Assert.Equal((frame, face, (byte)colour, (byte)(colour >> 8), (byte)(colour >> 16)), (frame, face, image[at], image[at + 1], image[at + 2]));
+            }
+        }
+
+        Assert.True(frames[0].SequenceEqual(frames[1]) && frames[0].SequenceEqual(frames[2]), "the three programs draw different pixels");
+        AssertBoundAsDeclared(shaders);
+        Assert.Equal(3, shaders.Count(shader => shader.CubeBound));
+    }
+
+    /// <summary>A half-float target read as bytes with three coordinates by a program without symbols. Above native the shader
+    /// fetches the byte from a 2D texture, the read that always was; at native it is a cube read. The renderer binds what the
+    /// shader declares in both.</summary>
+    [SoftwareVulkanFact]
+    public void AReinterpretedTargetIsBoundAsTheShaderDeclaresIt()
+    {
+        using IDisposable driver = SoftwareVulkan.Use();
+        byte[][] readers = [Read(Smp()), Read(Smp(dimensions: 3)), Read(Smp(dimensions: 3), cube: true)];
+        ulong[] hashes = [.. readers.Select(reader => new GxpProgram(reader, 0x81000000).Hash)];
+        foreach (float scale in new[] { 0f, 2f }) // 0: native
+        {
+            (List<byte[]> frames, List<DrawnShader> shaders) = RenderFrames(readers.Length, scale, (harness, workload, gxm) => DrawReaders(harness, workload, gxm, readers));
+
+            AssertBoundAsDeclared(shaders);
+            bool[] cubes = [.. hashes.Select(hash => shaders.Single(shader => shader.Program == hash).CubeBound)];
+            bool scaled = scale > 1;
+            Assert.Equal((scale, false, !scaled, true), (scale, cubes[0], cubes[1], cubes[2]));
+            Assert.True(frames[0].Distinct().Count() > 3, $"scale {scale}: the target was not read");
+            Assert.True(frames[1].SequenceEqual(frames[scaled ? 0 : 2]), $"scale {scale}: the read without symbols draws other pixels");
+        }
+    }
+
+    private void DrawReaders(HleHarness harness, RendererTextureTests.Workload workload, Gxm gxm, byte[][] readers)
+    {
+        const uint HalfSurface = 0x01000000;
+        uint source = Texture(harness, gxm, Source.Flat);
+        uint triangle = RendererNearPlaneTests.Triangle(harness, 0.5f, [1, 1, 1]);
+        uint writer = workload.CreateFragmentProgram(RendererTextureTests.SamplingFragmentGxp(output: ParamType.F16), 0);
+        // video memory: the renderer looks for targets read in another format only there
+        uint target = fx.Memory.Alloc(SceneSize * SceneSize * 8, "reinterpreted target", MemoryRegion.Cdram);
+        foreach (byte[] reader in readers)
+        {
+            BeginScene(harness, workload, gxm, HalfSurface, target);
+            Draw(workload, gxm, writer, triangle, source);
+            EndScene(workload, gxm);
+            uint alias = harness.Alloc(16);
+            Assert.Equal(0, Call(gxm, "sceGxmTextureInitLinear", alias, target, (uint)TexBase.U8U8U8U8, SceneSize * 2, SceneSize, 1u));
+            DrawScene(harness, workload, gxm, [(workload.CreateFragmentProgram(reader, 0), alias)], triangle);
+        }
+
+        harness.Emu.Gpu.WaitIdle();
+        fx.Memory.Free(target);
+    }
+
+    private const uint SceneSize = 64;
+
+    /// <summary>The faces of <see cref="Source.Faces"/>, +X, -X, +Y, -Y, +Z and -Z, as A8B8G8R8.</summary>
+    private static readonly uint[] s_faceColours = [0xFF0000FF, 0xFF00FF00, 0xFFFF0000, 0xFF00FFFF, 0xFFFF00FF, 0xFFFFFF00];
+
+    private enum Source
+    {
+        /// <summary>A 2D texture of random texels.</summary>
+        Flat,
+        /// <summary>A cube of random texels.</summary>
+        Cube,
+        /// <summary>A cube with a colour on each face.</summary>
+        Faces,
+    }
+
+    /// <summary>A fragment shader the renderer drew with.</summary>
+    /// <param name="Dimensionalities">of the image types its module declares</param>
+    /// <param name="CubeBound">unit 3 gets a cube view</param>
+    private sealed record DrawnShader(ulong Program, uint[] Dimensionalities, bool CubeBound);
+
+    /// <summary>A view of another type than the shader's image is undefined in Vulkan, and may draw the right pixels here.</summary>
+    private static void AssertBoundAsDeclared(List<DrawnShader> shaders)
+    {
+        Assert.NotEmpty(shaders);
+        Assert.All(shaders, shader => Assert.All(shader.Dimensionalities, dimensionality => Assert.Equal(shader.CubeBound, dimensionality == CubeDimensionality)));
+    }
+
+    private static List<DrawnShader> DrawnShaders(VulkanRenderer renderer)
+    {
+        object cache = typeof(VulkanRenderer).GetField("_fsCache", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(renderer)!;
+        var shaders = new List<DrawnShader>();
+        foreach (object entry in ((IDictionary)cache).Values)
+        {
+            object? Field(string name) => entry.GetType().GetField(name)!.GetValue(entry);
+            if (Field("Gen") is GeneratedShader { Spirv: { } module })
+            {
+                shaders.Add(new DrawnShader((ulong)Field("ProgramHash")!, Dimensionalities(module), ((uint)Field("CubeSamplers")! >> 3 & 1) != 0));
+            }
+        }
+
+        return shaders;
+    }
+
+    /// <summary>A frame for each scene, its draws one over the other.</summary>
+    private (List<byte[]> Frames, List<DrawnShader> Shaders) Render((byte[] Gxp, Source Source)[][] scenes) =>
+        RenderFrames(scenes.Length, 0, (harness, workload, gxm) =>
+        {
+            uint[] textures = [.. Enum.GetValues<Source>().Select(source => Texture(harness, gxm, source))];
+            uint triangle = RendererNearPlaneTests.Triangle(harness, 0.5f, [1, 1, 1]);
+            foreach ((byte[] Gxp, Source Source)[] scene in scenes)
+            {
+                DrawScene(harness, workload, gxm, [.. scene.Select(draw => (workload.CreateFragmentProgram(draw.Gxp, 0), textures[(int)draw.Source]))], triangle);
+            }
+        });
+
+    private static void BeginScene(HleHarness harness, RendererTextureTests.Workload workload, Gxm gxm, uint format, uint data)
+    {
+        uint colour = harness.Alloc(0x40);
+        Assert.Equal(0, Call(gxm, "sceGxmColorSurfaceInit", colour, format, 0u, 0u, 0u, SceneSize, SceneSize, SceneSize, data));
+        Assert.Equal(0, Call(gxm, "sceGxmBeginScene", workload.Ctx, 0u, workload.Rt, 0u, 0u, 0u, colour, 0u));
+        Invoke(gxm, "sceGxmSetViewport", workload.Ctx, SceneSize / 2f, SceneSize / 2f, SceneSize / 2f, SceneSize / -2f, 0f, 1f);
+        Invoke(gxm, "sceGxmSetFrontDepthFunc", workload.Ctx, 0x00E00000u); // ALWAYS
+        Invoke(gxm, "sceGxmSetCullMode", workload.Ctx, 0u);
+    }
+
+    private static void EndScene(RendererTextureTests.Workload workload, Gxm gxm) => Assert.Equal(0, Call(gxm, "sceGxmEndScene", workload.Ctx, 0u, 0u));
+
+    private static void Draw(RendererTextureTests.Workload workload, Gxm gxm, uint fragment, uint vertices, uint texture)
+    {
+        Invoke(gxm, "sceGxmSetVertexProgram", workload.Ctx, workload.Vp);
+        Invoke(gxm, "sceGxmSetFragmentProgram", workload.Ctx, fragment);
+        Assert.Equal(0, Call(gxm, "sceGxmSetVertexStream", workload.Ctx, 0u, vertices));
+        Assert.Equal(0, Call(gxm, "sceGxmSetFragmentTexture", workload.Ctx, 3u, texture));
+        Assert.Equal(0, Call(gxm, "sceGxmDraw", workload.Ctx, 0u, 0u, workload.Idx, 3u));
+    }
+
+    /// <summary>Draws and presents one scene.</summary>
+    private static void DrawScene(HleHarness harness, RendererTextureTests.Workload workload, Gxm gxm, (uint Fragment, uint Texture)[] draws, uint triangle)
+    {
+        uint data = harness.Alloc(SceneSize * SceneSize * sizeof(uint));
+        BeginScene(harness, workload, gxm, 0, data);
+        foreach ((uint fragment, uint texture) in draws)
+        {
+            Draw(workload, gxm, fragment, triangle, texture);
+        }
+
+        EndScene(workload, gxm);
+        harness.Emu.Gpu.Submit(new PresentCommand { Frame = new DisplayFrame(data, (int)SceneSize, (int)SceneSize, (int)SceneSize, DisplayPixelFormat.A8B8G8R8) });
+        Assert.Equal(0, Call(gxm, "sceGxmFinish", workload.Ctx));
+    }
+
+    /// <summary>The frames <paramref name="drawAll"/> presents and the fragment shaders it drew with.</summary>
+    /// <param name="resScale">the internal resolution (0: native)</param>
+    private (List<byte[]> Frames, List<DrawnShader> Shaders) RenderFrames(int frames, float resScale, Action<HleHarness, RendererTextureTests.Workload, Gxm> drawAll)
     {
         string folder = Path.Combine(Path.GetTempPath(), "vitasharp-invalidread-" + Guid.NewGuid().ToString("N"));
         try
         {
+            List<DrawnShader> shaders;
             VulkanRenderer renderer = new(new VulkanRendererOptions
             {
                 VSync = false,
                 AsyncShaders = false,
                 AsyncPipelines = false,
                 SpirvDirect = true,
+                ResScale = resScale,
                 DumpFramesDir = folder,
                 DumpEvery = 1,
             });
@@ -304,16 +502,9 @@ public sealed class InvalidTextureReadTests(GuestMemoryFixture fx)
                 {
                     harness.Emu.Gpu.Backend = renderer;
                     RendererTextureTests.Workload workload = new(harness);
-                    Gxm gxm = harness.Module<Gxm>();
-                    uint flat = Texture(harness, gxm, cube: false), cube = Texture(harness, gxm, cube: true);
-                    uint triangle = RendererNearPlaneTests.Triangle(harness, 0.5f, [1, 1, 1]);
-                    foreach ((byte[] gxp, bool overCube) in draws)
-                    {
-                        uint program = workload.CreateFragmentProgram(gxp, 0);
-                        RendererNearPlaneTests.Scene(harness, workload, gxm, (program, triangle, overCube ? cube : flat));
-                    }
-
+                    drawAll(harness, workload, harness.Module<Gxm>());
                     harness.Emu.Gpu.WaitIdle();
+                    shaders = DrawnShaders(renderer);
                     workload.Terminate();
                 }
                 finally
@@ -325,8 +516,8 @@ public sealed class InvalidTextureReadTests(GuestMemoryFixture fx)
             }
 
             string[] files = [.. Directory.GetFiles(folder, "frame_*.png").Order()];
-            Assert.Equal(draws.Length, files.Length);
-            return [.. files.Select(RendererNearPlaneTests.Pixels)];
+            Assert.Equal(frames, files.Length);
+            return ([.. files.Select(RendererNearPlaneTests.Pixels)], shaders);
         }
         finally
         {
@@ -334,18 +525,18 @@ public sealed class InvalidTextureReadTests(GuestMemoryFixture fx)
         }
     }
 
-    /// <summary>A 64x64 texture of random texels, or a cube of six.</summary>
-    private static uint Texture(HleHarness harness, Gxm gxm, bool cube)
+    private static uint Texture(HleHarness harness, Gxm gxm, Source source)
     {
-        const uint Size = 64, Bytes = Size * Size * 4 * 6;
-        uint texture = harness.Alloc(16), texels = harness.Alloc(Bytes);
+        // 32x32 cubes of one level have their faces back to back (TextureLayoutTests)
+        uint size = source == Source.Faces ? 32u : 64u, faceBytes = size * size * 4, bytes = faceBytes * 6;
+        uint texture = harness.Alloc(16), texels = harness.Alloc(bytes);
         var random = new Random(7);
-        for (uint offset = 0; offset < Bytes; offset += 4)
+        for (uint offset = 0; offset < bytes; offset += 4)
         {
-            GuestMemory.Write(texels + offset, (uint)random.NextInt64(1L << 32));
+            GuestMemory.Write(texels + offset, source == Source.Faces ? s_faceColours[offset / faceBytes] : (uint)random.NextInt64(1L << 32));
         }
 
-        Assert.Equal(0, Call(gxm, cube ? "sceGxmTextureInitCube" : "sceGxmTextureInitLinear", texture, texels, (uint)TexBase.U8U8U8U8, Size, Size, 1u));
+        Assert.Equal(0, Call(gxm, source == Source.Flat ? "sceGxmTextureInitLinear" : "sceGxmTextureInitCube", texture, texels, (uint)TexBase.U8U8U8U8, size, size, 1u));
         return texture;
     }
 }
