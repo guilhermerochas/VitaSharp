@@ -35,12 +35,12 @@ public sealed partial class Videodec
     [Hle("sceVideodecInitLibraryInternal")]
     [Hle("_sceVideodecInitLibraryInternal")]
     int InitLibraryInternal(uint codecType, uint initInfo)
-        => codecType == TYPE_HW_M4VDEC ? CheckMpeg4Library(initInfo) : InitAvcLibrary(codecType);
+        => codecType == TYPE_HW_M4VDEC ? CheckMpeg4Library(initInfo) : InitAvcLibrary(codecType, initInfo);
 
     [Hle("sceVideodecInitLibraryWithUnmapMemInternal")]
     [Hle("_sceVideodecInitLibraryWithUnmapMemInternal")]
     int InitLibraryWithUnmapMemInternal(uint codecType, uint initInfo, uint memInfo)
-        => codecType == TYPE_HW_M4VDEC ? CheckMpeg4Library(initInfo) : InitAvcLibrary(codecType);
+        => codecType == TYPE_HW_M4VDEC ? CheckMpeg4Library(initInfo) : InitAvcLibrary(codecType, initInfo);
 
     [Hle("sceVideodecQueryMemSizeInternal")]
     [Hle("_sceVideodecQueryMemSizeInternal")]

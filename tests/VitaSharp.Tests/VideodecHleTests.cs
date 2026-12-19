@@ -64,7 +64,7 @@ public sealed class VideodecHleTests(GuestMemoryFixture fx) : IDisposable
         Assert.Equal(ERR_INVALID_PARAM, Call(V, "sceAvcdecCreateDecoder", 0u, ctrl, Query(64, 64, 1)));
         Assert.Equal(0, Call(V, "sceAvcdecCreateDecoder", Avc, ctrl, Query(64, 64, 1)));
         Assert.NotEqual(0u, GuestMemory.R32(ctrl));
-        Assert.Equal(64 * 64 * 3 / 2, Call(V, "sceAvcdecDecodeAvailableSize", ctrl));
+        Assert.Equal(0x80000 - 0x400, Call(V, "sceAvcdecDecodeAvailableSize", ctrl)); // the smallest stream buffer (AvcdecAvailableSizeTests)
         Assert.Equal(ERR_INVALID_POINTER, Call(V, "sceAvcdecDecode", ctrl, 0u, 0u));
         Assert.Equal(0, Call(V, "sceAvcdecDecodeFlush", ctrl));
         Assert.Equal(0, Call(V, "sceAvcdecDecodeStop", ctrl, 0u));

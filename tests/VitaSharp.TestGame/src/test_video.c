@@ -20,6 +20,7 @@
 
 #include <psp2/avplayer.h>
 #include <psp2/display.h>
+#include <psp2/kernel/sysmem.h>
 #include <psp2/kernel/threadmgr.h>
 #include <psp2/io/stat.h>
 #include <psp2/sysmodule.h>
@@ -606,11 +607,72 @@ static void mpeg4_decoder_type(void)
                  h264Info.frameMemSize > 0 ? "size given" : "no size", (unsigned int)wrongTypeResult);
 }
 
+/*
+ * The room the H.264 decoder reports for units (FW 3.74 SceAvcodec): the stream buffer, sized by the library's largest
+ * picture, less 0x400, and at most 0xA8C00 up to 1280x720. Players ask it to know how much of a movie to send. VitaSDK has
+ * the stub but no declaration.
+ */
+int sceAvcdecDecodeAvailableSize(SceAvcdecCtrl *decoder);
+
+#define DECODER_MEMORY_ALIGNMENT (1024 * 1024)
+
+static int decoder_room(uint32_t width, uint32_t height, int *afterDelete)
+{
+    SceVideodecQueryInitInfoHwAvcdec library = {
+        .size = sizeof(library), .horizontal = width, .vertical = height, .numOfRefFrames = 3, .numOfStreams = 1};
+    int room = sceVideodecInitLibrary(SCE_VIDEODEC_TYPE_HW_AVCDEC, &library);
+    if (room < 0)
+    {
+        return room;
+    }
+
+    SceAvcdecQueryDecoderInfo query = {.horizontal = width, .vertical = height, .numOfRefFrames = 3};
+    SceAvcdecDecoderInfo info = {0};
+    room = sceAvcdecQueryDecoderMemSize(SCE_VIDEODEC_TYPE_HW_AVCDEC, &query, &info);
+    SceUID block = -1;
+    if (room >= 0)
+    {
+        SceSize blockSize = (info.frameMemSize + DECODER_MEMORY_ALIGNMENT - 1) & ~(DECODER_MEMORY_ALIGNMENT - 1);
+        block = sceKernelAllocMemBlock("vstest_avcdec", SCE_KERNEL_MEMBLOCK_TYPE_USER_MAIN_PHYCONT_NC_RW, blockSize, NULL);
+        room = block;
+    }
+    if (block >= 0)
+    {
+        SceAvcdecCtrl decoder = {0};
+        sceKernelGetMemBlockBase(block, &decoder.frameBuf.pBuf);
+        decoder.frameBuf.size = info.frameMemSize;
+        room = sceAvcdecCreateDecoder(SCE_VIDEODEC_TYPE_HW_AVCDEC, &decoder, &query);
+        if (room >= 0)
+        {
+            room = sceAvcdecDecodeAvailableSize(&decoder);
+            sceAvcdecDeleteDecoder(&decoder);
+            *afterDelete = sceAvcdecDecodeAvailableSize(&decoder);
+        }
+        sceKernelFreeMemBlock(block);
+    }
+    sceVideodecTermLibrary(SCE_VIDEODEC_TYPE_HW_AVCDEC);
+    return room;
+}
+
+static void decoder_available_size(void)
+{
+    int deletedResult = 0;
+    int screenRoom = decoder_room(960, 544, &deletedResult);
+    int smallRoom = decoder_room(480, 272, &deletedResult);
+    int nullResult = sceAvcdecDecodeAvailableSize(NULL);
+    result_check(AREA, "h264_available_size",
+                 screenRoom == 0xA8C00 && smallRoom == 0x7FC00 && deletedResult == (int)SCE_AVCDEC_ERROR_INVALID_PARAM &&
+                     nullResult == (int)SCE_AVCDEC_ERROR_INVALID_POINTER,
+                 "960x544 0x%08X, 480x272 0x%08X, deleted 0x%08X, null 0x%08X", (unsigned int)screenRoom,
+                 (unsigned int)smallRoom, (unsigned int)deletedResult, (unsigned int)nullResult);
+}
+
 void test_video_run(void)
 {
     results_clear_area(AREA);
     library_decode_mode();
     mpeg4_decoder_type();
+    decoder_available_size();
     app_show_progress("Video", "sceAvPlayer: movie to its end, then skipped");
     int moduleResult = sceSysmoduleLoadModule(SCE_SYSMODULE_AVPLAYER);
     int loaded = sceSysmoduleIsLoaded(SCE_SYSMODULE_AVPLAYER);
