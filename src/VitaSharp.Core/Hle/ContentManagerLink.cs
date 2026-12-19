@@ -22,7 +22,7 @@ internal static class ContentManagerLink
     private const string SocketName = "net mtp socket";
 
     /// <summary>The PTP/IP packet types whose operation, response or event code is kept.</summary>
-    private const uint CommandRequest = 6, CommandResponse = 7, InitCommandRequest = 1;
+    private const uint CommandRequest = 6, CommandResponse = 7, InitCommandRequest = 1, Event = 8;
 
     private enum LinkState
     {
@@ -38,6 +38,7 @@ internal static class ContentManagerLink
     private static int s_answers;
     private static string s_operation = "none";
     private static string s_code = "none";
+    private static string? s_event;
 
     /// <summary>Whether a socket of the shell is one of libmtp's.</summary>
     public static bool Owns(string socketName) => socketName == SocketName;
@@ -46,7 +47,9 @@ internal static class ContentManagerLink
     /// Manager is: neither a game nor the home screen.</summary>
     public static bool SystemApplicationInFront(VitaSystem vita) => vita.Foreground is { IsShell: false, IsSystemProgram: true };
 
-    /// <summary>context.txt's line: the connection's state, the last operation and the last code.</summary>
+    /// <summary>context.txt's line: the connection's state, the last operation, the last code and, once there was one, the
+    /// last event. The console asks the PC for a list or a file with an event (0xC105, 0xC107...), and the PC answers
+    /// with operations: an event with nothing after it is a PC that did not answer.</summary>
     public static string ContextLine(bool realNetwork)
     {
         lock (s_lock)
@@ -58,7 +61,7 @@ internal static class ContentManagerLink
                 LinkState.Disconnected => "disconnected",
                 _ => realNetwork ? "no PC" : "no PC (the network is off: --net=real turns it on)",
             };
-            return $"content manager: {state}; last operation {s_operation}, last code {s_code}";
+            return $"content manager: {state}; last operation {s_operation}, last code {s_code}{(s_event == null ? "" : $", last event {s_event}")}";
         }
     }
 
@@ -71,6 +74,7 @@ internal static class ContentManagerLink
             s_answers = 0;
             s_operation = "none";
             s_code = "none";
+            s_event = null;
         }
     }
 
@@ -175,6 +179,9 @@ internal static class ContentManagerLink
                 break;
             case CommandResponse:
                 s_code = $"0x{code:X4}";
+                break;
+            case Event:
+                s_event = $"0x{code:X4}";
                 break;
         }
     }
