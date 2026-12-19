@@ -23,6 +23,7 @@ public sealed unsafe partial class LibretroDevicesTests
         ("vitasharp_location", "none|system", "Location (next start)", "Localização (ao reabrir o jogo)"),
         ("vitasharp_adhoc_lan", "off|on", "Ad hoc over the local network (next start)", "Ad hoc pela rede local (ao reabrir o jogo)"),
         ("vitasharp_pointer", "on|off", "Mouse pointer over the picture in full screen", "Ponteiro do mouse na tela cheia"),
+        ("vitasharp_touchpad", "on|off", "Controller's touchpad as the Vita's screen", "Touchpad do controle como tela do Vita"),
         ("vitasharp_keyboard_mouse", "off|on", "Bluetooth keyboard and mouse (next start)", "Teclado e mouse Bluetooth (ao reabrir o jogo)"),
         ("vitasharp_mouse_stick", "off|right|left", "Mouse as a stick", "Mouse como analógico"),
         ("vitasharp_capture", "off|on", "Record everything (F12)", "Gravar tudo (F12)"),

@@ -206,7 +206,8 @@ internal sealed class CoreCapture : IDisposable
         }
     }
 
-    private static string Info(Emulator emulator)
+    /// <summary>What the capture's report says of this run.</summary>
+    internal static string Info(Emulator emulator)
     {
         var text = new StringBuilder();
         text.AppendLine(CultureInfo.InvariantCulture, $"build: {SaveStateFile.EmulatorVersion} (libretro core)");

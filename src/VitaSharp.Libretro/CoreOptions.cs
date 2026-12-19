@@ -14,6 +14,7 @@ internal static unsafe class CoreOptions
     public const string ArCards = "vitasharp_ar_cards";
     public const string Location = "vitasharp_location";
     public const string Adhoc = "vitasharp_adhoc_lan";
+    public const string Touchpad = "vitasharp_touchpad";
     public const string KeyboardMouse = "vitasharp_keyboard_mouse";
     public const string Pointer = "vitasharp_pointer";
     public const string MouseStick = "vitasharp_mouse_stick";
