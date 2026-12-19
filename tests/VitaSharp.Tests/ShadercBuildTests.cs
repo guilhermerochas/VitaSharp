@@ -45,6 +45,14 @@ public sealed class ShadercBuildTests
     /// <summary>The native names of the functions of <see cref="Shaderc"/> that the assembly's code refers to.</summary>
     private static IEnumerable<string> CalledFunctions(Assembly assembly)
     {
+        HashSet<string> names = ReferredMembers(assembly, nameof(Shaderc));
+        return [.. typeof(Shaderc).GetMethods().Where(method => names.Contains(method.Name))
+            .Select(method => method.GetCustomAttribute<NativeApiAttribute>()?.EntryPoint).OfType<string>().Distinct()];
+    }
+
+    /// <summary>The names of the members of another assembly's type that the assembly's code refers to.</summary>
+    internal static HashSet<string> ReferredMembers(Assembly assembly, string type)
+    {
         using FileStream file = File.OpenRead(assembly.Location);
         using var executable = new PEReader(file);
         MetadataReader metadata = executable.GetMetadataReader();
@@ -53,14 +61,13 @@ public sealed class ShadercBuildTests
         {
             MemberReference member = metadata.GetMemberReference(handle);
             if (member.Parent.Kind == HandleKind.TypeReference
-                && metadata.GetString(metadata.GetTypeReference((TypeReferenceHandle)member.Parent).Name) == nameof(Shaderc))
+                && metadata.GetString(metadata.GetTypeReference((TypeReferenceHandle)member.Parent).Name) == type)
             {
                 names.Add(metadata.GetString(member.Name));
             }
         }
 
-        return [.. typeof(Shaderc).GetMethods().Where(method => names.Contains(method.Name))
-            .Select(method => method.GetCustomAttribute<NativeApiAttribute>()?.EntryPoint).OfType<string>().Distinct()];
+        return names;
     }
 
     private static string Read(string file)

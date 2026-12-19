@@ -7,7 +7,7 @@ using VitaSharp.Renderer.Vulkan;
 namespace VitaSharp.Libretro;
 
 /// <summary>The core's native libraries. SQLite and shaderc are inside the core when it was built so (build/Sqlite.targets,
-/// build/Shaderc.targets). The others are next to the core: .NET looks for them next to the program, which is the frontend.
+/// build/Shaderc.targets), and FFmpeg would be found there too. The others are next to the core: .NET looks for them next to the program, which is the frontend.
 /// (shaderc has its own search: <see cref="ShadercLoader.LibraryFolder"/>.)</summary>
 internal static class CoreLibraries
 {
@@ -37,10 +37,12 @@ internal static class CoreLibraries
         }
     }
 
-    /// <summary>shaderc is looked for in the core's own library first, <paramref name="core"/> (0: unknown).</summary>
+    /// <summary>shaderc and FFmpeg are looked for in the core's own library first, <paramref name="core"/> (0: unknown).</summary>
     public static void LookInside(nint core)
     {
-        ShadercLoader.Inside = core == 0 ? null : name => NativeLibrary.TryGetExport(core, name, out nint address) ? address : 0;
+        Func<string, nint>? inside = core == 0 ? null : name => NativeLibrary.TryGetExport(core, name, out nint address) ? address : 0;
+        ShadercLoader.Inside = inside;
+        FFmpegLoader.Inside = inside;
     }
 
     /// <summary>The library <paramref name="name"/> in the folder; 0 when it is not there, which lets .NET's own search
@@ -115,6 +117,11 @@ internal static class CoreLibraries
     /// <summary>Where the FFmpeg of <paramref name="folder"/> (<see cref="FFmpegLoader.Loaded"/>) is, without the path.</summary>
     internal static string FFmpegOrigin(string folder)
     {
+        if (folder == FFmpegLoader.InsideVitaSharp)
+        {
+            return InsideCore;
+        }
+
         if (folder.Length > 0 && folder == Environment.GetEnvironmentVariable(EnvVars.Ffmpeg))
         {
             return EnvVars.Ffmpeg;

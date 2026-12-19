@@ -5,6 +5,7 @@ using System.Runtime.InteropServices;
 using System.Runtime.Loader;
 using VitaSharp.Core.Media;
 using VitaSharp.Libretro;
+using VitaSharp.Renderer.Vulkan;
 
 namespace VitaSharp.Tests;
 
@@ -120,6 +121,17 @@ public sealed class FFmpegInsideTests
         Assert.Equal(FFmpegLoader.Loaded?.Folder, copy.LoadedFolder);
         using var encoder = (IDisposable?)copy.Call("H264Encoder", "TryCreate", 64, 48, 30, 0, 30);
         Assert.NotNull(encoder);
+    }
+
+    /// <summary>A function that a build with FFmpeg inside does not export would be missing only there, when a game's movie
+    /// calls it.</summary>
+    [Fact]
+    public void TheListHasEveryFunctionTheCodeCalls()
+    {
+        Assembly[] core = [typeof(FFmpegLoader).Assembly, typeof(ShadercLoader).Assembly, typeof(CoreLibraries).Assembly];
+        IEnumerable<string> functions = typeof(vectors).GetFields().Select(field => field.Name);
+        IEnumerable<string> called = core.SelectMany(assembly => ShadercBuildTests.ReferredMembers(assembly, nameof(ffmpeg))).Intersect(functions);
+        Assert.Equal(called.Order(StringComparer.Ordinal), FFmpegInside.Functions);
     }
 
     /// <summary>What a build with FFmpeg inside answers, here with the functions of the tests' own libraries.</summary>

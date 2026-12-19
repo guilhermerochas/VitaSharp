@@ -11,6 +11,7 @@ namespace VitaSharp.Core.Media;
 /// </summary>
 public sealed unsafe class H264Encoder : IDisposable
 {
+    private readonly H264EncoderFunctions _functions;
     private AVCodecContext* _ctx;
     private AVFrame* _frame;
     private AVPacket* _pkt;
@@ -21,19 +22,20 @@ public sealed unsafe class H264Encoder : IDisposable
     public int FrameRate { get; }
     public string Name { get; }
 
-    private H264Encoder(AVCodecContext* ctx, int w, int h, int fps, string name)
+    private H264Encoder(H264EncoderFunctions functions, AVCodecContext* ctx, int w, int h, int fps, string name)
     {
+        _functions = functions;
         _ctx = ctx;
         Width = w;
         Height = h;
         FrameRate = fps;
         Name = name;
-        _frame = ffmpeg.av_frame_alloc();
+        _frame = _functions.AllocFrame();
         _frame->format = (int)AVPixelFormat.AV_PIX_FMT_YUV420P;
         _frame->width = w;
         _frame->height = h;
-        ffmpeg.av_frame_get_buffer(_frame, 32);
-        _pkt = ffmpeg.av_packet_alloc();
+        _functions.GetFrameBuffer(_frame, 32);
+        _pkt = _functions.AllocPacket();
     }
 
     /// <summary>The encoders SceAvcenc may use, in the order they are tried: Cisco's OpenH264 (in the LGPL FFmpeg build
@@ -51,21 +53,22 @@ public sealed unsafe class H264Encoder : IDisposable
     /// encoder). Tests name each of <see cref="EncoderCandidates"/> alone, to hold every one to SceAvcenc's contract.</summary>
     internal static H264Encoder? TryCreate(int width, int height, int fps, int bitRate, int gop, IReadOnlyList<string> encoderNames)
     {
-        if (width <= 0 || height <= 0 || (width & 1) != 0 || (height & 1) != 0 || !FFmpegLoader.Available)
+        if (width <= 0 || height <= 0 || (width & 1) != 0 || (height & 1) != 0 || FFmpegLoader.EncoderLibraries is not { } libraries)
         {
             return null;
         }
 
+        var functions = new H264EncoderFunctions(libraries);
         fps = Math.Clamp(fps, 1, 120);
         foreach (string name in encoderNames)
         {
-            AVCodec* codec = name.Length > 0 ? ffmpeg.avcodec_find_encoder_by_name(name) : ffmpeg.avcodec_find_encoder(AVCodecID.AV_CODEC_ID_H264);
+            AVCodec* codec = name.Length > 0 ? functions.FindEncoderByName(name) : functions.FindEncoder(AVCodecID.AV_CODEC_ID_H264);
             if (codec == null)
             {
                 continue;
             }
 
-            AVCodecContext* ctx = ffmpeg.avcodec_alloc_context3(codec);
+            AVCodecContext* ctx = functions.AllocContext(codec);
             ctx->width = width;
             ctx->height = height;
             ctx->pix_fmt = AVPixelFormat.AV_PIX_FMT_YUV420P;
@@ -78,15 +81,15 @@ public sealed unsafe class H264Encoder : IDisposable
             // global header: the parameter sets also come out in extradata, before the first picture (SceAvcenc gives
             // them to the caller when the encoder is set up, for the MP4's avcC)
             ctx->flags |= ffmpeg.AV_CODEC_FLAG_LOW_DELAY | ffmpeg.AV_CODEC_FLAG_GLOBAL_HEADER;
-            RequestZeroLatency(ctx);
-            if (ffmpeg.avcodec_open2(ctx, codec, null) < 0)
+            RequestZeroLatency(functions, ctx);
+            if (functions.Open(ctx, codec, null) < 0)
             {
-                ffmpeg.avcodec_free_context(&ctx);
+                functions.FreeContext(&ctx);
                 continue;
             }
             string n = System.Runtime.InteropServices.Marshal.PtrToStringAnsi((IntPtr)codec->name) ?? "?";
             Log.Info($"H.264 encoder: {n} {width}x{height} {fps} fps {ctx->bit_rate / 1000} kbit/s, GOP {ctx->gop_size}");
-            return new H264Encoder(ctx, width, height, fps, n);
+            return new H264Encoder(functions, ctx, width, height, fps, n);
         }
         Log.WarnOnce("h264enc-none", "No H.264 encoder in FFmpeg: video recording produces no pictures");
         return null;
@@ -100,7 +103,7 @@ public sealed unsafe class H264Encoder : IDisposable
     /// lookahead, no B-frames, no frame threads). The option is set through FFmpeg's option system on the encoder's
     /// private options, so an encoder without it (OpenH264, which has no lookahead) just ignores it.
     /// </summary>
-    private static void RequestZeroLatency(AVCodecContext* ctx)
+    private static void RequestZeroLatency(H264EncoderFunctions functions, AVCodecContext* ctx)
     {
         if (ctx->priv_data == null)
         {
@@ -109,20 +112,20 @@ public sealed unsafe class H264Encoder : IDisposable
 
         // the return value is ignored on purpose: an encoder without a "tune" option, or whose tunes have other
         // names, keeps its defaults
-        _ = ffmpeg.av_opt_set(ctx->priv_data, "tune", "zerolatency", 0);
+        _ = functions.SetOption(ctx->priv_data, "tune", "zerolatency", 0);
     }
 
     /// <summary>Encodes one picture (planes read through the given row pitches) and returns the access units the
     /// encoder had ready (usually exactly this picture's), each with whether it is a key picture.</summary>
     public List<(byte[] Data, bool Key)> Encode(ReadOnlySpan<byte> y, int yPitch, ReadOnlySpan<byte> u, ReadOnlySpan<byte> v, int cPitch)
     {
-        ffmpeg.av_frame_make_writable(_frame);
+        _functions.MakeFrameWritable(_frame);
         Copy(y, yPitch, _frame->data[0], _frame->linesize[0], Width, Height);
         Copy(u, cPitch, _frame->data[1], _frame->linesize[1], Width / 2, Height / 2);
         Copy(v, cPitch, _frame->data[2], _frame->linesize[2], Width / 2, Height / 2);
         _frame->pts = _pts++;
         var list = new List<(byte[], bool)>();
-        if (ffmpeg.avcodec_send_frame(_ctx, _frame) >= 0)
+        if (_functions.SendFrame(_ctx, _frame) >= 0)
         {
             Drain(list);
         }
@@ -134,7 +137,7 @@ public sealed unsafe class H264Encoder : IDisposable
     public List<(byte[] Data, bool Key)> Flush()
     {
         var list = new List<(byte[], bool)>();
-        if (ffmpeg.avcodec_send_frame(_ctx, null) >= 0)
+        if (_functions.SendFrame(_ctx, null) >= 0)
         {
             Drain(list);
         }
@@ -144,7 +147,7 @@ public sealed unsafe class H264Encoder : IDisposable
 
     private void Drain(List<(byte[], bool)> list)
     {
-        while (ffmpeg.avcodec_receive_packet(_ctx, _pkt) >= 0)
+        while (_functions.ReceivePacket(_ctx, _pkt) >= 0)
         {
             byte[] au = new ReadOnlySpan<byte>(_pkt->data, _pkt->size).ToArray();
             bool key = (_pkt->flags & ffmpeg.AV_PKT_FLAG_KEY) != 0;
@@ -156,7 +159,7 @@ public sealed unsafe class H264Encoder : IDisposable
             }
 
             list.Add((au, key));
-            ffmpeg.av_packet_unref(_pkt);
+            _functions.UnrefPacket(_pkt);
         }
     }
 
@@ -274,13 +277,13 @@ public sealed unsafe class H264Encoder : IDisposable
         }
 
         AVCodecContext* c = _ctx;
-        ffmpeg.avcodec_free_context(&c);
+        _functions.FreeContext(&c);
         _ctx = null;
         AVFrame* f = _frame;
-        ffmpeg.av_frame_free(&f);
+        _functions.FreeFrame(&f);
         _frame = null;
         AVPacket* p = _pkt;
-        ffmpeg.av_packet_free(&p);
+        _functions.FreePacket(&p);
         _pkt = null;
     }
 }

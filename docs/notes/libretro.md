@@ -33,6 +33,11 @@ needed next to the core. The sources are the ones of the shaderc in the Silk.NET
 that the code calls; `ShadercBuildTests` fails when that list, or the package's version, no longer matches. `build/build-shaderc.sh`
 is the same build for Linux and macOS, not used by the core yet.
 
+FFmpeg is looked for inside the core too, though no build puts it there yet. `FFmpegInside.Functions` is the list of what such a
+build has to export; `FFmpegInsideTests` compares it with the code. Without all of them, or with another version of avcodec, the
+`ffmpeg` folder's libraries are used for everything, as today: two FFmpegs are never mixed. The H.264 encoder (camera videos) is
+the exception, as it stays outside: it takes all its functions from the folder's FFmpeg, and shares no picture with the one inside.
+
 At its start the core logs each library's version and where it came from: `libretro: library: SQLite 3.50.4, from inside the core`
 ("next to the core", "the system", or "missing"). The capture's `session.txt` has the same lines, and those of FFmpeg and OpenAL,
 which are only loaded by the games that use them ("not asked for yet").
