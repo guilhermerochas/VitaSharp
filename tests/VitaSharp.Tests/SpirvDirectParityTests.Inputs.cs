@@ -134,17 +134,23 @@ public sealed partial class SpirvDirectParityTests
         new(AttributeSceneName, AttributeFragmentCase, AttributeFragmentGxp()),
     ];
 
-    /// <summary>The key of the hints the renderer translates the program of <paramref name="attribute"/> with.</summary>
+    /// <summary>The key of the hints the renderer translates the program of <paramref name="attribute"/> with
+    /// (VulkanRenderer.VertexHints): a format for each of the 16 texture units, U8U8U8U8 for one without a texture, and no
+    /// varying mask, which is off by default.</summary>
     private static ulong DrawnHints(VertexAttribute attribute) =>
-        (attribute.Hints() with { VaryingMask = ShaderGenerator.FragmentVaryingMask(new GxpProgram(AttributeFragmentGxp(), 0x81000000)) }).CanonicalKey();
+        (attribute.Hints() with { TextureFormats = [.. Enumerable.Repeat((uint)TexBase.U8U8U8U8, 16)] }).CanonicalKey();
 
     private static (ulong Gxp, ulong Hints) DrawnKey(VertexAttribute attribute) => (new GxpProgram(attribute.Program(), 0x81000000).Hash, DrawnHints(attribute));
 
-    /// <summary>The attributes that share a program are told apart by their streams: a line for each, without a GPU.</summary>
+    /// <summary>The attributes that share a program are told apart by their streams: a line for each, without a GPU, and one
+    /// for the vertex program of the workload, which the renderer translates when it is created.</summary>
     [Fact]
     public void EveryDrawnAttributeHasItsFrozenModule()
     {
         HashSet<(ulong Gxp, ulong Hints)> lines = [.. FrozenShaders.Load("inputs").Rows.Where(row => row.IsVertex && row.State == FrozenShaders.Active).Select(row => (row.Key.Gxp, row.Key.Hints))];
+        VertexAttribute workload = new("the workload's", ParamType.F32, 4, 1, false, F32, 4, 0, 16);
+        Assert.Equal(RendererTextureTests.VertexGxp(), workload.Program());
+        Assert.True(lines.Remove(DrawnKey(workload)), "no line for the vertex program of the workload");
         Assert.Empty(s_drawnAttributes.Where(attribute => !lines.Contains(DrawnKey(attribute))).Select(attribute => attribute.Name));
         Assert.Equal(s_drawnAttributes.Length, lines.Count);
     }
