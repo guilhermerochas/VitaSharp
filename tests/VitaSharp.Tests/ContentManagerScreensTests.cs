@@ -122,7 +122,7 @@ public sealed class ContentManagerScreensTests
         AssertTap(0.827, 0.613, taps[2]);
         AssertTap(0.5, 0.827, taps[7]);
         Assert.Equal("tap 0.908 0.934", Move(ContentManagerGoal.Connect, top, rest, (Code, 0.5, 0.351)));
-        Assert.Equal("tap 0.912 0.941", Move(ContentManagerGoal.Connect, s_enter, ("Register", 0.912, 0.941)));
+        AssertTap(0.912, 0.941, Move(ContentManagerGoal.Connect, s_enter, ("Register", 0.912, 0.941)));
 
         // another number is in the box: it is erased first
         var other = new ContentManagerScreens(Pc, Game, Code);
