@@ -359,9 +359,9 @@ public sealed partial class SystemServicesVsh
     [Hle("sceSblQafMgrSetQafToken2", Default = true)]
     int sceSblQafMgrSecure() => SblUnsupported();
 
-    // SceSblDmac5Mgr: the DMAC5 crypto engine with key slots in the secure module
+    // SceSblDmac5Mgr: the DMAC5 crypto engine with key slots in the secure module (sceSblDmac5EncDecKeyGen, whose key
+    // the caller gives, is in SystemServicesVsh.BackupCipher.cs)
     [Hle("sceSblDmac5EncDec", Default = true)]
-    [Hle("sceSblDmac5EncDecKeyGen", Default = true)]
     [Hle("sceSblDmac5HmacKeyGen", Default = true)]
     int sceSblDmac5Secure() => SblUnsupported();
 }
