@@ -387,6 +387,25 @@ public sealed class ContentManagerWifiTests : IDisposable
         Assert.StartsWith("content manager: disconnected; last operation MTP 0x1009", Line);
     }
 
+    private static string ConsoleLine(Emulator emulator) => Assert.Single(
+        Core.Capture.CaptureContext.Describe(emulator, "start").Split('\n').Select(line => line.TrimEnd('\r')),
+        line => line.StartsWith("content manager console:", StringComparison.Ordinal));
+
+    /// <summary>The F8 capture tells the Wi-Fi state the connection needs: the shell's, where libmtp runs, also with the
+    /// application's capture.</summary>
+    [Fact]
+    public void TheCaptureTellsTheWifiState()
+    {
+        SystemServicesVsh services = _harness.Module<SystemServicesVsh>();
+        Assert.Equal("content manager console: Wi-Fi on", ConsoleLine(_harness.Emu));
+        Assert.Equal(0, HleHarness.Call(services, "sceWlanSetConfiguration", 0));
+        Assert.Equal("content manager console: Wi-Fi off", ConsoleLine(_application));
+        Assert.Equal(0, HleHarness.Call(services, "sceWlanSetConfiguration", 3));
+        Assert.Equal("content manager console: Wi-Fi off (airplane mode)", ConsoleLine(_harness.Emu));
+        NetConfig.Current = NetConfig.Off;
+        Assert.Equal("content manager console: no network (--net=real turns it on)", ConsoleLine(_harness.Emu));
+    }
+
     /// <summary>A name that comes from the PC never reaches a file outside the console's own folders.</summary>
     [Theory]
     [InlineData("ux0:../../outside.txt")]
