@@ -93,40 +93,59 @@ public sealed class C10ColourOperandTests(GuestMemoryFixture fx)
         return d;
     }
 
-    /// <summary>The input stores of a generated fragment shader: from main() to the first translated instruction.</summary>
-    private static string Inputs(string glsl)
+    private static SpirvReader Module(ulong[] code) => Module(ColourTimesTextureGxp(code));
+
+    private static SpirvReader Module(byte[] gxp) => RegisterModules.Read(new GxpProgram(gxp, 0x81000000), new ShaderHints([], [], 0, false, 0));
+
+    /// <summary>The first value stored to a word, from the program's inputs on.</summary>
+    private static string FirstSource(SpirvReader module, string word) => module.Source(module.StoresTo(word).First().Operands[1]);
+
+    /// <summary>The colour of two registers of C10 data: three signed 10-bit fields, then one, 255 being 1.0.</summary>
+    private static string C10Colour(string first, string second)
     {
-        int start = glsl.IndexOf("void main()", StringComparison.Ordinal);
-        return glsl[start..glsl.IndexOf("// 0:", start, StringComparison.Ordinal)];
+        return $"float4({Field(first, 0)}, {Field(first, 10)}, {Field(first, 20)}, {Field(second, 0)})";
+
+        static string Field(string word, int bit) => $"FDiv(ConvertSToF(BitFieldSExtract(Bitcast<int>({word}), {bit}, 10)), 255)";
     }
 
-    private static string Glsl(ulong[] code) =>
-        ShaderGenerator.Generate(new GxpProgram(ColourTimesTextureGxp(code), 0x81000000), new ShaderHints([], [], 0, false, 0)).Glsl;
+    /// <summary>The colour of a register of four bytes.</summary>
+    private static string ByteColour(string word)
+    {
+        IEnumerable<string> bytes = Enumerable.Range(0, 4).Select(i => $"BitFieldUExtract(Bitcast<uint>({word}), {8 * i}, 8)");
+        return $"FDiv(ConvertUToF(uint4({string.Join(", ", bytes)})), float4(255))";
+    }
+
+    /// <summary>A colour component kept within -2 and 2, as the ten bits of a C10 field.</summary>
+    private static string C10Bits(string component) => $"BitwiseAnd(Bitcast<uint>(ConvertFToS(Round(FMul(FClamp({component}, -2, 2), 255)))), 1023u)";
+
+    /// <summary>A colour component as the byte of a U8 register.</summary>
+    private static string ColourByte(string component) => $"ConvertFToU(Round(FMul(FClamp({component}, 0, 1), 255)))";
 
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public void ColourOperandsWithTheFormatBitReadTheC10Registers(bool swapped)
     {
-        string glsl = Glsl(swapped ? s_swappedCode : s_spriteCode);
+        SpirvReader module = Module(swapped ? s_swappedCode : s_spriteCode);
         // registers 64 and 66 do not exist in the program: bit 6 selects C10, the registers are pa0 and pa2
-        Assert.False(glsl.Contains("pa[16]", StringComparison.Ordinal), glsl);
-        Assert.Contains("vec4 pa[8] =", glsl, StringComparison.Ordinal); // the minimum: no array grown for a register 64
+        Assert.DoesNotContain(RegisterModules.Places(module), place => place.StartsWith("pa[16]", StringComparison.Ordinal));
+        Assert.Equal("float4[8]", module.TypeName(RegisterModules.VariableType(module, "pa"))); // the minimum: no array grown for a register 64
         // the SOP2M reads pa0 (colour) and pa2 (texture) as C10: rgb in the first word, alpha in the second
-        Assert.Contains("unpackC10(pa[0].x)", glsl, StringComparison.Ordinal);
-        Assert.Contains("unpackC10(pa[0].z)", glsl, StringComparison.Ordinal);
-        Assert.Contains("unpackC10(pa[0].w)", glsl, StringComparison.Ordinal);
+        string[] values = RegisterModules.StoredValues(module);
+        Assert.Contains(C10Colour("pa[0].x", "pa[0].y"), values);
+        Assert.Contains(C10Colour("pa[0].z", "pa[0].w"), values);
+        Assert.Empty(module.Find(SpirvOp.BitFieldUExtract)); // nothing is read as bytes
     }
 
     [Fact]
     public void TheC10IteratedColourFillsTwoRegisters()
     {
-        string glsl = Glsl(s_spriteCode);
+        SpirvReader module = Module(s_spriteCode);
         // C10: rgb packed in pa0, alpha in pa1 (not four bytes in pa0)
-        string inputs = Inputs(glsl);
-        Assert.Contains("pa[0].x = packC10(", inputs, StringComparison.Ordinal);
-        Assert.Contains("pa[0].y = packC10(", inputs, StringComparison.Ordinal);
-        Assert.DoesNotContain("bitfieldInsert(", inputs, StringComparison.Ordinal);
+        string colour = $"BitwiseOr(BitwiseOr({C10Bits("in1.x")}, ShiftLeftLogical({C10Bits("in1.y")}, 10u)), ShiftLeftLogical({C10Bits("in1.z")}, 20u))";
+        Assert.Equal($"Bitcast<float>({colour})", FirstSource(module, "pa[0].x"));
+        Assert.StartsWith($"Bitcast<float>(BitwiseOr(BitwiseOr({C10Bits("in1.w")}, ShiftLeftLogical(", FirstSource(module, "pa[0].y"), StringComparison.Ordinal);
+        Assert.Empty(module.Find(SpirvOp.BitFieldInsert));
     }
 
     /// <summary>
@@ -138,17 +157,24 @@ public sealed class C10ColourOperandTests(GuestMemoryFixture fx)
     {
         // SOP2M pa0 = pa0 * pa2 with the numbers 0, 2, 0 (no format bit): U8 bytes, as before
         ulong u8Sop = 0x90807982A8002042 & ~((0x40ul << 21) | (0x40ul << 7) | 0x40ul);
-        string glsl = Glsl([u8Sop]);
-        Assert.Contains("bitfieldExtract(floatBitsToUint(pa[0].x), 0, 8)", glsl, StringComparison.Ordinal);
-        Assert.Contains("bitfieldExtract(floatBitsToUint(pa[0].z), 0, 8)", glsl, StringComparison.Ordinal);
+        string[] values = RegisterModules.StoredValues(Module([u8Sop]));
+        Assert.Contains(ByteColour("pa[0].x"), values);
+        Assert.Contains(ByteColour("pa[0].z"), values);
+        Assert.DoesNotContain(C10Colour("pa[0].x", "pa[0].y"), values);
+        Assert.DoesNotContain(C10Colour("pa[0].z", "pa[0].w"), values);
 
         byte[] u8Colour = ColourTimesTextureGxp([u8Sop]);
         System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(u8Colour.AsSpan(0x130), 0x0EC0A900);
         System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(u8Colour.AsSpan(0x138), 0x40);
-        string u8 = ShaderGenerator.Generate(new GxpProgram(u8Colour, 0x81000000), new ShaderHints([], [], 0, false, 0)).Glsl;
-        string inputs = Inputs(u8);
-        Assert.Contains("bitfieldInsert(t1, t0.w, 24, 8);", inputs, StringComparison.Ordinal);
-        Assert.DoesNotContain("packC10(", inputs, StringComparison.Ordinal);
+        SpirvReader u8 = Module(u8Colour);
+        string expected = "Bitcast<uint>(0)"; // the register starts at zero
+        for (int i = 0; i < 4; i++)
+        {
+            expected = $"BitFieldInsert({expected}, {ColourByte($"in1.{"xyzw"[i]}")}, {8 * i}, 8)";
+        }
+
+        Assert.Equal($"Bitcast<float>({expected})", FirstSource(u8, "pa[0].x"));
+        Assert.Empty(u8.Find(SpirvOp.ShiftLeftLogical)); // no C10 word is packed
     }
 
     /// <summary>SETFC (special, MOE control, operation 5) with word 0 bit 8 clear turns the colour format control off
@@ -160,10 +186,12 @@ public sealed class C10ColourOperandTests(GuestMemoryFixture fx)
     [InlineData(0xFD10000000000100ul, true)]
     public void SetfcTurnsTheColourFormatSelectOnAndOff(ulong setfc, bool c10)
     {
-        string glsl = Glsl([setfc, .. s_spriteCode]);
+        SpirvReader module = Module([setfc, .. s_spriteCode]);
+        string[] values = RegisterModules.StoredValues(module);
         // off: U8 bytes of register 64 (pa[16].x); on: no register 64 at all
-        Assert.Equal(!c10, glsl.Contains("bitfieldExtract(floatBitsToUint(pa[16].x), 0, 8)", StringComparison.Ordinal));
-        Assert.Equal(c10, !glsl.Contains("pa[16]", StringComparison.Ordinal));
+        Assert.Equal(!c10, values.Contains(ByteColour("pa[16].x")));
+        Assert.Equal(c10, !Array.Exists(RegisterModules.Places(module), place => place.StartsWith("pa[16]", StringComparison.Ordinal)));
+        Assert.Equal(c10, values.Contains(C10Colour("pa[0].z", "pa[0].w")));
     }
 
     /// <summary>
