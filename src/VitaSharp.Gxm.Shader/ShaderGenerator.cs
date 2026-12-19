@@ -367,27 +367,23 @@ public static class ShaderGenerator
     /// <summary>Set 3 binding of the surface as a storage image in <see cref="ShaderHints.FetchInterlock"/> shaders.</summary>
     public const int InterlockColorBinding = 6;
 
-    /// <summary>The GLSL storage image format of an interlock shader's surface (<see cref="ShaderHints.FetchInterlock"/>):
+    /// <summary>The storage image format of an interlock shader's surface (<see cref="ShaderHints.FetchInterlock"/>):
     /// rgba8 for U8U8U8U8 (the renderer's R8G8B8A8_UNORM image, or its UNORM view with surface gamma), rgba16f for
     /// F16F16F16F16, and its unsigned view rgba16ui when the program reads and writes the halves unconverted
     /// (<paramref name="rawHalves"/>). Formats a device needs shaderStorageImageExtendedFormats for (rg16f, rg32f...)
     /// are not used: those surfaces keep the fetch pass.</summary>
-    public static string InterlockStorageFormat(uint colorFormat, bool rawHalves) => (colorFormat & 0xF1800000) switch
-    {
-        0x01000000 => rawHalves ? "rgba16ui" : "rgba16f",
-        _ => "rgba8",
-    };
-
-    /// <summary><see cref="InterlockStorageFormat"/> as a value.</summary>
     public static PixelImageFormat InterlockImageFormat(uint colorFormat, bool rawHalves) => (colorFormat & 0xF1800000) switch
     {
         0x01000000 => rawHalves ? PixelImageFormat.Rgba16Uint : PixelImageFormat.Rgba16Float,
         _ => PixelImageFormat.Rgba8,
     };
 
+    /// <summary>GLSL's name of <see cref="InterlockImageFormat"/>.</summary>
+    public static string InterlockStorageFormat(uint colorFormat, bool rawHalves) => PixelImage.GlslFormat(InterlockImageFormat(colorFormat, rawHalves));
+
     /// <summary>The storage image of an interlock shader.</summary>
     private static PixelImage InterlockImage(ShaderHints hints, GeneratedShader result) =>
-        PixelImage.Storage(InterlockStorageFormat(hints.ColorFormat, result.FetchesRawWords), hints.InterlockSamples);
+        PixelImage.Storage(InterlockImageFormat(hints.ColorFormat, result.FetchesRawWords), hints.InterlockSamples);
 
     /// <summary>sRGB decode/encode of an <see cref="ShaderHints.InterlockSrgb"/> shader (the IEC 61966-2-1 curves the
     /// attachment applies; alpha is linear).</summary>
@@ -892,10 +888,10 @@ public static class ShaderGenerator
 
 
     /// <summary>Read/write helpers of the dynamically indexed banks (<see cref="LowerDynamicIndexing"/>).</summary>
-    private static string DynHelpers(IEnumerable<string> banks)
+    private static string DynHelpers(IEnumerable<Bank> banks)
     {
         var sb = new StringBuilder();
-        foreach (string b in banks)
+        foreach (string b in banks.Select(ShaderEmitterText.BankName).Order(StringComparer.Ordinal))
         {
             sb.AppendLine($"float dynR_{b}(int w) {{ vec4 v = {b}[w >> 2]; switch (w & 3) {{ case 0: return v.x; case 1: return v.y; case 2: return v.z; default: return v.w; }} }}");
             sb.AppendLine($"void dynW_{b}(int w, float x) {{ int i = w >> 2; switch (w & 3) {{ case 0: {b}[i].x = x; break; case 1: {b}[i].y = x; break; case 2: {b}[i].z = x; break; default: {b}[i].w = x; break; }} }}");

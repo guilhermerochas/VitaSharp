@@ -9,8 +9,8 @@ namespace VitaSharp.Core.Gxm.Shader;
 /// <param name="Access">how it is read</param>
 /// <param name="Multisampled">a read names its sample</param>
 /// <param name="Attachment">the input attachment index of a subpass input</param>
-/// <param name="Format">the GLSL format of a storage image</param>
-public sealed record PixelImage(string Name, int Binding, string Type, char Kind, PixelImageAccess Access, bool Multisampled, int Attachment = 0, string Format = "")
+/// <param name="Format">the format of a storage image</param>
+public sealed record PixelImage(string Name, int Binding, string Type, char Kind, PixelImageAccess Access, bool Multisampled, int Attachment = 0, PixelImageFormat Format = PixelImageFormat.Unknown)
 {
     /// <summary>A copy of the colour surface, one sample.</summary>
     public static PixelImage Copy { get; } = new("last_frag_tex", 0, "sampler2D", 'f', PixelImageAccess.Fetch, false);
@@ -40,21 +40,13 @@ public sealed record PixelImage(string Name, int Binding, string Type, char Kind
     public static PixelImage TileWordCopySamples { get; } = new("tile_word1_ms", 5, "usampler2DMS", 'u', PixelImageAccess.Fetch, true);
 
     /// <summary>The surface as a storage image, read and written in the pixel interlock's critical section.</summary>
-    /// <param name="format">its GLSL format (<see cref="ShaderGenerator.InterlockStorageFormat"/>)</param>
+    /// <param name="format">its format (<see cref="ShaderGenerator.InterlockImageFormat"/>)</param>
     /// <param name="samples">the surface is multisampled: each sample is read and written on its own</param>
-    public static PixelImage Storage(string format, bool samples)
-    {
-        bool words = format.EndsWith("ui", StringComparison.Ordinal);
-        string type = (words ? "uimage2D" : "image2D") + (samples ? "MS" : "");
-        return new PixelImage("last_frag_img", ShaderGenerator.InterlockColorBinding, type, words ? 'u' : 'f', PixelImageAccess.Storage, samples, Format: format);
-    }
-
-    /// <summary>The surface as a storage image of <paramref name="format"/>.</summary>
     public static PixelImage Storage(PixelImageFormat format, bool samples)
     {
-        bool words = false;
+        bool words = format == PixelImageFormat.Rgba16Uint;
         string type = (words ? "uimage2D" : "image2D") + (samples ? "MS" : "");
-        return new PixelImage("last_frag_img", ShaderGenerator.InterlockColorBinding, type, words ? 'u' : 'f', PixelImageAccess.Storage, samples, Format: GlslFormat(format));
+        return new PixelImage("last_frag_img", ShaderGenerator.InterlockColorBinding, type, words ? 'u' : 'f', PixelImageAccess.Storage, samples, Format: format);
     }
 
     /// <summary>GLSL's name of a storage image format.</summary>
@@ -70,7 +62,7 @@ public sealed record PixelImage(string Name, int Binding, string Type, char Kind
     public string Declaration => Access switch
     {
         PixelImageAccess.Subpass => $"layout(input_attachment_index = {Attachment}, set = 3, binding = {Binding}) uniform {Type} {Name};",
-        PixelImageAccess.Storage => $"layout(set = 3, binding = {Binding}, {Format}) uniform coherent {Type} {Name};",
+        PixelImageAccess.Storage => $"layout(set = 3, binding = {Binding}, {GlslFormat(Format)}) uniform coherent {Type} {Name};",
         _ => $"layout(set = 3, binding = {Binding}) uniform {Type} {Name};",
     };
 }

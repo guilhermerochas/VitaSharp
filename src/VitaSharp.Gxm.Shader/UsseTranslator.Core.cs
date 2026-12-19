@@ -258,7 +258,7 @@ public sealed partial class UsseTranslator
         UnsupportedInstructions.Add(what);
     }
     /// <summary>Banks accessed at a dynamic word index through the switch helpers (<see cref="ShaderGenerator.LowerDynamicIndexing"/>).</summary>
-    public readonly SortedSet<string> DynBanks = new(StringComparer.Ordinal);
+    public readonly HashSet<Bank> DynBanks = [];
 
     // repeat state (SMLSI / SMBO can modify the increment tables)
     private readonly int[,] _repeatIncrease = new int[4, 17];
@@ -477,8 +477,6 @@ public sealed partial class UsseTranslator
 
     // ------------------------------------------------------------------ register banks
 
-    private static string BankName(Bank b) => ShaderEmitterText.BankName(b);
-
     private void Track(Bank b, int word)
     {
         int v = word >> 2;
@@ -537,7 +535,7 @@ public sealed partial class UsseTranslator
         if (ShaderGenerator.LowerDynamicIndexing)
         {
             // Adreno quirk: no dynamic vector component index, a switch helper instead (ShaderGenerator.DynHelpers)
-            DynBanks.Add(BankName(b));
+            DynBanks.Add(b);
             return _emitter.WordBySwitch(b, idx);
         }
         return _emitter.WordAt(b, idx);
@@ -609,7 +607,7 @@ public sealed partial class UsseTranslator
         if (dynBase is { } switchBase && ShaderGenerator.LowerDynamicIndexing)
         {
             Track(b, 255);
-            DynBanks.Add(BankName(b));
+            DynBanks.Add(b);
             _emitter.AssignBySwitch(b, DynamicWord(switchBase, rel), value);
             return;
         }
@@ -889,7 +887,7 @@ public sealed partial class UsseTranslator
 
             return ApplyModifiers(_emitter.Compose(pixelComponents, kind), op.Flags);
         }
-        if (op.Bank == Bank.Immediate || (!indexed && BankName(op.Bank) == ""))
+        if (op.Bank == Bank.Immediate || (!indexed && !ShaderEmitterText.IsRegisterBank(op.Bank)))
         {
             if (op.Bank != Bank.Immediate)
             {
@@ -1057,7 +1055,7 @@ public sealed partial class UsseTranslator
             bank = IndexedBaseBank(dest.Num);
             dynBase = IndexedBase(dest, off);
         }
-        else if (BankName(bank) == "")
+        else if (!ShaderEmitterText.IsRegisterBank(bank))
         {
             Warnings.Add($"store to unsupported bank {dest.Bank}");
             return;

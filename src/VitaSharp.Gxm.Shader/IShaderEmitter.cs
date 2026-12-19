@@ -177,7 +177,7 @@ internal static class ShaderEmitterText
 
     /// <summary>The banks a program can write to by number or index: the arrays of words of the shader (those with a
     /// <see cref="BankName"/>).</summary>
-    public static bool IsRegisterBank(Bank bank) => bank is Bank.Temp or Bank.PrimAttr or Bank.Output or Bank.SecAttr;
+    public static bool IsRegisterBank(Bank bank) => bank is Bank.Temp or Bank.PrimAttr or Bank.Output or Bank.SecAttr or Bank.FpInternal;
 
     /// <summary>GLSL's <c>value.components</c>.</summary>
     public static Val Swizzle(this IShaderEmitter emitter, Val value, string components) =>

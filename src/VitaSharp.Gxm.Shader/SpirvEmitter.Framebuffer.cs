@@ -108,18 +108,9 @@ internal sealed partial class SpirvEmitter
         {
             PixelImageAccess.Fetch => _module.ImageType(image.Kind, TwoDimensional, image.Multisampled, ReadWithSampler, UnknownFormat),
             PixelImageAccess.Subpass => _module.ImageType(image.Kind, SubpassData, image.Multisampled, ReadWithoutSampler, UnknownFormat),
-            _ => _module.ImageType(image.Kind, TwoDimensional, image.Multisampled, ReadWithoutSampler, StorageFormat(image.Format)),
+            _ => _module.ImageType(image.Kind, TwoDimensional, image.Multisampled, ReadWithoutSampler, (uint)image.Format),
         };
     }
-
-    /// <summary>The number SPIR-V gives a GLSL storage image format.</summary>
-    private static uint StorageFormat(string format) => format switch
-    {
-        "rgba16f" => 2,
-        "rgba8" => 4,
-        "rgba16ui" => 31,
-        _ => throw new ArgumentOutOfRangeException(nameof(format), format, "not a format of the pixel interlock"),
-    };
 
     /// <summary>Loads the image, declared the first time.</summary>
     private uint LoadPixelImage(int index)
