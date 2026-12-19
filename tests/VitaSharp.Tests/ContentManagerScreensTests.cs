@@ -111,6 +111,28 @@ public sealed class ContentManagerScreensTests
         Assert.Single(other.Next([enter, Line("1", 0.4, 0.6), Line("5", 0.5, 0.7), Line("9", 0.9, 0.8)], ContentManagerGoal.Connect, true).Commands);
     }
 
+    /// <summary>The open keyboard of the shell, as the reader of the screen gives it: the text at the top and no key.</summary>
+    [Fact]
+    public void TheCodeIsTypedOnTheShellsKeyboardWithNoKeyRead()
+    {
+        (string, double, double) top = ("Enter the number that is displayed on the device you are", 0.444, 0.143), rest = ("connecting.", 0.145, 0.202);
+        string[] taps = [.. Next(ContentManagerGoal.Connect, true, top, rest).Commands];
+        Assert.Equal(Code.Length, taps.Length);
+        AssertTap(0.173, 0.613, taps[0]);
+        AssertTap(0.827, 0.613, taps[2]);
+        AssertTap(0.5, 0.827, taps[7]);
+        Assert.Equal("tap 0.908 0.934", Move(ContentManagerGoal.Connect, top, rest, (Code, 0.5, 0.351)));
+        Assert.Equal("tap 0.912 0.941", Move(ContentManagerGoal.Connect, s_enter, ("Register", 0.912, 0.941)));
+
+        // another number is in the box: it is erased first
+        var other = new ContentManagerScreens(Pc, Game, Code);
+        string[] again = [.. other.Next([Line(top.Item1, top.Item2, top.Item3), Line("22222222", 0.5, 0.351)], ContentManagerGoal.Connect, true).Commands];
+        Assert.Equal(Code.Length * 2, again.Length);
+        AssertTap(0.745, 0.934, again[0]);
+        AssertTap(0.745, 0.934, again[7]);
+        AssertTap(0.173, 0.613, again[8]);
+    }
+
     private static void AssertTap(double x, double y, string command)
     {
         string[] parts = command.Split(' ');

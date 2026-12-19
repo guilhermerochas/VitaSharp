@@ -6,6 +6,9 @@ namespace VitaSharp.Tests;
 /// the screen's text gives only some of them.</summary>
 internal static class ScreenNumberKeys
 {
+    /// <summary>The number keys of the shell's keyboard on a 960x544 screen: three columns, 0 under the 8.</summary>
+    public static (double X, double Y) OfTheShell(int digit) => digit == 0 ? (0.5, 0.934) : (0.173 + (0.327 * ((digit - 1) % 3)), 0.613 + (0.107 * ((digit - 1) / 3)));
+
     /// <summary>Where each number key is, from those that were read: a row with all of them, or rows of three. Null with
     /// too few to tell, or with one out of its place.</summary>
     public static Func<int, (double X, double Y)>? Find(IReadOnlyList<ScreenTextLine> lines)

@@ -40,6 +40,9 @@ internal sealed partial class ContentManagerScreens(string pcName, string gameTi
     /// <summary>The buttons at the right and at the left of the bar under the pages of the pairing and of the lists.</summary>
     private static readonly (double X, double Y) s_next = (0.912, 0.941), s_back = (0.085, 0.941), s_copy = (0.884, 0.941);
 
+    /// <summary>The keys under the numbers of the shell's keyboard: the one that erases and the one that ends.</summary>
+    private static readonly (double X, double Y) s_erase = (0.745, 0.934), s_enter = (0.908, 0.934);
+
     private static readonly string[] s_buttons = ["OK", "Close", "Next", "Start", "Continue", "Yes", "No", "Cancel", "Back", "Copy", "Overwrite"];
 
     private IReadOnlyList<ScreenTextLine> _lines = [];
@@ -180,7 +183,9 @@ internal sealed partial class ContentManagerScreens(string pcName, string gameTi
             return null;
         }
 
-        Func<int, (double X, double Y)>? keys = ScreenNumberKeys.Find(_lines);
+        // the open keyboard moves the text to the top of the screen; the reader does not see its keys of one number
+        bool keyboard = _lines.Any(line => line.Text.Contains("Enter the number", StringComparison.OrdinalIgnoreCase) && line.CenterY < 0.3);
+        Func<int, (double X, double Y)>? keys = keyboard ? ScreenNumberKeys.OfTheShell : ScreenNumberKeys.Find(_lines);
         if (!_typed && _lines.Any(line => line.Text.Replace(" ", "", StringComparison.Ordinal) == pairingCode))
         {
             _typed = true; // --ime-text answered the keyboard
@@ -190,6 +195,11 @@ internal sealed partial class ContentManagerScreens(string pcName, string gameTi
         if (_typed)
         {
             _typed = ++_afterTheCode < 6; // the code did not go in: again
+            if (keyboard)
+            {
+                return Touch("the keyboard with the code", s_enter);
+            }
+
             return keys != null && _afterTheCode % 2 == 1 ? Press("the keyboard over the page", "circle") : Press("the code is typed", "Register", s_next);
         }
 
@@ -203,7 +213,9 @@ internal sealed partial class ContentManagerScreens(string pcName, string gameTi
 
         _typed = true;
         _afterTheCode = 0;
-        return new ContentManagerMove("the code", [.. pairingCode.Select(digit => Tap(keys(digit - '0')))]);
+        bool written = keyboard && _lines.Any(line => line.Text.Length > 0 && line.Text.All(letter => char.IsAsciiDigit(letter) || letter == ' '));
+        IEnumerable<string> erase = Enumerable.Repeat(Tap(s_erase), written ? pairingCode.Length : 0);
+        return new ContentManagerMove("the code", [.. erase, .. pairingCode.Select(digit => Tap(keys(digit - '0')))]);
     }
 
     private ContentManagerMove? Copying(ContentManagerGoal goal)
