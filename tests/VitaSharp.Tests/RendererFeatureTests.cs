@@ -165,7 +165,7 @@ public sealed class RendererFeatureTests(GuestMemoryFixture fx)
                     Assert.True(done.Wait(60_000), "the trace did not complete");
                     Assert.Null(trace!.Error);
                 });
-                string[] sources = [.. Directory.GetFiles(Path.Combine(dir, "shaders")).Where(file => !file.EndsWith(".spv", StringComparison.Ordinal))];
+                string[] sources = [.. Directory.GetFiles(Path.Combine(dir, "shaders")).Where(file => Path.GetExtension(file) is ".vert" or ".frag")];
                 Assert.True(sources.Length > 1, $"{sources.Length} programs");
                 return sources.ToDictionary(file => Path.GetFileName(file), file => File.Exists(file + ".spv") ? File.ReadAllBytes(file + ".spv") : []);
             }
