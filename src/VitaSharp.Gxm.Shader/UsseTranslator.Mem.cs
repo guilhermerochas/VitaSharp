@@ -48,7 +48,7 @@ public sealed partial class UsseTranslator
             texel = _emitter.Apply(ShaderOp.Clamp, 'i', 2, _emitter.Compose([x, y], 'i'), zero, _emitter.Apply(ShaderOp.Subtract, 'i', 2, size, one));
         }
 
-        return _emitter.Sample(ShaderOp.FetchTexel, sampler, 0, texel, Literal(0)).As($"{sampler.RtFetch}({uv})");
+        return _emitter.Sample(ShaderOp.FetchTexel, sampler, 0, texel, Literal(0)).As($"{sampler.RtFetchName}({uv})");
     }
 
     /// <summary>A texture fetch (port of do_fetch_texture).</summary>
@@ -56,7 +56,7 @@ public sealed partial class UsseTranslator
     {
         Val v;
         // a reinterpreted render target above native: one texel at the native mapping (ShaderGenerator.RtFetchHelper)
-        if (samplerUse.RtFetch != null && gatherComp < 0 && !samplerUse.IsCube)
+        if (samplerUse.Reinterpreted && gatherComp < 0 && !samplerUse.IsCube)
         {
             v = ReinterpretedTexel(samplerUse, _emitter.Swizzle(coords, "xy").As($"({coords}).xy"));
         }

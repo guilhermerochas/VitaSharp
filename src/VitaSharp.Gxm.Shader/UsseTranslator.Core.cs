@@ -366,9 +366,13 @@ public sealed partial class UsseTranslator
         _wordType[(bank, word)] = type;
     }
 
-    /// <param name="RtFetch">fragment textures that reinterpret a render target at the internal resolution: the name of
-    /// the helper that reads them (<see cref="ShaderGenerator.RtFetchHelper"/>), else null</param>
-    public sealed record SamplerUse(string GlslName, uint Index, bool IsCube, DataType ComponentType, int ComponentCount, string? RtFetch = null);
+    /// <param name="Reinterpreted">a fragment texture that reinterprets a render target at the internal resolution: read
+    /// through <see cref="ReinterpretedTexel"/></param>
+    public sealed record SamplerUse(string GlslName, uint Index, bool IsCube, DataType ComponentType, int ComponentCount, bool Reinterpreted = false)
+    {
+        /// <summary>The GLSL helper that reads a <see cref="Reinterpreted"/> texture (<see cref="ShaderGenerator.RtFetchHelper"/>).</summary>
+        public string RtFetchName => $"rtfetch_{GlslName}";
+    }
 
     /// <param name="emitter">what the shader is written through (null: GLSL only)</param>
     public UsseTranslator(GxpProgram program, IShaderEmitter? emitter = null)

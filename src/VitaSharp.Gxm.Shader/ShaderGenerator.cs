@@ -1276,10 +1276,10 @@ float packC10(vec3 c) {
             }
 
             uint fmt = unit < hints.TextureFormats.Length ? hints.TextureFormats[unit] : 0x0C000000;
-            string? rtFetch = !vertex && !cube && (fmt & RtReinterpretFlag) != 0 ? $"rtfetch_{stagePrefix}{unit}" : null;
-            s = new UsseTranslator.SamplerUse($"{stagePrefix}{unit}", unit, cube, GxmFormats.TextureComponentType(fmt), GxmFormats.TextureComponentCount(fmt), rtFetch);
+            bool reinterpreted = !vertex && !cube && (fmt & RtReinterpretFlag) != 0;
+            s = new UsseTranslator.SamplerUse($"{stagePrefix}{unit}", unit, cube, GxmFormats.TextureComponentType(fmt), GxmFormats.TextureComponentCount(fmt), reinterpreted);
             samplerVars[unit] = s;
-            if (rtFetch != null)
+            if (reinterpreted)
             {
                 t.ReinterpretHints[unit] = fmt & RtReinterpretBits;
             }
@@ -1676,9 +1676,9 @@ float packC10(vec3 c) {
 
         foreach (UsseTranslator.SamplerUse s in samplerVars.Values)
         {
-            if (s.RtFetch != null)
+            if (s.Reinterpreted)
             {
-                sb.Append(RtFetchHelper(s.RtFetch, s.GlslName, hints.TextureFormats[s.Index]));
+                sb.Append(RtFetchHelper(s.RtFetchName, s.GlslName, hints.TextureFormats[s.Index]));
             }
         }
 
@@ -2201,7 +2201,7 @@ float packC10(vec3 c) {
             {
                 val = emitter.Sample(ShaderOp.Sample, q.S, 0, emitter.Swizzle(coord, "xyz"));
             }
-            else if (q.S.RtFetch != null)
+            else if (q.S.Reinterpreted)
             {
                 Val uv = emitter.Swizzle(coord, "xy");
                 if (q.ProdPos >= 0)
