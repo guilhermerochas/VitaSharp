@@ -1,4 +1,4 @@
-<!-- pair: development.pt-BR.md sha256=d6b3d79bb24428bc1f61a9ff74982c92815277489ac067d75fb81d196b607d4a -->
+<!-- pair: development.pt-BR.md sha256=be850c1f2b448b67efee9513213e74ad3ee90371a118fb18e5b0d44a48ef3665 -->
 # Development
 
 **English** | [Português](development.pt-BR.md)
@@ -286,9 +286,11 @@ On hardware the arena's cache maintenance (DC CVAU, DSB ISH, IC IVAU, DSB ISH, I
 qemu-user 10 (10.0.13 tested; 10.0.2 too) in `~/.qemu-arm64` and the script registers it as the arm64 binfmt
 interpreter; it exports `VITASHARP_QEMU_USER` (the version), and under a qemu that runs stale code the ARM64 host tests
 skip themselves with that reason instead of crashing the test host (only then: without qemu a stale run fails).
-WSL without systemd loses the `qemu-aarch64` binfmt entry when the distribution restarts: the `.ps1` registers it
-again on each run (`qemu-arm64.sh --register-binfmt` as root, or `update-binfmts --enable qemu-aarch64` without
-qemu 10). `QEMU_CPU` picks qemu's processor model
+WSL stops while idle and loses the `qemu-aarch64` binfmt entry (or comes back with the distribution's 7.2): the `.ps1`
+registers it after the builds, right before the tests (`qemu-arm64.sh --register-binfmt` as root, or
+`update-binfmts --enable qemu-aarch64` without qemu 10). With qemu 10 installed, both scripts stop before the tests when
+another qemu would run them. The last line counts the tests run, passed, failed and skipped, with each reason; tests
+skipped because qemu runs stale code make the exit code 3. `QEMU_CPU` picks qemu's processor model
 (default `max`). The tests run on the portable test platform (`Microsoft.TestPlatform.Portable`, in
 `~/.vstest-portable`) started by the arm64 runtime: the SDK's `vstest.console.dll` is built for x64, and the x64 one
 finds no arm64 host on Linux. The script sets `DOTNET_EnableWriteXorExecute=0` (qemu-user runs stale code that the .NET

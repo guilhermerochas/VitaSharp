@@ -19,9 +19,13 @@
 #   --out DIR           where logs, the test results and the test game's data folder go (default: a temp folder)
 #   env: DOTNET (x64 dotnet with an SDK; default dotnet in PATH or ~/.dotnet/dotnet), DOTNET_ARM64_ROOT (arm64
 #   runtime; default ~/.dotnet-arm64), VSTEST_PORTABLE (portable test platform; default ~/.vstest-portable), QEMU_CPU
-#   (qemu -cpu model for the arm64 processes; default qemu's max), QEMU_ARM64_DIR (qemu-user 10; default ~/.qemu-arm64).
+#   (qemu -cpu model for the arm64 processes; default qemu's max), QEMU_ARM64_DIR (qemu-user 10; default ~/.qemu-arm64),
+#   QEMU_ARM64_BINFMT (the binfmt_misc folder; only the script's own tests change it).
 #   qemu-user 7.2 (Debian bookworm's) runs stale code after the JIT rewrites it through its W^X write mapping: the
-#   ARM64 host tests then skip themselves (VITASHARP_QEMU_USER, HostCodeCoherence); qemu 10 runs them.
+#   ARM64 host tests then skip themselves (VITASHARP_QEMU_USER, HostCodeCoherence); qemu 10 runs them. With qemu 10
+#   installed, a run that would use another qemu stops before the tests.
+# The last line counts the tests run, passed, failed and skipped, with each reason. Exit 3: the tests passed, but some were
+# skipped because qemu runs stale code, so the ARM64 code was not checked.
 # Needs Linux on x64 (Debian/Ubuntu; Windows: WSL 2). macOS has no qemu-user: on Apple silicon run the tests natively.
 
 set -euo pipefail
@@ -37,8 +41,11 @@ readonly COMPUTED_CHECKS='^threads[[:space:]](code_store|jit_state|vfp|vm_code)_
 readonly VSTEST_VERSION='17.14.1'
 # qemu-user 10 or newer runs code rewritten through a second mapping (7.2 does not); Debian trixie's is static
 readonly QEMU_MIN_MAJOR=10
+# the skip reason of HostCodeCoherence.QemuSkipReason, and the exit code of a run that had it
+readonly STALE_REASON='qemu-user .* runs stale code'
+readonly STALE_EXIT=3
 readonly QEMU_POOL='https://deb.debian.org/debian/pool/main/q/qemu/'
-readonly BINFMT='/proc/sys/fs/binfmt_misc'
+readonly BINFMT="${QEMU_ARM64_BINFMT:-/proc/sys/fs/binfmt_misc}"
 readonly BINFMT_MAGIC='\x7f\x45\x4c\x46\x02\x01\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x02\x00\xb7\x00'
 readonly BINFMT_MASK='\xff\xff\xff\xff\xff\xff\xff\x00\xff\xff\xff\xff\xff\xff\xff\xff\xfe\xff\xff\xff'
 readonly APT_PACKAGES='unzip qemu-user-static binfmt-support libc6:arm64 libstdc++6:arm64 libgcc-s1:arm64 libssl3:arm64 zlib1g:arm64'
@@ -185,7 +192,7 @@ install_requirements() {
 
 #######################################
 # Fails unless arm64 ELF files start through qemu (the binfmt_misc entry) and the arm64 runtime is there; the entry
-# runs the qemu-user 10 of the qemu folder when it is installed. Exports VITASHARP_QEMU_USER (the qemu version the
+# must run the qemu-user 10 of the qemu folder when it is installed (another qemu would skip the ARM64 host tests). Exports VITASHARP_QEMU_USER (the qemu version the
 # tests run under).
 # Arguments:
 #   The arm64 runtime folder, the qemu-user 10 folder.
@@ -194,8 +201,9 @@ check_requirements() {
   [[ "$(uname -s)" == "Linux" ]] || die "needs Linux (macOS has no qemu-user; Apple silicon runs the tests natively)"
   [[ "$(uname -m)" == "x86_64" ]] || die "the host is $(uname -m): run the tests natively there"
   if [[ -x "$2/aarch64-binfmt-P" && "$(binfmt_interpreter)" != "$2/aarch64-binfmt-P" ]]; then
-    sudo -n env QEMU_ARM64_DIR="$2" bash "${BASH_SOURCE[0]}" --register-binfmt ||
-      echo "qemu-arm64: could not register $2's qemu (sudo env QEMU_ARM64_DIR=$2 bash ${BASH_SOURCE[0]} --register-binfmt)" >&2
+    sudo -n env QEMU_ARM64_DIR="$2" bash "${BASH_SOURCE[0]}" --register-binfmt || true
+    [[ "$(binfmt_interpreter)" == "$2/aarch64-binfmt-P" ]] ||
+      die "$2's qemu is installed but arm64 processes would run under $(binfmt_interpreter) (sudo env QEMU_ARM64_DIR=$2 bash ${BASH_SOURCE[0]} --register-binfmt)"
   fi
   if [[ ! -e "${BINFMT}/qemu-aarch64" ]]; then
     # WSL without systemd does not register the entries at boot
@@ -238,6 +246,66 @@ run_tests() {
   set -e
   echo "qemu-arm64: tests exit ${code} in $(($(date +%s) - start)) s (log $3/tests.log)"
   return "${code}"
+}
+
+#######################################
+# Prints one line with the tests run, passed, failed and skipped, and how many were skipped for each reason.
+# Arguments:
+#   The .trx file.
+# Returns:
+#   0, STALE_EXIT when a test was skipped because qemu runs stale code, 1 without a result.
+#######################################
+count_tests() {
+  if [[ ! -f "$1" ]]; then
+    echo "qemu-arm64: tests: no results ($1)"
+    return 1
+  fi
+  awk -v stale="${STALE_REASON}" -v stale_exit="${STALE_EXIT}" '
+    function skip(reason) {
+      gsub(/&lt;/, "<", reason)
+      gsub(/&gt;/, ">", reason)
+      gsub(/&quot;/, "\"", reason)
+      gsub(/&amp;/, "\\&", reason)
+      if (!(reason in count)) {
+        order[++reasons] = reason
+      }
+      count[reason]++
+      skipped++
+      if (reason ~ stale) {
+        by_qemu++
+      }
+      waiting = 0
+    }
+    /<UnitTestResult / {
+      if (waiting) {
+        skip("no reason given")
+      }
+      total++
+      if ($0 ~ /outcome="NotExecuted"/) {
+        waiting = 1
+      } else if ($0 ~ /outcome="Passed"/) {
+        passed++
+      }
+    }
+    waiting && /<Message>/ {
+      reason = $0
+      sub(/.*<Message>/, "", reason)
+      sub(/<\/Message>.*/, "", reason)
+      sub(/\r$/, "", reason)
+      skip(reason)
+    }
+    END {
+      if (waiting) {
+        skip("no reason given")
+      }
+      run = total - skipped
+      line = sprintf("qemu-arm64: tests: %d run, %d passed, %d failed, %d skipped (%d because of qemu)", run, passed, run - passed, skipped, by_qemu)
+      for (i = 1; i <= reasons; i++) {
+        line = line (i == 1 ? ": " : "; ") count[order[i]] " x " (length(order[i]) > 120 ? substr(order[i], 1, 117) "..." : order[i])
+      }
+      print line
+      exit total == 0 ? 1 : by_qemu > 0 ? stale_exit : 0
+    }' "$1"
 }
 
 #######################################
@@ -334,7 +402,7 @@ main() {
   while (($# > 0)); do
     case "$1" in
       -h | --help)
-        sed -n '3,29s/^# \{0,1\}//p' "${BASH_SOURCE[0]}"
+        sed -n '3,33s/^# \{0,1\}//p' "${BASH_SOURCE[0]}"
         return 0
         ;;
       --install) install=1 ;;
@@ -395,6 +463,13 @@ main() {
     fi
   fi
   echo "qemu-arm64: output in ${out}"
+  if ((tests == 1)); then
+    local counted=0
+    count_tests "${out}/tests/arm64.trx" || counted=$?
+    if ((code == 0)); then
+      code="${counted}"
+    fi
+  fi
   return "${code}"
 }
 

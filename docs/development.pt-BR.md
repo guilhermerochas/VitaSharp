@@ -1,4 +1,4 @@
-<!-- pair: development.md sha256=96bab0afe5afe7db0ad23803c0455b40ab862a11abdfb128598e9c117d77886c -->
+<!-- pair: development.md sha256=8e2a8b176401e254ab391410803ba368e5926b2155b6537a21056492c1e98ea5 -->
 # Desenvolvimento
 
 [English](development.md) | **Português**
@@ -301,9 +301,11 @@ IVAU, DSB ISH, ISB) faz o código novo rodar; o `HostCodeCoherenceTests` confere
 `~/.qemu-arm64` e o script o registra como interpretador binfmt do arm64; ele exporta `VITASHARP_QEMU_USER` (a versão),
 e sob um qemu que roda código velho os testes ARM64 do host se pulam com esse motivo em vez de derrubar o test host
 (só aí: sem qemu, código velho rodando é falha).
-O WSL sem systemd perde a entrada binfmt do `qemu-aarch64` quando a distribuição reinicia: o `.ps1` a registra de novo
-a cada execução (`qemu-arm64.sh --register-binfmt` como root, ou `update-binfmts --enable qemu-aarch64` sem o
-qemu 10). `QEMU_CPU` escolhe o modelo de processador
+O WSL desliga quando fica parado e perde a entrada binfmt do `qemu-aarch64` (ou volta com o 7.2 da distribuição): o
+`.ps1` a registra depois das compilações, logo antes dos testes (`qemu-arm64.sh --register-binfmt` como root, ou
+`update-binfmts --enable qemu-aarch64` sem o qemu 10). Com o qemu 10 instalado, os dois scripts param antes dos testes
+quando outro qemu os rodaria. A última linha conta os testes rodados, passados, com falha e pulados, com cada motivo;
+testes pulados porque o qemu roda código velho dão o código de saída 3. `QEMU_CPU` escolhe o modelo de processador
 do qemu (padrão `max`). Os testes rodam na plataforma de testes portátil (`Microsoft.TestPlatform.Portable`, em
 `~/.vstest-portable`) iniciada pelo runtime arm64: o `vstest.console.dll` do SDK é compilado para x64, e o x64 não acha
 host arm64 no Linux. O script define `DOTNET_EnableWriteXorExecute=0` (o qemu-user roda código velho que o JIT do .NET
