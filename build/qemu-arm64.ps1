@@ -75,11 +75,6 @@ if ($Install)
     }
 }
 
-# WSL without systemd does not register the binfmt entries at boot: the arm64 interpreter is qemu-user 10 of
-# ~/.qemu-arm64 when it is installed, else the distribution's qemu-user-static
-$qemuDir = (wsl -d $Distro -- bash -lc 'echo ${QEMU_ARM64_DIR:-$HOME/.qemu-arm64}').Trim()
-wsl -d $Distro -u root -- bash -c "if test -x '$qemuDir/aarch64-binfmt-P'; then QEMU_ARM64_DIR='$qemuDir' bash '$script' --register-binfmt; else test -e /proc/sys/fs/binfmt_misc/qemu-aarch64 || update-binfmts --enable qemu-aarch64 || true; fi"
-
 $arguments = @()
 if ($Install)
 {
@@ -124,7 +119,17 @@ if ($TestGame)
 }
 $arguments += "--out '$(ConvertTo-WslPath $Out)'"
 
-wsl -d $Distro -- bash -lc "bash '$script' $($arguments -join ' ')"
-$code = $LASTEXITCODE
+# The arm64 interpreter is qemu-user 10 of ~/.qemu-arm64 when it is installed, else the distribution's qemu-user-static.
+# Registered after the builds, right before the run: WSL stops while idle (the builds run on Windows and take minutes) and
+# starts again with the distribution's entry, or with none. qemu-arm64.sh checks the entry in the session that runs the tests.
+$qemuDir = (wsl -d $Distro -- bash -lc 'echo ${QEMU_ARM64_DIR:-$HOME/.qemu-arm64}').Trim()
 Write-Host "qemu-arm64.ps1: output in $Out"
-exit $code
+wsl -d $Distro -u root -- bash -c "if test -x '$qemuDir/aarch64-binfmt-P'; then QEMU_ARM64_DIR='$qemuDir' bash '$script' --register-binfmt; else test -e /proc/sys/fs/binfmt_misc/qemu-aarch64 || update-binfmts --enable qemu-aarch64 || true; fi"
+if ($LASTEXITCODE -ne 0)
+{
+    throw "qemu-arm64.ps1: could not register the qemu of $qemuDir as the arm64 interpreter (exit code $LASTEXITCODE)"
+}
+
+# exit code of qemu-arm64.sh: 3 when tests were skipped because qemu runs stale code
+wsl -d $Distro -- bash -lc "bash '$script' $($arguments -join ' ')"
+exit $LASTEXITCODE
