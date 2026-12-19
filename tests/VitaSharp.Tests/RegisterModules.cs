@@ -17,7 +17,7 @@ internal static class RegisterModules
 
     public static GeneratedShader Translate(GxpProgram program, ShaderHints hints) => ShaderGenerator.Generate(program, hints, Options, spirvDirect: true);
 
-    /// <summary>The module of a shader; one the translator leaves to the GLSL compiler fails with its reason.</summary>
+    /// <summary>The module of a shader; a program without one fails with its reason.</summary>
     public static SpirvReader Read(GeneratedShader shader)
     {
         Assert.True(shader.Spirv != null, $"not translated: {shader.NoModuleReason}");

@@ -290,7 +290,8 @@ public sealed partial class SpirvDirectParityTests
     }
 
     /// <summary>The banks in the order <see cref="ShaderGenerator"/> gives them to <see cref="SpirvEmitter"/>: the first five
-    /// private variables, each an array of vectors with room for every register word the program names.</summary>
+    /// private variables, each an array of vectors with room for every register word the program names, and of the sizes glslang's
+    /// module of the same program has.</summary>
     [Fact]
     public void TheBanksAreTheFirstFivePrivateArrays()
     {
@@ -323,6 +324,12 @@ public sealed partial class SpirvDirectParityTests
         }
 
         Assert.Equal(["fi", "o", "pa", "r", "sa"], seen.Order(StringComparer.Ordinal));
+        var frozen = FrozenShaders.Load("base");
+        foreach (FrozenProgram program in s_basePrograms.Where(program => program.Defined))
+        {
+            int[] expected = ModuleInterface.BankSizes(SpirvReader.Read(frozen.Module(BaseScene, program.Name)));
+            Assert.Equal((program.Name, string.Join(' ', expected)), (program.Name, string.Join(' ', ModuleInterface.BankSizes(Reader(BaseShader(program))))));
+        }
     }
 
     [GeneratedRegex(@"^(pa|sa|r|o|fi)\[(\d+)\]\.[xyzw]$")]

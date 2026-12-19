@@ -562,8 +562,8 @@ public static class EnvVars
     public const string TestShard = "VITASHARP_TEST_SHARD";
     public const string TestTrace = "VITASHARP_TEST_TRACE";
     /// <summary>Tests: "record" makes the pixel comparisons with frozen shaders add the modules missing from
-    /// tests/VitaSharp.Tests/Fixtures/ShaderReference, compiled by shaderc from the GLSL (build/shader-reference sets it). A
-    /// module already there is never replaced, and the CI refuses it. Unset: the modules are only read.</summary>
+    /// tests/VitaSharp.Tests/Fixtures/ShaderReference, when they are from glslang (build/shader-reference sets it):
+    /// nothing writes GLSL any more, so a new case is refused and the recorded ones stay. Unset: the modules are only read.</summary>
     public const string ShaderReference = "VITASHARP_SHADER_REFERENCE";
     /// <summary>Tests: the qemu-user version a run is emulated by (build/qemu-arm64 sets it, e.g. "10.0.2"). With it, the
     /// ARM64 host tests are skipped when that qemu runs stale code after a rewrite through the code arena's write mapping

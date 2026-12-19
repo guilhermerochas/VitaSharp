@@ -6,7 +6,7 @@ namespace VitaSharp.Renderer.Vulkan;
 
 /// <summary>
 /// The text of a GXP program in the F8 capture: where its module came from, its interface and every USSE instruction as
-/// "index: opcode word" (the words the translator's GLSL comments have), with its predicate, the target of a branch and
+/// "index: opcode word", with its predicate, the target of a branch and
 /// the fields of the word that are not zero, by the letter they have in <see cref="UsseDecoder"/>'s patterns. Made only
 /// while a capture or a draw trace writes its files.
 /// </summary>
@@ -22,7 +22,7 @@ internal static class UsseListing
         var text = new StringBuilder();
         text.AppendLine(CultureInfo.InvariantCulture, $"program {program.Hash:X16} hint {hintKey:X16}: {(program.IsVertex ? "vertex" : "fragment")}, {program.Data.Length} bytes, flags 0x{program.Flags:X8}");
         text.AppendLine(CultureInfo.InvariantCulture, $"origin: {origin}");
-        text.AppendLine(hasModule ? "module: the .spv next to this file" : "module: not kept (compiled from GLSL without a shader pack, or none)");
+        text.AppendLine(hasModule ? "module: the .spv next to this file" : "module: not kept (the origin says why)");
         foreach (string warning in warnings.Order(StringComparer.Ordinal))
         {
             text.AppendLine(CultureInfo.InvariantCulture, $"warning: {warning}");

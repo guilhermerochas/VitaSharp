@@ -129,7 +129,7 @@ public class ShaderTranslationBenchmarks
         int bytes = 0;
         foreach (GxpProgram p in _programs)
         {
-            bytes += ShaderGenerator.Generate(p, _hints, options, spirvDirect: true).Spirv?.Length ?? 0; // null: left to the GLSL compiler
+            bytes += ShaderGenerator.Generate(p, _hints, options, spirvDirect: true).Spirv?.Length ?? 0; // null: the program has no module
         }
 
         return bytes;

@@ -107,7 +107,7 @@ public sealed unsafe partial class VulkanRenderer
         _statGpuPipelineKinds[kind]++;
     }
 
-    /// <summary>GPU thread: built-in pipelines (fixed GLSL of their own: MSAA load, depth unpack/pack/resample, memory
+    /// <summary>GPU thread: built-in pipelines (fixed shaders of their own: MSAA load, depth unpack/pack/resample, memory
     /// order, shell overlay) built on first use, with their shader compiles; counted as frame stall like a draw's.</summary>
     private int _statBuiltinPipelines;
     private long _statBuiltinTicks, _statBuiltinMaxTicks;
@@ -218,7 +218,7 @@ public sealed unsafe partial class VulkanRenderer
             _vkCachePath = Path.Combine(dir, $"vk_{props.VendorID:x4}_{props.DeviceID:x4}{build}.cache");
             string vkStatus = LoadVkPipelineCache(_vkCachePath, out long vkBytes);
 
-            // debug shader overrides and draw traces need freshly generated GLSL: only the driver cache is used then
+            // debug shader overrides and draw traces need freshly translated shaders: only the driver cache is used then
             if (ShaderGenerator.DebugOverridesActive || _options.TraceDrawsFrame >= 0)
             {
                 Log.Info($"[shadercache] {titleId}: shader/pipeline caches bypassed (debug shader overrides or draw trace active); driver cache {vkStatus}");

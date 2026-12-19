@@ -1,4 +1,4 @@
-<!-- pair: development.md sha256=c3d2f570a8b1086a665fb6ad52644aa997330e7e254770f86c142778e265228c -->
+<!-- pair: development.md sha256=eee23ded65b65362a5199602af7b613658d7923da1bb2bc591fa490ccc565fd8 -->
 # Desenvolvimento
 
 [English](development.md) | **Português**
@@ -56,20 +56,17 @@ dotnet run --project tests/VitaSharp.Tests -c Release -- builtin-shaders src/Vit
 Os testes que comparam os pixels da SPIR-V escrita pelo tradutor leem a referência de
 `tests/VitaSharp.Tests/Fixtures/ShaderReference`: módulos que o glslang escreveu uma vez, um `<família>.pack` (Brotli) e um
 `<família>.tsv` por família (a lista a revisar: programa, dicas, opções, SHA-256). O `FrozenShadersTests` falha quando um
-módulo falta, sobra, é de um programa antigo ou está danificado. Para um caso ou família novos, grave o que falta e faça o
-commit (precisa do shaderc e do driver Vulkan por software dos [requisitos dos testes](#requisitos-dos-testes); nunca no CI):
-
-```sh
-build/shader-reference.ps1 flow      # também .sh; sem família: todas
-```
+módulo falta, sobra, é de um programa antigo ou está danificado. Os mesmos testes comparam o que os dois módulos declaram
+(blocos, bindings, localizações e tipos: `ModuleInterface`). As referências são de quando o tradutor ainda escrevia GLSL e não
+dá para acrescentar nenhuma: um caso novo é conferido pelo valor que ele deve dar. O `build/shader-reference.ps1 flow` (também
+`.sh`; sem família: todas) diz os programas que não têm referência.
 
 As famílias `base` e `alu` têm também um `<família>.programs.tsv`: as palavras das instruções de cada programa e se os pixels
-dele são definidos (um programa que lê `o[]` antes de escrever é traduzido, mas não comparado). Ele é escrito à mão:
-acrescente uma linha para um programa novo e depois grave. O `TheFrozenProgramsStillCoverEveryOperation` falha quando uma
+dele são definidos (um programa que lê `o[]` antes de escrever é traduzido, mas não comparado). Ele é tão
+fixo quanto as referências: um programa novo é um teste à parte. O `TheFrozenProgramsStillCoverEveryOperation` falha quando uma
 operação não está em nenhum programa com os pixels comparados.
 
-A gravação (`VITASHARP_SHADER_REFERENCE=record`) só acrescenta: um módulo que já existe e sai com outros bytes é erro. Um
-caso cujo comportamento é corrigido de propósito fica no `.tsv` como `retired`, com o motivo
+Um caso cujo comportamento é corrigido de propósito fica no `.tsv` como `retired`, com o motivo
 `generator N; Classe.Teste: por quê`, em que esse teste confere o valor calculado.
 
 Projetos em `src/`: `VitaSharp.Core` (CPU, HLE, kernel, memória; sem janela nem API gráfica), `VitaSharp.Gxm.Shader`
@@ -215,7 +212,7 @@ O que o `dotnet test tests/VitaSharp.Tests` precisa em cada sistema; um teste se
 |---|---|---|---|
 | SDK | .NET 10 SDK | .NET 10 SDK | .NET 10 SDK |
 | Dispositivo Vulkan (testes do renderizador, dos dumps da GPU e dos jogos rodando) | o lavapipe do Mesa (Vulkan 1.4, o mesmo do CI do Linux): descompacte a pasta `x64` de uma versão do [mesa-dist-win](https://github.com/pal1000/mesa-dist-win/releases) (`vulkan_lvp.dll` + `lvp_icd.x86_64.json`) em `%LOCALAPPDATA%\VitaSharpTools\mesa\<versão>\x64`; sem ele, ou quando o carregador do sistema `vulkan-1.dll` não pode usá-lo, o SwiftShader que vem com o Microsoft Edge ou o Google Chrome (os dois achados sozinhos) | o lavapipe de um Mesa mais novo que o 22.3 (o CI tem o 25.2): `sudo apt install mesa-vulkan-drivers libvulkan1` (Fedora: `mesa-vulkan-drivers vulkan-loader`; Debian 12: `sudo apt install -t bookworm-backports mesa-vulkan-drivers`, o 22.3 dele derruba os testes de textura) | o MoltenVK: o Vulkan SDK da LunarG, ou `brew install molten-vk vulkan-loader` |
-| shaderc (só para desenvolvimento: o compilador de GLSL do projeto de testes, `tests/VitaSharp.Tests/GlslCompiler.cs`, grava os módulos dos shaders do próprio renderizador e os módulos de referência acima; o emulador, os apps e os outros testes não precisam dele) | vem do pacote Silk.NET.Shaderc.Native | vem do pacote (achado em `runtimes/linux-x64` também onde a busca do Silk.NET não acha, como no Ubuntu); quando essa cópia não carrega: `sudo apt install libshaderc-dev` (Fedora, Arch: `shaderc`; carregado como `libshaderc.so.1`) | vem do pacote, senão o `brew install shaderc` do Homebrew |
+| shaderc (só para desenvolvimento: o compilador de GLSL do projeto de testes, `tests/VitaSharp.Tests/GlslCompiler.cs`, grava os módulos dos shaders do próprio renderizador; o emulador, os apps e os outros testes não precisam dele) | vem do pacote Silk.NET.Shaderc.Native | vem do pacote (achado em `runtimes/linux-x64` também onde a busca do Silk.NET não acha, como no Ubuntu); quando essa cópia não carrega: `sudo apt install libshaderc-dev` (Fedora, Arch: `shaderc`; carregado como `libshaderc.so.1`) | vem do pacote, senão o `brew install shaderc` do Homebrew |
 | spirv-val (o `SpirvDirectParityTests` confere os módulos que o tradutor de shaders escreve; sem ele só os pixels são comparados; o `shadertest` e o `shadercorpus` também o usam) | o [Vulkan SDK](https://vulkan.lunarg.com/) (`VULKAN_SDK`) ou o `spirv-val.exe` no PATH | `sudo apt install spirv-tools` | `brew install spirv-tools` |
 | Uma janela do desktop (testes do overlay do jogo) | sempre | uma tela X11 ou Wayland; sem tela: `xvfb-run dotnet test tests/VitaSharp.Tests` (`sudo apt install xvfb`) | pulados: o AppKit só cria janelas na thread principal, e os testes rodam em threads de trabalho |
 | Texto CJK na entrada de texto do desktop (fonte reserva do painel do IME; casos CJK do `ImeTextInputTests`) | as fontes do sistema (Microsoft YaHei, Meiryo, Malgun Gothic) | `sudo apt install fonts-noto-cjk` | as fontes do sistema (PingFang, Hiragino, Apple SD Gothic Neo) |

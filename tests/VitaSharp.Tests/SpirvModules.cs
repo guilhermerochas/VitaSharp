@@ -10,7 +10,7 @@ internal static class SpirvModules
     /// <summary>w - z of the final position: negative beyond the far plane.</summary>
     public const string FarDistance = "FSub(Position.w, Position.z)";
 
-    /// <summary>The module of a shader; one the translator leaves to the GLSL compiler fails with its reason.</summary>
+    /// <summary>The module of a shader; a program without one fails with its reason.</summary>
     public static SpirvReader Read(GeneratedShader shader)
     {
         Assert.True(shader.Spirv != null, $"not translated: {shader.NoModuleReason}");
