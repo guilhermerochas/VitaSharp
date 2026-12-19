@@ -17,17 +17,23 @@ internal sealed class MtpException(ushort operation, ushort code) : IOException(
 internal sealed class MtpInitiator(IMtpTransport transport) : IDisposable
 {
     // MTP's own operations
-    public const ushort OpenSession = 0x1002, GetObjectInfo = 0x1008, GetObject = 0x1009, SendObjectInfo = 0x100C, SendObject = 0x100D,
-        GetObjectPropertyValue = 0x9803;
+    public const ushort OpenSession = 0x1002, GetObjectHandles = 0x1007, GetObjectInfo = 0x1008, GetObject = 0x1009, SendObjectInfo = 0x100C,
+        SendObject = 0x100D, GetPartialObject = 0x101B, GetObjectPropertyValue = 0x9803;
 
     // the Content Manager's
     public const ushort GetVitaInfo = 0x9511, SendNumOfObject = 0x9513, GetBrowseInfo = 0x9514, SendObjectMetadata = 0x9515, ReportResult = 0x9518,
-        SendInitiatorInfo = 0x951C, SendHostStatus = 0x952A, GetTreatObject = 0x9534, GetVitaCapabilityInfo = 0x953B, SendPcCapabilityInfo = 0x953C;
+        SendInitiatorInfo = 0x951C, GetSettingInfo = 0x9524, SendObjectStatus = 0x9528, SendHostStatus = 0x952A, SendPartOfObjectInfo = 0x952B,
+        SendPartOfObject = 0x952C, OperateObject = 0x952E, GetPartOfObject = 0x952F, SendStorageSize = 0x9533, GetTreatObject = 0x9534,
+        SendCopyConfirmation = 0x9535, GetMetadataItem = 0x9536, GetCopyConfirmation = 0x9537, GetVitaCapabilityInfo = 0x953B,
+        SendPcCapabilityInfo = 0x953C;
 
     // the console asking the PC for something; the first parameter is the id a report answers
-    public const ushort EventCount = 0xC104, EventList = 0xC105, EventImport = 0xC107, EventCancel = 0xC108, EventExport = 0xC122;
+    public const ushort EventCount = 0xC104, EventList = 0xC105, EventImport = 0xC107, EventCancel = 0xC108, EventObjectStatus = 0xC10F,
+        EventThumbnail = 0xC110, EventDelete = 0xC111, EventSettings = 0xC112, EventReadPart = 0xC115, EventOperate = 0xC117, EventWritePart = 0xC118,
+        EventStorageSize = 0xC119, EventExists = 0xC120, EventExport = 0xC122, EventCopyConfirmation = 0xC123, EventMetadataItem = 0xC124,
+        EventTerminate = 0xC126;
 
-    public const ushort Done = 0x2001, GeneralError = 0x2002, TransactionCancelled = 0x201F;
+    public const ushort Done = 0x2001, GeneralError = 0x2002, TransactionCancelled = 0x201F, StoreFull = 0x200C;
 
     /// <summary>Properties of an object: its format (16 bits), its size (64 bits) and its file name.</summary>
     public const ushort FormatProperty = 0xDC02, SizeProperty = 0xDC04, NameProperty = 0xDC07;
@@ -114,6 +120,13 @@ internal sealed class MtpInitiator(IMtpTransport transport) : IDisposable
         return handle;
     }
 
+    /// <summary>Makes a folder in a folder of the console. Returns its handle.</summary>
+    public async Task<uint> SendFolderAsync(uint folder, string name)
+    {
+        await DoAsync(SendObjectInfo, [DefaultStorage, folder], new MtpObject(MtpObject.Folder, 0, name).ToDataset());
+        return Response.Parameters[2];
+    }
+
     /// <summary>Copies a file of the console to the PC: its description, then its content.</summary>
     public async Task<(MtpObject File, byte[] Content)> ReceiveFileAsync(uint handle)
     {
@@ -125,13 +138,52 @@ internal sealed class MtpInitiator(IMtpTransport transport) : IDisposable
     /// <summary>The same copy as QCMA 0.4.1 makes it: the format, the name and the size one by one, then the content.</summary>
     public async Task<(MtpObject File, byte[] Content)> ReceiveFileByPropertiesAsync(uint handle)
     {
-        ushort format = BinaryPrimitives.ReadUInt16LittleEndian(await DoAsync(GetObjectPropertyValue, [handle, FormatProperty]));
-        byte[] name = await DoAsync(GetObjectPropertyValue, [handle, NameProperty]);
-        ulong size = BinaryPrimitives.ReadUInt64LittleEndian(await DoAsync(GetObjectPropertyValue, [handle, SizeProperty]));
-        byte[] content = await DoAsync(GetObject, [handle]);
-        int characters = Math.Max(0, name[0] - 1);
-        return (new MtpObject(format, (uint)size, Encoding.Unicode.GetString(name, 1, characters * 2)), content);
+        ushort format = await GetFormatAsync(handle);
+        string name = await GetNameAsync(handle);
+        ulong size = await GetSizeAsync(handle);
+        byte[] content = await GetContentAsync(handle);
+        return (new MtpObject(format, (uint)size, name), content);
     }
+
+    public async Task<ushort> GetFormatAsync(uint handle) =>
+        BinaryPrimitives.ReadUInt16LittleEndian(await DoAsync(GetObjectPropertyValue, [handle, FormatProperty]));
+
+    /// <summary>An MTP string is its length in characters (its end included), then UTF-16.</summary>
+    public async Task<string> GetNameAsync(uint handle)
+    {
+        byte[] name = await DoAsync(GetObjectPropertyValue, [handle, NameProperty]);
+        return Encoding.Unicode.GetString(name, 1, Math.Max(0, name[0] - 1) * 2);
+    }
+
+    public async Task<ulong> GetSizeAsync(uint handle) =>
+        BinaryPrimitives.ReadUInt64LittleEndian(await DoAsync(GetObjectPropertyValue, [handle, SizeProperty]));
+
+    /// <summary>The handles of what a folder of the console has.</summary>
+    public async Task<uint[]> GetHandlesAsync(uint folder)
+    {
+        byte[] data = await DoAsync(GetObjectHandles, [DefaultStorage, 0, folder]);
+        uint[] handles = new uint[BinaryPrimitives.ReadUInt32LittleEndian(data)];
+        for (int i = 0; i < handles.Length; i++)
+        {
+            handles[i] = BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(4 + (i * 4)));
+        }
+
+        return handles;
+    }
+
+    public Task<byte[]> GetContentAsync(uint handle) => DoAsync(GetObject, [handle]);
+
+    /// <summary>An operation of one request of the console that gives the PC data about it.</summary>
+    public Task<byte[]> AskAsync(ushort operation, uint request) => DoAsync(operation, [request]);
+
+    /// <summary>An operation of one request of the console that gives the console the PC's data.</summary>
+    public Task TellAsync(ushort operation, uint request, byte[] data) => DoAsync(operation, [request], data);
+
+    /// <summary>How many objects a folder of the PC has.</summary>
+    public Task SendCountAsync(uint request, uint count) => DoAsync(SendNumOfObject, [request, count]);
+
+    /// <summary>The first bytes of a file of the console.</summary>
+    public Task<byte[]> GetStartAsync(uint handle, uint size) => DoAsync(GetPartialObject, [handle, 0, size]);
 
     private async Task<byte[]> DoAsync(ushort operation, uint[] parameters, byte[]? sent = null, Func<long, Task<bool>>? proceed = null)
     {

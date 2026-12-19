@@ -20,7 +20,7 @@ namespace VitaSharp.Tests;
 /// calls itself (libmtp needs the running shell).
 /// </summary>
 [Collection("guest")]
-public sealed class ContentManagerWifiTests : IDisposable
+public sealed partial class ContentManagerWifiTests : IDisposable
 {
     private const string LibmtpSocket = "net mtp socket";
     private const int SocketLevel = 0xFFFF, SoBroadcast = 0x20, SoReceiveTimeout = 0x1006, SoNonBlocking = 0x1100, WaitAll = 0x40;
