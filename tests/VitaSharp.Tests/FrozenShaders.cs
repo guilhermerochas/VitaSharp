@@ -310,7 +310,7 @@ internal sealed partial class FrozenShaders
     /// <summary>The compiler of a recording.</summary>
     internal static byte[] Compile(GeneratedShader shader)
     {
-        using var compiler = ShaderCompiler.ForChecks();
+        using var compiler = new GlslCompiler();
         return compiler.Compile(shader.Glsl, shader.IsVertex, out string? error) ?? throw new InvalidOperationException(error ?? "no SPIR-V");
     }
 

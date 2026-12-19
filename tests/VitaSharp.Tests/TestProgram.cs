@@ -11,6 +11,9 @@ public static class TestProgram
     /// <summary>Mode that loads shaderc the way the tests do (<see cref="ShadercAvailability"/>) and exits.</summary>
     public const string ShadercProbeMode = "shaderc-probe";
 
+    /// <summary>Mode that writes the modules of the renderer's own shaders into a folder (build/builtin-shaders).</summary>
+    public const string BuiltinShadersMode = "builtin-shaders";
+
     public static int Main(string[] args)
     {
         if (args is [ShadercProbeMode])
@@ -19,7 +22,13 @@ public static class TestProgram
             return 0;
         }
 
-        Console.Error.WriteLine($"usage: dotnet VitaSharp.Tests.dll {ShadercProbeMode}");
+        if (args is [BuiltinShadersMode, string folder])
+        {
+            Console.WriteLine($"{BuiltinShaderModules.Write(folder)} files written");
+            return 0;
+        }
+
+        Console.Error.WriteLine($"usage: dotnet VitaSharp.Tests.dll {ShadercProbeMode} | {BuiltinShadersMode} <folder>");
         return 2;
     }
 

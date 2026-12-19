@@ -1,4 +1,4 @@
-<!-- pair: development.pt-BR.md sha256=e82e37c152f35ecd6e9fa7cc56d5094a9d426eaf602200591758ad9eb3a18c26 -->
+<!-- pair: development.pt-BR.md sha256=927d0ebdd90dd04fc2003cd109658c978d77e90a23a0cb935df1220a1abc21ae -->
 # Development
 
 **English** | [Português](development.pt-BR.md)
@@ -48,7 +48,7 @@ GLSL of one, or a new one in `BuiltinShaders.All`, write the files again (same c
 commit them; `BuiltinShadersTests` fails until then, and that shader goes through shaderc meanwhile:
 
 ```sh
-dotnet run --project src/VitaSharp.Desktop -c Release -- builtin-shaders src/VitaSharp.Renderer.Vulkan/Shaders
+dotnet run --project tests/VitaSharp.Tests -c Release -- builtin-shaders src/VitaSharp.Renderer.Vulkan/Shaders
 ```
 
 The tests that compare the pixels of the translator's own SPIR-V read their reference from

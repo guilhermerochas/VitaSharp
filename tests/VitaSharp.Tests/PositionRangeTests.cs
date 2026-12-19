@@ -99,15 +99,6 @@ public sealed class PositionRangeTests
     /// <summary>One local variable more gives the others new numbers.</summary>
     private static string WithoutLocalNumbers(string line) => System.Text.RegularExpressions.Regex.Replace(line, @"\blocal\d+", "local");
 
-    [ShadercFact]
-    public void TheVariantCompiles()
-    {
-        using var compiler = new ShaderCompiler(null);
-
-        Assert.NotNull(compiler.Compile(Generate(s_measured).Glsl, true, out string? error));
-        Assert.Null(error);
-    }
-
     /// <summary>The near-plane cases of RendererNearPlaneTests (zOffset 0, zScale 1: clip z is the vertex z), folded
     /// the way the shader folds them, read back as the range the capture reports.</summary>
     [Theory]

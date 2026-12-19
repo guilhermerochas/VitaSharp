@@ -1,4 +1,4 @@
-<!-- pair: development.md sha256=74bd75dd945952a67bc95a5687238697edc48fd0cb75f39c5f7e26be9d1a7d47 -->
+<!-- pair: development.md sha256=84bca8a46645d378b2ccc0762d6981f3460f85fcccbbb2699c8220d58aa03d02 -->
 # Desenvolvimento
 
 [English](development.md) | **Português**
@@ -51,7 +51,7 @@ Windows, Linux e macOS) e faça o commit deles; o `BuiltinShadersTests` falha at
 enquanto isso:
 
 ```sh
-dotnet run --project src/VitaSharp.Desktop -c Release -- builtin-shaders src/VitaSharp.Renderer.Vulkan/Shaders
+dotnet run --project tests/VitaSharp.Tests -c Release -- builtin-shaders src/VitaSharp.Renderer.Vulkan/Shaders
 ```
 
 Os testes que comparam os pixels da SPIR-V escrita pelo tradutor leem a referência de

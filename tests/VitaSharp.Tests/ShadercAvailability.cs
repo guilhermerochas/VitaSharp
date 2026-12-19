@@ -1,19 +1,17 @@
 using Silk.NET.Shaderc;
 using System.Runtime.InteropServices;
 using VitaSharp.Core.Util;
-using VitaSharp.Renderer.Vulkan;
 
 namespace VitaSharp.Tests;
 
 /// <summary>
-/// shaderc (the GLSL to SPIR-V compiler the renderer feeds every translated shader to): Silk.NET.Shaderc.Native ships
+/// shaderc (the GLSL to SPIR-V compiler the renderer's own shaders are made with, <see cref="GlslCompiler"/>): Silk.NET.Shaderc.Native ships
 /// it for Windows, Linux and macOS, and on Linux the distribution's package is the fallback (Debian/Ubuntu:
-/// libshaderc-dev). The probe loads it as the renderer does (<see cref="ShadercLoader"/>). Tests that compile shaders
+/// libshaderc-dev). Tests that compile shaders
 /// are skipped with the reason when the library cannot be loaded.
 /// </summary>
 /// <remarks>
-/// The probe never unloads the library (no Dispose, no NativeLibrary.Free), as the renderer does not
-/// (<c>ShaderCompiler.Dispose</c>): shaderc registers a process-exit handler that stays behind after dlclose, so on
+/// The probe never unloads the library (no Dispose, no NativeLibrary.Free): shaderc registers a process-exit handler that stays behind after dlclose, so on
 /// Linux every test host that ran the probe jumped into the unmapped library at exit (SIGSEGV after a passing run,
 /// and a crash dump each time under WSL's crash collector).
 /// </remarks>
@@ -21,8 +19,7 @@ public static class ShadercAvailability
 {
     /// <summary>The API the probe loaded, never disposed: disposing a Silk.NET API unloads its library (dlclose), and
     /// shaderc registers a process-exit handler, so the test host's exit() jumped into whatever was mapped at the old
-    /// address later (the SIGSEGV at the end of every Linux test run; the renderer keeps its own copy loaded too,
-    /// a9b03f1b).</summary>
+    /// address later (the SIGSEGV at the end of every Linux test run).</summary>
     private static Shaderc? s_probe;
 
     private static readonly Lazy<string?> s_reason = new(Probe);
@@ -50,13 +47,13 @@ public static class ShadercAvailability
         }
     }
 
-    /// <summary>Loads shaderc as the renderer does (once per process: the library stays loaded) and returns null, or why
+    /// <summary>Loads shaderc (once per process: the library stays loaded) and returns null, or why
     /// it cannot be loaded.</summary>
     internal static string? Probe()
     {
         try
         {
-            s_probe ??= ShadercLoader.Load();
+            s_probe ??= GlslCompiler.Library;
             return null;
         }
         catch (Exception e) when (e is FileNotFoundException or DllNotFoundException or BadImageFormatException)
@@ -71,7 +68,7 @@ public static class ShadercAvailability
     /// <summary>Why the copy from Silk.NET.Shaderc.Native did not load (the loader's own message, e.g. dlerror's).</summary>
     private static string BundledLoadError()
     {
-        string path = Path.Combine(AppContext.BaseDirectory, "runtimes", RuntimeInformation.RuntimeIdentifier, "native", ShadercLoader.BundledFileName);
+        string path = Path.Combine(AppContext.BaseDirectory, "runtimes", RuntimeInformation.RuntimeIdentifier, "native", GlslCompiler.BundledFileName);
         if (!File.Exists(path))
         {
             return $"{path} is missing";

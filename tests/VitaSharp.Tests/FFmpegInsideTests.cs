@@ -1,8 +1,10 @@
-using FFmpeg.AutoGen;
 using System.Collections.Concurrent;
 using System.Reflection;
+using System.Reflection.Metadata;
+using System.Reflection.PortableExecutable;
 using System.Runtime.InteropServices;
 using System.Runtime.Loader;
+using FFmpeg.AutoGen;
 using VitaSharp.Core.Media;
 using VitaSharp.Core.Util;
 using VitaSharp.Libretro;
@@ -157,10 +159,30 @@ public sealed class FFmpegInsideTests
     [Fact]
     public void TheListHasEveryFunctionTheCodeCalls()
     {
-        Assembly[] core = [typeof(FFmpegLoader).Assembly, typeof(ShadercLoader).Assembly, typeof(CoreLibraries).Assembly];
+        Assembly[] core = [typeof(FFmpegLoader).Assembly, typeof(VulkanRenderer).Assembly, typeof(CoreLibraries).Assembly];
         IEnumerable<string> functions = typeof(vectors).GetFields().Select(field => field.Name);
-        IEnumerable<string> called = core.SelectMany(assembly => ShadercBuildTests.ReferredMembers(assembly, nameof(ffmpeg))).Intersect(functions);
+        IEnumerable<string> called = core.SelectMany(assembly => ReferredMembers(assembly, nameof(ffmpeg))).Intersect(functions);
         Assert.Equal(called.Order(StringComparer.Ordinal), FFmpegInside.Functions);
+    }
+
+    /// <summary>The names of the members of another assembly's type that the assembly's code refers to.</summary>
+    private static HashSet<string> ReferredMembers(Assembly assembly, string type)
+    {
+        using FileStream file = File.OpenRead(assembly.Location);
+        using var executable = new PEReader(file);
+        MetadataReader metadata = executable.GetMetadataReader();
+        var names = new HashSet<string>();
+        foreach (MemberReferenceHandle handle in metadata.MemberReferences)
+        {
+            MemberReference member = metadata.GetMemberReference(handle);
+            if (member.Parent.Kind == HandleKind.TypeReference
+                && metadata.GetString(metadata.GetTypeReference((TypeReferenceHandle)member.Parent).Name) == type)
+            {
+                names.Add(metadata.GetString(member.Name));
+            }
+        }
+
+        return names;
     }
 
     /// <summary>What a build with FFmpeg inside answers, here with the functions of the tests' own libraries.</summary>

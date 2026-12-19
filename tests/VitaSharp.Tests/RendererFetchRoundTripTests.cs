@@ -94,24 +94,15 @@ public sealed class RendererFetchRoundTripTests(GuestMemoryFixture fx)
     /// access where the device has it, else the fetch pass's copy: a float copy, or the unsigned view for raw words), the
     /// fetch-pass copy forced (rasterization order masked), and a 4X multisampled scene (the multisampled copy).
     /// </summary>
-    [GlslPathTheory]
-    [InlineData(null, (ushort)0)]
-    [InlineData("-RasterizationOrderColor", (ushort)0)]
-    [InlineData(null, (ushort)2)]
-    public void TheFetchedPixelWrittenBackKeepsItsBits(string? gpuQuirks, ushort multisample) => AssertBitsKept(gpuQuirks, multisample, direct: false);
-
-    /// <summary>The same with the SPIR-V the translator writes itself.</summary>
     [SoftwareVulkanTheory]
     [InlineData(null, (ushort)0)]
     [InlineData("-RasterizationOrderColor", (ushort)0)]
     [InlineData("+TileBased", (ushort)0)]
     [InlineData(null, (ushort)2)]
     [InlineData("+TileBased", (ushort)2)]
-    public void TheDirectModulesKeepTheBitsOfTheFetchedPixel(string? gpuQuirks, ushort multisample) => AssertBitsKept(gpuQuirks, multisample, direct: true);
-
-    private void AssertBitsKept(string? gpuQuirks, ushort multisample, bool direct)
+    public void TheFetchedPixelWrittenBackKeepsItsBits(string? gpuQuirks, ushort multisample)
     {
-        List<string> failures = Run(gpuQuirks, multisample, fragmentEnabled: true, pairs: null, out _, direct);
+        List<string> failures = Run(gpuQuirks, multisample, fragmentEnabled: true, pairs: null, out _);
         Assert.True(failures.Count == 0, string.Join(" | ", failures));
     }
 
@@ -275,12 +266,12 @@ public sealed class RendererFetchRoundTripTests(GuestMemoryFixture fx)
     private List<string> Run(string? gpuQuirks, ushort multisample, bool fragmentEnabled, Pair[]? pairs = null) =>
         Run(gpuQuirks, multisample, fragmentEnabled, pairs, out _);
 
-    private List<string> Run(string? gpuQuirks, ushort multisample, bool fragmentEnabled, Pair[]? pairs, out int foreignRawRenderings, bool direct = true)
+    private List<string> Run(string? gpuQuirks, ushort multisample, bool fragmentEnabled, Pair[]? pairs, out int foreignRawRenderings)
     {
         using IDisposable driver = SoftwareVulkan.Use();
         var failures = new List<string>();
         string directPath = "";
-        VulkanRenderer renderer = new(new VulkanRendererOptions { VSync = false, AsyncShaders = false, AsyncPipelines = false, GpuQuirks = gpuQuirks, SpirvDirect = direct });
+        VulkanRenderer renderer = new(new VulkanRendererOptions { VSync = false, AsyncShaders = false, AsyncPipelines = false, GpuQuirks = gpuQuirks });
         using (HleHarness harness = new(fx, "fetchroundtrip"))
         {
             try
@@ -343,7 +334,7 @@ public sealed class RendererFetchRoundTripTests(GuestMemoryFixture fx)
             }
         }
 
-        Assert.Matches(direct ? @"shader path: direct \(\d+ direct, 0 by GLSL\)" : "shader path: glsl;", directPath);
+        Assert.Matches(@"shader path: direct \(\d+ direct, 0 by GLSL\)", directPath);
         return failures;
     }
 

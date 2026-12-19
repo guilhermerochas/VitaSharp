@@ -271,11 +271,6 @@ public static class Program
                 // shadercorpus [--out=<table.tsv>] [--keep-gxp] | shadercorpus compare <old.tsv> <new.tsv>: every GXP program of
                 // every installed title with a static verdict, in a local table (docs/notes/shader-corpus.md)
                 return ShaderCorpus.Run(args.Skip(1).ToArray());
-            case "builtin-shaders" when args.Length >= 2:
-                // builtin-shaders <folder>: writes the renderer's own shaders as SPIR-V (src/VitaSharp.Renderer.Vulkan/Shaders),
-                // after a change to the GLSL of one of them
-                Console.WriteLine($"{VitaSharp.Renderer.Vulkan.BuiltinShaders.Write(args[1])} files written");
-                return 0;
             case "shadertest" when args.Length >= 2:
                 return ShaderTest.Run(ResolveApp(args[1]), args.Skip(2).ToArray());
             case "disasm" when args.Length >= 3:

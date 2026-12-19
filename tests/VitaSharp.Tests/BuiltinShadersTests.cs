@@ -34,6 +34,18 @@ public sealed class BuiltinShadersTests
         Assert.Matches(@"^built-in shaders: \d+ from the embedded SPIR-V, \d+ missing$", BuiltinShaders.Describe());
     }
 
+    /// <summary>A built-in shader is its name: an edited GLSL whose files were not written again gives the module all the same.
+    /// Nothing is compiled at run time.</summary>
+    [Fact]
+    public void AnEditedSourceStillGivesTheEmbeddedModule()
+    {
+        foreach (BuiltinShader shader in BuiltinShaders.All())
+        {
+            byte[] module = BuiltinShaders.Load(shader, OptimizationLevel.Zero);
+            Assert.Equal(module, BuiltinShaders.Load(shader with { Glsl = shader.Glsl + "\n// edited\n" }, OptimizationLevel.Zero));
+        }
+    }
+
     /// <summary>A name, or a stage, without a module is an error that names the file, and is counted.</summary>
     [Fact]
     public void ANameWithoutAModuleIsAnError()
@@ -63,10 +75,10 @@ public sealed class BuiltinShadersTests
     [MemberData(nameof(Levels))]
     public void TheEmbeddedSpirvIsWhatShadercMakes(OptimizationLevel level)
     {
-        using var compiler = new ShaderCompiler(null, level);
+        using var compiler = new GlslCompiler(level);
         foreach (BuiltinShader shader in BuiltinShaders.All())
         {
-            byte[] now = BuiltinShaders.Compile(compiler, shader);
+            byte[] now = BuiltinShaderModules.Compile(compiler, shader);
             Assert.True(now.AsSpan().SequenceEqual(BuiltinShaders.Load(shader, level)), BuiltinShaders.FileName(shader, level) + " differs from what shaderc makes now" + WriteAgain);
         }
     }

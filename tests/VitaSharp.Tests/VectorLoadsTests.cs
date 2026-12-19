@@ -1,7 +1,6 @@
 using System.Buffers.Binary;
 using System.Text.RegularExpressions;
 using VitaSharp.Core.Gxm.Shader;
-using VitaSharp.Renderer.Vulkan;
 
 namespace VitaSharp.Tests;
 
@@ -220,17 +219,17 @@ public sealed class VectorLoadsTests
         Assert.Equal([.. QuadLoads("set0.b1", QuadIndex(Address)), .. WordLoads("set0.b1", s_fallbackWords)], Loads(computed));
     }
 
-    [ShadercTheory]
+    /// <summary>Each variant's module is whole: its structure reads without an error.</summary>
+    [Theory]
     [InlineData(false, false)]
     [InlineData(true, false)]
     [InlineData(false, true)]
     [InlineData(true, true)]
-    public void TheVectorLoadsCompile(bool fragment, bool split)
+    public void TheVectorLoadsGiveAWholeModule(bool fragment, bool split)
     {
-        using var compiler = new ShaderCompiler(null);
-        string glsl = Generate(true, fragment, split ? 8192u : 256u, split).Glsl;
+        GeneratedShader shader = Generate(true, fragment, split ? 8192u : 256u, split);
 
-        Assert.NotNull(compiler.Compile(glsl, !fragment, out string? error));
-        Assert.Null(error);
+        Assert.True(shader.Spirv != null, $"not translated: {shader.GlslReason}");
+        Assert.Null(ShaderCorpusTable.ModuleError(shader.Spirv));
     }
 }

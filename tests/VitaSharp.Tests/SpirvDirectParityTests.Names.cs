@@ -124,7 +124,7 @@ public sealed partial class SpirvDirectParityTests
 
     private static IEnumerable<(string Name, GxpProgram Program, ShaderHints Hints)> NameCases(ShaderGenerator.FarPlaneClip farPlane)
     {
-        foreach ((string name, ulong word, bool fragment, string? _, Exception? _) in ShaderFuzzTests.Programs())
+        foreach ((string name, ulong word, bool fragment, _, _) in ShaderFuzzTests.Programs())
         {
             ulong[] code = fragment ? [word] : [word, 0x6081000460600003, 0x50C9000A20200180];
             yield return ($"fuzz {name}", ShaderGlslSnapshotTests.CodeProgram(code, fragment), s_noHints);

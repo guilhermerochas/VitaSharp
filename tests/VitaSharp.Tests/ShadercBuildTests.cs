@@ -1,16 +1,8 @@
-using Silk.NET.Core.Native;
-using Silk.NET.Shaderc;
-using System.Reflection;
-using System.Reflection.Metadata;
-using System.Reflection.PortableExecutable;
 using System.Xml.Linq;
-using VitaSharp.Libretro;
-using VitaSharp.Renderer.Vulkan;
 
 namespace VitaSharp.Tests;
 
-/// <summary>The shaderc that build/build-shaderc makes for the libretro core: the version every other build has, with every
-/// function the code calls.</summary>
+/// <summary>The shaderc that build/build-shaderc makes for the libretro core: the version every other build has.</summary>
 public sealed class ShadercBuildTests
 {
     /// <summary>Silk.NET.Shaderc.Native 2.23.0 has shaderc 2025.3 (its repository's submodule; the other sources are the ones
@@ -31,43 +23,6 @@ public sealed class ShadercBuildTests
     public void TheVersionIsTheSameInEveryFile(string file, string line)
     {
         Assert.Contains(line, Read(file), StringComparison.Ordinal);
-    }
-
-    /// <summary>A function that is not exported is missing only in the core with shaderc inside, when it is called.</summary>
-    [Fact]
-    public void EveryFunctionTheCodeCallsIsExported()
-    {
-        string[] exported = [.. XDocument.Parse(Read("Shaderc.targets")).Descendants("ShadercFunction").Select(element => (string)element.Attribute("Include")!)];
-        IEnumerable<string> called = CalledFunctions(typeof(ShadercLoader).Assembly).Concat(CalledFunctions(typeof(CoreLibraries).Assembly));
-        Assert.Equal(called.Distinct().Order(StringComparer.Ordinal), exported.Order(StringComparer.Ordinal));
-    }
-
-    /// <summary>The native names of the functions of <see cref="Shaderc"/> that the assembly's code refers to.</summary>
-    private static IEnumerable<string> CalledFunctions(Assembly assembly)
-    {
-        HashSet<string> names = ReferredMembers(assembly, nameof(Shaderc));
-        return [.. typeof(Shaderc).GetMethods().Where(method => names.Contains(method.Name))
-            .Select(method => method.GetCustomAttribute<NativeApiAttribute>()?.EntryPoint).OfType<string>().Distinct()];
-    }
-
-    /// <summary>The names of the members of another assembly's type that the assembly's code refers to.</summary>
-    internal static HashSet<string> ReferredMembers(Assembly assembly, string type)
-    {
-        using FileStream file = File.OpenRead(assembly.Location);
-        using var executable = new PEReader(file);
-        MetadataReader metadata = executable.GetMetadataReader();
-        var names = new HashSet<string>();
-        foreach (MemberReferenceHandle handle in metadata.MemberReferences)
-        {
-            MemberReference member = metadata.GetMemberReference(handle);
-            if (member.Parent.Kind == HandleKind.TypeReference
-                && metadata.GetString(metadata.GetTypeReference((TypeReferenceHandle)member.Parent).Name) == type)
-            {
-                names.Add(metadata.GetString(member.Name));
-            }
-        }
-
-        return names;
     }
 
     private static string Read(string file)

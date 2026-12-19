@@ -64,19 +64,12 @@ public sealed class RendererOverlappingFetchTests(GuestMemoryFixture fx, ITestOu
     /// (interlock or rasterization order), the copy from before the draw where it reports that, and goes through
     /// interlock on a device with the features the case needs.
     /// </summary>
-    [GlslPathTheory]
-    [MemberData(nameof(Cases))]
-    public void OverlappingPrimitivesOfOneDrawReadWhatTheEarlierOnesWrote(string caseName) => AssertOrdered(caseName, direct: false);
-
-    /// <summary>The same with the SPIR-V the translator writes itself.</summary>
     [SoftwareVulkanTheory]
     [MemberData(nameof(Cases))]
-    public void OverlappingPrimitivesAreOrderedInTheDirectModules(string caseName) => AssertOrdered(caseName, direct: true);
-
-    private void AssertOrdered(string caseName, bool direct)
+    public void OverlappingPrimitivesOfOneDrawReadWhatTheEarlierOnesWrote(string caseName)
     {
         Case c = ByName(caseName);
-        (Result small, Result large, DeviceFeatures device) = Run(c, direct);
+        (Result small, Result large, DeviceFeatures device) = Run(c);
 
         uint keep = c.Background;
         uint once = c.Background ^ c.Xor;
@@ -116,7 +109,7 @@ public sealed class RendererOverlappingFetchTests(GuestMemoryFixture fx, ITestOu
     public void ALargeDrawIsExactWithoutInterlock(string caseName)
     {
         Case c = ByName(caseName);
-        Result large = WithWorkload(c, direct: false, (harness, gxm, workload, renderer, program) => Draw(harness, gxm, workload, renderer, c, program, LargeTriangles),
+        Result large = WithWorkload(c, (harness, gxm, workload, renderer, program) => Draw(harness, gxm, workload, renderer, c, program, LargeTriangles),
             NoOrderedReadFeatures);
         Assert.True(large.Mismatches(c.Background) == 0,
             $"{c.Name}, {LargeTriangles} overlapping triangles in one draw without interlock: {large.Describe(c.Background)}; path {large.Path ?? "(not reported)"}");
@@ -150,7 +143,7 @@ public sealed class RendererOverlappingFetchTests(GuestMemoryFixture fx, ITestOu
     public void TheSplitGoesUpTo1024PiecesAndPastThemTheDrawTakesItsOldPath(string caseName)
     {
         Case c = ByName(caseName);
-        (Result atCap, Result pastCap) = WithWorkload(c, direct: false, (harness, gxm, workload, renderer, program) =>
+        (Result atCap, Result pastCap) = WithWorkload(c, (harness, gxm, workload, renderer, program) =>
             (Draw(harness, gxm, workload, renderer, c, program, SplitCap), Draw(harness, gxm, workload, renderer, c, program, SplitCap + 1)),
             NoOrderedReadFeatures);
         output.WriteLine($"{c.Name}: {SplitCap} triangles -> {atCap.Path}, {atCap.Describe(c.Background)}; {SplitCap + 1} -> {pastCap.Path}, {pastCap.Describe(c.Background ^ c.Xor)}");
@@ -176,7 +169,7 @@ public sealed class RendererOverlappingFetchTests(GuestMemoryFixture fx, ITestOu
     public void TheMultisampledCopyPathKeepsItsCapOf256()
     {
         Case c = s_msaa;
-        (Result small, Result large) = WithWorkload(c, direct: false, (harness, gxm, workload, renderer, program) =>
+        (Result small, Result large) = WithWorkload(c, (harness, gxm, workload, renderer, program) =>
             (Draw(harness, gxm, workload, renderer, c, program, 256), Draw(harness, gxm, workload, renderer, c, program, LargeTriangles)),
             NoOrderedReadFeatures, msaaFetch: "copy");
         output.WriteLine($"copy path: 256 triangles -> {small.Path}, {small.Describe(c.Background)}; {LargeTriangles} -> {large.Path}, {large.Describe(c.Background ^ c.Xor)}");
@@ -195,7 +188,7 @@ public sealed class RendererOverlappingFetchTests(GuestMemoryFixture fx, ITestOu
     public void ADeviceWithRasterizationOrderSplitsUpToTheCap()
     {
         Case c = s_rgba8;
-        (Result atCap, Result pastCap, bool order, bool fetchLarge) = WithWorkload(c, direct: false, (harness, gxm, workload, renderer, program) =>
+        (Result atCap, Result pastCap, bool order, bool fetchLarge) = WithWorkload(c, (harness, gxm, workload, renderer, program) =>
             (Draw(harness, gxm, workload, renderer, c, program, SplitCap), Draw(harness, gxm, workload, renderer, c, program, SplitCap + 1),
              CoreFlag(renderer, "RasterizationOrderColor"), (bool)typeof(VulkanRenderer).GetProperty("FetchLarge", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(renderer)!),
             "-FragmentShaderPixelInterlock,-FragmentShaderSampleInterlock");
@@ -228,7 +221,7 @@ public sealed class RendererOverlappingFetchTests(GuestMemoryFixture fx, ITestOu
     public void ADrawInterlockRefusesIsSplitUpToTheCap()
     {
         Case c = s_rgba8;
-        (Result large, Result atCap, Result pastCap, bool interlock) = WithWorkload(c, direct: false, (harness, gxm, workload, renderer, _) =>
+        (Result large, Result atCap, Result pastCap, bool interlock) = WithWorkload(c, (harness, gxm, workload, renderer, _) =>
         {
             uint masked = workload.CreateFragmentProgram(XorGxp(c.OutputType, c.Xor), c.OutputFormat, 0x0000000Eu); // R, G, B written
             return (Draw(harness, gxm, workload, renderer, c, masked, LargeTriangles), Draw(harness, gxm, workload, renderer, c, masked, SplitCap),
@@ -250,7 +243,7 @@ public sealed class RendererOverlappingFetchTests(GuestMemoryFixture fx, ITestOu
     public void ASplitDrawUnderAnInsideRegionClipIsExactInEveryBand()
     {
         Case c = s_rgba8;
-        (Result even, Result odd) = WithWorkload(c, direct: false, (harness, gxm, workload, renderer, program) =>
+        (Result even, Result odd) = WithWorkload(c, (harness, gxm, workload, renderer, program) =>
             (Draw(harness, gxm, workload, renderer, c, program, LargeTriangles, inside: (16, 16, 47, 47)),
              Draw(harness, gxm, workload, renderer, c, program, LargeTriangles + 1, inside: (16, 16, 47, 47))),
             NoOrderedReadFeatures);
@@ -304,7 +297,7 @@ public sealed class RendererOverlappingFetchTests(GuestMemoryFixture fx, ITestOu
     public void ARectangleOfTwoTrianglesIsReadOncePerCopy(string caseName)
     {
         Case c = ByName(caseName);
-        (Result one, Result two) = WithWorkload(c, direct: true, (harness, gxm, workload, renderer, program) =>
+        (Result one, Result two) = WithWorkload(c, (harness, gxm, workload, renderer, program) =>
         {
             uint rectangle = harness.Alloc(64);
             float[] corners = [-1, 1, 0.5f, 1, 1, 1, 0.5f, 1, -1, -1, 0.5f, 1, 1, -1, 0.5f, 1];
@@ -356,8 +349,8 @@ public sealed class RendererOverlappingFetchTests(GuestMemoryFixture fx, ITestOu
         }
     }
 
-    private (Result Small, Result Large, DeviceFeatures Device) Run(Case c, bool direct) =>
-        WithWorkload(c, direct, (harness, gxm, workload, renderer, program) =>
+    private (Result Small, Result Large, DeviceFeatures Device) Run(Case c) =>
+        WithWorkload(c, (harness, gxm, workload, renderer, program) =>
         {
             Result small = Draw(harness, gxm, workload, renderer, c, program, SmallTriangles);
             Result large = Draw(harness, gxm, workload, renderer, c, program, LargeTriangles);
@@ -365,13 +358,13 @@ public sealed class RendererOverlappingFetchTests(GuestMemoryFixture fx, ITestOu
         });
 
     /// <summary>Runs <paramref name="draws"/> on a new renderer with the workload and the XOR program of the case.</summary>
-    private T WithWorkload<T>(Case c, bool direct, Func<HleHarness, Gxm, RendererTextureTests.Workload, VulkanRenderer, uint, T> draws, string quirks = "-RasterizationOrderColor",
+    private T WithWorkload<T>(Case c, Func<HleHarness, Gxm, RendererTextureTests.Workload, VulkanRenderer, uint, T> draws, string quirks = "-RasterizationOrderColor",
         string? msaaFetch = null)
     {
         using IDisposable driver = SoftwareVulkan.Use();
         // rasterization-order access masked: a device with it and with interlock (Mesa's lavapipe) takes the interlock
         // path, as NVIDIA and Intel desktop do; SwiftShader has neither
-        VulkanRenderer renderer = new(new VulkanRendererOptions { VSync = false, AsyncShaders = false, AsyncPipelines = false, GpuQuirks = quirks, SpirvDirect = direct, MsaaFetch = msaaFetch });
+        VulkanRenderer renderer = new(new VulkanRendererOptions { VSync = false, AsyncShaders = false, AsyncPipelines = false, GpuQuirks = quirks, MsaaFetch = msaaFetch });
         using HleHarness harness = new(fx, "overlapfetch");
         try
         {

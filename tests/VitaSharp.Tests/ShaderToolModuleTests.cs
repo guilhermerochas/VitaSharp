@@ -134,11 +134,9 @@ public sealed class ShaderToolModuleTests(GuestMemoryFixture fx)
     }
 
     /// <summary>mali-cost: the renderer hands over the shaders of its draws with the module they were drawn with, also when a
-    /// shader pack had them; with the direct path off they are GLSL, as they were drawn.</summary>
-    [SoftwareVulkanTheory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public void TheCostProbeKeepsTheModulesOfTheDraws(bool direct)
+    /// shader pack had them.</summary>
+    [SoftwareVulkanFact]
+    public void TheCostProbeKeepsTheModulesOfTheDraws()
     {
         using IDisposable driver = SoftwareVulkan.Use();
         string cache = Path.Combine(Path.GetTempPath(), "vitasharp-toolshader-" + Guid.NewGuid().ToString("N"));
@@ -146,13 +144,12 @@ public sealed class ShaderToolModuleTests(GuestMemoryFixture fx)
         {
             foreach (string run in new[] { "translated", "from the pack" })
             {
-                List<ToolShader> shaders = DrawWithCosts(cache, direct);
+                List<ToolShader> shaders = DrawWithCosts(cache);
                 Assert.Equal(2, shaders.Count);
                 Assert.Single(shaders, shader => shader.IsVertex);
                 foreach (ToolShader shader in shaders)
                 {
-                    Assert.NotEqual("", shader.Glsl);
-                    Assert.True(shader.Spirv != null == direct, $"{run}, direct {direct}: {(direct ? WrittenByTheTranslator : "a module nobody drew with")}");
+                    Assert.True(shader.Spirv != null, $"{run}: {WrittenByTheTranslator}");
                 }
             }
         }
@@ -163,7 +160,7 @@ public sealed class ShaderToolModuleTests(GuestMemoryFixture fx)
     }
 
     /// <summary>One draw with the cost probe on; returns the shaders it kept.</summary>
-    private List<ToolShader> DrawWithCosts(string cache, bool direct)
+    private List<ToolShader> DrawWithCosts(string cache)
     {
         using var h = new HleHarness(fx, "toolshader");
         var renderer = new VulkanRenderer(new VulkanRendererOptions
@@ -172,7 +169,6 @@ public sealed class ShaderToolModuleTests(GuestMemoryFixture fx)
             AsyncShaders = false,
             AsyncPipelines = false,
             CompileOnProgramLoad = false,
-            SpirvDirect = direct,
             ShaderCacheDir = cache,
             DrawCostSink = _ => { },
         });

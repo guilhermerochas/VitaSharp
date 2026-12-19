@@ -1,6 +1,5 @@
 using System.Buffers.Binary;
 using VitaSharp.Core.Gxm.Shader;
-using VitaSharp.Renderer.Vulkan;
 
 namespace VitaSharp.Tests;
 
@@ -31,9 +30,9 @@ public sealed class ShaderFuzzTests
         return new GxpProgram(d, 0x81000000);
     }
 
-    /// <summary>12 programs per opcode (bits 59-63) and stage, from a fixed seed: (name, instruction word, GLSL or the
+    /// <summary>12 programs per opcode (bits 59-63) and stage, from a fixed seed: (name, instruction word, shader or the
     /// exception the translation threw).</summary>
-    internal static IEnumerable<(string Name, ulong Word, bool Fragment, string? Glsl, Exception? Error)> Programs()
+    internal static IEnumerable<(string Name, ulong Word, bool Fragment, GeneratedShader? Shader, Exception? Error)> Programs()
     {
         var rng = new Random(20261110);
         for (uint opcode = 0; opcode < 32; opcode++)
@@ -46,17 +45,17 @@ public sealed class ShaderFuzzTests
                 {
                     // the instruction, then the plain moves that write the position (vertex) as in the other tests
                     ulong[] code = fragment ? [word] : [word, 0x6081000460600003, 0x50C9000A20200180];
-                    string? glsl = null;
+                    GeneratedShader? shader = null;
                     Exception? error = null;
                     try
                     {
-                        glsl = ShaderGenerator.Generate(Program(code, fragment), new ShaderHints([], [], 0x00000000, false, 0)).Glsl;
+                        shader = RegisterModules.Translate(Program(code, fragment), new ShaderHints([], [], 0x00000000, false, 0));
                     }
                     catch (Exception e)
                     {
                         error = e;
                     }
-                    yield return ($"{(fragment ? "fs" : "vs")} 0x{word:X16}", word, fragment, glsl, error);
+                    yield return ($"{(fragment ? "fs" : "vs")} 0x{word:X16}", word, fragment, shader, error);
                 }
             }
         }
@@ -95,20 +94,22 @@ public sealed class ShaderFuzzTests
             RegisterModules.Read(shader).Instructions.Any(instruction => instruction.Op is SpirvOp.DPdx or SpirvOp.DPdy);
     }
 
-    [ShadercFact]
-    public void EveryTranslationCompiles()
+    /// <summary>Every program has a module whose structure reads without an error (what is inside it is for spirv-val and
+    /// the drawn tests).</summary>
+    [Fact]
+    public void EveryTranslationGivesAWholeModule()
     {
-        using var compiler = new ShaderCompiler(null);
-        var all = Programs().Where(p => p.Glsl != null).ToList();
+        var all = Programs().Where(p => p.Shader != null).ToList();
         var errors = new List<string>();
-        foreach ((string Name, ulong Word, bool Fragment, string? Glsl, Exception? Error) p in all)
+        foreach ((string name, _, _, GeneratedShader? shader, _) in all)
         {
-            if (compiler.Compile(p.Glsl!, !p.Fragment, out string? error) == null)
+            string? error = shader!.Spirv is { } module ? ShaderCorpusTable.ModuleError(module) : $"not translated: {shader.GlslReason}";
+            if (error != null)
             {
-                errors.Add($"{p.Name}: {error?.Split('\n').FirstOrDefault()}");
+                errors.Add($"{name}: {error}");
             }
         }
 
-        Assert.True(errors.Count == 0, $"{errors.Count} of {all.Count} programs did not compile: " + string.Join(" | ", errors.Take(15)));
+        Assert.True(errors.Count == 0, $"{errors.Count} of {all.Count} programs have no whole module: " + string.Join(" | ", errors.Take(15)));
     }
 }

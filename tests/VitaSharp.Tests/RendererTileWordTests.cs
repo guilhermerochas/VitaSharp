@@ -79,8 +79,7 @@ public sealed class RendererTileWordTests(GuestMemoryFixture fx)
 
     /// <summary>The red byte of every pixel of the last presented frame after the writer and the reader drew the whole
     /// surface in one scene.</summary>
-    /// <param name="direct">the shaders are the translator's own SPIR-V</param>
-    private byte[] Run(string tag, ushort multisample, string msaa, string? msaaFetch, string? gpuQuirks, bool direct)
+    private byte[] Run(string tag, ushort multisample, string msaa, string? msaaFetch, string? gpuQuirks)
     {
         using IDisposable driver = SoftwareVulkan.Use();
         string frames = Path.Combine(Path.GetTempPath(), "vitasharp-tileword-" + Guid.NewGuid().ToString("N"));
@@ -94,7 +93,6 @@ public sealed class RendererTileWordTests(GuestMemoryFixture fx)
                 Msaa = msaa,
                 MsaaFetch = msaaFetch,
                 GpuQuirks = gpuQuirks,
-                SpirvDirect = direct,
                 DumpFramesDir = frames,
                 DumpEvery = 1,
             });
@@ -122,7 +120,7 @@ public sealed class RendererTileWordTests(GuestMemoryFixture fx)
                         harness.Emu.Gpu.Submit(new PresentCommand { Frame = new DisplayFrame(workload.Data, W, W, H, DisplayPixelFormat.A8B8G8R8) });
                         Assert.Equal(0, Call(gxm, "sceGxmFinish", workload.Ctx));
                         harness.Emu.Gpu.WaitIdle();
-                        Assert.Matches(direct ? @"shader path: direct \(\d+ direct, 0 by GLSL\)" : "shader path: glsl;", renderer.DescribeForDiagnostics());
+                        Assert.Matches(@"shader path: direct \(\d+ direct, 0 by GLSL\)", renderer.DescribeForDiagnostics());
                     }
                     finally
                     {
@@ -158,19 +156,6 @@ public sealed class RendererTileWordTests(GuestMemoryFixture fx)
     /// <param name="msaa">VITASHARP_MSAA: off (one-sample scene), native (real MSAA), ss (supersampled)</param>
     /// <param name="msaaFetch">VITASHARP_MSAA_FETCH: null (input attachment) or copy</param>
     /// <param name="gpuQuirks">null: the device's; +TileBased: the tile-based renderings of mobile GPUs</param>
-    [GlslPathTheory]
-    [InlineData("off", null, null)]
-    [InlineData("off", null, "+TileBased")]
-    [InlineData("native", null, null)]
-    [InlineData("native", null, "+TileBased")]
-    [InlineData("native", "copy", null)]
-    [InlineData("native", "copy", "+TileBased")]
-    [InlineData("ss", null, null)]
-    [InlineData("ss", null, "+TileBased")]
-    public void ALaterProgramOfTheSceneReadsTheWordAnEarlierOneLeft(string msaa, string? msaaFetch, string? gpuQuirks) =>
-        AssertWordKept(msaa, msaaFetch, gpuQuirks, direct: false);
-
-    /// <summary>The same with the SPIR-V the translator writes itself.</summary>
     [SoftwareVulkanTheory]
     [InlineData("off", null, null)]
     [InlineData("off", null, "+TileBased")]
@@ -180,13 +165,10 @@ public sealed class RendererTileWordTests(GuestMemoryFixture fx)
     [InlineData("native", "copy", "+TileBased")]
     [InlineData("ss", null, null)]
     [InlineData("ss", null, "+TileBased")]
-    public void TheDirectModulesReadTheWordAnEarlierOneLeft(string msaa, string? msaaFetch, string? gpuQuirks) =>
-        AssertWordKept(msaa, msaaFetch, gpuQuirks, direct: true);
-
-    private void AssertWordKept(string msaa, string? msaaFetch, string? gpuQuirks, bool direct)
+    public void ALaterProgramOfTheSceneReadsTheWordAnEarlierOneLeft(string msaa, string? msaaFetch, string? gpuQuirks)
     {
         ushort multisample = msaa == "off" ? (ushort)0 : (ushort)2; // 4X with downscale
-        byte[] red = Run($"tw1{msaa}{msaaFetch}{gpuQuirks}", multisample, msaa, msaaFetch, gpuQuirks, direct);
+        byte[] red = Run($"tw1{msaa}{msaaFetch}{gpuQuirks}", multisample, msaa, msaaFetch, gpuQuirks);
         int kept = red.Count(r => r == Word), lost = red.Count(r => r == 0), colour = red.Count(r => r == Colour);
         Assert.True(kept == red.Length, $"MSAA {msaa}, fetch {msaaFetch ?? "input"}, GPU quirks {gpuQuirks ?? "of the device"}: {kept} of {red.Length} pixels read the word back ({lost} read zero, {colour} kept the writer's colour)");
     }

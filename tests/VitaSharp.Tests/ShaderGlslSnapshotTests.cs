@@ -148,7 +148,7 @@ public sealed class ShaderGlslSnapshotTests
 
     private static IEnumerable<(string Group, GxpProgram Program, ShaderHints Hints)> Programs()
     {
-        foreach ((string _, ulong word, bool fragment, string? _, Exception? _) in ShaderFuzzTests.Programs())
+        foreach ((_, ulong word, bool fragment, _, _) in ShaderFuzzTests.Programs())
         {
             ulong[] code = fragment ? [word] : [word, 0x6081000460600003, 0x50C9000A20200180];
             yield return ($"opcode {word >> 59:D2}", CodeProgram(code, fragment), new ShaderHints([], [], 0, false, 0));
