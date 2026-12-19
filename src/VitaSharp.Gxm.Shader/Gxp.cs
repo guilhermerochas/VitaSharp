@@ -239,7 +239,8 @@ public sealed class GxpProgram
 
     /// <summary>Bitmask of texture units (0..15) no parameter names (a program without symbols) that every SMP of the code
     /// reads with three coordinates: cubes, the only GXM texture that has a third one (gxm.h: SceGxmTextureType is 2D or
-    /// CUBE).</summary>
+    /// CUBE). An SMP that names a copy of the state (Silent Hill: Book of Memories) does not say which unit it reads: the
+    /// units no SMP names directly are cubes when every such read has three coordinates.</summary>
     public uint UnnamedCubeSamplers
     {
         get
@@ -265,24 +266,63 @@ public sealed class GxpProgram
         }
 
         int baseWord = ContainerByIndex(DependentSamplerContainer)?.BaseSaOffset ?? 0;
-        uint cubes = 0, flat = 0;
-        AddSamplersByCoordinates(PrimaryProgramStart, (int)PrimaryInstrCount, baseWord, ref cubes, ref flat);
-        AddSamplersByCoordinates(SecondaryProgramStart, SecondaryInstrCount, baseWord, ref cubes, ref flat);
+        var reads = new SamplerReads();
+        AddSamplerReads(PrimaryProgramStart, (int)PrimaryInstrCount, baseWord, ref reads);
+        AddSamplerReads(SecondaryProgramStart, SecondaryInstrCount, baseWord, ref reads);
+        uint named = 0;
         foreach (GxpParameter parameter in Parameters)
         {
             if (parameter.Category == ParamCategory.Sampler && parameter.ResourceIndex < TextureUnits)
             {
-                flat |= 1u << (int)parameter.ResourceIndex;
+                named |= 1u << (int)parameter.ResourceIndex;
             }
         }
 
-        return cubes & ~flat;
+        uint cubes = reads.Cubes;
+        if (reads.CopiedCube && !reads.CopiedFlat && named == 0)
+        {
+            cubes |= DependentUnits() & ~InputReadUnits();
+        }
+
+        return cubes & ~(reads.Flat | named);
     }
 
-    /// <summary>Adds the units the SMP instructions name by the secondary attribute that holds the texture's state:
+    /// <summary>How the SMP instructions read the texture units: by the units they name, and whether the ones that name a copy
+    /// of a state have three coordinates or fewer.</summary>
+    private record struct SamplerReads(uint Cubes, uint Flat, bool CopiedCube, bool CopiedFlat);
+
+    private uint DependentUnits()
+    {
+        uint units = 0;
+        foreach (GxpDependentSampler sampler in DependentSamplers)
+        {
+            int unit = sampler.ResourceIndexLayoutOffset / 4;
+            units |= unit < TextureUnits ? 1u << unit : 0;
+        }
+
+        return units;
+    }
+
+    /// <summary>The units the fragment inputs read (no instruction names them).</summary>
+    private uint InputReadUnits()
+    {
+        uint units = 0;
+        if (!IsVertex)
+        {
+            foreach (GxpAttributeDescriptor input in FragmentAttributeDescriptors())
+            {
+                bool reads = (input.AttributeInfo & 0x40F) != 0xF && input.ResourceIndex < TextureUnits;
+                units |= reads ? 1u << (int)input.ResourceIndex : 0;
+            }
+        }
+
+        return units;
+    }
+
+    /// <summary>Adds what the SMP instructions read, named by the secondary attribute that holds the texture's state:
     /// "11100pppsn-ymrceffaaddlltbbggkhhiijjoooooooqqqqqqquuuuuuuvvvvvvv", c 0 and i 3 the bank, u half the register, d the
     /// coordinates less one.</summary>
-    private void AddSamplersByCoordinates(int start, int count, int baseWord, ref uint cubes, ref uint flat)
+    private void AddSamplerReads(int start, int count, int baseWord, ref SamplerReads reads)
     {
         const uint Smp = 0b11100, SecondaryAttributes = 3, ThreeCoordinates = 2, Reserved = 3;
         // a block that is not a real program can claim instructions outside its bytes (ShaderGenerator.ReadCode)
@@ -295,9 +335,17 @@ public sealed class GxpProgram
         {
             ulong instruction = ReadInstruction(start, i);
             uint coordinates = (uint)(instruction >> 42) & 3;
-            bool namesState = instruction >> 59 == Smp && (instruction >> 49 & 1) == 0 && (instruction >> 30 & 3) == SecondaryAttributes;
-            if (!namesState || coordinates == Reserved)
+            if (instruction >> 59 != Smp || coordinates == Reserved)
             {
+                continue;
+            }
+
+            bool cube = coordinates == ThreeCoordinates;
+            bool namesState = (instruction >> 49 & 1) == 0 && (instruction >> 30 & 3) == SecondaryAttributes;
+            if (!namesState)
+            {
+                reads.CopiedCube |= cube;
+                reads.CopiedFlat |= !cube;
                 continue;
             }
 
@@ -310,13 +358,13 @@ public sealed class GxpProgram
                     continue;
                 }
 
-                if (coordinates == ThreeCoordinates)
+                if (cube)
                 {
-                    cubes |= 1u << unit;
+                    reads.Cubes |= 1u << unit;
                 }
                 else
                 {
-                    flat |= 1u << unit;
+                    reads.Flat |= 1u << unit;
                 }
             }
         }
