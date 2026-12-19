@@ -527,9 +527,9 @@ public sealed class InvalidTextureReadTests(GuestMemoryFixture fx)
 
     private static uint Texture(HleHarness harness, Gxm gxm, Source source)
     {
-        // 32x32 cubes of one level have their faces back to back (TextureLayoutTests)
+        // the faces of a 32x32 cube of one level are back to back, the ones of a 64x64 one need not be (TextureLayoutTests)
         uint size = source == Source.Faces ? 32u : 64u, faceBytes = size * size * 4, bytes = faceBytes * 6;
-        uint texture = harness.Alloc(16), texels = harness.Alloc(bytes);
+        uint texture = harness.Alloc(16), texels = harness.Alloc(bytes * 2);
         var random = new Random(7);
         for (uint offset = 0; offset < bytes; offset += 4)
         {
