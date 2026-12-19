@@ -284,10 +284,10 @@ publish_libretro() {
 #######################################
 # Adds one system's core and installer to the folder of the libretro package.
 # Arguments:
-#   Runtime identifier, publish folder (publish_libretro), the package's folder.
+#   Runtime identifier, publish folder (publish_libretro), the package's folder, the release version ("" for other builds).
 #######################################
 collect_libretro() {
-  local rid="$1" src="$2" dir="$3"
+  local rid="$1" src="$2" dir="$3" version="$4"
   local exe='' installer core system f
   local -a libraries
   case "${rid}" in
@@ -312,7 +312,10 @@ collect_libretro() {
       ;;
   esac
   mkdir -p "${dir}/core"
-  cp "${src}/core/${core}" "${src}/core/vitasharp_libretro.info" "${dir}/core/"
+  cp "${src}/core/${core}" "${dir}/core/"
+  # the version that the frontend shows before it loads the core
+  sed "s/^display_version = \"\"/display_version = \"${version}\"/" "${src}/core/vitasharp_libretro.info" \
+    > "${dir}/core/vitasharp_libretro.info"
   for f in "${libraries[@]}" ffmpeg; do
     if [[ -e "${src}/core/${f}" ]]; then
       cp -R "${src}/core/${f}" "${dir}/core/"
@@ -333,8 +336,10 @@ main() {
   local out="${OUT:-${ROOT}/artifacts/publish}"
   PUBLISH_VERSION="${VERSION:-dev}"
   local -a version_props=()
+  local release_version=''
   if [[ "${PUBLISH_VERSION}" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
     version_props=("-p:Version=${PUBLISH_VERSION}")
+    release_version="${PUBLISH_VERSION}"
   fi
   # MSBuild turns every environment variable into a property, and property names ignore case: VERSION=ci-12 would
   # become $(Version) and fail the restore (NU1105 "'ci-12' is not a valid version string", which NuGet does not even
@@ -393,7 +398,7 @@ main() {
         publish_libretro "${rid}" "${out}/${rid}-libretro" ${extra[@]+"${extra[@]}"} \
           ${version_props[@]+"${version_props[@]}"}
       fi
-      collect_libretro "${rid}" "${out}/${rid}-libretro" "${out}/vitasharp-libretro"
+      collect_libretro "${rid}" "${out}/${rid}-libretro" "${out}/vitasharp-libretro" "${release_version}"
       continue
     fi
 

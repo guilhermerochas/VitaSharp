@@ -127,7 +127,11 @@ function Publish-Libretro([string]$r, [string]$dest) {
 function Copy-LibretroFiles([string]$src, [string]$dir) {
     $core = Join-Path $dir 'core'
     New-Item -ItemType Directory -Force $core | Out-Null
-    foreach ($f in 'vitasharp_libretro.dll', 'vitasharp_libretro.info') { Copy-Item (Join-Path $src "core\$f") $core -Force }
+    Copy-Item (Join-Path $src 'core\vitasharp_libretro.dll') $core -Force
+    # the version that the frontend shows before it loads the core: a release's, as -p:Version
+    $shown = if ($versionProps.Count -gt 0) { $Version } else { '' }
+    $info = [IO.File]::ReadAllText((Join-Path $src 'core\vitasharp_libretro.info')) -replace '(?m)^display_version = ""', "display_version = `"$shown`""
+    [IO.File]::WriteAllText((Join-Path $core 'vitasharp_libretro.info'), $info)
     foreach ($f in 'shaderc_shared.dll', 'e_sqlite3.dll', 'ffmpeg') {
         $file = Join-Path $src "core\$f"
         if (Test-Path $file) { Copy-Item -Recurse -Force $file $core }

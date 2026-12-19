@@ -202,6 +202,12 @@ jobs:
           mv ../SHA256SUMS.txt .
           cat SHA256SUMS.txt
 
+      # an automatic build's core shows no version: the CI run did not know it would become a release
+      - name: Check the libretro package
+        run: |
+          if [ "$AUTOMATIC" = true ]; then version=""; else version="$VERSION"; fi
+          bash build/check-libretro-zip.sh release/vitasharp-libretro.zip "$version" release/SHA256SUMS.txt
+
       # header (build/release-notes-header.md) + the commits since the previous v* tag; automatic builds list the
       # commits since the previous release of either kind (build-* or v*)
       - name: Release notes

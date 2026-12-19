@@ -485,6 +485,8 @@ jobs:
           merge-multiple: true
       - name: Join the systems
         run: bash build/libretro-zip.sh artifacts/publish/vitasharp-libretro artifacts/libretro/vitasharp-libretro.zip
+      - name: Check the libretro package
+        run: bash build/check-libretro-zip.sh artifacts/libretro/vitasharp-libretro.zip
       - uses: actions/upload-artifact@v6
         with:
           name: VitaSharp-libretro-packages

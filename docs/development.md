@@ -1,4 +1,4 @@
-<!-- pair: development.pt-BR.md sha256=623b4d852bd89cb74fb2345e3c40870109a79d658d68d496e9558b03e584eb78 -->
+<!-- pair: development.pt-BR.md sha256=a32d75b0e421e7d6994331a832c1fba5678bf61fc7cfdb76e693bbd34b267542 -->
 # Development
 
 **English** | [Português](development.pt-BR.md)
@@ -309,7 +309,8 @@ counting trampoline, `Arm64Runner.CountBlocksOnArm64Hosts`). `/Blame` names the 
   for Windows, Linux and macOS, the Android APK (`VitaSharp-<version>-android-arm64.apk`) and the `SHA256SUMS.txt`.
 - **libretro**: `vitasharp-libretro.zip` has the libretro core and the games' installer of every system. Each system's runner
   builds its own files (`build/publish.sh --libretro`, `build/publish.ps1 -Libretro`) and `build/libretro-zip` packs them. A
-  system whose core fails to build is left out, with a warning.
+  system whose core fails to build is left out, with a warning. `build/check-libretro-zip` then refuses a zip with a file
+  missing, empty or that does not belong there; a release also has its version in the core's `.info` and the zip's sum checked.
 - **Automatic builds**: every push to `main` whose CI passed becomes a `build-<commit>` prerelease with that CI run's
   packages (the 10 newest stay).
 - The automatic update the packages run is described in the [user guide](user-guide.md#updates).
