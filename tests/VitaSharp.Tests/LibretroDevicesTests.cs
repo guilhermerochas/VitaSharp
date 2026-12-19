@@ -22,7 +22,10 @@ public sealed unsafe partial class LibretroDevicesTests : IDisposable
 {
     /// <summary>What the desktop gives a game and the core does not yet, with the reason. Remove a service when the core
     /// gets it; add one only with its slice in docs/notes/libretro.md.</summary>
-    private static readonly Dictionary<string, string> s_pending = [];
+    private static readonly Dictionary<string, string> s_pending = new()
+    {
+        [nameof(HostServices.LightBar)] = "libretro has no interface for the colour of a controller's light",
+    };
 
     // what the fake frontend has and was told (the callbacks are C functions: no instance)
     private static readonly Dictionary<string, nint> s_options = [];
