@@ -25,4 +25,17 @@ internal static class ShaderOrigins
         { Spirv: not null } => ShaderOrigin.Direct,
         _ => ShaderOrigin.Glsl,
     };
+
+    /// <summary>The first-use lines' word: "translated" for both ways of making the SPIR-V.</summary>
+    public static string Word(bool failed, ShaderOrigin origin) => failed || origin == ShaderOrigin.None
+        ? "FAILED"
+        : origin == ShaderOrigin.Pack ? "from the shader pack" : "translated";
+
+    /// <summary><see cref="Word"/> with the way the SPIR-V was made, for the capture's program files.</summary>
+    public static string Describe(bool failed, ShaderOrigin origin, GeneratedShader? shader) => Word(failed, origin) + origin switch
+    {
+        ShaderOrigin.Direct => ", SPIR-V written directly",
+        ShaderOrigin.Glsl => $", SPIR-V compiled from GLSL ({shader?.GlslReason ?? "direct SPIR-V off"})",
+        _ => "",
+    };
 }

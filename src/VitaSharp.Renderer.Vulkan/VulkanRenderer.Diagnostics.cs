@@ -76,6 +76,8 @@ public sealed unsafe partial class VulkanRenderer
     /// of the frame before the traced draws); a capture traces one frame and dumps the targets at its end.</summary>
     private long _traceFrame = -1, _traceDumpFrame = -1;
     private string? _traceDir;
+    /// <summary>The programs a --trace-draws run already wrote (a capture has its own list).</summary>
+    private HashSet<(ulong, ulong)>? _traceShadersWritten;
     /// <summary>A trace begun by <see cref="BeginDrawTrace"/>: every draw is traced until <see cref="EndDrawTrace"/>,
     /// across presents (replay-gpu traces the draws that produce one presented frame, which a game that runs ahead
     /// of its display queue issues one or two presents earlier).</summary>
@@ -551,7 +553,7 @@ public sealed unsafe partial class VulkanRenderer
         }
 
         Dbg($"new vertex shader {vsEntry.ProgramHash:X16} hint {vsEntry.HintKey:X16}: {d.VertexProgram.Attributes.Length} attributes, {d.VertexProgram.Streams.Length} streams, " +
-            $"{(vsEntry.Failed ? "FAILED" : string.IsNullOrEmpty(vsEntry.Gen?.Glsl) ? "from the shader pack" : "translated")}{(vsEntry.Gen?.AttributeFallback == true ? ", attribute fallback" : "")}");
+            $"{ShaderOrigins.Word(vsEntry.Failed, vsEntry.Origin)}{(vsEntry.Gen?.AttributeFallback == true ? ", attribute fallback" : "")}");
     }
 
     private void DbgFragmentShader(FsEntry fsEntry, DrawCommand d, bool fetchInput)
@@ -566,7 +568,7 @@ public sealed unsafe partial class VulkanRenderer
         Dbg($"new fragment shader {fsEntry.ProgramHash:X16} hint {fsEntry.HintKey:X16}: output fmt 0x{gxmFragmentProgram.OutputFormat:X} param {prog.OutputParamType}x{prog.OutputCompCount} start {prog.FragmentOutputStart}, " +
             $"program msaa mode {gxmFragmentProgram.MultisampleMode}, raw colour bits {fsEntry.Gen?.RawColorBits ?? 0}, framebuffer fetch {fsEntry.Gen?.UsesFragColor ?? false}{(fetchInput ? " (input attachment)" : "")}, " +
             $"writes depth {fsEntry.Gen?.WritesDepth ?? false}, textures 0x{gxmFragmentProgram.Info.TexturesUsed:X} ({DbgTextureFormats(TextureFormats(d.FragmentTextures, gxmFragmentProgram.Info.TexturesUsed), prog)}), rt 0x{_renderTarget?.Address ?? 0:X8} fmt 0x{_renderTarget?.ColorFormat ?? 0:X8} ({_renderTarget?.Format}), scene msaa {MsaaPath}, " +
-            $"{(fsEntry.Failed ? "FAILED" : string.IsNullOrEmpty(fsEntry.Gen?.Glsl) ? "from the shader pack" : "translated")}");
+            $"{ShaderOrigins.Word(fsEntry.Failed, fsEntry.Origin)}");
     }
 
     private void DbgPipeline(in PipelineKey k, VsEntry vs, FsEntry fs, PrimitiveTopology topology)

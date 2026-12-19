@@ -277,7 +277,7 @@ public sealed class Diagnostics
         sb.AppendLine("  replay/             debug mode: the last ~128 presented frames (480x272) before the traced frame, sheets of 30, replay.txt with per-frame metrics");
         sb.AppendLine("  drawring/           debug mode: frame_<present>.txt draw list of every replay/ frame (same format as draws.txt), index.txt, diff.txt (vs previous frame)");
         sb.AppendLine("  draws.txt           every scene and draw of the traced frame (programs, targets, textures, MSAA, state)");
-        sb.AppendLine("  shaders/            every program drawn (<gxp hash>_<hint key>): its GLSL (.vert/.frag) and the module the GPU ran (.vert.spv/.frag.spv)");
+        sb.AppendLine("  shaders/            every program drawn (<gxp hash>_<hint key>): its GLSL (.vert/.frag) and, after the same name, the game's program (.gxp), its USSE instructions and where the module came from (.usse.txt) and the module the GPU ran (.spv)");
         sb.AppendLine("  targets/            every render target and program-stored stencil plane as PNG + targets.txt (per-channel min/max/mean, NaN/Inf, guest copy)");
         sb.AppendLine("  textures/           every texture sampled in the frame as PNG + textures.txt (noise/seam checks, mips)");
         sb.AppendLine("  frames.txt          the last 120 frames: draws, scenes, new shaders/pipelines/targets, biggest hitch cause");

@@ -2727,15 +2727,29 @@ public sealed unsafe partial class VulkanRenderer
         }
         if (_diagActive is { } capture)
         {
-            // capture: the list goes to draws.txt, each program's GLSL and module once to shaders/ (shaders loaded from the
-            // per-title pack carry no GLSL: translated again here, without compiling)
+            // capture: the list goes to draws.txt, each program once to shaders/ (shaders loaded from the per-title pack
+            // carry no GLSL: translated again here, without compiling)
             capture.DrawCount++;
             TraceLine(sb.ToString());
             string dir = Path.Combine(capture.Dir, "shaders");
             Directory.CreateDirectory(dir);
-            WriteTraceGlsl(capture, dir, d.VertexProgram.Info.Program, vs.HintKey, vs.Gen, () => VertexHints(d, VertexVaryingMask(d)) with { FragmentClip = FragmentClip(d) });
+            Func<ShaderHints> vertexHints = () => VertexHints(d, VertexVaryingMask(d)) with { FragmentClip = FragmentClip(d) };
+            if (capture.ShadersWritten.Add((vs.ProgramHash, vs.HintKey)))
+            {
+                string file = Path.Combine(dir, $"{vs.ProgramHash:x16}_{vs.HintKey:x16}.vert");
+                WriteTraceProgram(file, d.VertexProgram.Info.Program, vs.HintKey, vs.Gen, vs.Origin, vs.Failed, vertexHints);
+                WriteTraceGlsl(file, d.VertexProgram.Info.Program, vs.Gen, vertexHints);
+            }
+
             uint colorFormat = _renderTarget?.ColorFormat ?? 0;
-            WriteTraceGlsl(capture, dir, d.FragmentProgram.Info.Program, fs.HintKey, fs.Gen, () => FragmentHints(d, colorFormat) with { FragmentClip = FragmentClip(d) });
+            Func<ShaderHints> fragmentHints = () => FragmentHints(d, colorFormat) with { FragmentClip = FragmentClip(d) };
+            if (capture.ShadersWritten.Add((fs.ProgramHash, fs.HintKey)))
+            {
+                string file = Path.Combine(dir, $"{fs.ProgramHash:x16}_{fs.HintKey:x16}.frag");
+                WriteTraceProgram(file, d.FragmentProgram.Info.Program, fs.HintKey, fs.Gen, fs.Origin, fs.Failed, fragmentHints);
+                WriteTraceGlsl(file, d.FragmentProgram.Info.Program, fs.Gen, fragmentHints);
+            }
+
             return;
         }
         Log.Info(sb.ToString());
@@ -2743,35 +2757,62 @@ public sealed unsafe partial class VulkanRenderer
         {
             string dir = Path.Combine(_options.ShaderCacheDir, "trace");
             Directory.CreateDirectory(dir);
+            string vertexFile = Path.Combine(dir, $"{d.VertexProgram.Info.Program.Hash:x16}.vert");
+            string fragmentFile = Path.Combine(dir, $"{d.FragmentProgram.Info.Program.Hash:x16}.frag");
             if (!string.IsNullOrEmpty(vs.Gen?.Glsl))
             {
-                File.WriteAllText(Path.Combine(dir, $"{d.VertexProgram.Info.Program.Hash:x16}.vert"), vs.Gen!.Glsl);
+                File.WriteAllText(vertexFile, vs.Gen!.Glsl);
             }
 
             if (!string.IsNullOrEmpty(fs.Gen?.Glsl))
             {
-                File.WriteAllText(Path.Combine(dir, $"{d.FragmentProgram.Info.Program.Hash:x16}.frag"), fs.Gen!.Glsl);
+                File.WriteAllText(fragmentFile, fs.Gen!.Glsl);
+            }
+
+            _traceShadersWritten ??= [];
+            if (_traceShadersWritten.Add((vs.ProgramHash, vs.HintKey)))
+            {
+                WriteTraceProgram(vertexFile, d.VertexProgram.Info.Program, vs.HintKey, vs.Gen, vs.Origin, vs.Failed,
+                    () => VertexHints(d, VertexVaryingMask(d)) with { FragmentClip = FragmentClip(d) });
+            }
+
+            if (_traceShadersWritten.Add((fs.ProgramHash, fs.HintKey)))
+            {
+                uint colorFormat = _renderTarget?.ColorFormat ?? 0;
+                WriteTraceProgram(fragmentFile, d.FragmentProgram.Info.Program, fs.HintKey, fs.Gen, fs.Origin, fs.Failed,
+                    () => FragmentHints(d, colorFormat) with { FragmentClip = FragmentClip(d) });
             }
         }
     }
 
-    private void WriteTraceGlsl(DiagRequest capture, string dir, GxpProgram program, ulong hintKey, GeneratedShader? gen, Func<ShaderHints> hints)
+    /// <summary>What explains a shader without its GLSL, next to <paramref name="file"/>: the game's program (.gxp), its
+    /// instructions and the origin of the module as text (.usse.txt), and the module the draw ran (.spv).</summary>
+    private void WriteTraceProgram(string file, GxpProgram program, ulong hintKey, GeneratedShader? gen, ShaderOrigin origin, bool failed, Func<ShaderHints> hints)
     {
-        if (!capture.ShadersWritten.Add((program.Hash, hintKey)))
-        {
-            return;
-        }
-
         try
         {
-            string glsl = !string.IsNullOrEmpty(gen?.Glsl) ? gen!.Glsl : ShaderGenerator.Generate(program, hints(), _generatorOptions).Glsl;
-            string file = Path.Combine(dir, $"{program.Hash:x16}_{hintKey:x16}.{(program.IsVertex ? "vert" : "frag")}");
-            File.WriteAllText(file, glsl);
+            File.WriteAllBytes(file + ".gxp", program.Data);
             // the module the draw ran, never one made for the capture
-            if ((gen?.Spirv ?? PackedSpirv(program, hintKey, hints)) is { } spirv)
+            byte[]? spirv = gen?.Spirv ?? PackedSpirv(program, hintKey, hints);
+            if (spirv != null)
             {
                 File.WriteAllBytes(file + ".spv", spirv);
             }
+
+            IReadOnlyCollection<string> warnings = gen != null ? gen.Warnings : [];
+            File.WriteAllText(file + ".usse.txt", UsseListing.Write(program, hintKey, ShaderOrigins.Describe(failed, origin, gen), spirv != null, warnings));
+        }
+        catch (Exception e)
+        {
+            Log.Warn($"[diag] program {program.Hash:X16} not written: {e.Message}");
+        }
+    }
+
+    private void WriteTraceGlsl(string file, GxpProgram program, GeneratedShader? gen, Func<ShaderHints> hints)
+    {
+        try
+        {
+            File.WriteAllText(file, !string.IsNullOrEmpty(gen?.Glsl) ? gen!.Glsl : ShaderGenerator.Generate(program, hints(), _generatorOptions).Glsl);
         }
         catch (Exception e)
         {

@@ -185,7 +185,7 @@ Folder contents:
 | `replay/` | debug mode only: `frame_<present>.png` for each of the last ~128 presented frames (480x272), `sheet_<first>-<last>.png` contact sheets of 30 frames (6 per row, oldest top left; red border = the trigger frame, yellow = a frame over a per-frame threshold), `replay.txt` (below) |
 | `drawring/` | debug mode only: `frame_<present>.txt`, the draw list of each of the last 128 presented frames (one per `replay/` image, same format as draws.txt), `index.txt` and `diff.txt` (see "Draw ring" below) |
 | `draws.txt` | every `[scene] begin` (render target, GXM MSAA mode, downscale, depth surface) and `[draw]` of the frame, in order |
-| `shaders/` | GLSL of every program drawn, `<gxp hash>_<hint key>.vert/.frag` (shaders loaded from the shader pack are re-translated for this, nothing is recompiled), and the SPIR-V module the draw ran next to it, `.vert.spv/.frag.spv` (`spirv-dis` reads it) |
+| `shaders/` | GLSL of every program drawn, `<gxp hash>_<hint key>.vert/.frag` (shaders loaded from the shader pack are re-translated for this, nothing is recompiled), and, after the same name, `.gxp` (the game's program as the game gave it: keep it local), `.usse.txt` (where the module came from, the translator's warnings, the program's inputs with the texture reads made before it runs, its parameters and literals, and its USSE instructions) and `.spv` (the SPIR-V module the draw ran; `spirv-dis` reads it). A shader loaded from the pack and one that failed have the `.gxp` and the `.usse.txt` too. Only a shader compiled from GLSL in a run without a shader pack has no `.spv`, and its `.usse.txt` says so |
 | `targets/` | every render target as `rt_<addr>_<w>x<h>.png` (replaced targets with `_<fmt>`), plus `targets.txt` |
 | `textures/` | every texture sampled in the frame as PNG plus `textures.txt` |
 | `frames.txt` | the last 120 presented frames (rolling summary, below) |
@@ -193,6 +193,11 @@ Folder contents:
 | `state.txt` | guest threads (status, wait object, pc/lr/backtrace; last 16 HLE calls each in debug mode), held mutexes with waiters, GPU queue (submitted/completed, command executing), last 30 frames |
 | `audio.txt` | audio device and buffering, open and released ports (outputs/s, gaps, underruns, silent grains, host queue), NGS systems and decoder streams (see Audio below) |
 | `log.txt` | the session log up to the capture |
+
+An instruction of a `.usse.txt` reads `12: VMAD 18A0...  if !p0 a=1 d=3`: its index, the opcode, the 64-bit word (the same
+`index: opcode word` is the comment in the GLSL), `-> N` = the target of a branch, its predicate, and the fields that
+are not zero by the letter they have in the patterns of `UsseDecoder.cs`. `origin:` is `translated, SPIR-V written
+directly`, `translated, SPIR-V compiled from GLSL (<why>)`, `from the shader pack` or `FAILED`.
 
 If no frame is presented within 15 s after the request (a hang), the GPU part is skipped and `info.txt` says
 `NOTE: no frame was presented within 15 s (hang?)`; `state.txt`, `frames.txt` and the log are still written, which is
@@ -212,7 +217,7 @@ exactly what a hang needs.
 
 To find the draw that produced a glitch: look at `screenshot.png`, find the target in `targets/` that shows it first
 (the HDR scene, a quarter-res buffer, the post atlas...), then the draws whose `rt=` is that address; their `fs=` hash
-names the GLSL in `shaders/`, their `tN=` the textures in `textures/`. `targets.txt` has, per target, its guest format, host format and memory path (`load .. store ..`: a store
+names the files in `shaders/`, their `tN=` the textures in `textures/`. `targets.txt` has, per target, its guest format, host format and memory path (`load .. store ..`: a store
 that is not the inverse of the load changes the bytes of a surface no draw wrote) and numeric per-channel
 min/max/mean and NaN/Inf counts, so NaN-propagation or a saturated channel shows up without looking at the PNGs.
 A target whose memory the CPU rewrote after the GPU rendered it adds `(memory written by the CPU after the GPU:
