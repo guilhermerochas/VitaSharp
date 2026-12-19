@@ -297,16 +297,254 @@ public sealed class PsnAccountTests(GuestMemoryFixture fx)
         Assert.Equal(Untouched, GuestMemory.R32(profile + 0x148));
     });
 
-    /// <summary>The F8 capture tells whether there is an account, and not whose it is.</summary>
+    /// <summary>The F8 capture tells whether there is an account and whether the console keeps an account id, and not
+    /// whose account it is nor the id.</summary>
     [Theory]
-    [InlineData(true, "PSN account: yes")]
-    [InlineData(false, "PSN account: no (--psn=on turns it on)")]
-    public void TheCaptureTellsWhetherThereIsAnAccount(bool signedIn, string expected) => OnConsole(PsnAccount.Create(signedIn, "Tester_01"), (harness, np) =>
+    [InlineData(true, false, "PSN account: yes; account id kept: no")]
+    [InlineData(true, true, "PSN account: yes; account id kept: yes")]
+    [InlineData(false, false, "PSN account: no (--psn=on turns it on); account id kept: no")]
+    [InlineData(false, true, "PSN account: no (--psn=on turns it on); account id kept: yes")]
+    public void TheCaptureTellsWhetherThereIsAnAccount(bool signedIn, bool idReadWhileSignedIn, string expected) => OnConsole(PsnAccount.Create(true, "Tester_01"), (harness, np) =>
     {
+        if (idReadWhileSignedIn)
+        {
+            ReadAccountId(np);
+        }
+
+        PsnAccount.Current = PsnAccount.Create(signedIn, "Tester_01");
         string context = VitaSharp.Core.Capture.CaptureContext.Describe(harness.Emu, "start");
         Assert.Equal(expected, Assert.Single(context.Split('\n').Select(line => line.TrimEnd('\r')), line => line.StartsWith("PSN account:", StringComparison.Ordinal)));
         Assert.DoesNotContain("Tester_01", context);
+        Assert.DoesNotContain(IdOf("Tester_01").ToString("X16"), context, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain(IdOf("Tester_01").ToString(), context, StringComparison.Ordinal);
     });
+
+    // ---- the account id of a console that had an account (shell.self 3.74: signing out, 0x81328CB0, only clears
+    // /CONFIG/NP enable_np; its trophy server, 0x812EA6B8, refuses a trophy file of another account with 0x80551611)
+
+    /// <summary>The shell's trophy server marks the trophy files with the account id and later compares them with it:
+    /// signed out, the id is still the same. Everything else of the account is empty.</summary>
+    [Fact]
+    public void TheAccountIdStaysAfterSigningOut() => OnConsole(PsnAccount.Create(true, "Tester_01"), (harness, np) =>
+    {
+        ulong signedInId = ReadAccountId(np);
+        Assert.Equal(IdOf("Tester_01"), signedInId);
+
+        PsnAccount.Current = PsnAccount.Create(false, "Tester_01");
+        uint signInId = Alloc(0x44, 0xCC), password = Alloc(0x24, 0xCC), accountId = Alloc(12, 0xCC), isBound = Alloc(4, 0xCC), profile = Alloc(0x148, 0xCC);
+        Assert.Equal(0, HleHarness.Call(np, "sceNpManager_DDF30B0E", signInId, password, accountId));
+        Assert.Equal(signedInId, GuestMemory.Read<ulong>(accountId));
+        Assert.Equal(Untouched, GuestMemory.R32(accountId + 8));
+        Assert.Equal(new byte[0x44], GuestMemory.Span(signInId, 0x44).ToArray());
+        Assert.Equal(new byte[0x24], GuestMemory.Span(password, 0x24).ToArray());
+        Assert.Equal(0, HleHarness.Call(np, "sceNpManager_B24FC028", isBound));
+        Assert.Equal(0u, GuestMemory.R32(isBound));
+        Assert.Equal(0, HleHarness.Call(np, "sceNpManager_E45E4003", profile));
+        Assert.Equal(new byte[0x148], GuestMemory.Span(profile, 0x148).ToArray());
+
+        PsnAccount.Current = PsnAccount.Create(true, "Tester_01");
+        Assert.Equal(signedInId, ReadAccountId(np));
+    });
+
+    /// <summary>A console has one account: another online id (--psn-id) is the same account renamed.</summary>
+    [Fact]
+    public void TheAccountIdStaysWithAnotherOnlineId() => OnConsole(PsnAccount.Create(true, "Tester_01"), (harness, np) =>
+    {
+        ulong firstId = ReadAccountId(np);
+        PsnAccount.Current = PsnAccount.Create(true, "Other_02");
+        Assert.Equal(firstId, ReadAccountId(np));
+        PsnAccount.Current = PsnAccount.Create(false, "Other_02");
+        Assert.Equal(firstId, ReadAccountId(np));
+        // the name is the new one
+        PsnAccount.Current = PsnAccount.Create(true, "Other_02");
+        uint signInId = Alloc(0x44, 0xCC);
+        Assert.Equal(0, HleHarness.Call(np, "sceNpManager_DDF30B0E", signInId, 0u, 0u));
+        Assert.Equal("Other_02", GuestMemory.ReadCString(signInId, 0x41));
+    });
+
+    /// <summary>The id is in the emulator's data: another run with the same data answers with it.</summary>
+    [Fact]
+    public void AnotherRunOfTheSameConsoleHasTheSameId()
+    {
+        byte[]? kept = null;
+        OnConsole(PsnAccount.Create(true, "Tester_01"), (harness, np) =>
+        {
+            ReadAccountId(np);
+            string path = AccountIdFile(harness);
+            Assert.True(File.Exists(path), "the id is not in the data folder");
+            kept = File.ReadAllBytes(path);
+        });
+        OnConsole(PsnAccount.Create(false, "Other_02"), (harness, np) =>
+        {
+            Directory.CreateDirectory(harness.NpRoot);
+            File.WriteAllBytes(AccountIdFile(harness), kept!);
+            Assert.Equal(IdOf("Tester_01"), ReadAccountId(np));
+        });
+    }
+
+    /// <summary>The neighbour: a console that never had an account has no id, and reading it leaves nothing behind.</summary>
+    [Fact]
+    public void AConsoleThatNeverHadAnAccountHasNoId() => OnConsole(PsnAccount.Offline, (harness, np) =>
+    {
+        Assert.Equal(0ul, ReadAccountId(np));
+        Assert.Equal(0ul, ReadAccountId(np));
+        Assert.False(Directory.Exists(harness.NpRoot));
+    });
+
+    /// <summary>An id in the registry is the console's, signed in or out, also after an emulated one was given.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void TheRegistrysIdComesFirstSignedInAndOut(bool emulatedIdFirst) => OnConsole(PsnAccount.Create(true, "Tester_01"), (harness, np) =>
+    {
+        if (emulatedIdFirst)
+        {
+            Assert.Equal(IdOf("Tester_01"), ReadAccountId(np));
+        }
+
+        StoreAccount(harness);
+        Assert.Equal(0x1122334455667788ul, ReadAccountId(np));
+        PsnAccount.Current = PsnAccount.Create(false, "Tester_01");
+        Assert.Equal(0x1122334455667788ul, ReadAccountId(np));
+    });
+
+    /// <summary>A damaged file means there was an account: the id is the one calculated from the online id, with one
+    /// warning that tells neither of them. Signed in, the file is written again.</summary>
+    [Theory]
+    [InlineData("")]
+    [InlineData("not an account id")]
+    [InlineData("0000000000000000")]
+    [InlineData("11223344556677889900")]
+    public void ADamagedFileGivesTheCalculatedId(string content)
+    {
+        List<string> warnings = LogCapture.Warnings(() => OnConsole(PsnAccount.Create(false, "Tester_01"), (harness, np) =>
+        {
+            Directory.CreateDirectory(harness.NpRoot);
+            File.WriteAllText(AccountIdFile(harness), content);
+            Assert.Equal(IdOf("Tester_01"), ReadAccountId(np));
+            Assert.Equal(IdOf("Tester_01"), ReadAccountId(np));
+            Assert.Equal(content, File.ReadAllText(AccountIdFile(harness)));
+
+            PsnAccount.Current = PsnAccount.Create(true, "Tester_01");
+            Assert.Equal(IdOf("Tester_01"), ReadAccountId(np));
+            PsnAccount.Current = PsnAccount.Create(false, "Other_02");
+            Assert.Equal(IdOf("Tester_01"), ReadAccountId(np));
+        }));
+        AssertOneAccountIdWarning(warnings);
+    }
+
+    /// <summary>A file that cannot be read now (another program holds it) is not replaced: it may hold a good id.</summary>
+    [Fact]
+    public void AFileThatCannotBeReadIsLeftAlone()
+    {
+        List<string> warnings = LogCapture.Warnings(() => OnConsole(PsnAccount.Create(true, "Tester_01"), (harness, np) =>
+        {
+            ReadAccountId(np);
+            string path = AccountIdFile(harness);
+            Assert.True(File.Exists(path), "the id is not in the data folder");
+            PsnAccount.Current = PsnAccount.Create(true, "Other_02");
+            using (new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            {
+                Assert.Equal(IdOf("Other_02"), ReadAccountId(np));
+                Assert.Equal(IdOf("Other_02"), ReadAccountId(np));
+            }
+
+            Assert.Equal(IdOf("Tester_01"), ReadAccountId(np));
+        }));
+        AssertOneAccountIdWarning(warnings);
+    }
+
+    /// <summary>Data that cannot be written: the account works with the calculated id.</summary>
+    [Fact]
+    public void AFolderThatCannotBeWrittenGivesTheCalculatedId()
+    {
+        List<string> warnings = LogCapture.Warnings(() => OnConsole(PsnAccount.Create(true, "Tester_01"), (harness, np) =>
+        {
+            File.WriteAllText(harness.NpRoot, ""); // a file where the folder goes: refused on every system
+            try
+            {
+                Assert.Equal(IdOf("Tester_01"), ReadAccountId(np));
+                Assert.Equal(IdOf("Tester_01"), ReadAccountId(np));
+            }
+            finally
+            {
+                File.Delete(harness.NpRoot);
+            }
+        }));
+        AssertOneAccountIdWarning(warnings);
+    }
+
+    /// <summary>The neighbour, PSM: the runtime names its license by the registry's account id, which the emulated account
+    /// never sets, so signed in, signed out and never signed in look for the same file.</summary>
+    [Fact]
+    public void PsmLooksForTheSameLicenseWithTheAccountOnAndOff() => OnConsole(PsnAccount.Offline, (harness, np) =>
+    {
+        byte[] nameKey = [0x10, 0x21, 0x32, 0x43, 0x54, 0x65, 0x76, 0x87, 0x98, 0xA9, 0xBA, 0xCB, 0xDC, 0xED, 0xFE, 0x0F];
+        string? LicenseName() => SystemServicesVsh.RifFileName(nameKey, 0, SystemServicesVsh.RegistryAccountId(harness.Root));
+
+        VitaSharp.Core.Firmware.Registry.For(harness.Root).Define(AccountIdKey, VitaSharp.Core.Firmware.Registry.KeyType.Bin, 8);
+        string? never = LicenseName();
+        Assert.NotNull(never);
+        Assert.Equal(SystemServicesVsh.RifFileName(nameKey, 0, 0), never);
+        foreach (bool signedIn in (bool[])[true, false])
+        {
+            PsnAccount.Current = PsnAccount.Create(signedIn, "Tester_01");
+            ReadAccountId(np);
+            Assert.Equal(0ul, SystemServicesVsh.RegistryAccountId(harness.Root));
+            Assert.Equal(never, LicenseName());
+        }
+    });
+
+    /// <summary>The neighbour, every game without --psn=on: what it asks about the account has the same answer whether
+    /// or not the console keeps an id.</summary>
+    [Fact]
+    public void SignedOutAGameSeesNoDifferenceWithAnIdKept() => OnConsole(PsnAccount.Offline, (harness, np) =>
+    {
+        List<string> never = GameAnswers(np);
+        PsnAccount.Current = PsnAccount.Create(true, "Tester_01");
+        ReadAccountId(np);
+        Assert.NotEqual(never, GameAnswers(np));
+        PsnAccount.Current = PsnAccount.Offline;
+        Assert.Equal(never, GameAnswers(np));
+    });
+
+    /// <summary>What a game can ask np_manager about the account: each result with the bytes it wrote.</summary>
+    private List<string> GameAnswers(NpManager np)
+    {
+        uint state = Alloc(4, 0xCC), npId = Alloc(0x28, 0xCC), cached = Alloc(0xA8, 0xCC), country = Alloc(4, 0xCC), language = Alloc(4, 0xCC);
+        return
+        [
+            Answer(HleHarness.Call(np, "sceNpGetServiceState", new Ptr<int>(state)), state, 4),
+            Answer(HleHarness.Call(np, "sceNpManagerGetNpId", npId), npId, 0x28),
+            Answer(HleHarness.Call(np, "sceNpManagerGetCachedParam", cached), cached, 0xA8),
+            Answer(HleHarness.Call(np, "sceNpManagerGetAccountRegion", country, language), country, 4),
+            Answer(HleHarness.Call(np, "sceNpAuthGetTicket", 1, Alloc(16), 16u), language, 4),
+        ];
+    }
+
+    private static string Answer(int result, uint address, int size) => $"0x{result:X8} {Convert.ToHexString(GuestMemory.Span(address, size))}";
+
+    private static ulong IdOf(string onlineId) => VitaSharp.Core.Hle.Np.NpTicket.AccountIdOf(onlineId);
+
+    private static string AccountIdFile(HleHarness harness) => Path.Combine(harness.NpRoot, "account_id");
+
+    /// <summary>The account id as the shell's trophy server asks for it: that output alone.</summary>
+    private ulong ReadAccountId(NpManager np)
+    {
+        uint accountId = Alloc(8, 0xCC);
+        Assert.Equal(0, HleHarness.Call(np, "sceNpManager_DDF30B0E", 0u, 0u, accountId));
+        return GuestMemory.Read<ulong>(accountId);
+    }
+
+    private static void AssertOneAccountIdWarning(List<string> warnings)
+    {
+        string warning = Assert.Single(warnings, line => line.Contains("account id", StringComparison.Ordinal));
+        foreach (string onlineId in (string[])["Tester_01", "Other_02"])
+        {
+            Assert.DoesNotContain(onlineId, warning);
+            Assert.DoesNotContain(IdOf(onlineId).ToString("X16"), warning, StringComparison.OrdinalIgnoreCase);
+        }
+    }
 
     private static void StoreAccount(HleHarness harness)
     {
