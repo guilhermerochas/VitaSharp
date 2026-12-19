@@ -180,7 +180,13 @@ internal sealed partial class ContentManagerScreens(string pcName, string gameTi
             return null;
         }
 
-        Func<int, (double X, double Y)>? keys = Keys();
+        Func<int, (double X, double Y)>? keys = ScreenNumberKeys.Find(_lines);
+        if (!_typed && _lines.Any(line => line.Text.Replace(" ", "", StringComparison.Ordinal) == pairingCode))
+        {
+            _typed = true; // --ime-text answered the keyboard
+            _afterTheCode = 0;
+        }
+
         if (_typed)
         {
             _typed = ++_afterTheCode < 6; // the code did not go in: again
@@ -198,55 +204,6 @@ internal sealed partial class ContentManagerScreens(string pcName, string gameTi
         _typed = true;
         _afterTheCode = 0;
         return new ContentManagerMove("the code", [.. pairingCode.Select(digit => Tap(keys(digit - '0')))]);
-    }
-
-    /// <summary>Where each number key is, from those that were read: a row with all of them, or rows of three. Null with
-    /// too few to tell, or with one out of its place.</summary>
-    private Func<int, (double X, double Y)>? Keys()
-    {
-        var read = new Dictionary<int, (double X, double Y)>();
-        foreach (ScreenTextLine line in _lines.Where(line => line.CenterY > 0.4))
-        {
-            // "1 2 3" read as one line: the keys are as far apart as the line's characters
-            string text = line.Text.Trim();
-            string[] parts = text.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-            if (!parts.All(part => part.Length == 1 && char.IsAsciiDigit(part[0])))
-            {
-                continue;
-            }
-
-            for (int i = 0; i < parts.Length; i++)
-            {
-                double x = line.X + (parts.Length == 1 ? line.Width / 2.0 : line.Width * (i + 0.5) / parts.Length);
-                read.TryAdd(parts[i][0] - '0', (x / line.FrameWidth, line.CenterY));
-            }
-        }
-
-        read.Remove(0); // its place differs between keyboards, and the code has none
-        bool oneRow = read.Count > 3 && read.Values.Max(key => key.Y) - read.Values.Min(key => key.Y) < 0.04;
-        if (!oneRow && (read.Keys.DistinctBy(digit => (digit - 1) / 3).Count() < 2 || read.Keys.DistinctBy(digit => (digit - 1) % 3).Count() < 2))
-        {
-            return null;
-        }
-
-        return oneRow ? Fit(read, digit => digit - 1, _ => 0) : Fit(read, digit => (digit - 1) % 3, digit => (digit - 1) / 3);
-    }
-
-    private static Func<int, (double X, double Y)>? Fit(Dictionary<int, (double X, double Y)> read, Func<int, int> column, Func<int, int> row)
-    {
-        (double Start, double Step)? x = PlacesOf([.. read.Select(key => (column(key.Key), key.Value.X))]);
-        (double Start, double Step)? y = PlacesOf([.. read.Select(key => (row(key.Key), key.Value.Y))]);
-        return x is { } across && y is { } down
-            ? digit => (across.Start + (across.Step * column(digit)), down.Start + (down.Step * row(digit)))
-            : null;
-
-        static (double Start, double Step)? PlacesOf((int At, double Place)[] points)
-        {
-            (int At, double Place) first = points.MinBy(point => point.At), last = points.MaxBy(point => point.At);
-            double step = last.At == first.At ? 0 : (last.Place - first.Place) / (last.At - first.At);
-            double start = first.Place - (step * first.At);
-            return points.All(point => Math.Abs(start + (step * point.At) - point.Place) < 0.02) ? (start, step) : null;
-        }
     }
 
     private ContentManagerMove? Copying(ContentManagerGoal goal)
