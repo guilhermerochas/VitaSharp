@@ -5,10 +5,10 @@ namespace VitaSharp.AndroidApkCheck;
 /// <summary>
 /// What the arm64 APK of the CI (build/build-android-apk.sh or .ps1, the android-arm64 job of .github/workflows/ci.yml)
 /// must hold: the Release default runtime (Native AOT: the whole app in one lib/arm64-v8a/libVitaSharp.Android.so, no
-/// Mono or CoreCLR runtime library and no assembly store next to it), the device shader compiler
-/// (libshaderc_shared.so, build/build-android-shaderc) and libadrenotools with its four hook libraries
-/// (build/build-android-adrenotools), and native libraries for arm64-v8a only. The app packages shaderc and
-/// libadrenotools only when they were built, so an APK without them still builds: this check is what catches it.
+/// Mono or CoreCLR runtime library and no assembly store next to it), libadrenotools with its four hook libraries
+/// (build/build-android-adrenotools), and native libraries for arm64-v8a only. The app packages libadrenotools only
+/// when it was built, so an APK without it still builds: this check is what catches it. It must not hold shaderc: the app
+/// writes its shaders as SPIR-V itself.
 /// Shared by build/AndroidApkCheck (run by the scripts) and tests/VitaSharp.Tests/AndroidApkContentsTests.
 /// </summary>
 public static class ApkContents
@@ -23,7 +23,6 @@ public static class ApkContents
     public static readonly IReadOnlyList<string> RequiredLibraries =
     [
         NativeAotLibrary,
-        "libshaderc_shared.so",
         "libadrenotools.so",
         "libhook_impl.so",
         "libmain_hook.so",
@@ -43,6 +42,9 @@ public static class ApkContents
         "libassemblies.arm64-v8a.blob.so",
         "libxamarin-app.so",
     ];
+
+    /// <summary>The GLSL compiler the app had: 7 MB that nothing in it loads. Refused for every ABI.</summary>
+    public const string ShaderCompilerLibrary = "libshaderc_shared.so";
 
     /// <summary>The problems of an APK file (empty when it passes); an unreadable file is one problem.</summary>
     public static List<string> Problems(string apkPath)
@@ -80,6 +82,14 @@ public static class ApkContents
             {
                 problems.Add($"lib/{Abi}/{library} is there: the APK was not built as Native AOT");
             }
+        }
+
+        IEnumerable<string> shaderCompilers = names
+            .Where(name => name.StartsWith("lib/", StringComparison.Ordinal) && name.EndsWith("/" + ShaderCompilerLibrary, StringComparison.Ordinal))
+            .Order(StringComparer.Ordinal);
+        foreach (string name in shaderCompilers)
+        {
+            problems.Add($"{name} is there: the app compiles no GLSL");
         }
 
         IEnumerable<string> otherAbis = names

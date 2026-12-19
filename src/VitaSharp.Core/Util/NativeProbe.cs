@@ -6,8 +6,8 @@ namespace VitaSharp.Core.Util;
 /// <summary>
 /// "Can this native library be loaded?" without ever unloading it. A library that registers a process-exit handler
 /// (C++ static objects, atexit) while it is loaded leaves that handler behind when it is unloaded (dlclose), and on
-/// Linux exit() then jumps into whatever is mapped at that address later (shaderc did, a9b03f1b: the renderer keeps it
-/// loaded since, but the availability probes added later loaded and freed it again). So a probed library stays
+/// Linux exit() then jumps into whatever is mapped at that address later (shaderc did, a9b03f1b,
+/// when the renderer had it, and again when the availability probes loaded and freed it). So a probed library stays
 /// loaded until the process ends, which costs nothing (the code that uses it loads it again anyway, and gets the same
 /// handle).
 /// </summary>

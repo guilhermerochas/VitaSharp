@@ -4,7 +4,7 @@
   Entitlements for signing VitaSharp.app with the hardened runtime (needed for notarization), see README "Signing".
     allow-jit                         the .NET JIT (ReadyToRun builds) and VitaSharp's guest JIT allocate MAP_JIT memory
     allow-unsigned-executable-memory  older .NET code paths and the x64 guest backend on Intel Macs map RWX pages
-    disable-library-validation        the bundled dylibs (GLFW, OpenAL Soft, SDL2, shaderc, Skia) and Homebrew's
+    disable-library-validation        the bundled dylibs (GLFW, OpenAL Soft, SDL2, Skia) and Homebrew's
                                       FFmpeg / MoltenVK are signed by other teams (or not at all)
     allow-dyld-environment-variables  VitaSharp restarts itself with DYLD_FALLBACK_LIBRARY_PATH to find a Homebrew or
                                       Vulkan SDK libvulkan (Host/MacVulkanLoader.cs)

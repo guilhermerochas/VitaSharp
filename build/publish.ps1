@@ -132,7 +132,7 @@ function Copy-LibretroFiles([string]$src, [string]$dir) {
     $shown = if ($versionProps.Count -gt 0) { $Version } else { '' }
     $info = [IO.File]::ReadAllText((Join-Path $src 'core\vitasharp_libretro.info')) -replace '(?m)^display_version = ""', "display_version = `"$shown`""
     [IO.File]::WriteAllText((Join-Path $core 'vitasharp_libretro.info'), $info)
-    foreach ($f in 'shaderc_shared.dll', 'e_sqlite3.dll', 'ffmpeg') {
+    foreach ($f in 'e_sqlite3.dll', 'ffmpeg') {
         $file = Join-Path $src "core\$f"
         if (Test-Path $file) { Copy-Item -Recurse -Force $file $core }
     }

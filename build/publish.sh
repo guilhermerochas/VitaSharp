@@ -296,19 +296,19 @@ collect_libretro() {
       system=Windows
       installer=VitaSharp-Instalador-Windows.exe
       core=vitasharp_libretro.dll
-      libraries=(shaderc_shared.dll e_sqlite3.dll)
+      libraries=(e_sqlite3.dll)
       ;;
     osx-*)
       system=macOS
       installer=VitaSharp-Instalador-macOS
       core=vitasharp_libretro.dylib
-      libraries=(libshaderc_shared.dylib libe_sqlite3.dylib)
+      libraries=(libe_sqlite3.dylib)
       ;;
     *)
       system=Linux
       installer=VitaSharp-Instalador-Linux
       core=vitasharp_libretro.so
-      libraries=(libshaderc_shared.so libe_sqlite3.so)
+      libraries=(libe_sqlite3.so)
       ;;
   esac
   mkdir -p "${dir}/core"

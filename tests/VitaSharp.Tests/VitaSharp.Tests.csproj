@@ -13,6 +13,10 @@
   <ItemGroup>
     <PackageReference Include="coverlet.collector" Version="6.0.4" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
+    <!-- GLSL to SPIR-V, for the tests and the built-in shaders (GlslCompiler.cs). Only here: every package of the
+         emulator is made from the projects in src, which must not have it (NoPackageCarriesShadercTests) -->
+    <PackageReference Include="Silk.NET.Shaderc" Version="2.23.0" />
+    <PackageReference Include="Silk.NET.Shaderc.Native" Version="2.23.0" />
     <PackageReference Include="UnicornEngine.Unicorn" Version="2.1.0" />
     <PackageReference Include="xunit" Version="2.9.3" />
     <PackageReference Include="xunit.runner.visualstudio" Version="3.1.4" />

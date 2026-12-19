@@ -10,7 +10,7 @@ public sealed class ShadercBuildTests
     [Fact]
     public void TheSourcesAreThePackages()
     {
-        var project = XDocument.Load(Path.Combine(TestRepoRoot.Get(), "src", "VitaSharp.Renderer.Vulkan", "VitaSharp.Renderer.Vulkan.csproj"));
+        var project = XDocument.Load(Path.Combine(TestRepoRoot.Get(), "tests", "VitaSharp.Tests", "VitaSharp.Tests.csproj"));
         XElement package = project.Descendants("PackageReference").Single(element => (string?)element.Attribute("Include") == "Silk.NET.Shaderc");
         Assert.Equal("2.23.0", (string?)package.Attribute("Version"));
         Assert.Contains("https://github.com/google/shaderc 8c2e602ce440b7739c95ff3d69cecb1adf6becda", Read("shaderc-sources.txt"), StringComparison.Ordinal);
