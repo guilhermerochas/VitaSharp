@@ -35,7 +35,7 @@ public sealed class ShadercUseTests
         Assert.Matches($"^shaderc library: could not be loaded: missing \\(needed at {Time} by shader 01 \\(loop\\)\\)$", use.Describe());
     }
 
-    /// <summary>The default path keeps its warm-up; with the shaders written as SPIR-V nothing is loaded ahead.</summary>
+    /// <summary>The GLSL path keeps its warm-up; with the shaders written as SPIR-V nothing is loaded ahead.</summary>
     [Fact]
     public void OnlyTheGlslPathWarmsUpAtStart()
     {

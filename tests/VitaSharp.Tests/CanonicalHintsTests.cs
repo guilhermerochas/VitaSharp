@@ -15,9 +15,14 @@ public sealed class CanonicalHintsTests
     private static readonly GxpProgram s_sampling = new(RendererTextureTests.SamplingFragmentGxp(), 0x81000100);
     private static readonly GxpProgram s_samplingFetch = new(RendererTextureTests.SamplingFragmentGxp(fragColor: true), 0x81000101);
 
-    /// <summary>The GLSL without its header comment (which names the exact surface format for debugging).</summary>
-    private static string Body(GeneratedShader generated) =>
-        string.Join('\n', generated.Glsl.Split('\n').Where(line => !line.StartsWith("// gxp ", StringComparison.Ordinal)));
+    /// <summary>The GLSL without its header comment (which names the exact surface format for debugging), and the module
+    /// the translator writes itself.</summary>
+    private static string Body(GxpProgram program, ShaderHints hints)
+    {
+        GeneratedShader generated = ShaderGenerator.Generate(program, hints, ShaderGenerator.CaptureDeviceOptions(), spirvDirect: true);
+        string module = generated.Spirv is { } spirv ? Convert.ToHexString(spirv) : "refused: " + generated.GlslReason;
+        return string.Join('\n', generated.Glsl.Split('\n').Where(line => !line.StartsWith("// gxp ", StringComparison.Ordinal))) + module;
+    }
 
     private static ShaderHints Hints(uint textureFormat, uint colorFormat, bool fetch = false)
     {
@@ -46,7 +51,7 @@ public sealed class CanonicalHintsTests
         foreach (uint format in TextureFormats())
         {
             ShaderHints hints = Hints(format, 0);
-            string glsl = Body(ShaderGenerator.Generate(s_sampling, hints));
+            string glsl = Body(s_sampling, hints);
             if (byKey.TryGetValue(hints.CanonicalKey(), out (uint Format, string Glsl) first))
             {
                 Assert.True(first.Glsl == glsl, $"texture formats 0x{first.Format:X8} and 0x{format:X8} share a canonical key but translate differently");
@@ -78,7 +83,7 @@ public sealed class CanonicalHintsTests
                     // the base format sits in bits 23-24 and 28-31 (SceGxmColorBaseFormat), the swizzle in 20-21
                     uint format = (baseFormat & 3) << 23 | (baseFormat >> 2) << 28 | swizzle << 20;
                     ShaderHints hints = Hints(0x0C000000, format, fetch: program == s_samplingFetch);
-                    string glsl = Body(ShaderGenerator.Generate(program, hints));
+                    string glsl = Body(program, hints);
                     if (byKey.TryGetValue(hints.CanonicalKey(), out (uint Format, string Glsl) first))
                     {
                         Assert.True(first.Glsl == glsl, $"colour formats 0x{first.Format:X8} and 0x{format:X8} share a canonical key but translate differently");

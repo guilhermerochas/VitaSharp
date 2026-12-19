@@ -103,7 +103,7 @@ public sealed class ShaderOptionsReadTests
 
     [Theory]
     [MemberData(nameof(OptionValues))]
-    public void AnOptionTheTranslationDidNotRecordDoesNotChangeItsGlsl(string option, int value)
+    public void AnOptionTheTranslationDidNotRecordDoesNotChangeItsShader(string option, int value)
     {
         ulong field = ShaderOptions.All.Single(f => f.Name == option).Mask;
         foreach (bool fragment in new[] { false, true })
@@ -111,15 +111,17 @@ public sealed class ShaderOptionsReadTests
             foreach (uint bufferBytes in new uint[] { SmallBuffer, LargeBuffer })
             {
                 GxpProgram program = Program(fragment, bufferBytes);
-                GeneratedShader baseline = WithOptions(SetBaseline, () => ShaderGenerator.Generate(program, s_hints));
+                GeneratedShader baseline = WithOptions(SetBaseline, () => ShaderGenerator.Generate(program, s_hints, ShaderGenerator.CaptureDeviceOptions(), spirvDirect: true));
                 GeneratedShader changed = WithOptions(() =>
                 {
                     SetBaseline();
                     SetOption(option, value);
-                }, () => ShaderGenerator.Generate(program, s_hints));
+                }, () => ShaderGenerator.Generate(program, s_hints, ShaderGenerator.CaptureDeviceOptions(), spirvDirect: true));
                 if ((baseline.OptionsRead & field) == 0)
                 {
                     Assert.Equal(baseline.Glsl, changed.Glsl);
+                    Assert.Equal(baseline.Spirv, changed.Spirv);
+                    Assert.Equal(baseline.GlslReason, changed.GlslReason);
                 }
             }
         }

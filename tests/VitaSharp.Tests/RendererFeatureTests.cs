@@ -29,9 +29,15 @@ public sealed class RendererFeatureTests(GuestMemoryFixture fx)
         }
     }
 
-    [SoftwareVulkanFact]
-    public void MsaaModesResolutionScaleAndAsyncShaders()
+    /// <summary>Three renderers with other MSAA modes, resolution scales and background compilation, on both ways of making
+    /// the SPIR-V. The GLSL compiler leaves its modules as loose files in the cache folder; the translator's own modules
+    /// go to the pack of the title.</summary>
+    [SoftwareVulkanTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void MsaaModesResolutionScaleAndAsyncShaders(bool direct)
     {
+        const string Title = "PCSA00084";
         using IDisposable driver = SoftwareVulkan.Use();
         using var h = new HleHarness(fx, "vkfeat");
         // SCE_GXM_MULTISAMPLE_4X with the MSAA downscale colour surface: libgxm 3.74's sceGxmBeginScene refuses a 4X
@@ -50,8 +56,14 @@ public sealed class RendererFeatureTests(GuestMemoryFixture fx)
                     AsyncShaders = async,
                     AsyncPipelines = async,
                     ShaderCacheDir = cache,
+                    SpirvDirect = direct,
                 }, r =>
                 {
+                    if (direct)
+                    {
+                        r.BeginTitle(Title);
+                    }
+
                     Assert.True(w.Run(64) > 0);
                     Assert.True(r.PresentCount > 0);
                     Assert.False(string.IsNullOrEmpty(r.DescribeForDiagnostics()));
@@ -61,6 +73,11 @@ public sealed class RendererFeatureTests(GuestMemoryFixture fx)
             }
             // the shaders went to the disk cache, which the later renderers read back
             Assert.NotEmpty(Directory.EnumerateFiles(cache, "*", SearchOption.AllDirectories));
+            if (direct)
+            {
+                Assert.True(new FileInfo(Path.Combine(cache, "titles", Title, "shaders.pack")) is { Exists: true, Length: > 0 });
+                Assert.Empty(Directory.EnumerateFiles(cache, "*.spv"));
+            }
         }
         finally
         {
@@ -112,6 +129,52 @@ public sealed class RendererFeatureTests(GuestMemoryFixture fx)
                 Assert.NotEmpty(scenes);
                 Assert.All(scenes, l => Assert.Contains(" scale=2 ", l));
             });
+        }
+        finally
+        {
+            w.Terminate();
+        }
+    }
+
+    /// <summary>Next to each program's GLSL the capture has the SPIR-V module its draws ran: the one just written, and in the
+    /// next session the same bytes from the shader pack, whichever path made them.</summary>
+    [SoftwareVulkanTheory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void TheCaptureHasTheModuleOfEveryProgramDrawn(bool direct)
+    {
+        using IDisposable driver = SoftwareVulkan.Use();
+        using var h = new HleHarness(fx, "vkcapspv");
+        var w = new RendererTextureTests.Workload(h);
+        string cache = Path.Combine(h.Root, "shadercache");
+        try
+        {
+            Dictionary<string, byte[]> Modules(string session)
+            {
+                string dir = Path.Combine(h.Root, session);
+                WithRenderer(h, new VulkanRendererOptions { VSync = false, AsyncShaders = false, AsyncPipelines = false, ShaderCacheDir = cache, SpirvDirect = direct }, r =>
+                {
+                    r.BeginTitle("TEST00001");
+                    w.Run(4);
+                    DiagnosticCaptureResult? trace = null;
+                    using var done = new ManualResetEventSlim();
+                    h.Emu.Gpu.Submit(new CallbackCommand { Action = () => r.BeginDrawTrace(dir, session, r.PresentCount, result => { trace = result; done.Set(); }) });
+                    w.Run(4);
+                    h.Emu.Gpu.Submit(new CallbackCommand { Action = r.EndDrawTrace });
+                    h.Emu.Gpu.WaitIdle();
+                    Assert.True(done.Wait(60_000), "the trace did not complete");
+                    Assert.Null(trace!.Error);
+                });
+                string[] sources = [.. Directory.GetFiles(Path.Combine(dir, "shaders")).Where(file => !file.EndsWith(".spv", StringComparison.Ordinal))];
+                Assert.True(sources.Length > 1, $"{sources.Length} programs");
+                return sources.ToDictionary(file => Path.GetFileName(file), file => File.Exists(file + ".spv") ? File.ReadAllBytes(file + ".spv") : []);
+            }
+
+            Dictionary<string, byte[]> written = Modules("first");
+            Assert.All(written, module => Assert.True(module.Value.Length > 20 && BitConverter.ToUInt32(module.Value) == 0x07230203, $"{module.Key}: no module"));
+            Dictionary<string, byte[]> packed = Modules("second");
+            Assert.Equal(written.Keys.Order(), packed.Keys.Order());
+            Assert.All(written, module => Assert.True(module.Value.AsSpan().SequenceEqual(packed[module.Key]), $"{module.Key}: another module from the pack"));
         }
         finally
         {

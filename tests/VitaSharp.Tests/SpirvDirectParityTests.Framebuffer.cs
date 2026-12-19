@@ -77,21 +77,32 @@ public sealed partial class SpirvDirectParityTests
         }
     }
 
-    /// <summary>The conversions of a surface with gamma are GLSL functions: the direct path gives the shader to glslang, with
-    /// the same text as without it.</summary>
+    /// <summary>The conversions of a surface with gamma: the curves' instructions are glslang's, and the GLSL is the one
+    /// without the direct path.</summary>
     [ShadercTheory]
     [InlineData(false)]
     [InlineData(true)]
-    public void TheInterlockOfASurfaceWithGammaIsCompiledFromGlsl(bool samples)
+    public void TheInterlockOfASurfaceWithGammaIsWrittenAsGlslangWritesIt(bool samples)
     {
         var hints = new ShaderHints([0, 0, 0, 0x0C000000], [], 0, FetchInterlock: true, InterlockSrgb: true, InterlockSamples: samples);
         byte[] gxp = RendererTextureTests.SamplingFragmentGxp(fragColor: true);
         GeneratedShader shader = Direct(gxp, hints, s_options);
 
-        Assert.Null(shader.Spirv);
-        Assert.Equal("pixel interlock on a surface with gamma", shader.GlslReason);
+        AssertValid(shader);
         Assert.Equal(ShaderGenerator.Generate(new GxpProgram(gxp, 0x81000000), hints, s_options).Glsl, shader.Glsl);
         using var compiler = new ShaderCompiler(null);
-        Assert.True(compiler.Compile(shader.Glsl, vertex: false, out string? error) != null, error);
+        byte[]? glslang = compiler.Compile(shader.Glsl, vertex: false, out string? error);
+        Assert.True(glslang != null, error);
+        Assert.Equal(PixelAccess(glslang), PixelAccess(shader.Spirv!));
+        Assert.Equal(Curves(glslang), Curves(shader.Spirv!));
+    }
+
+    /// <summary>The instructions of GLSL.std.450 in their order, and the float constants of the curves.</summary>
+    private static string Curves(byte[] module)
+    {
+        const uint ExtInst = 12, Constant = 43;
+        float[] curves = [12.92f, 0.055f, 1.055f, 2.4f, 0.04045f, (float)(1.0 / 2.4), 0.0031308f];
+        IEnumerable<float> constants = Operands(module, Constant).Select(operands => BitConverter.UInt32BitsToSingle(operands[2]));
+        return string.Join(' ', Operands(module, ExtInst).Select(operands => operands[3])) + " | " + string.Join(' ', constants.Where(curves.Contains).Order());
     }
 }

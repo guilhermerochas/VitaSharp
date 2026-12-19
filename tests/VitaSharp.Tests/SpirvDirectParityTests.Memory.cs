@@ -231,13 +231,13 @@ public sealed partial class SpirvDirectParityTests
         return found;
     }
 
-    /// <summary>The device that lowers dynamic indexing reads the indexed registers through switch helpers: GLSL only.</summary>
+    /// <summary>The device that lowers dynamic indexing reads and writes the indexed registers through a switch, in the module
+    /// as in the GLSL helpers.</summary>
     [Fact]
-    public void LoweredDynamicIndexingStaysGlsl()
+    public void LoweredDynamicIndexingIsWrittenAsSpirv()
     {
         GeneratedShader shader = Direct(s_memoryPrograms["index 0x1: written and read"], s_noHints, s_options with { LowerDynamicIndexing = true });
-        Assert.Null(shader.Spirv);
-        Assert.Equal("index register", shader.GlslReason);
+        Assert.True(shader.Spirv != null, shader.GlslReason);
         Assert.Contains("dynW_r(", shader.Glsl, StringComparison.Ordinal);
     }
 

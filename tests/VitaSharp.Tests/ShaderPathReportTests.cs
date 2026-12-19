@@ -23,18 +23,50 @@ public sealed partial class ShaderPathReportTests(GuestMemoryFixture fx)
     [SoftwareVulkanFact]
     public void TheSessionLineAndTheCaptureSplitTheWorkersShaders() => CheckSplit(async: true);
 
+    /// <summary>On a computer the translator writes the shaders without a setting; 0 gives them to shaderc, and the phone
+    /// waits for its own measure.</summary>
+    [Theory]
+    [InlineData(null, false, true)]
+    [InlineData("", false, true)]
+    [InlineData("0", false, false)]
+    [InlineData("off", false, false)]
+    [InlineData("1", false, true)]
+    [InlineData(null, true, false)]
+    [InlineData("1", true, true)]
+    [InlineData("0", true, false)]
+    public void TheDirectPathIsTheDefaultAndZeroTurnsItOff(string? setting, bool phone, bool direct) =>
+        Assert.Equal(direct, VulkanRenderer.WritesSpirv(setting, phone));
+
+    /// <summary>Shaders written without shaderc are loading work too: the detector of a game that waits for input and the
+    /// phone's start screen count them.</summary>
+    [SoftwareVulkanTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void EveryShaderBuiltCountsAsLoadingWork(bool direct)
+    {
+        using IDisposable driver = SoftwareVulkan.Use();
+        long built = ShaderCompiler.Built, compiled = Interlocked.Read(ref ShaderCompiler.Compiled);
+        string description = DrawWithTwoShaders(async: false, direct);
+        Assert.True(ShaderCompiler.Built - built >= 2, $"{ShaderCompiler.Built - built} shaders built: {description}");
+        if (direct)
+        {
+            Assert.Contains("shader path: direct (2 direct, 0 by GLSL", description);
+            Assert.Equal(compiled, Interlocked.Read(ref ShaderCompiler.Compiled));
+        }
+    }
+
     private void CheckSplit(bool async)
     {
         using IDisposable driver = SoftwareVulkan.Use();
         string description = "";
-        List<string> lines = LogCapture.Lines(LogLevel.Info, () => description = DrawWithTwoShaders(async));
+        List<string> lines = LogCapture.Lines(LogLevel.Info, () => description = DrawWithTwoShaders(async, direct: false));
 
         AssertSplit(description);
         AssertSplit(Assert.Single(lines, line => line.Contains("[shadercache] session PCSA00083", StringComparison.Ordinal)));
     }
 
     /// <summary>One draw (a vertex and a fragment program, nothing cached); returns the F8 renderer description.</summary>
-    private string DrawWithTwoShaders(bool async)
+    private string DrawWithTwoShaders(bool async, bool direct)
     {
         using var h = new HleHarness(fx, "shaderpath");
         string cache = Path.Combine(h.Root, "shadercache-" + Guid.NewGuid().ToString("N"));
@@ -44,6 +76,7 @@ public sealed partial class ShaderPathReportTests(GuestMemoryFixture fx)
             AsyncShaders = async,
             AsyncPipelines = async,
             CompileOnProgramLoad = false,
+            SpirvDirect = direct,
             ShaderCacheDir = cache,
         });
         try

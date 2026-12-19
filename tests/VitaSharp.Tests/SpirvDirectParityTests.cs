@@ -162,12 +162,12 @@ public sealed partial class SpirvDirectParityTests(GuestMemoryFixture fx)
     [Fact]
     public void AnythingElseStaysGlslWithItsReason()
     {
-        // a texture that reads a render target of another format converts it in a GLSL function
-        GxpProgram sampling = new(RendererTextureTests.SamplingFragmentGxp(), 0x81000000);
-        ShaderHints hints = new([0, 0, 0, (uint)TexBase.U8U8U8U8 | ShaderGenerator.RtReinterpretHint(2, 2)], [], 0, false, 0);
+        // three coordinates into a 2D texture: GLSL has no such read
+        GxpProgram sampling = new(TextureReadPrograms.Fragment([TextureReadPrograms.Smp(dimensions: 3)], halves: false), 0x81000000);
+        ShaderHints hints = TextureReadPrograms.Hints((uint)TexBase.U8U8U8U8);
         GeneratedShader direct = ShaderGenerator.Generate(sampling, hints, s_options, spirvDirect: true);
         Assert.Null(direct.Spirv);
-        Assert.Equal(UsseTranslator.AliasRead, direct.GlslReason);
+        Assert.Equal("instruction SMP", direct.GlslReason);
         GeneratedShader plain = ShaderGenerator.Generate(sampling, hints, s_options);
         Assert.Null(plain.GlslReason);
         Assert.Equal(plain.Glsl, direct.Glsl);
@@ -297,8 +297,11 @@ public sealed partial class SpirvDirectParityTests(GuestMemoryFixture fx)
     /// uniform buffer holding four factors.</summary>
     /// <param name="adjust">changes the generator options of the device</param>
     /// <param name="workersHeld">holds the shader workers until the frames are drawn (a slow machine)</param>
+    /// <param name="gpuProfile">the device profile (null: the software GPU as it is)</param>
+    /// <param name="resScale">the internal resolution (0: native)</param>
     private List<byte[]> RenderFrames(bool direct, out string report, string gpuQuirks, int frames, Action<HleHarness, RendererTextureTests.Workload, Gxm> drawAll,
-        Func<ShaderGenerator.DeviceOptions, ShaderGenerator.DeviceOptions>? adjust = null, ManualResetEventSlim? workersHeld = null)
+        Func<ShaderGenerator.DeviceOptions, ShaderGenerator.DeviceOptions>? adjust = null, ManualResetEventSlim? workersHeld = null, string? gpuProfile = null,
+        float resScale = 0)
     {
         string folder = Path.Combine(Path.GetTempPath(), "vitasharp-spirvdirect-" + Guid.NewGuid().ToString("N"));
         try
@@ -310,6 +313,8 @@ public sealed partial class SpirvDirectParityTests(GuestMemoryFixture fx)
                 AsyncPipelines = false,
                 SpirvDirect = direct,
                 GpuQuirks = gpuQuirks,
+                GpuProfile = gpuProfile,
+                ResScale = resScale,
                 DumpFramesDir = folder,
                 DumpEvery = 1,
                 AdjustGeneratorOptions = adjust,
@@ -364,6 +369,16 @@ public sealed partial class SpirvDirectParityTests(GuestMemoryFixture fx)
 
     /// <summary>spirv-val (SPIRV-Tools, in the Vulkan SDK) from VULKAN_SDK or PATH, or null: the modules are then only
     /// checked by the driver.</summary>
+    /// <summary>Without spirv-val the module checks say nothing: the CI's Linux and macOS jobs install it.</summary>
+    [Fact]
+    public void TheCiHasAValidator()
+    {
+        if (FFmpegRequirement.IsCi(Environment.GetEnvironmentVariable("CI")) && !OperatingSystem.IsWindows())
+        {
+            Assert.True(Validator() != null, "spirv-val not found (Linux: apt install spirv-tools; macOS: brew install spirv-tools)");
+        }
+    }
+
     private static string? Validator()
     {
         string name = OperatingSystem.IsWindows() ? "spirv-val.exe" : "spirv-val";

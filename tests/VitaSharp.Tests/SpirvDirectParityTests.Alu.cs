@@ -257,19 +257,18 @@ public sealed partial class SpirvDirectParityTests
         Assert.Equal(0, HleHarness.Call(gxm, "sceGxmFinish", workload.Ctx));
     }
 
-    /// <summary>A shader with two things that are not covered names both, whatever the order they come in (the framebuffer
-    /// fetch and the texture read of the first version of this test, then the vector load and the indexed operand, are
-    /// written as SPIR-V since: an indexed operand through the switch helpers and the relaxed half precision).</summary>
+    /// <summary>A shader with two things that are not covered names both, whatever the order they come in (a 2D
+    /// texture read with three coordinates, which GLSL does not have either, and the relaxed half precision).</summary>
     [Fact]
     public void EveryReasonForTheGlslIsReported()
     {
-        const ulong VectorLoad = 0xE8833084A3C58000, IndexedOperand = 0x048292822183CF86; // VectorLoadsTests, IndexRegisterTests
-        ShaderGenerator.DeviceOptions options = s_options with { LowerDynamicIndexing = true, RelaxHalfPrecision = true };
-        foreach (ulong[] code in new[] { new[] { IndexedOperand, s_output }, [VectorLoad, IndexedOperand, s_output] })
+        ulong invalid = TextureReadPrograms.Smp(dimensions: 3), valid = TextureReadPrograms.Smp();
+        ShaderGenerator.DeviceOptions options = s_options with { RelaxHalfPrecision = true };
+        foreach (ulong[] code in new[] { new[] { invalid, valid }, [valid, invalid] })
         {
-            GeneratedShader shader = Direct(FlowGxp(code), new ShaderHints([], [], 0, false, 0), options);
+            GeneratedShader shader = Direct(TextureReadPrograms.Fragment(code, halves: true), TextureReadPrograms.Hints((uint)TexBase.U8U8U8U8), options);
             Assert.Null(shader.Spirv);
-            Assert.Equal("half precision + index register", shader.GlslReason);
+            Assert.Equal("half precision + instruction SMP", shader.GlslReason);
         }
     }
 }

@@ -20,16 +20,26 @@ namespace VitaSharp.Tests;
 [Collection("guest")]
 public sealed class RendererClipZwTests(GuestMemoryFixture fx, ITestOutputHelper output)
 {
+    /// <summary>The last run measured with a variant the GLSL compiler made.</summary>
+    private bool _usedGlslCompiler;
+
     /// <summary>The far-plane case (z = 1.5, w = 1: z/w past 1) and the Zero Time Dilemma case (z = -0.5, w = 1: in
     /// front of the near plane) of RendererNearPlaneTests, at zOffset 0 and zScale 1 (clip z = vertex z): the line
     /// gives each draw the z, w and z/w its three vertices had.</summary>
     [SoftwareVulkanFact]
-    public void TheClipZwLineHasTheRangeOfEachMeasuredDraw()
+    public void TheClipZwLineHasTheRangeOfEachMeasuredDraw() => AssertRanges(direct: false);
+
+    /// <summary>The same ranges with the shaders written straight as SPIR-V: the capture does not load the GLSL compiler.</summary>
+    [SoftwareVulkanFact]
+    public void TheRangesNeedNoGlslCompilerOnTheDirectPath() => AssertRanges(direct: true);
+
+    private void AssertRanges(bool direct)
     {
         using IDisposable driver = SoftwareVulkan.Use();
-        (string? line, long measured, _, _) = Run("clipzw-on", clipStats: true, allDraws: true);
+        (string? line, long measured, _, _) = Run("clipzw-on", clipStats: true, allDraws: true, direct: direct);
         output.WriteLine(line ?? "(no line)");
 
+        Assert.Equal(!direct, _usedGlslCompiler);
         Assert.Equal(2L, measured);
         Assert.NotNull(line);
         Assert.StartsWith("[clip-zw] presents #1-#2: 2 draws measured", line);
@@ -152,7 +162,7 @@ public sealed class RendererClipZwTests(GuestMemoryFixture fx, ITestOutputHelper
 
     /// <summary>The run's "[clip-zw]" line and measured draws, whether the device counts pipeline statistics, and its
     /// "[clip]" line (the window flushed at the end, or the notice of a device without statistics).</summary>
-    private (string? Line, long Measured, bool Statistics, string? ClipLine) Run(string tag, bool clipStats, bool allDraws, bool validation = false)
+    private (string? Line, long Measured, bool Statistics, string? ClipLine) Run(string tag, bool clipStats, bool allDraws, bool validation = false, bool direct = false)
     {
         VulkanRenderer renderer = new(new VulkanRendererOptions
         {
@@ -162,6 +172,7 @@ public sealed class RendererClipZwTests(GuestMemoryFixture fx, ITestOutputHelper
             ClipStats = clipStats,
             ClipZwAllDraws = allDraws,
             Validation = validation,
+            SpirvDirect = direct,
         });
         using HleHarness harness = new(fx, tag);
         try
@@ -185,6 +196,7 @@ public sealed class RendererClipZwTests(GuestMemoryFixture fx, ITestOutputHelper
             harness.Emu.Gpu.Backend = null;
             renderer.FlushClipZw();
             renderer.FlushClipStats();
+            _usedGlslCompiler = renderer.ClipZwUsedGlslCompiler;
             return (renderer.LastClipZwLine, renderer.ClipZwDrawsMeasured, renderer.ClipStatsSupported, renderer.LastClipLine);
         }
         finally
