@@ -4,6 +4,7 @@ using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Runtime.Loader;
 using VitaSharp.Core.Media;
+using VitaSharp.Core.Util;
 using VitaSharp.Libretro;
 using VitaSharp.Renderer.Vulkan;
 
@@ -79,6 +80,34 @@ public sealed class FFmpegInsideTests
 
         using var encoder = (IDisposable?)copy.Call("H264Encoder", "TryCreate", 64, 48, 30, 0, 30);
         Assert.NotNull(encoder);
+        Assert.Empty(inside.Asked);
+    }
+
+    /// <summary>VITASHARP_FFMPEG is what the person asked for: it comes before the FFmpeg inside.</summary>
+    [Fact]
+    public void ThePersonsFolderComesBeforeTheInside()
+    {
+        if (!FFmpegRequirement.CanRun() || FFmpegLoader.Loaded?.Folder is not { Length: > 0 } folder)
+        {
+            return; // the system's libraries have no folder to name
+        }
+
+        var copy = new Copy();
+        var inside = new Inside();
+        copy.SetInside(inside.Find);
+        string? before = Environment.GetEnvironmentVariable(EnvVars.Ffmpeg);
+        try
+        {
+            // the folder the other tests already use: nothing changes for them
+            Environment.SetEnvironmentVariable(EnvVars.Ffmpeg, folder);
+            Assert.True(copy.Available);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(EnvVars.Ffmpeg, before);
+        }
+
+        Assert.Equal(folder, copy.LoadedFolder);
         Assert.Empty(inside.Asked);
     }
 

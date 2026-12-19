@@ -180,7 +180,7 @@ public sealed class LibretroSqliteTests : IDisposable
         return commands;
     }
 
-    private static void WriteScript(string path, string text)
+    internal static void WriteScript(string path, string text)
     {
         File.WriteAllText(path, text.ReplaceLineEndings("\n"));
         if (!OperatingSystem.IsWindows())
