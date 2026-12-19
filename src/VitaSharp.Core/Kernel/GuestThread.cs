@@ -779,7 +779,7 @@ public sealed unsafe partial class GuestThread : KernelObject, IDisposable, Cpu.
                         throw new GuestFaultException(prefetch);
                     }
 
-                    string undefined = $"Undefined instruction 0x{s->SvcImm:X8} at 0x{s->SvcPc:X8} ({(s->Thumb != 0 ? "Thumb" : "ARM")})";
+                    string undefined = $"Undefined instruction 0x{InstructionWord(s->SvcPc, s->Thumb != 0):X8} at 0x{s->SvcPc:X8} ({(s->Thumb != 0 ? "Thumb" : "ARM")})";
                     if (TryDeliverException(s, ExceptionUndefined, s->SvcPc, undefined))
                     {
                         break;
@@ -1336,6 +1336,20 @@ public sealed unsafe partial class GuestThread : KernelObject, IDisposable, Cpu.
 
     /// <summary>r1 when the last <see cref="CallGuestOnStack"/> returned (the high word of a 64-bit result).</summary>
     public uint LastCallR1 { get; private set; }
+
+    /// <summary>The instruction at <paramref name="pc"/> as memory holds it (a 32-bit Thumb one with its first halfword
+    /// in the high bits), for the fault message the log and the F8 capture carry. The CPU state does not always have
+    /// it: the VFP handlers leave the word of an earlier exit there, and the decoder rewrites Thumb NEON into ARM form.</summary>
+    private static uint InstructionWord(uint pc, bool thumb)
+    {
+        if (!thumb)
+        {
+            return GuestMemory.R32(pc);
+        }
+
+        ushort first = GuestMemory.Read<ushort>(pc);
+        return Decoder.IsThumb32(first) && GuestMemory.IsMapped(pc + 2) ? ((uint)first << 16) | GuestMemory.Read<ushort>(pc + 2) : first;
+    }
 
     /// <summary>For a jump to 0: the import a call through an unlinked stub (sub r12, pc, #8; mov pc, #0, so r12 = the
     /// stub) was meant to reach, for the fault message the log and the F8 capture carry; empty otherwise.</summary>

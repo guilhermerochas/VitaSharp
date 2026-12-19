@@ -130,6 +130,7 @@ internal static class ArmForms
             Op.Vfp_MovCoreScalar or Op.Vfp_MovScalarCore => encoding & ~0x0000_000Fu,
             Op.Vfp_VdupCore => encoding & ~0x0000_004Fu,
             Op.T32_DPShiftReg => encoding & ~0x0000_8000u,
+            Op.T32_Mul => encoding & ~0x0000_00C0u,
             Op.T32_Msr => (encoding & ~0x0000_70FFu) | 0x0000_8000,
             Op.T32_Mrs => (encoding & ~0x0000_70FFu) | 0x000F_8000,
             Op.T32_Nop => 0xF3AF_8000,

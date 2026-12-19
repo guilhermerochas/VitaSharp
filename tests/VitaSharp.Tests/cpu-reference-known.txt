@@ -1,63 +1,53 @@
 # Forms NativeJitTests.EveryFormMatchesTheReference does not compare, or finds different from the reference Cortex-A9, by cause.
 # "x12": the number of forms, so a new one fails the test. A line leaves this file when its work item is done.
 
-# Encodings the decoder takes that are undefined on the Cortex-A9 (reserved sizes and opcodes, privileged or wait forms in user mode).
+# Encodings the decoder takes that the reference Cortex-A9 refuses, by the reason they keep running. The ones undefined in
+# every version of the architecture are refused (CoreUndefined, NeonUndefined).
+
+# Instructions of a later CPU, which keep running (code built for another target can have them): VFMA of VFPv4, the NEON ones
+# of VFPv4 and ARMv8, SDIV and UDIV, VRINT, VJCVT and the double-precision VCVTB, SB (the barrier) and HLT (T16_Rev).
+# Vfp_Other also counts VCMP with zero and other fixed bits, UNPREDICTABLE.
 not compared, undefined on the Cortex-A9: Arm A32_Barrier x1
+not compared, undefined on the Cortex-A9: Arm A32_SignedMultiplyMedia x2
+not compared, undefined on the Cortex-A9: Arm Neon_Misc x89
+not compared, undefined on the Cortex-A9: Arm Neon_Scalar x14
+not compared, undefined on the Cortex-A9: Arm Neon_Shift x16
+not compared, undefined on the Cortex-A9: Arm Neon_ThreeDiff x1
+not compared, undefined on the Cortex-A9: Arm Neon_ThreeSame x64
+not compared, undefined on the Cortex-A9: Arm Vfp_Arith x8
+not compared, undefined on the Cortex-A9: Arm Vfp_Other x15
+not compared, undefined on the Cortex-A9: Thumb16 T16_Rev x1
+not compared, undefined on the Cortex-A9: Thumb16InIt T16_Rev x1
+not compared, undefined on the Cortex-A9: Thumb32 Neon_Misc x89
+not compared, undefined on the Cortex-A9: Thumb32 Neon_Scalar x14
+not compared, undefined on the Cortex-A9: Thumb32 Neon_Shift x16
+not compared, undefined on the Cortex-A9: Thumb32 Neon_ThreeDiff x1
+not compared, undefined on the Cortex-A9: Thumb32 Neon_ThreeSame x64
+not compared, undefined on the Cortex-A9: Thumb32 T32_Barrier x1
+not compared, undefined on the Cortex-A9: Thumb32 T32_LongMul x2
+not compared, undefined on the Cortex-A9: Thumb32 Vfp_Arith x8
+not compared, undefined on the Cortex-A9: Thumb32 Vfp_Other x14
+
+# UNPREDICTABLE in the ARM ARM, so a Cortex-A9 may run them: the SPSR in user mode, LDRD and STRD with P = 0 and W = 1, a
+# conditional branch inside an IT block, SUBS PC, LR in user mode and BXJ with other fixed fields, a VLDM list of no register
+# or past D31, a should-be-zero bit of SBFX.
 not compared, undefined on the Cortex-A9: Arm A32_LdStExtra x8
 not compared, undefined on the Cortex-A9: Arm A32_Mrs x1
 not compared, undefined on the Cortex-A9: Arm A32_MsrImm x16
 not compared, undefined on the Cortex-A9: Arm A32_MsrReg x16
-not compared, undefined on the Cortex-A9: Arm A32_Multiply x2
-not compared, undefined on the Cortex-A9: Arm A32_SignedMultiplyMedia x52
-not compared, undefined on the Cortex-A9: Arm A32_Yield x1
-not compared, undefined on the Cortex-A9: Arm Neon_Imm x2
-not compared, undefined on the Cortex-A9: Arm Neon_LoadStore x58
-not compared, undefined on the Cortex-A9: Arm Neon_Misc x341
-not compared, undefined on the Cortex-A9: Arm Neon_Scalar x52
-not compared, undefined on the Cortex-A9: Arm Neon_Shift x438
-not compared, undefined on the Cortex-A9: Arm Neon_ThreeDiff x14
-not compared, undefined on the Cortex-A9: Arm Neon_ThreeSame x187
-not compared, undefined on the Cortex-A9: Arm Neon_VdupScalar x4
-not compared, undefined on the Cortex-A9: Arm Vfp_Arith x10
-not compared, undefined on the Cortex-A9: Arm Vfp_LdmStm x9
-not compared, undefined on the Cortex-A9: Arm Vfp_MovCoreScalar x2
-not compared, undefined on the Cortex-A9: Arm Vfp_MovScalarCore x6
-not compared, undefined on the Cortex-A9: Arm Vfp_Other x17
-not compared, undefined on the Cortex-A9: Arm Vfp_VdupCore x2
-not compared, undefined on the Cortex-A9: Arm Vfp_Vmrs x15
-not compared, undefined on the Cortex-A9: Arm Vfp_Vmsr x15
-not compared, undefined on the Cortex-A9: Thumb16 T16_Rev x1
+not compared, undefined on the Cortex-A9: Arm Vfp_LdmStm x3
 not compared, undefined on the Cortex-A9: Thumb16InIt T16_BCond x14
-not compared, undefined on the Cortex-A9: Thumb16InIt T16_Rev x1
-not compared, undefined on the Cortex-A9: Thumb32 Neon_Imm x2
-not compared, undefined on the Cortex-A9: Thumb32 Neon_LoadStore x58
-not compared, undefined on the Cortex-A9: Thumb32 Neon_Misc x341
-not compared, undefined on the Cortex-A9: Thumb32 Neon_Scalar x52
-not compared, undefined on the Cortex-A9: Thumb32 Neon_Shift x438
-not compared, undefined on the Cortex-A9: Thumb32 Neon_ThreeDiff x11
-not compared, undefined on the Cortex-A9: Thumb32 Neon_ThreeSame x187
-not compared, undefined on the Cortex-A9: Thumb32 Neon_VdupScalar x4
-not compared, undefined on the Cortex-A9: Thumb32 T32_Barrier x1
 not compared, undefined on the Cortex-A9: Thumb32 T32_BxjOrSubsPcLr x2
-not compared, undefined on the Cortex-A9: Thumb32 T32_DPModImm x12
-not compared, undefined on the Cortex-A9: Thumb32 T32_DPPlainImm x22
-not compared, undefined on the Cortex-A9: Thumb32 T32_DPShiftReg x46
-not compared, undefined on the Cortex-A9: Thumb32 T32_Extend x2
-not compared, undefined on the Cortex-A9: Thumb32 T32_LdSt x38
-not compared, undefined on the Cortex-A9: Thumb32 T32_LongMul x115
-not compared, undefined on the Cortex-A9: Thumb32 T32_Misc x6
+not compared, undefined on the Cortex-A9: Thumb32 T32_DPPlainImm x1
 not compared, undefined on the Cortex-A9: Thumb32 T32_Mrs x1
 not compared, undefined on the Cortex-A9: Thumb32 T32_Msr x16
-not compared, undefined on the Cortex-A9: Thumb32 T32_Mul x15
-not compared, undefined on the Cortex-A9: Thumb32 T32_Parallel x28
+not compared, undefined on the Cortex-A9: Thumb32 Vfp_LdmStm x4
+
+# Defined, but privileged (the VFP system registers) or a wait, where the reference stops.
+not compared, undefined on the Cortex-A9: Arm A32_Yield x1
+not compared, undefined on the Cortex-A9: Arm Vfp_Vmrs x15
+not compared, undefined on the Cortex-A9: Arm Vfp_Vmsr x15
 not compared, undefined on the Cortex-A9: Thumb32 T32_Yield x1
-not compared, undefined on the Cortex-A9: Thumb32 Vfp_Arith x10
-not compared, undefined on the Cortex-A9: Thumb32 Vfp_LdmStm x12
-not compared, undefined on the Cortex-A9: Thumb32 Vfp_Mov64 x1
-not compared, undefined on the Cortex-A9: Thumb32 Vfp_MovCoreScalar x2
-not compared, undefined on the Cortex-A9: Thumb32 Vfp_MovScalarCore x6
-not compared, undefined on the Cortex-A9: Thumb32 Vfp_Other x15
-not compared, undefined on the Cortex-A9: Thumb32 Vfp_VdupCore x2
 not compared, undefined on the Cortex-A9: Thumb32 Vfp_Vmrs x15
 not compared, undefined on the Cortex-A9: Thumb32 Vfp_Vmsr x15
 
@@ -68,8 +58,8 @@ not compared, unpredictable: Arm A32_LdmStmUser x16
 not compared, unpredictable: Arm A32_Rfe x8
 not compared, unpredictable: Arm A32_Srs x8
 not compared, unpredictable: Arm A32_Swp x2
-not compared, unpredictable: Arm Neon_ThreeDiff x9
-not compared, unpredictable: Thumb32 Neon_ThreeDiff x18
+not compared, unpredictable: Arm Neon_ThreeDiff x2
+not compared, unpredictable: Thumb32 Neon_ThreeDiff x8
 not compared, unpredictable: Thumb32 T32_ExclusiveOther x30
 not compared, unpredictable: Thumb32 T32_ExclusiveWord x2
 not compared, unpredictable: Thumb32 T32_Rfe x4

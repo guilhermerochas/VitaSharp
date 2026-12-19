@@ -12,12 +12,12 @@ public sealed unsafe partial class NativeJitTests
 {
     /// <summary>SHA-256 of the code <see cref="DefaultCodeHash"/> compiles, recorded at 69f0b92d6, before the guest flags
     /// in NZCV existed. A change meant for the default code records the new value here.</summary>
-    private const string ExpectedDefaultCode = "90B971EEA245A479BA4CBA803DEB85F029F50311D9BD5580FBA506654FA13109";
+    private const string ExpectedDefaultCode = "78DE7A0F149BF073BCEA4EFFFD40E87C2AD73822337ED14A4B593D39A8D76CAC";
 
     /// <summary>The same blocks where the host has no fault handler for data aborts (macOS,
     /// <see cref="HostFaultAborts.Supported"/>): the blocks whose accesses take a fault exit elsewhere carry the page checks
     /// instead. Every host can compile this code, so all of them check it.</summary>
-    private const string ExpectedDefaultCodeWithGuards = "4D108B9288529A37C285059659A733A214E129AA0024C31D46742B402A9C045B";
+    private const string ExpectedDefaultCodeWithGuards = "8AC781EF455A17924849CAA20E2CF9A9AD679CAC451DBC1E147C18F15DBEFEB5";
 
     /// <summary>
     /// The blocks of the code-quality table and 1500 random ARM and Thumb blocks (with guards, host fault exits, known
