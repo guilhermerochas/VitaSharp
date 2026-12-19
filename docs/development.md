@@ -1,4 +1,4 @@
-<!-- pair: development.pt-BR.md sha256=2cbeeeb5c59b0867eade4ac860a776e01b8f202e28e4445b60bd657acc3a2dad -->
+<!-- pair: development.pt-BR.md sha256=e82e37c152f35ecd6e9fa7cc56d5094a9d426eaf602200591758ad9eb3a18c26 -->
 # Development
 
 **English** | [Português](development.pt-BR.md)
@@ -206,7 +206,7 @@ What `dotnet test tests/VitaSharp.Tests` needs per system; a test whose requirem
 |---|---|---|---|
 | SDK | .NET 10 SDK | .NET 10 SDK | .NET 10 SDK |
 | Vulkan device (renderer, GPU dump and game-run tests) | Mesa lavapipe (Vulkan 1.4, the Linux CI's driver): unpack the `x64` folder of a [mesa-dist-win](https://github.com/pal1000/mesa-dist-win/releases) release (`vulkan_lvp.dll` + `lvp_icd.x86_64.json`) into `%LOCALAPPDATA%\VitaSharpTools\mesa\<version>\x64`; without it, or when the system loader `vulkan-1.dll` cannot take it, SwiftShader as Microsoft Edge or Google Chrome ship it (both found by themselves) | Mesa lavapipe newer than 22.3 (the CI has 25.2): `sudo apt install mesa-vulkan-drivers libvulkan1` (Fedora: `mesa-vulkan-drivers vulkan-loader`; Debian 12: `sudo apt install -t bookworm-backports mesa-vulkan-drivers`, its own 22.3 crashes the texture tests) | MoltenVK: the LunarG Vulkan SDK, or `brew install molten-vk vulkan-loader` |
-| shaderc (renderer and shader-compile tests; the renderer needs it too) | from the Silk.NET.Shaderc.Native package | from the package (found under `runtimes/linux-x64` also where Silk.NET's search misses it, as on Ubuntu); when that copy does not load: `sudo apt install libshaderc-dev` (Fedora, Arch: `shaderc`; loaded as `libshaderc.so.1`) | from the package, else Homebrew's `brew install shaderc` |
+| shaderc (shader-compile tests and the tests of the renderer's GLSL path; the other renderer tests run without it) | from the Silk.NET.Shaderc.Native package | from the package (found under `runtimes/linux-x64` also where Silk.NET's search misses it, as on Ubuntu); when that copy does not load: `sudo apt install libshaderc-dev` (Fedora, Arch: `shaderc`; loaded as `libshaderc.so.1`) | from the package, else Homebrew's `brew install shaderc` |
 | spirv-val (`SpirvDirectParityTests` checks the modules the shader translator writes; without it only their pixels are compared; `shadertest` and `shadercorpus` use it too) | the [Vulkan SDK](https://vulkan.lunarg.com/) (`VULKAN_SDK`) or `spirv-val.exe` on the PATH | `sudo apt install spirv-tools` | `brew install spirv-tools` |
 | A desktop window (game overlay tests) | always | an X11 or Wayland display; headless: `xvfb-run dotnet test tests/VitaSharp.Tests` (`sudo apt install xvfb`) | skipped: AppKit creates windows only on the main thread, and the tests run on worker threads |
 | CJK text in the desktop text entry (the IME overlay's font fallback; `ImeTextInputTests` CJK cases) | the system fonts (Microsoft YaHei, Meiryo, Malgun Gothic) | `sudo apt install fonts-noto-cjk` | the system fonts (PingFang, Hiragino, Apple SD Gothic Neo) |
