@@ -1,5 +1,4 @@
 using System.Buffers.Binary;
-using System.Text.RegularExpressions;
 using VitaSharp.Core.Gxm;
 using VitaSharp.Core.Gxm.Shader;
 
@@ -51,9 +50,11 @@ public sealed partial class SpirvDirectParityTests
         Assert.Equal(lands, shader.WritesMemory);
         Assert.Equal(lands && !vertex, shader.TestsEarly);
         Assert.Equal(!lands, shader.Warnings.Contains("buffer store without a mapped uniform buffer (dropped)"));
-        Assert.Equal(!lands, shader.Glsl.Contains("void storeMemory(int addr, float v) { }", StringComparison.Ordinal));
-        Assert.Equal(lands, shader.Glsl.Contains(") restrict buffer MappedData", StringComparison.Ordinal));
         AssertValid(shader);
+        string mapped = vertex ? "set0.b2" : "set0.b3";
+        SpirvReader module = Reader(shader);
+        Assert.Equal(lands, module.MemoryWrites(mapped).Length > 0);
+        Assert.Equal(lands, module.Variables().ContainsKey(mapped));
     }
 
     /// <summary>A copied slot next to a mapped one does not hide it, in either order.</summary>
@@ -68,37 +69,37 @@ public sealed partial class SpirvDirectParityTests
     }
 
     [Fact]
-    public void ARegisterBankIsOneWithAName()
+    public void TheRegisterBanksAreTheFiveOfTheModule()
     {
-        Bank[] different = [.. Enum.GetValues<Bank>().Where(bank => ShaderEmitterText.IsRegisterBank(bank) != (ShaderEmitterText.BankName(bank).Length != 0))];
-        Assert.True(different.Length == 0, string.Join(", ", different));
+        Bank[] registers = [Bank.Temp, Bank.PrimAttr, Bank.Output, Bank.SecAttr, Bank.FpInternal];
+        Assert.Equal(registers.Order(), Enum.GetValues<Bank>().Where(ShaderEmitterText.IsRegisterBank).Order());
     }
 
     [Theory]
-    [InlineData(0x00000000u, false, "rgba8", "image2D", 'f')]
-    [InlineData(0x01000000u, false, "rgba16f", "image2D", 'f')]
-    [InlineData(0x01000000u, true, "rgba16ui", "uimage2D", 'u')]
-    public void TheStorageImageFollowsItsFormat(uint colorFormat, bool rawHalves, string name, string type, char kind)
+    [InlineData(0x00000000u, false, PixelImageFormat.Rgba8, 'f')]
+    [InlineData(0x01000000u, false, PixelImageFormat.Rgba16Float, 'f')]
+    [InlineData(0x01000000u, true, PixelImageFormat.Rgba16Uint, 'u')]
+    public void TheStorageImageFollowsItsFormat(uint colorFormat, bool rawHalves, PixelImageFormat format, char kind)
     {
         foreach (bool samples in new[] { false, true })
         {
             var image = PixelImage.Storage(ShaderGenerator.InterlockImageFormat(colorFormat, rawHalves), samples);
-            Assert.Equal((kind, type + (samples ? "MS" : ""), samples), (image.Kind, image.Type, image.Multisampled));
-            Assert.Equal($"layout(set = 3, binding = {ShaderGenerator.InterlockColorBinding}, {name}) uniform coherent {image.Type} last_frag_img;", image.Declaration);
+            Assert.Equal((kind, samples, format), (image.Kind, image.Multisampled, image.Format));
+            Assert.Equal((PixelImageAccess.Storage, ShaderGenerator.InterlockColorBinding), (image.Access, image.Binding));
         }
     }
 
-    /// <summary>The image format of the module (OpTypeImage read and written without a sampler) is the one the GLSL declares.</summary>
+    /// <summary>The image format of the module (OpTypeImage read and written without a sampler) is the one of the surface: bytes,
+    /// halves, or the halves as whole numbers for a program that reads the surface's words.</summary>
     [Fact]
-    public void TheModuleDeclaresTheStorageFormatOfTheGlsl()
+    public void TheModuleDeclaresTheStorageFormatOfTheSurface()
     {
-        const uint TypeImage = 25, TwoDimensional = 1, WithoutSampler = 2;
-        var formats = new HashSet<string>();
+        const uint TypeImage = 25, TwoDimensional = 1, WithoutSampler = 2, Halves = 0x01000000;
+        var formats = new HashSet<uint>();
         foreach (PixelAccessPrograms.PixelCase pixel in PixelAccessPrograms.Cases().Where(pixel => pixel.Hints.FetchInterlock))
         {
             GeneratedShader shader = Direct(pixel.Gxp, pixel.Hints, s_options);
-            Match declared = Regex.Match(shader.Glsl, @", (rgba\w+)\) uniform coherent");
-            Assert.True(declared.Success && shader.Spirv != null, $"{pixel.Name}: {shader.NoModuleReason}\n{shader.Glsl}");
+            Assert.True(shader.Spirv != null, $"{pixel.Name}: {shader.NoModuleReason}");
             uint[] words = [.. shader.Spirv.Chunk(4).Select(word => BinaryPrimitives.ReadUInt32LittleEndian(word))];
             var found = new List<uint>();
             for (int at = 5; at < words.Length; at += (int)(words[at] >> 16))
@@ -109,9 +110,9 @@ public sealed partial class SpirvDirectParityTests
                 }
             }
 
-            uint expected = declared.Groups[1].Value switch { "rgba16f" => 2, "rgba8" => 4, "rgba16ui" => 31, _ => 0 };
+            uint expected = pixel.Hints.ColorFormat != Halves ? 4u : shader.FetchesRawWords ? 31u : 2u; // rgba8, rgba16ui, rgba16f
             Assert.Equal([expected], found);
-            formats.Add(declared.Groups[1].Value);
+            formats.Add(expected);
         }
 
         Assert.Equal(3, formats.Count);
@@ -136,13 +137,12 @@ public sealed partial class SpirvDirectParityTests
                     foreach (ulong remap in new[] { 0ul, swapped })
                     {
                         ShaderHints hints = new([], [(0, 4, 0)], 0, VaryingMask: mask, TexcoordRemap: remap);
-                        string glsl = Direct(gxp, hints, s_options).Glsl;
+                        SpirvReader module = Reader(Direct(gxp, hints, s_options));
                         for (int location = 1; location <= 13; location++)
                         {
-                            string name = location switch { 1 => "v_Color0", 2 => "v_Color1", 3 => "v_Fog", _ => $"v_TexCoord{location - 4}" };
-                            int writes = Regex.Count(glsl, $@"^ *{name} = ", RegexOptions.Multiline);
+                            int writes = module.StoresTo($"out{location}").Count();
                             bool read = mask == 0 || (mask & (1u << location)) != 0;
-                            Assert.True(writes == (read ? 1 : 0), $"{name} written {writes} times (outputs {outputs:X} {coordinates:X}, mask {mask:X}, remap {remap:X})\n{glsl}");
+                            Assert.True(writes == (read ? 1 : 0), $"out{location} written {writes} times (outputs {outputs:X} {coordinates:X}, mask {mask:X}, remap {remap:X})");
                         }
                     }
                 }

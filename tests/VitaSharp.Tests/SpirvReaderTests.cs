@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
 using VitaSharp.Core.Gxm.Shader;
@@ -288,10 +289,10 @@ public sealed partial class SpirvDirectParityTests
         Assert.Equal($"float4({string.Join(", ", products)})", reader.SourceOf("out0"));
     }
 
-    /// <summary>The banks in the order <see cref="ShaderGenerator"/> gives them to <see cref="SpirvEmitter"/>: each bank's
-    /// array is as long as the one of the same name in the GLSL, and the register words are stored in the same order.</summary>
+    /// <summary>The banks in the order <see cref="ShaderGenerator"/> gives them to <see cref="SpirvEmitter"/>: the first five
+    /// private variables, each an array of vectors with room for every register word the program names.</summary>
     [Fact]
-    public void TheBanksAreTheOnesOfTheGlsl()
+    public void TheBanksAreTheFirstFivePrivateArrays()
     {
         var seen = new HashSet<string>(StringComparer.Ordinal);
         GeneratedShader vertex = ShaderGenerator.Generate(new GxpProgram(RendererTextureTests.VertexGxp(), 0x81000000), new ShaderHints([], [(0, 4, 9)], 0, false, 0), s_options, spirvDirect: true);
@@ -299,29 +300,32 @@ public sealed partial class SpirvDirectParityTests
         foreach (GeneratedShader shader in s_basePrograms.Select(BaseShader).Concat(memory).Append(vertex))
         {
             SpirvReader reader = Reader(shader);
-            SpirvInstruction[] variables = [.. reader.Find(SpirvOp.Variable).Where(variable => variable.Operands[0] == (uint)SpirvStorage.Private)];
-            foreach (SpirvInstruction variable in variables.Take(5))
+            SpirvInstruction[] banks = [.. reader.Find(SpirvOp.Variable).Where(variable => variable.Operands[0] == (uint)SpirvStorage.Private).Take(5)];
+            Assert.Equal(["pa", "sa", "r", "o", "fi"], banks.Select(variable => reader.NameOf(variable.Result)));
+            var sizes = new Dictionary<string, int>(StringComparer.Ordinal);
+            foreach (SpirvInstruction variable in banks)
             {
-                uint pointee = reader.Definition(variable.Type).Operands[1];
-                Assert.Matches($@"vec4 {reader.NameOf(variable.Result)}\[{reader.TypeName(pointee)["float4[".Length..^1]}\]", shader.Glsl);
+                Match array = Regex.Match(reader.TypeName(reader.Definition(variable.Type).Operands[1]), @"^float4\[(\d+)\]$");
+                Assert.True(array.Success, reader.NameOf(variable.Result));
+                sizes.Add(reader.NameOf(variable.Result), int.Parse(array.Groups[1].ValueSpan, CultureInfo.InvariantCulture));
             }
 
-            string[] glsl = [.. GlslStore().Matches(shader.Glsl[shader.Glsl.IndexOf("void main()", StringComparison.Ordinal)..]).Select(match => match.Groups[1].Value)];
-            string[] spirv = [.. reader.Find(SpirvOp.Store).Select(store => reader.Place(store.Operands[0])).Where(place => RegisterWord().IsMatch(place))];
-            Assert.Equal(WithoutRepeats(glsl), WithoutRepeats(spirv));
-            seen.UnionWith(spirv.Select(place => place[..place.IndexOf('[', StringComparison.Ordinal)]));
+            foreach (SpirvInstruction access in reader.Find(SpirvOp.AccessChain))
+            {
+                Match word = RegisterWord().Match(reader.Place(access.Result));
+                if (word.Success)
+                {
+                    Assert.InRange(int.Parse(word.Groups[2].ValueSpan, CultureInfo.InvariantCulture), 0, sizes[word.Groups[1].Value] - 1);
+                }
+            }
+
+            seen.UnionWith(reader.Find(SpirvOp.Store).Select(store => RegisterWord().Match(reader.Place(store.Operands[0]))).Where(word => word.Success).Select(word => word.Groups[1].Value));
         }
 
         Assert.Equal(["fi", "o", "pa", "r", "sa"], seen.Order(StringComparer.Ordinal));
-
-        // a word copied behind a bounds test is one line of GLSL and two stores
-        static IEnumerable<string> WithoutRepeats(string[] words) => words.Where((word, i) => i == 0 || words[i - 1] != word);
     }
 
-    [GeneratedRegex(@"^\s*((?:pa|sa|r|o|fi)\[\d+\]\.[xyzw]) = ", RegexOptions.Multiline)]
-    private static partial Regex GlslStore();
-
-    [GeneratedRegex(@"^(?:pa|sa|r|o|fi)\[\d+\]\.[xyzw]$")]
+    [GeneratedRegex(@"^(pa|sa|r|o|fi)\[(\d+)\]\.[xyzw]$")]
     private static partial Regex RegisterWord();
 
     /// <summary>The pixel is read and written inside the critical section, in this order; a discard that depends on the

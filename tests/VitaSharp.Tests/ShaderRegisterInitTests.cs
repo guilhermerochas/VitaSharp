@@ -1,6 +1,4 @@
-using System.Text.RegularExpressions;
 using VitaSharp.Core.Gxm.Shader;
-using Xunit.Abstractions;
 
 namespace VitaSharp.Tests;
 
@@ -12,7 +10,7 @@ namespace VitaSharp.Tests;
 /// pause menu: skinned glass shards drawn somewhere else on every run). So every bank starts at zero, in both stages.
 /// </summary>
 [Collection("guest")]
-public sealed class ShaderRegisterInitTests(ITestOutputHelper output)
+public sealed class ShaderRegisterInitTests
 {
     /// <summary>The register banks the generator declares (primary/secondary attributes, temporaries, outputs, internal
     /// registers, predicates, index registers).</summary>
@@ -47,42 +45,11 @@ public sealed class ShaderRegisterInitTests(ITestOutputHelper output)
             && module.Describe(instruction.Operands[1]) == $"{module.Variables()[bank]}({zero})";
     }
 
-    /// <summary>The same in the GLSL, for a program the translator does not write as SPIR-V: an initializer at its
-    /// declaration, or a zeroing of the whole array before the program's first instruction.</summary>
-    private static bool Initialized(string glsl, string bank)
-    {
-        Match declaration = Regex.Match(glsl, $@"^(vec4|bool|int) {bank}\[(\d+)\]( = [^;]+)?;", RegexOptions.Multiline);
-        Assert.True(declaration.Success, $"no declaration of {bank}");
-        if (declaration.Groups[3].Success)
-        {
-            return true;
-        }
-
-        int main = glsl.IndexOf("void main() {", StringComparison.Ordinal);
-        int firstInstruction = glsl.IndexOf("    // 0: ", main, StringComparison.Ordinal);
-        string preamble = firstInstruction < 0 ? glsl[main..] : glsl[main..firstInstruction];
-        if (preamble.Contains($"for (int k = 0; k < {bank}.length(); k++) {bank}[k] = ", StringComparison.Ordinal))
-        {
-            return true;
-        }
-
-        int count = int.Parse(declaration.Groups[2].Value, System.Globalization.CultureInfo.InvariantCulture);
-        for (int i = 0; i < count; i++)
-        {
-            if (!preamble.Contains($"{bank}[{i}] = ", StringComparison.Ordinal))
-            {
-                return false;
-            }
-        }
-
-        return true;
-    }
-
     [Fact]
     public void EveryRegisterBankStartsDefinedInBothStages()
     {
         int vertex = 0, fragment = 0;
-        List<string> undefined = [], byGlsl = [];
+        List<string> undefined = [];
         foreach ((string name, GxpProgram program, ShaderHints hints) in ShaderGeneratorVersionTests.Cases())
         {
             GeneratedShader generated;
@@ -92,7 +59,7 @@ public sealed class ShaderRegisterInitTests(ITestOutputHelper output)
             }
             catch (Exception)
             {
-                // programs the translator rejects produce no shader, in either form
+                // programs the translator rejects produce no shader, with a module or without
                 Assert.ThrowsAny<Exception>(() => ShaderGenerator.Generate(program, hints));
                 continue;
             }
@@ -106,13 +73,8 @@ public sealed class ShaderRegisterInitTests(ITestOutputHelper output)
                 fragment++;
             }
 
-            SpirvReader? module = generated.Spirv == null ? null : SpirvReader.Read(generated.Spirv);
-            if (module == null)
-            {
-                Assert.False(string.IsNullOrEmpty(generated.NoModuleReason), name);
-                byGlsl.Add($"{name}: {generated.NoModuleReason}");
-            }
-
+            Assert.True(generated.Spirv != null, $"{name}: {generated.NoModuleReason}");
+            var module = SpirvReader.Read(generated.Spirv);
             foreach (string bank in s_banks)
             {
                 // a fragment program's output registers keep what the tile holds (TileWord1: the word an earlier
@@ -122,7 +84,7 @@ public sealed class ShaderRegisterInitTests(ITestOutputHelper output)
                     continue;
                 }
 
-                if (!(module == null ? Initialized(generated.Glsl, bank) : Initialized(module, bank)))
+                if (!Initialized(module, bank))
                 {
                     undefined.Add($"{name}: {bank}");
                 }
@@ -130,7 +92,6 @@ public sealed class ShaderRegisterInitTests(ITestOutputHelper output)
         }
 
         Assert.True(vertex > 0 && fragment > 0, $"cases: {vertex} vertex, {fragment} fragment");
-        output.WriteLine($"{byGlsl.Count} of {vertex + fragment} not translated: {string.Join("; ", byGlsl)}");
         Assert.True(undefined.Count == 0, $"{undefined.Count} register banks start undefined, e.g. {string.Join("; ", undefined.Take(8))}");
     }
 

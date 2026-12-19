@@ -238,10 +238,12 @@ public sealed partial class SpirvDirectParityTests
     public void TheBufferPointerAndThePointCoordinateAreWrittenAsValidSpirv()
     {
         GeneratedShader pointer = Direct(PointerFragmentGxp(), new ShaderHints([], [], 0, false, 0), s_options);
-        Assert.True(pointer.Glsl.Contains("(int(ub[", StringComparison.Ordinal), pointer.Glsl);
         AssertValid(pointer);
+        string[] lines = Reader(pointer).Lines();
+        Assert.True(lines.Any(line => line.Contains("IAdd(Bitcast<int>(set0.b1[", StringComparison.Ordinal)), string.Join('\n', lines));
         GeneratedShader point = Direct(PointCoordinateGxp(), new ShaderHints([], [], 0, false, 0), s_options);
-        Assert.Contains("vec4(gl_PointCoord, 0.0, 1.0)", point.Glsl, StringComparison.Ordinal);
         AssertValid(point);
+        SpirvReader module = Reader(point);
+        Assert.Equal(["PointCoord.x", "PointCoord.y", "0", "1"], "xyzw".Select(component => module.Source(module.StoresTo($"pa[0].{component}").First().Operands[1])));
     }
 }

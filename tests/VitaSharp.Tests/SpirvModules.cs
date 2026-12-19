@@ -87,6 +87,42 @@ internal static class SpirvModules
         return [.. lines];
     }
 
+    /// <summary>The branches of a module by kind, the kinds it has: the ifs, the ifs with an else, the jumps out of a loop and
+    /// to its next round (the end of its body is one) and the drops: <c>if 2, break 1, continue 2</c>.</summary>
+    public static string Branches(this SpirvReader reader)
+    {
+        uint[] ends = [.. reader.Find(SpirvOp.LoopMerge).Select(loop => loop.Operands[0])];
+        uint[] rounds = [.. reader.Find(SpirvOp.LoopMerge).Select(loop => loop.Operands[1])];
+        int alone = 0, withElse = 0;
+        foreach (SpirvInstruction selection in reader.Find(SpirvOp.SelectionMerge))
+        {
+            SpirvInstruction branch = reader.Instructions[selection.Position + 1];
+            if (branch.Op != SpirvOp.BranchConditional)
+            {
+                continue;
+            }
+
+            uint merge = selection.Operands[0], otherwise = branch.Operands[2];
+            SpirvInstruction first = reader.Instructions[reader.Definition(otherwise).Position + 1];
+            if (otherwise == merge || (first.Op == SpirvOp.Branch && first.Operands[0] == merge))
+            {
+                alone++;
+            }
+            else
+            {
+                withElse++;
+            }
+        }
+
+        uint[] jumps = [.. reader.Find(SpirvOp.Branch).Select(jump => jump.Operands[0])];
+        (string Name, int Count)[] kinds =
+        [
+            ("if", alone), ("if-else", withElse), ("break", jumps.Count(ends.Contains)), ("continue", jumps.Count(rounds.Contains)),
+            ("discard", reader.Find(SpirvOp.Kill).Count()),
+        ];
+        return string.Join(", ", kinds.Where(kind => kind.Count > 0).Select(kind => $"{kind.Name} {kind.Count}"));
+    }
+
     /// <summary>The position's z of the program's clip position <paramref name="clip"/>: screen z = z * scale + offset * w,
     /// affine in clip space.</summary>
     public static string ScreenDepth(string clip) =>

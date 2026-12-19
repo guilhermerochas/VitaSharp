@@ -211,6 +211,8 @@ public sealed class ShaderGeneratorVersionTests
     [InlineData(ShaderGenerator.FarPlaneClip.Hardware, RecordedHardwareSpirvHash)]
     public void SpirvChangesOnlyWithAGeneratorVersionBump(ShaderGenerator.FarPlaneClip farPlane, string recorded)
     {
+        Assert.False(ShaderGenerator.DebugOverridesActive, "VITASHARP_DEBUG_TEX0 / debug overrides change the shaders: run without them");
+        Assert.True(ShaderGenerator.GeneratorVersion == RecordedVersion, $"GeneratorVersion is {ShaderGenerator.GeneratorVersion}, the hashes were recorded for {RecordedVersion}: record them again");
         string hash = SpirvHash(farPlane);
         Assert.True(hash == recorded, $"the SPIR-V of the synthetic programs changed ({farPlane}: hash {hash}, recorded {recorded} for version {RecordedVersion}): "
             + "if the change is intended, bump ShaderGenerator.GeneratorVersion and record its new value and the hash");
@@ -225,12 +227,12 @@ public sealed class ShaderGeneratorVersionTests
         try
         {
             CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
-            string invariant = TranslationHash();
+            string invariant = SpirvHash(ShaderGenerator.FarPlaneClip.ClipDistance);
             CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("pt-BR");
-            string portuguese = TranslationHash();
+            string portuguese = SpirvHash(ShaderGenerator.FarPlaneClip.ClipDistance);
             CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("de-DE");
             Assert.Equal(invariant, portuguese);
-            Assert.Equal(invariant, TranslationHash());
+            Assert.Equal(invariant, SpirvHash(ShaderGenerator.FarPlaneClip.ClipDistance));
         }
         finally
         {

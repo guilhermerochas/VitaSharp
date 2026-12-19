@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using System.Text.RegularExpressions;
 using VitaSharp.Core.Gxm.Shader;
 
 namespace VitaSharp.Tests;
@@ -94,8 +95,11 @@ public sealed partial class SpirvDirectParityTests
             {
                 ShaderGenerator.DeviceOptions options = s_options with { PerSampleFramebufferFetch = perSample };
                 GeneratedShader shader = Direct(pixel.Gxp, pixel.Hints, options);
-                Assert.True(shader.Spirv != null, $"{pixel}: {shader.NoModuleReason}\n{shader.Glsl}");
-                Assert.Contains(pixel.Glsl, shader.Glsl, StringComparison.Ordinal);
+                Assert.True(shader.Spirv != null, $"{pixel}: {shader.NoModuleReason}");
+                string[] access = PixelAccessPrograms.Access(shader);
+                string[] missing = [.. pixel.Shown.Where(text => !access.Any(line => line.Contains(text, StringComparison.Ordinal)))];
+                Assert.True(missing.Length == 0, $"{pixel}: no {string.Join("; ", missing)} in\n{string.Join('\n', access)}");
+                Assert.True(access.Any(line => Regex.IsMatch(line, pixel.Pattern)), $"{pixel}: no {pixel.Pattern} in\n{string.Join('\n', access)}");
                 string name = PixelScene(pixel, perSample);
                 (FrozenShaders.Scene scene, byte[] frozen) = FrozenPixelAccess(family, name, pixel.Gxp, pixel.Hints, options, shader);
                 Assert.Equal($"{name}\n{PixelAccess(frozen)}", $"{name}\n{PixelAccess(shader.Spirv)}");

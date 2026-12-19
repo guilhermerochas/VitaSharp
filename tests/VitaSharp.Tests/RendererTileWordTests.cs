@@ -68,8 +68,8 @@ public sealed class RendererTileWordTests(GuestMemoryFixture fx)
         var hints = new ShaderHints([], [], 0, false, OutputUchar4);
         GeneratedShader written = ShaderGenerator.Generate(writer, hints);
         GeneratedShader read = ShaderGenerator.Generate(reader, hints);
-        Assert.True((written.TileWord1 & TileWord1Use.Writes) != 0, written.Glsl);
-        Assert.True((read.TileWord1 & TileWord1Use.Reads) != 0, read.Glsl);
+        Assert.True((written.TileWord1 & TileWord1Use.Writes) != 0, string.Join("; ", written.Warnings));
+        Assert.True((read.TileWord1 & TileWord1Use.Reads) != 0, string.Join("; ", read.Warnings));
         var kept = PixelModule.Of(writer, hints with { TileWord1 = true });
         Assert.Equal(["float4 out0", "uint out1"], kept.Outputs);
         Assert.Equal("Bitcast<uint>(o[0].y)", kept.LastValue("out1")); // the word as it is, beside the converted colour

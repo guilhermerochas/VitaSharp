@@ -164,6 +164,15 @@ public sealed partial class SpirvDirectParityTests
         }
     }
 
+    /// <summary>A field of 10 bits is taken with its sign, or a value is cut to 10 bits.</summary>
+    private static bool ReadsOrWritesC10(SpirvReader module) =>
+        module.Find(SpirvOp.BitFieldSExtract).Any(field => module.ConstantBits(field.Operands[2]) == 10)
+        || module.Find(SpirvOp.BitwiseAnd).Any(cut => module.ConstantBits(cut.Operands[0]) == 0x3FF || module.ConstantBits(cut.Operands[1]) == 0x3FF);
+
+    /// <summary>The position is divided by the resolution multiplier and taken as unsigned integers.</summary>
+    private static bool ReadsTheGuestPixel(SpirvReader module) => module.Find(SpirvOp.ConvertFToU).Select(whole => module.Describe(whole.Result))
+        .Any(text => text.Contains("FragCoord.x", StringComparison.Ordinal) && text.Contains($"rinfo[{(int)RenderInfoField.ResMultiplier}]", StringComparison.Ordinal));
+
     private static (string Name, ulong[] Code)[] AllColourPrograms() => [.. ColourPrograms(), .. C10PackPrograms(), .. PixelRegisterPrograms()];
 
     /// <summary>Every factor, operation, modifier, write mask and repeat of the colour instructions, with U8 and C10 operands,
@@ -177,21 +186,22 @@ public sealed partial class SpirvDirectParityTests
         {
             byte[] gxp = FlowGxp(code);
             GeneratedShader shader = Direct(gxp, s_noHints, s_options);
-            string family = name.Split(' ')[0];
-            string expected = family switch
-            {
-                "SOP2" or "SOP2M" or "SOP3" => name.Contains("C10", StringComparison.Ordinal) ? "ackC10(" : "bitfieldInsert(",
-                "VPCK" => "ackC10(",
-                _ => "uvec2(gl_FragCoord.xy / rinfo.res_multiplier)",
-            };
-            Assert.Contains(expected, shader.Glsl[shader.Glsl.IndexOf("void main()", StringComparison.Ordinal)..], StringComparison.Ordinal);
             Assert.DoesNotContain(shader.Warnings, warning => warning.Contains("selector", StringComparison.Ordinal) || warning.Contains("special", StringComparison.Ordinal));
             Assert.Equal(ShaderGenerator.Generate(new GxpProgram(gxp, 0x81000000), s_noHints, s_options).Glsl, shader.Glsl);
             modules.Add((name, shader));
             if (shader.Spirv == null)
             {
                 refused.Add($"{name}: {shader.NoModuleReason}");
+                continue;
             }
+
+            SpirvReader module = Reader(shader);
+            Assert.True(name.Split(' ')[0] switch
+            {
+                "SOP2" or "SOP2M" or "SOP3" => name.Contains("C10", StringComparison.Ordinal) ? ReadsOrWritesC10(module) : module.Find(SpirvOp.BitFieldInsert).Any(),
+                "VPCK" => ReadsOrWritesC10(module),
+                _ => ReadsTheGuestPixel(module),
+            }, $"{name}: not the operations of its group\n{string.Join('\n', module.Lines())}");
         }
 
         // compared as F32 the registers are denormals, which a driver may flush: not drawn
@@ -217,8 +227,8 @@ public sealed partial class SpirvDirectParityTests
         foreach (byte[] gxp in s_iteratedColourPrograms)
         {
             GeneratedShader shader = Direct(gxp, s_noHints, s_options);
-            Assert.Contains("pa[0].y = packC10(", shader.Glsl, StringComparison.Ordinal);
             AssertValid(shader);
+            Assert.Contains(Reader(shader).ValuesOf("pa[0].y"), value => value.Contains("1023u", StringComparison.Ordinal)); // packed in fields of 10 bits
         }
     }
 

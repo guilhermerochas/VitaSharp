@@ -211,24 +211,26 @@ public sealed partial class SpirvDirectParityTests(GuestMemoryFixture fx)
         Assert.Equal(!uncheckedLoads, Opcodes(shader.Spirv!).Contains((uint)SpirvOp.ArrayLength));
     }
 
-    /// <summary>What needs the GLSL compiler (the relaxed half precision) keeps the GLSL and says why; without the option there is
-    /// neither. The read of three coordinates without symbols, which GLSL does not have and was left to it, is a cube read
-    /// with a module: only the sampler's declaration differs from the GLSL of the other path.</summary>
+    /// <summary>What has no module (the relaxed half precision) says why; a translation that was not asked for one has neither.
+    /// The read of three coordinates without symbols is a cube read with a module.</summary>
     [Fact]
-    public void AnythingElseStaysGlslWithItsReason()
+    public void AnythingElseHasNoModuleAndSaysWhy()
     {
-        // three coordinates and no name: the GLSL of the other path declares a 2D texture, which has no such read
+        const uint Cube = 3;
+        // three coordinates and no name
         GxpProgram sampling = new(TextureReadPrograms.Fragment([TextureReadPrograms.Smp(dimensions: 3)], halves: false), 0x81000000);
         ShaderHints hints = TextureReadPrograms.Hints((uint)TexBase.U8U8U8U8);
         GeneratedShader direct = ShaderGenerator.Generate(sampling, hints, s_options, spirvDirect: true);
         AssertValid(direct);
         Assert.Null(direct.NoModuleReason);
         Assert.Empty(direct.Warnings);
+        SpirvReader cube = Reader(direct);
+        Assert.Equal(Cube, Assert.Single(cube.Find(SpirvOp.TypeImage)).Operands[1]); // its dimensionality
+        SpirvInstruction read = Assert.Single(cube.Find(SpirvOp.ImageSampleImplicitLod));
+        Assert.Equal("float3", cube.TypeName(cube.Definition(read.Operands[1]).Type));
         GeneratedShader plain = ShaderGenerator.Generate(sampling, hints, s_options);
         Assert.Null(plain.Spirv);
         Assert.Null(plain.NoModuleReason);
-        Assert.Contains("uniform sampler2D ftex3;", plain.Glsl, StringComparison.Ordinal);
-        Assert.Equal(plain.Glsl.Replace("uniform sampler2D ftex3;", "uniform samplerCube ftex3;", StringComparison.Ordinal), direct.Glsl);
 
         GxpProgram halves = new(TextureReadPrograms.Fragment([TextureReadPrograms.Smp()], halves: true), 0x81000000);
         ShaderGenerator.DeviceOptions relaxed = s_options with { RelaxHalfPrecision = true };
@@ -237,7 +239,6 @@ public sealed partial class SpirvDirectParityTests(GuestMemoryFixture fx)
         Assert.Equal("half precision", kept.NoModuleReason);
         GeneratedShader plainHalves = ShaderGenerator.Generate(halves, hints, relaxed);
         Assert.Null(plainHalves.NoModuleReason);
-        Assert.Equal(plainHalves.Glsl, kept.Glsl);
     }
 
     /// <summary>The part of the shader pack's key that says what wrote the module: the value that the direct path has always had,

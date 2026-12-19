@@ -194,6 +194,31 @@ public sealed class CapturedProgramFilesTests(GuestMemoryFixture fx)
         Assert.Equal("FAILED, not translated (a reason)", ShaderOrigins.Describe(failed: true, ShaderOrigin.None, refused));
     }
 
+    /// <summary>Whatever the translator makes of a program, the capture has either its module or the reason there is none.</summary>
+    [Fact]
+    public void EveryTranslationHasAModuleOrAReasonTheCaptureWrites()
+    {
+        int modules = 0, refused = 0;
+        ShaderGenerator.DeviceOptions plain = ShaderGenerator.CaptureDeviceOptions() with { RelaxHalfPrecision = false };
+        foreach (ShaderGenerator.DeviceOptions options in new[] { plain, plain with { RelaxHalfPrecision = true } })
+        {
+            foreach ((GxpProgram program, ShaderHints hints) in TextureReadPrograms.All())
+            {
+                GeneratedShader shader = ShaderGenerator.Generate(program, hints, options, spirvDirect: true);
+                Assert.NotEqual(shader.Spirv == null, shader.NoModuleReason == null);
+                bool failed = shader.Spirv == null;
+                string origin = ShaderOrigins.Describe(failed, ShaderOrigins.Of(shader), shader);
+                Assert.Contains(shader.NoModuleReason ?? "translated", origin, StringComparison.Ordinal);
+                string listing = UsseListing.Write(program, hints.Key(), origin, !failed, shader.Warnings);
+                Assert.Contains("origin: " + origin, listing, StringComparison.Ordinal);
+                modules += failed ? 0 : 1;
+                refused += failed ? 1 : 0;
+            }
+        }
+
+        Assert.True(modules > 0 && refused > 0, $"{modules} modules, {refused} refused");
+    }
+
     private static void Trace(HleHarness h, VulkanRenderer renderer, string dir, Action draw)
     {
         DiagnosticCaptureResult? trace = null;

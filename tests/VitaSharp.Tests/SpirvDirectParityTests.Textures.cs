@@ -12,11 +12,12 @@ namespace VitaSharp.Tests;
 /// <summary>Texture reads: every GLSL function the translator samples with, over textures with mipmaps.</summary>
 public sealed partial class SpirvDirectParityTests
 {
-    /// <param name="Function">the GLSL it is there for</param>
+    /// <param name="Instruction">the texture instruction it is there for, with its image operands (<see cref="Interface"/>)</param>
     /// <param name="Z">z of the triangle, the third texture coordinate</param>
     /// <param name="Ws">w of its vertices, the fourth</param>
-    private sealed record TextureCase(string Name, string Function, byte[] Gxp, TexBase Format = TexBase.U8U8U8U8, bool Cube = false, float Z = 0.5f, float[]? Ws = null,
-        bool InVertex = false)
+    /// <param name="Coordinate">how the coordinate read ends, when the program does not give all of it</param>
+    private sealed record TextureCase(string Name, string Instruction, byte[] Gxp, TexBase Format = TexBase.U8U8U8U8, bool Cube = false, float Z = 0.5f, float[]? Ws = null,
+        bool InVertex = false, string? Coordinate = null)
     {
         public Drawing Drawing => new(Gxp, Format, Cube, Z, Ws ?? [1, 1, 1], InVertex);
     }
@@ -28,35 +29,35 @@ public sealed partial class SpirvDirectParityTests
 
     private static readonly TextureCase[] s_textureCases =
     [
-        new("2D", "texture(", Read(Smp())),
-        new("2D in halves", "texture(", Read(Smp(format: 2), TextureReadPrograms.F16)),
-        new("2D in unsigned bytes", "texture(", Read(Smp(format: 0), TextureReadPrograms.U8)),
-        new("2D in signed bytes", "texture(", Read(Smp(format: 0), S8), TexBase.S8S8S8S8),
-        new("2D in unsigned shorts", "texture(", Read(Smp(format: 0), TextureReadPrograms.U16), TexBase.U16U16U16U16),
-        new("2D in signed shorts", "texture(", Read(Smp(format: 0), TextureReadPrograms.S16), TexBase.S16S16S16S16),
-        new("2D of halves", "texture(", Read(Smp(format: 0), TextureReadPrograms.F16), TexBase.F16F16F16F16),
-        new("2D of one component", "texture(", Read(Smp()), TexBase.U8),
-        new("1D", ", 0.0)", Read(Smp(dimensions: 1))),
-        new("bias", ", pa[0].z)", Read(Smp(level: 1, levelRegister: 2)), Z: 1.3f, Ws: [2, 3, 2.5f]),
-        new("level", "textureLod(", Read(Smp(level: 2, levelRegister: 2)), Z: 1.3f, Ws: [2, 3, 2.5f]),
-        new("gradients", "textureGrad(", Read(Smp(level: 3)), Z: 0.01f, Ws: [0.02f, 0.1f, 0.05f]),
-        new("cube", "texture(", Read(Smp(dimensions: 3), cube: true), Cube: true),
-        new("cube level", "textureLod(", Read(Smp(dimensions: 3, level: 2, levelRegister: 2), cube: true), Cube: true, Z: 1.3f, Ws: [2, 3, 2.5f]),
-        new("cube gradients", "textureGrad(", Read(Smp(dimensions: 3, level: 3), cube: true), Cube: true, Z: 0.01f, Ws: [0.02f, 0.1f, 0.05f]),
-        new("cube with two coordinates", ", 1.0)", Read(Smp(), cube: true), Cube: true),
-        new("gather", "textureGather(", Read(Smp(mode: 1))),
-        new("gather of one component", "textureGather(", Read(Smp(mode: 1, format: 2), TextureReadPrograms.F16), TexBase.U8),
-        new("gather from a cube", "textureGather(", Read(Smp(dimensions: 3, mode: 1), cube: true), Cube: true),
-        new("gather weights", "textureSize(", Read(Smp(mode: 3, format: 2), TextureReadPrograms.F16, register: 2), TexBase.U8, Ws: [1, 3, 2]),
-        new("level query", "textureQueryLod(", Read(Smp(mode: 2), TextureReadPrograms.U8), Ws: [1, 3, 2]),
-        new("level query of a cube", "textureQueryLod(", Read(Smp(dimensions: 3, mode: 2), TextureReadPrograms.U8, cube: true), Cube: true, Z: 1.3f, Ws: [2, 3, 2.5f]),
-        new("input read", "texture(", Fragment([], halves: false, input: 0xF000)),
-        new("input read in halves", "texture(", Fragment([], halves: true, input: 0xF000, storeType: 2)),
-        new("input read in bytes", "texture(", Fragment([ToHalves(TextureReadPrograms.U8, 0)], halves: true, input: 0xF000, storeType: 0)),
-        new("input read over w", "textureProj(", Fragment([], halves: false, input: 0xF200), Ws: [1, 3, 2]),
-        new("input read over z", "textureProj(", Fragment([], halves: false, input: 0xF300)),
-        new("input read of a cube", "texture(", Fragment([], halves: false, cube: true, input: 0xF000), Cube: true),
-        new("vertex program", "texture(", Vertex(), InVertex: true),
+        new("2D", "ImageSampleImplicitLod 0", Read(Smp())),
+        new("2D in halves", "ImageSampleImplicitLod 0", Read(Smp(format: 2), TextureReadPrograms.F16)),
+        new("2D in unsigned bytes", "ImageSampleImplicitLod 0", Read(Smp(format: 0), TextureReadPrograms.U8)),
+        new("2D in signed bytes", "ImageSampleImplicitLod 0", Read(Smp(format: 0), S8), TexBase.S8S8S8S8),
+        new("2D in unsigned shorts", "ImageSampleImplicitLod 0", Read(Smp(format: 0), TextureReadPrograms.U16), TexBase.U16U16U16U16),
+        new("2D in signed shorts", "ImageSampleImplicitLod 0", Read(Smp(format: 0), TextureReadPrograms.S16), TexBase.S16S16S16S16),
+        new("2D of halves", "ImageSampleImplicitLod 0", Read(Smp(format: 0), TextureReadPrograms.F16), TexBase.F16F16F16F16),
+        new("2D of one component", "ImageSampleImplicitLod 0", Read(Smp()), TexBase.U8),
+        new("1D", "ImageSampleImplicitLod 0", Read(Smp(dimensions: 1)), Coordinate: ", 0)"),
+        new("bias", "ImageSampleImplicitLod 1", Read(Smp(level: 1, levelRegister: 2)), Z: 1.3f, Ws: [2, 3, 2.5f]),
+        new("level", "ImageSampleExplicitLod 2", Read(Smp(level: 2, levelRegister: 2)), Z: 1.3f, Ws: [2, 3, 2.5f]),
+        new("gradients", "ImageSampleExplicitLod 4", Read(Smp(level: 3)), Z: 0.01f, Ws: [0.02f, 0.1f, 0.05f]),
+        new("cube", "ImageSampleImplicitLod 0", Read(Smp(dimensions: 3), cube: true), Cube: true),
+        new("cube level", "ImageSampleExplicitLod 2", Read(Smp(dimensions: 3, level: 2, levelRegister: 2), cube: true), Cube: true, Z: 1.3f, Ws: [2, 3, 2.5f]),
+        new("cube gradients", "ImageSampleExplicitLod 4", Read(Smp(dimensions: 3, level: 3), cube: true), Cube: true, Z: 0.01f, Ws: [0.02f, 0.1f, 0.05f]),
+        new("cube with two coordinates", "ImageSampleImplicitLod 0", Read(Smp(), cube: true), Cube: true, Coordinate: ", 1)"),
+        new("gather", "ImageGather 0", Read(Smp(mode: 1))),
+        new("gather of one component", "ImageGather 0", Read(Smp(mode: 1, format: 2), TextureReadPrograms.F16), TexBase.U8),
+        new("gather from a cube", "ImageGather 0", Read(Smp(dimensions: 3, mode: 1), cube: true), Cube: true),
+        new("gather weights", "ImageQuerySizeLod 0", Read(Smp(mode: 3, format: 2), TextureReadPrograms.F16, register: 2), TexBase.U8, Ws: [1, 3, 2]),
+        new("level query", "ImageQueryLod 0", Read(Smp(mode: 2), TextureReadPrograms.U8), Ws: [1, 3, 2]),
+        new("level query of a cube", "ImageQueryLod 0", Read(Smp(dimensions: 3, mode: 2), TextureReadPrograms.U8, cube: true), Cube: true, Z: 1.3f, Ws: [2, 3, 2.5f]),
+        new("input read", "ImageSampleImplicitLod 0", Fragment([], halves: false, input: 0xF000)),
+        new("input read in halves", "ImageSampleImplicitLod 0", Fragment([], halves: true, input: 0xF000, storeType: 2)),
+        new("input read in bytes", "ImageSampleImplicitLod 0", Fragment([ToHalves(TextureReadPrograms.U8, 0)], halves: true, input: 0xF000, storeType: 0)),
+        new("input read over w", "ImageSampleProjImplicitLod 0", Fragment([], halves: false, input: 0xF200), Ws: [1, 3, 2]),
+        new("input read over z", "ImageSampleProjImplicitLod 0", Fragment([], halves: false, input: 0xF300)),
+        new("input read of a cube", "ImageSampleImplicitLod 0", Fragment([], halves: false, cube: true, input: 0xF000), Cube: true),
+        new("vertex program", "ImageSampleExplicitLod 2", Vertex(), InVertex: true),
     ];
 
     private static GeneratedShader Translate(TextureCase read) => ShaderGenerator.Generate(new GxpProgram(read.Gxp, 0x81000000), Hints((uint)read.Format), s_options, spirvDirect: true);
@@ -129,8 +130,15 @@ public sealed partial class SpirvDirectParityTests
             foreach (TextureCase read in reads)
             {
                 GeneratedShader shader = Translate(read);
-                Assert.True(shader.Spirv != null, $"{read.Name}: {shader.NoModuleReason}\n{shader.Glsl}");
-                Assert.Contains(read.Function, shader.Glsl[shader.Glsl.IndexOf("void main", StringComparison.Ordinal)..]);
+                Assert.True(shader.Spirv != null, $"{read.Name}: {shader.NoModuleReason}");
+                Assert.Contains(read.Instruction, Interface(shader.Spirv));
+                if (read.Coordinate != null)
+                {
+                    SpirvReader module = Reader(shader);
+                    SpirvInstruction sample = Assert.Single(module.Find(SpirvOp.ImageSampleImplicitLod));
+                    Assert.EndsWith(read.Coordinate, module.Source(sample.Operands[1]), StringComparison.Ordinal);
+                }
+
                 modules.Add((read, scene.Spirv(new GxpProgram(read.Gxp, 0x81000000), Hints((uint)read.Format), shader), shader));
             }
 

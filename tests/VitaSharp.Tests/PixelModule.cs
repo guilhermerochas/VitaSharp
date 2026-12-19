@@ -40,6 +40,9 @@ internal sealed partial class PixelModule
     public static PixelModule Of(GxpProgram program, ShaderHints hints) =>
         new(ShaderGenerator.Generate(program, hints, ShaderGenerator.CaptureDeviceOptions(), spirvDirect: true));
 
+    /// <summary>The module of a program already translated.</summary>
+    public static PixelModule Of(GeneratedShader shader) => new(shader);
+
     /// <summary>The first <paramref name="words"/> words of the output register, unconverted, as the raw output of a surface
     /// with components of <paramref name="bits"/> bits (32 or 16).</summary>
     public static string RawWords(int words, int bits)

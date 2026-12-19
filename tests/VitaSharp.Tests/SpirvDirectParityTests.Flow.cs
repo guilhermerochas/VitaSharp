@@ -79,31 +79,32 @@ public sealed partial class SpirvDirectParityTests
     /// <summary>Predicate 0 (x) or 1 (y): the rounds are past the pixel's limit.</summary>
     private static ulong PastLimit(uint predicate, uint round = Round) => Compare(predicate, round, Test.Greater, Limit, predicate);
 
-    /// <summary>The programs by name, with the GLSL each must have.</summary>
-    private static readonly Dictionary<string, (string Glsl, ulong[] Code)> s_flowPrograms = new(StringComparer.Ordinal)
+    /// <summary>The programs by name, with the branches (<see cref="SpirvModules.Branches"/>) and the conditions each must
+    /// have.</summary>
+    private static readonly Dictionary<string, (string Branches, string[] Shown, ulong[] Code)> s_flowPrograms = new(StringComparer.Ordinal)
     {
-        ["conditional break"] = ("if (p[0]) break;", Flow(s_nextRound, s_halve, PastLimit(0), Branch(6, 8, 0), Branch(7, 3), s_output)),
-        ["break, code after it"] = (" break;", Flow(s_nextRound, s_halve, Branch(5, 8), s_halveRedAndBlue, Branch(7, 3), s_output)),
-        ["conditional continue"] = ("if (p[1]) continue;", Flow(s_nextRound, PastLimit(0), Branch(5, 10, 0), PastLimit(1), Branch(7, 3, 1), s_halve, Branch(9, 3), s_output)),
-        ["continue in a branch"] = (" continue;", Flow(s_nextRound, PastLimit(1), Branch(5, 7, 1), Branch(6, 3), s_halve, PastLimit(0), Branch(9, 11, 0), Branch(10, 3), s_output)),
-        ["nested loops"] = ("if (p[1]) break;", Flow(s_nextRound, s_innerRoundIsZero, s_nextInnerRound, s_halve, PastLimit(1, InnerRound), Branch(8, 10, 1), Branch(9, 5), PastLimit(0), Branch(11, 13, 0), Branch(12, 3), s_output)),
-        ["if and else in a loop"] = ("} else {", Flow(s_nextRound, PastLimit(1), Branch(5, 8, 1), s_halve, Branch(7, 9), s_halveRedAndBlue, PastLimit(0), Branch(10, 12, 0), Branch(11, 3), s_output)),
-        ["if and else that both leave"] = ("} else {", Flow(s_nextRound, s_halve, Compare(0, Round, Test.Less, Limit, 0), Branch(6, 8, 0), Branch(7, 11), s_halve, s_halveRedAndBlue, Branch(10, 3), s_output)),
-        ["conditional discard"] = ("if (!p[0]) {", Flow(Compare(0, Round, Test.Less, Colour, 0), Kill(0), s_output)),
-        ["discard"] = (" discard;", Flow(Kill(), s_output)),
-        ["discard in a loop"] = (" discard;", Flow(s_nextRound, s_halve, Compare(1, Round, Test.LessOrEqual, Limit, 1), Kill(1), PastLimit(0), Branch(8, 10, 0), Branch(9, 3), s_output)),
-        ["test of nothing"] = ("p[0] = true;", Flow(Compare(0, Round, Test.Always, Limit, 0), Kill(0), s_output)),
-        ["not equal with NaN"] = ("inversesqrt(pa[0].x)", Flow(CompareResult(0, 5, Test.NotEqual, 0), Kill(0), s_output)),
-        ["equal with NaN"] = ("inversesqrt(pa[0].x)", Flow(CompareResult(0, 5, Test.Equal, 0), Kill(0), s_output)),
-        ["less or equal with NaN"] = ("inversesqrt(pa[0].x)", Flow(CompareResult(0, 5, Test.LessOrEqual, 0), Kill(0), s_output)),
-        ["greater with NaN"] = ("inversesqrt(pa[0].x)", Flow(CompareResult(0, 5, Test.Greater, 0), Kill(0), s_output)),
-        ["greater or equal"] = (">= ", Flow(CompareResult(0, 13, Test.GreaterOrEqual, 1), Kill(0), s_output)),
-        ["signed less"] = (" < ", Flow(CompareIntegers(true, Test.Less), Kill(0), s_output)),
-        ["signed greater or equal"] = (" >= ", Flow(CompareIntegers(true, Test.GreaterOrEqual), Kill(0), s_output)),
-        ["unsigned greater"] = (" > ", Flow(CompareIntegers(false, Test.Greater), Kill(0), s_output)),
-        ["unsigned less or equal"] = (" <= ", Flow(CompareIntegers(false, Test.LessOrEqual), Kill(0), s_output)),
-        ["integers equal"] = (" == ", Flow(CompareIntegers(false, Test.Equal), Kill(0), s_output)),
-        ["integers different"] = (" != ", Flow(CompareIntegers(true, Test.NotEqual), Kill(0), s_output)),
+        ["conditional break"] = ("if 1, break 1, continue 1", ["if p[0]"], Flow(s_nextRound, s_halve, PastLimit(0), Branch(6, 8, 0), Branch(7, 3), s_output)),
+        ["break, code after it"] = ("break 1", ["0.5"], Flow(s_nextRound, s_halve, Branch(5, 8), s_halveRedAndBlue, Branch(7, 3), s_output)),
+        ["conditional continue"] = ("if 2, break 1, continue 2", ["if p[0]", "if p[1]"], Flow(s_nextRound, PastLimit(0), Branch(5, 10, 0), PastLimit(1), Branch(7, 3, 1), s_halve, Branch(9, 3), s_output)),
+        ["continue in a branch"] = ("if 2, break 1, continue 2", ["FOrdGreaterThan("], Flow(s_nextRound, PastLimit(1), Branch(5, 7, 1), Branch(6, 3), s_halve, PastLimit(0), Branch(9, 11, 0), Branch(10, 3), s_output)),
+        ["nested loops"] = ("if 2, break 2, continue 2", ["if p[1]"], Flow(s_nextRound, s_innerRoundIsZero, s_nextInnerRound, s_halve, PastLimit(1, InnerRound), Branch(8, 10, 1), Branch(9, 5), PastLimit(0), Branch(11, 13, 0), Branch(12, 3), s_output)),
+        ["if and else in a loop"] = ("if 1, if-else 1, break 1, continue 1", ["FOrdGreaterThan("], Flow(s_nextRound, PastLimit(1), Branch(5, 8, 1), s_halve, Branch(7, 9), s_halveRedAndBlue, PastLimit(0), Branch(10, 12, 0), Branch(11, 3), s_output)),
+        ["if and else that both leave"] = ("if-else 1, break 1, continue 1", ["FOrdLessThan("], Flow(s_nextRound, s_halve, Compare(0, Round, Test.Less, Limit, 0), Branch(6, 8, 0), Branch(7, 11), s_halve, s_halveRedAndBlue, Branch(10, 3), s_output)),
+        ["conditional discard"] = ("if 1, discard 1", ["if LogicalNot(p[0])", "FOrdLessThan("], Flow(Compare(0, Round, Test.Less, Colour, 0), Kill(0), s_output)),
+        ["discard"] = ("discard 1", [], Flow(Kill(), s_output)),
+        ["discard in a loop"] = ("if 2, break 1, continue 1, discard 1", ["FOrdLessThanEqual("], Flow(s_nextRound, s_halve, Compare(1, Round, Test.LessOrEqual, Limit, 1), Kill(1), PastLimit(0), Branch(8, 10, 0), Branch(9, 3), s_output)),
+        ["test of nothing"] = ("if 1, discard 1", ["p[0] = true"], Flow(Compare(0, Round, Test.Always, Limit, 0), Kill(0), s_output)),
+        ["not equal with NaN"] = ("if 1, discard 1", ["InverseSqrt(pa[0].x)", "FUnordNotEqual("], Flow(CompareResult(0, 5, Test.NotEqual, 0), Kill(0), s_output)),
+        ["equal with NaN"] = ("if 1, discard 1", ["InverseSqrt(pa[0].x)", "FOrdEqual("], Flow(CompareResult(0, 5, Test.Equal, 0), Kill(0), s_output)),
+        ["less or equal with NaN"] = ("if 1, discard 1", ["InverseSqrt(pa[0].x)", "FOrdLessThanEqual("], Flow(CompareResult(0, 5, Test.LessOrEqual, 0), Kill(0), s_output)),
+        ["greater with NaN"] = ("if 1, discard 1", ["InverseSqrt(pa[0].x)", "FOrdGreaterThan("], Flow(CompareResult(0, 5, Test.Greater, 0), Kill(0), s_output)),
+        ["greater or equal"] = ("if 1, discard 1", ["FOrdGreaterThanEqual("], Flow(CompareResult(0, 13, Test.GreaterOrEqual, 1), Kill(0), s_output)),
+        ["signed less"] = ("if 1, discard 1", ["SLessThan("], Flow(CompareIntegers(true, Test.Less), Kill(0), s_output)),
+        ["signed greater or equal"] = ("if 1, discard 1", ["SGreaterThanEqual("], Flow(CompareIntegers(true, Test.GreaterOrEqual), Kill(0), s_output)),
+        ["unsigned greater"] = ("if 1, discard 1", ["UGreaterThan("], Flow(CompareIntegers(false, Test.Greater), Kill(0), s_output)),
+        ["unsigned less or equal"] = ("if 1, discard 1", ["ULessThanEqual("], Flow(CompareIntegers(false, Test.LessOrEqual), Kill(0), s_output)),
+        ["integers equal"] = ("if 1, discard 1", ["IEqual("], Flow(CompareIntegers(false, Test.Equal), Kill(0), s_output)),
+        ["integers different"] = ("if 1, discard 1", ["INotEqual("], Flow(CompareIntegers(true, Test.NotEqual), Kill(0), s_output)),
     };
 
     public static TheoryData<string> FlowPrograms => [.. s_flowPrograms.Keys];
@@ -138,11 +139,11 @@ public sealed partial class SpirvDirectParityTests
 
     private static void AssertValid(GeneratedShader shader, string name = "")
     {
-        Assert.True(shader.Spirv != null, $"{name} not translated: {shader.NoModuleReason}\n{shader.Glsl}");
+        Assert.True(shader.Spirv != null, $"{name} not translated: {shader.NoModuleReason}");
         if (Validator() is { } validator)
         {
             string error = Validate(validator, shader.Spirv!);
-            Assert.True(error.Length == 0, $"{name} {error}\n{shader.Glsl}");
+            Assert.True(error.Length == 0, $"{name} {error}");
         }
     }
 
@@ -163,10 +164,13 @@ public sealed partial class SpirvDirectParityTests
     [MemberData(nameof(FlowPrograms))]
     public void ControlFlowIsWrittenAsValidSpirv(string name)
     {
-        (string glsl, ulong[] code) = s_flowPrograms[name];
+        (string branches, string[] shown, ulong[] code) = s_flowPrograms[name];
         GeneratedShader shader = Direct(FlowGxp(code), new ShaderHints([], [], 0, false, 0), s_options);
-        Assert.Contains(glsl, shader.Glsl[shader.Glsl.IndexOf("void main()", StringComparison.Ordinal)..], StringComparison.Ordinal);
         AssertValid(shader);
+        SpirvReader module = Reader(shader);
+        Assert.Equal(branches, module.Branches());
+        string[] lines = module.Lines();
+        Assert.All(shown, text => Assert.Contains(lines, line => line.Contains(text, StringComparison.Ordinal)));
     }
 
     /// <summary>shaderc decides what a discard is (kill, terminate or demote): derivatives and stores after it depend on it.</summary>
@@ -189,11 +193,16 @@ public sealed partial class SpirvDirectParityTests
         byte[] gxp = FlowGxp([s_colourIsCoordinate, s_output]);
         ShaderHints plain = new([], [], 0, false, 0);
         GeneratedShader farPlane = Direct(gxp, plain, s_options with { FarPlane = ShaderGenerator.FarPlaneClip.Discard });
-        Assert.Contains("if (v_FarClip < 0.0) discard;", farPlane.Glsl, StringComparison.Ordinal);
         AssertValid(farPlane);
+        SpirvReader farModule = Reader(farPlane);
+        Assert.Equal("FOrdLessThan(in14, 0)", farModule.ConditionOf(Assert.Single(farModule.Discards())));
         GeneratedShader planes = Direct(gxp, plain with { FragmentClip = ShaderGenerator.FragmentClipFar | 0x1F }, s_options);
-        Assert.Contains("return v_FarClip < 0.0 || v_ClipPlanes0.x < 0.0 || v_ClipPlanes0.y < 0.0 || v_ClipPlanes0.z < 0.0 || v_ClipPlanes0.w < 0.0 || v_ClipPlanes1.x < 0.0;", planes.Glsl, StringComparison.Ordinal);
         AssertValid(planes);
+        // the far plane, then the five user planes
+        string beyondAny = new[] { "in14", "in15.x", "in15.y", "in15.z", "in15.w", "in0.x" }.Select(distance => $"FOrdLessThan({distance}, 0)")
+            .Aggregate((before, next) => $"LogicalOr({before}, {next})");
+        SpirvReader planesModule = Reader(planes);
+        Assert.Equal(beyondAny, planesModule.ConditionOf(Assert.Single(planesModule.Discards())));
         GeneratedShader vertex = ShaderGenerator.Generate(ShaderGlslSnapshotTests.CodeProgram([Kill()], fragment: false), plain, s_options, spirvDirect: true);
         AssertValid(vertex);
         Assert.Null(vertex.NoModuleReason);

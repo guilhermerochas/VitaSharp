@@ -307,12 +307,10 @@ internal sealed partial class FrozenShaders
         return kept.ToArray();
     }
 
-    /// <summary>The compiler of a recording.</summary>
-    internal static byte[] Compile(GeneratedShader shader)
-    {
-        using var compiler = new GlslCompiler();
-        return compiler.Compile(shader.Glsl, shader.IsVertex, out string? error) ?? throw new InvalidOperationException(error ?? "no SPIR-V");
-    }
+    /// <summary>What a recording is offered: there is no GLSL any more, so only the translator's own module, which a recording
+    /// refuses (<see cref="NotGlslang"/>). A reference that is missing is told, and the ones recorded stay.</summary>
+    internal static byte[] Compile(GeneratedShader shader) =>
+        shader.Spirv ?? throw new InvalidOperationException(shader.NoModuleReason ?? "no SPIR-V");
 
     /// <summary>The reference of one scene, for <see cref="VulkanRendererOptions.ReferenceSpirv"/>.</summary>
     /// <param name="options">the generator options of both sides of the comparison, whatever the GPU of the run has</param>

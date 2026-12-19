@@ -26,18 +26,35 @@ public class RtReinterpretTests
         Assert.Equal(GxmFormats.BaseOf(fmt), GxmFormats.BaseOf(fmt | hint));
     }
 
-    [Fact]
-    public void HelperFetchesTheNativeTexelsCopy()
+    /// <summary>The module of a program that samples a target reinterpreted at scale <paramref name="scale"/>.</summary>
+    private static SpirvReader Module(int scale, int ratio)
     {
-        string scaled = ShaderGenerator.RtFetchHelper("rtfetch_ftex0", "ftex0", ShaderGenerator.RtReinterpretHint(3, 2));
-        Assert.Contains("vec4 rtfetch_ftex0(vec2 uv)", scaled);
-        Assert.Contains("vec2(sz / 3)", scaled);
-        Assert.Contains("ivec2((t.x / 2 * 3 + sub.x) * 2 + t.x % 2, t.y * 3 + sub.y)", scaled);
-        Assert.Contains("texelFetch(ftex0,", scaled);
-        Assert.DoesNotContain("texture(", scaled);
+        byte[] gxp = TextureReadPrograms.Fragment([TextureReadPrograms.Smp()], halves: false);
+        return SpirvModules.Read(new GxpProgram(gxp, 0x81000000), TextureReadPrograms.Hints(0x0C000000 | ShaderGenerator.RtReinterpretHint(scale, ratio)));
+    }
+
+    [Fact]
+    public void TheReadFetchesTheNativeTexelsCopy()
+    {
+        SpirvReader scaled = Module(3, 2);
+        SpirvInstruction fetch = Assert.Single(scaled.Find(SpirvOp.ImageFetch));
+        Assert.DoesNotContain(scaled.Instructions, instruction => instruction.Op is >= SpirvOp.ImageSampleImplicitLod and <= SpirvOp.ImageSampleProjImplicitLod);
+        Assert.NotEmpty(scaled.Find(SpirvOp.DPdx));
+        Assert.NotEmpty(scaled.Find(SpirvOp.DPdy));
+        // the size of the native surface: the texture's over the scale
+        Assert.Contains(scaled.Find(SpirvOp.SDiv), size => scaled.Describe(size.Result) is string text
+            && text.Contains("ImageQuerySizeLod(", StringComparison.Ordinal) && text.Contains("int2(3)", StringComparison.Ordinal));
+        // texel.x / 2 * 3 + sub.x, times 2, plus texel.x % 2
+        string texel = scaled.Describe(fetch.Operands[1], depth: 100);
+        foreach (string part in new[] { "SMod(", ", 2), 3)", "SDiv(" })
+        {
+            Assert.Contains(part, texel, StringComparison.Ordinal);
+        }
+
         // a native-size alias read by a scaled scene: only the native texel
-        string native = ShaderGenerator.RtFetchHelper("rtfetch_ftex1", "ftex1", ShaderGenerator.RtReinterpretHint(1, 2));
-        Assert.Contains("return texelFetch(ftex1, t, 0);", native);
-        Assert.DoesNotContain("sub", native);
+        SpirvReader native = Module(1, 2);
+        Assert.Single(native.Find(SpirvOp.ImageFetch));
+        Assert.DoesNotContain(native.Instructions, instruction => instruction.Op is >= SpirvOp.ImageSampleImplicitLod and <= SpirvOp.ImageSampleProjImplicitLod);
+        Assert.Empty(native.Find(SpirvOp.SMod));
     }
 }

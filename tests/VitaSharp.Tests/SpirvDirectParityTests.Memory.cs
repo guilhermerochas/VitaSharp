@@ -260,15 +260,19 @@ public sealed partial class SpirvDirectParityTests
     [GeneratedRegex(@"^\s*layout\([^)]*\bset = (\d+), binding = (\d+)", RegexOptions.Multiline | RegexOptions.CultureInvariant)]
     private static partial Regex BindingDeclaration();
 
-    /// <summary>The GLSL check of <see cref="EveryBindingIsOneVariableWithVectorLoads"/> sees a second view of a binding.</summary>
+    /// <summary>The check of <see cref="EveryBindingIsOneVariableWithVectorLoads"/> sees a second view of a binding.</summary>
     [Fact]
     public void ASecondViewOfABindingIsTold()
     {
-        string glsl = Direct(s_memoryPrograms["mapped four words at offset 0x10, word 0"], s_noHints, s_options with { VectorLoads = true }).Glsl;
-        Assert.Empty(SharedBindings(glsl));
-        Match first = BindingDeclaration().Match(glsl);
-        string second = $"layout(std430, set = {first.Groups[1].Value}, binding = {first.Groups[2].Value}) readonly buffer View {{ uvec4 view[]; }};\n";
-        Assert.Equal($"set {first.Groups[1].Value} binding {first.Groups[2].Value} x2", Assert.Single(SharedBindings(glsl.Insert(first.Index, "\n" + second))));
+        const uint Decorate = 71, FourWords = 4u << 16, BindingDecoration = 33, DescriptorSetDecoration = 34, View = uint.MaxValue;
+        byte[] module = Direct(s_memoryPrograms["mapped four words at offset 0x10, word 0"], s_noHints, s_options with { VectorLoads = true }).Spirv!;
+        Assert.Empty(SharedBindings(module));
+        List<uint[]> decorations = Operands(module, Decorate);
+        uint[] binding = decorations.First(operands => operands[1] == BindingDecoration);
+        uint[] set = decorations.First(operands => operands[0] == binding[0] && operands[1] == DescriptorSetDecoration);
+        uint[] second = [FourWords | Decorate, View, DescriptorSetDecoration, set[2], FourWords | Decorate, View, BindingDecoration, binding[2]];
+        byte[] shared = [.. module, .. second.SelectMany(word => BitConverter.GetBytes(word))];
+        Assert.Equal($"set {set[2]} binding {binding[2]} x2", Assert.Single(SharedBindings(shared)));
     }
 
     /// <summary>The (set, binding) pairs decorated on more than one variable of a module.</summary>
@@ -311,14 +315,17 @@ public sealed partial class SpirvDirectParityTests
         return found;
     }
 
-    /// <summary>The device that lowers dynamic indexing reads and writes the indexed registers through a switch, in the module
-    /// as in the GLSL helpers.</summary>
+    /// <summary>The device that lowers dynamic indexing reads and writes the indexed registers through a switch, which names the
+    /// component by a constant.</summary>
     [Fact]
     public void LoweredDynamicIndexingIsWrittenAsSpirv()
     {
         GeneratedShader shader = Direct(s_memoryPrograms["index 0x1: written and read"], s_noHints, s_options with { LowerDynamicIndexing = true });
         Assert.True(shader.Spirv != null, shader.NoModuleReason);
-        Assert.Contains("dynW_r(", shader.Glsl, StringComparison.Ordinal);
+        SpirvReader module = Reader(shader);
+        Assert.NotEmpty(module.Find(SpirvOp.Switch));
+        string[] indexed = [.. module.Find(SpirvOp.Store).Select(store => module.Place(store.Operands[0])).Where(place => place.StartsWith("r[ShiftRightArithmetic(", StringComparison.Ordinal))];
+        Assert.Equal(["x", "y", "z", "w"], indexed.Select(place => place[(place.LastIndexOf('.') + 1)..]).Distinct());
     }
 
     /// <summary>Draws the programs with the frozen modules and with the translator's own, both with the generator options of

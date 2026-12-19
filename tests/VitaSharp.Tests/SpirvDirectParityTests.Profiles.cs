@@ -107,7 +107,7 @@ public sealed partial class SpirvDirectParityTests
                 if (validator != null && validated.Add(Convert.ToHexString(SHA256.HashData(shader.Spirv))))
                 {
                     string error = Validate(validator, shader.Spirv);
-                    Assert.True(error.Length == 0, $"{profile}, {name}: {error}\n{shader.Glsl}");
+                    Assert.True(error.Length == 0, $"{profile}, {name}: {error}");
                 }
             }
         }

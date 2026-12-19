@@ -21,7 +21,7 @@ public sealed partial class SpirvDirectParityTests
     [Fact]
     public void EveryColourOutputIsWrittenAsValidSpirv()
     {
-        var texts = new HashSet<string>(StringComparer.Ordinal);
+        var colours = new HashSet<string>(StringComparer.Ordinal);
         foreach ((ParamType type, byte components) in new[] { (ParamType.U32, (byte)1), (ParamType.U32, (byte)2), (ParamType.F32, (byte)4), (ParamType.F16, (byte)4) })
         {
             foreach (uint format in s_colourFormats)
@@ -30,17 +30,29 @@ public sealed partial class SpirvDirectParityTests
                 {
                     GeneratedShader shader = Direct(OutputGxp(type, components), new ShaderHints([], [], format, FloatBitsOutput: floatBits), s_options);
                     AssertValid(shader, $"{type} x{components} format {format:X8} float bits {floatBits}");
-                    texts.UnionWith(shader.Glsl.Split('\n').Select(line => line.Trim()).Where(line => line.StartsWith("out_", StringComparison.Ordinal)));
+                    var module = PixelModule.Of(shader);
+                    colours.UnionWith(type == ParamType.U32 ? [module.Colour] : module.Reader.ValuesOf("out0"));
                 }
             }
         }
 
-        foreach (string line in new[] { "out_raw = raw_words;", "out_raw = uvec4(raw_words.x & 0xFFFFu, raw_words.x >> 16, raw_words.y & 0xFFFFu, raw_words.y >> 16);",
-            "out_raw = uvec4(raw_words.x & 0xFFu, (raw_words.x >> 8) & 0xFFu, (raw_words.x >> 16) & 0xFFu, raw_words.x >> 24);", "out_raw = floatBitsToUint(out_color);",
-            "out_color = vec4(out_color.aaa, out_color.a);", "out_color = vec4(out_color.ggg, out_color.a);", "out_color = vec4(max(out_color.rgb, vec3(0.0)), out_color.a);" })
+        // the raw words of one or two registers (this program's output is pa0) in fields of 32, 16 and 8 bits
+        foreach (int bits in new[] { 32, 16 })
         {
-            Assert.Contains(line, texts);
+            string[] raw = [.. new[] { 1, 2 }.Select(words => PixelModule.RawWords(words, bits).Replace("o[0]", "pa[0]", StringComparison.Ordinal))];
+            Assert.True(raw.Any(colours.Contains), $"no raw words of {bits} bits in\n{string.Join('\n', colours)}");
         }
+
+        const string Word = "Bitcast<uint>(pa[0].x)";
+        string[] expected =
+        [
+            $"uint4(BitwiseAnd({Word}, 255u), BitwiseAnd(ShiftRightLogical({Word}, 8), 255u), BitwiseAnd(ShiftRightLogical({Word}, 16), 255u), ShiftRightLogical({Word}, 24))",
+            "float4(pa[0].y, pa[0].y, pa[0].y, pa[0].w)", // the green of a one-component surface
+            "float4(FMax(pa[0].x, 0), FMax(pa[0].y, 0), FMax(pa[0].z, 0), pa[0].w)", // no negative colour
+        ];
+        Assert.All(expected, value => Assert.Contains(value, colours));
+        Assert.Contains(colours, value => value.StartsWith("Bitcast<uint4>(", StringComparison.Ordinal));
+        Assert.Contains(colours, value => value is "float4(pa[0].w, pa[0].w, pa[0].w, pa[0].w)" or "float4(pa[0].w)"); // the alpha of a one-component surface
     }
 
     [Fact]
@@ -48,7 +60,9 @@ public sealed partial class SpirvDirectParityTests
     {
         // MAD with the special register G16 (the facing) as a source (GlobalRegisterPixelTests)
         GeneratedShader shader = Direct(RendererMemoryStoreTests.BufferProgramGxp([(0xD08380049F834857 & ~0x7Ful) | 0x40 | 16], nativeColour: false), new ShaderHints([], [], 0, false, 0), s_options);
-        Assert.True(shader.Glsl.Contains("((gl_FrontFacing && rinfo.face_cull > 0.5) ? 1u : 0u)", StringComparison.Ordinal), shader.Glsl[shader.Glsl.IndexOf("void main", StringComparison.Ordinal)..]);
         AssertValid(shader);
+        string[] lines = Reader(shader).Lines();
+        string facing = $"Select(LogicalAnd(FrontFacing, FOrdGreaterThan(rinfo[{(int)RenderInfoField.FaceCull}], 0.5)), 1u, 0u)";
+        Assert.True(lines.Any(line => line.Contains(facing, StringComparison.Ordinal)), string.Join('\n', lines));
     }
 }
