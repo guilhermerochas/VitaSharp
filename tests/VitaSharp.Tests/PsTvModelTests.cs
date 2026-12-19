@@ -1,3 +1,4 @@
+using System.Reflection;
 using VitaSharp.Core.Capture;
 using VitaSharp.Core.Hle;
 using VitaSharp.Core.Hle.Modules;
@@ -516,6 +517,114 @@ public sealed class PsTvModelTests(GuestMemoryFixture fixture)
             Assert.Equal(2, harness.Module<Compat>().DisplayColorSpaceMode);
             Assert.Equal(0, Call(vsh, "sceAVConfigSetDisplayColorSpaceMode", 0));
             Assert.Equal(0u, harness.Module<Display>().HeadColorSpaceMode);
+        }
+    }
+
+    private const int CameraParam = unchecked((int)0x802E0000), CameraNotOpen = unchecked((int)0x802E0004),
+        CameraNoAttribute = unchecked((int)0x802E000C), CameraNotMounted = unchecked((int)0x802E0010);
+
+    /// <summary>SceCameraDummy 3.74, which a PS TV loads in SceCamera's place (read in the module, study only): the user
+    /// calls check the camera (0 or 1), the pointer and the structure's size (0x28..0x30 open, 0x18..0x48 read), else
+    /// 0x802E0000, and then answer 0x802E0010 with nothing written; the gain stays an unknown attribute.</summary>
+    [Fact]
+    public void APsTvHasNoCameras()
+    {
+        (HleHarness harness, _) = Make(ConsoleModel.PsTv, 1);
+        using (harness)
+        {
+            Camera camera = harness.Module<Camera>();
+            uint block = harness.Alloc(0x60);
+            foreach ((string function, uint smallest, uint largest) in new[] { ("sceCameraOpen", 0x28u, 0x30u), ("sceCameraRead", 0x18u, 0x48u) })
+            {
+                foreach (uint size in new[] { smallest, largest })
+                {
+                    GuestMemory.Fill(block, 0xAA, 0x60);
+                    GuestMemory.W32(block, size);
+                    Assert.Equal((function, size, CameraNotMounted), (function, size, Call(camera, function, 1, block)));
+                    Assert.All(GuestMemory.Span(block + 4, 0x5C).ToArray(), static value => Assert.Equal(0xAA, value));
+                }
+
+                foreach (uint size in new[] { smallest - 1, largest + 1 })
+                {
+                    GuestMemory.W32(block, size);
+                    Assert.Equal((function, size, CameraParam), (function, size, Call(camera, function, 1, block)));
+                }
+
+                Assert.Equal(CameraParam, Call(camera, function, 1, 0u));
+                GuestMemory.W32(block, largest);
+                Assert.Equal(CameraParam, Call(camera, function, 2, block));
+            }
+
+            foreach (string function in new[] { "sceCameraStart", "sceCameraStop", "sceCameraIsActive", "sceCameraClose" })
+            {
+                Assert.Equal((function, CameraNotMounted), (function, Call(camera, function, 0)));
+                Assert.Equal((function, CameraParam), (function, Call(camera, function, 2)));
+            }
+
+            foreach (string attribute in new[] { "Saturation", "Brightness", "Contrast", "Sharpness", "Reverse", "Effect", "EV", "Zoom",
+                "AntiFlicker", "ISO", "WhiteBalance", "Backlight", "Nightmode", "ExposureCeiling", "AutoControlHold", "ImageQuality",
+                "NoiseReduction", "SharpnessOff" })
+            {
+                GuestMemory.W32(block, 0xAAAAAAAA);
+                Assert.Equal((attribute, CameraNotMounted), (attribute, Call(camera, "sceCameraSet" + attribute, 0, 1)));
+                Assert.Equal((attribute, CameraNotMounted), (attribute, Call(camera, "sceCameraGet" + attribute, 0, block)));
+                Assert.Equal((attribute, CameraParam), (attribute, Call(camera, "sceCameraSet" + attribute, 2, 1)));
+                Assert.Equal((attribute, CameraParam), (attribute, Call(camera, "sceCameraGet" + attribute, 0, 0u)));
+                Assert.Equal(0xAAAAAAAAu, GuestMemory.R32(block));
+            }
+
+            Assert.Equal(CameraNotMounted, Call(camera, "sceCameraGetDeviceLocation", 0, block));
+            Assert.Equal(0xAAAAAAAAu, GuestMemory.R32(block));
+            Assert.Equal(CameraParam, Call(camera, "sceCameraGetDeviceLocation", 0, 0u));
+            Assert.Equal(CameraNoAttribute, Call(camera, "sceCameraSetGain", 0, 1));
+            Assert.Equal(CameraNoAttribute, Call(camera, "sceCameraGetGain", 0, block));
+            Assert.Contains("no cameras", CaptureContext.ModelLine(harness.Emu));
+        }
+    }
+
+    /// <summary>SceCameraDummy's kernel entries answer 0x802E0010 before they look at an argument; the suspend and resume steps
+    /// and the owner process are 0, and the plain word has no answer.</summary>
+    [Fact]
+    public void APsTvsCameraDriverHasNoCameras()
+    {
+        (HleHarness harness, _) = Make(ConsoleModel.PsTv, 1);
+        using (harness)
+        {
+            Camera camera = harness.Module<Camera>();
+            uint block = harness.Alloc(0x60);
+            int entries = 0;
+            foreach (MethodInfo method in typeof(Camera).GetMethods(BindingFlags.Instance | BindingFlags.NonPublic))
+            {
+                HleAttribute? entry = method.GetCustomAttributes<HleAttribute>().FirstOrDefault();
+                if (entry?.Library != "SceCameraForDriver" || method.ReturnType == typeof(void))
+                {
+                    continue;
+                }
+
+                object[] arguments = method.GetParameters().Select(parameter => parameter.ParameterType == typeof(int) ? (object)-1 : block).ToArray();
+                int expected = entry.Nid is 0x45EB69C9 or 0xF7A0C99F or 0xE81EADE1 ? 0 : CameraNotMounted;
+                Assert.Equal((method.Name, expected), (method.Name, Call(camera, method.Name, arguments)));
+                entries++;
+            }
+
+            Assert.Equal(24, entries); // the module's 25 less the one without an answer
+        }
+    }
+
+    [Fact]
+    public void TheHandheldKeepsItsCameras()
+    {
+        (HleHarness harness, _) = Make(ConsoleModel.Handheld, 1);
+        using (harness)
+        {
+            Camera camera = harness.Module<Camera>();
+            uint block = harness.Alloc(0x60);
+            GuestMemory.W32(block, 0x48);
+            Assert.Equal(CameraNotOpen, Call(camera, "sceCameraStart", 0));
+            Assert.Equal(CameraNotOpen, Call(camera, "sceCameraRead", 1, block));
+            Assert.Equal(CameraNotOpen, Call(camera, "sceCameraGetZoom", 0, block));
+            Assert.Equal(0, Call(camera, "sceCameraGetDeviceLocation", 0, block));
+            Assert.DoesNotContain("no cameras", CaptureContext.ModelLine(harness.Emu));
         }
     }
 
