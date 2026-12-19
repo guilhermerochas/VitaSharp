@@ -1210,7 +1210,7 @@ float packC10(vec3 c) {
         bool vertex = program.IsVertex;
         var input = ProgramInput.From(program);
         SpirvEmitter? direct = spirvDirect ? new SpirvEmitter { Vertex = vertex } : null;
-        var t = new UsseTranslator(program, direct);
+        var t = new UsseTranslator(program, direct) { FixesInvalidReads = spirvDirect };
         var result = new GeneratedShader { Glsl = "", IsVertex = vertex };
         var decl = new StringBuilder();
         string stagePrefix = vertex ? "vtex" : "ftex";
@@ -1268,6 +1268,7 @@ float packC10(vec3 c) {
 
         // ---- samplers
         var samplerVars = new Dictionary<uint, UsseTranslator.SamplerUse>();
+        uint unnamedCubes = spirvDirect ? program.UnnamedCubeSamplers : 0;
         UsseTranslator.SamplerUse SamplerFor(uint unit, bool cube)
         {
             if (samplerVars.TryGetValue(unit, out UsseTranslator.SamplerUse? s))
@@ -1276,7 +1277,9 @@ float packC10(vec3 c) {
             }
 
             uint fmt = unit < hints.TextureFormats.Length ? hints.TextureFormats[unit] : 0x0C000000;
-            bool reinterpreted = !vertex && !cube && (fmt & RtReinterpretFlag) != 0;
+            bool readsTarget = !vertex && (fmt & RtReinterpretFlag) != 0; // of a 2D surface
+            cube |= !readsTarget && unit < GxpProgram.TextureUnits && (unnamedCubes >> (int)unit & 1) != 0;
+            bool reinterpreted = readsTarget && !cube;
             s = new UsseTranslator.SamplerUse($"{stagePrefix}{unit}", unit, cube, GxmFormats.TextureComponentType(fmt), GxmFormats.TextureComponentCount(fmt), reinterpreted);
             samplerVars[unit] = s;
             if (reinterpreted)
@@ -1719,6 +1722,11 @@ float packC10(vec3 c) {
         sb.Append(t.Body);
         sb.AppendLine("}");
         foreach (string w in t.Warnings)
+        {
+            result.Warnings.Add(w);
+        }
+
+        foreach (string w in direct?.LeftOut ?? [])
         {
             result.Warnings.Add(w);
         }

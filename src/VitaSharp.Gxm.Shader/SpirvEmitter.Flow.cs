@@ -21,7 +21,6 @@ internal sealed partial class SpirvEmitter
     }
 
     private bool _usesPredicates;
-    private bool _discards;
 
     // while building
     private readonly Stack<Construct> _constructs = [];
@@ -48,12 +47,7 @@ internal sealed partial class SpirvEmitter
 
     private void RecordIf(Val condition)
     {
-        if (condition.Node == null)
-        {
-            NotCovered(condition);
-        }
-
-        _statements.Add(new Statement(StatementKind.If, Value: condition.Node));
+        _statements.Add(new Statement(StatementKind.If, Value: NodeOf(condition, 'b', 1)));
     }
 
     public void Else(bool sameLine = false)
@@ -94,7 +88,13 @@ internal sealed partial class SpirvEmitter
 
     public void Discard(Val? condition = null)
     {
-        _discards = true;
+        if (Vertex)
+        {
+            // neither GLSL nor SPIR-V has it: there is no fragment to remove
+            _leftOut.Add("KILL in a vertex program (left out)");
+            return;
+        }
+
         _glsl.Discard(condition);
         RecordJump(StatementKind.Discard, condition);
     }

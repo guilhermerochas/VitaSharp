@@ -32,13 +32,13 @@ internal sealed partial class SpirvEmitter
     public void AssignBySwitch(Bank bank, Val word, Val value)
     {
         _glsl.AssignBySwitch(bank, word, value);
-        if (word.Node is { Kind: 'i', Count: 1 } index && value.Node is { Kind: 'f', Count: 1 } stored)
+        if (word.Node is { Kind: 'i', Count: 1 } index)
         {
-            _statements.Add(new Statement(StatementKind.AssignBySwitch, new ShaderExpression(ShaderOp.SwitchedWord, 'f', 1, [index], (uint)bank), stored));
+            _statements.Add(new Statement(StatementKind.AssignBySwitch, new ShaderExpression(ShaderOp.SwitchedWord, 'f', 1, [index], (uint)bank), NodeOf(value, 'f', 1)));
         }
         else
         {
-            NotCovered(value.Node == null ? value : word);
+            LeaveOut(word);
         }
     }
 

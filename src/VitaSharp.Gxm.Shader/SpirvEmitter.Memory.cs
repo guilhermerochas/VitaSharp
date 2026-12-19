@@ -27,7 +27,7 @@ internal sealed partial class SpirvEmitter
         _storesNothing = condition.Node;
         if (condition.Node == null)
         {
-            NotCovered(condition);
+            LeaveOut(condition);
         }
     }
 
@@ -69,7 +69,7 @@ internal sealed partial class SpirvEmitter
         }
         else
         {
-            NotCovered(value.Node == null ? value : address);
+            LeaveOut(value.Node == null ? value : address); // no store: a wrong value would stay in the guest's memory
         }
     }
 
@@ -85,7 +85,7 @@ internal sealed partial class SpirvEmitter
         }
         else
         {
-            NotCovered(value.Node == null ? value : index);
+            LeaveOut(value.Node == null ? value : index);
         }
     }
 

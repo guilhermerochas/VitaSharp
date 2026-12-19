@@ -4,7 +4,9 @@ namespace VitaSharp.Core.Gxm.Shader;
 /// Keeps the operations behind the GLSL text and writes them as SPIR-V, the way glslang's unoptimised output has them
 /// (register banks as private arrays, a load and a store per statement), so the pixels are the same. The register banks'
 /// sizes are known only at the end of the translation: the statements are recorded and written by <see cref="Build"/>.
-/// What is only GLSL text is noted in <see cref="Unsupported"/>, the reasons the shader needs shaderc.
+/// What is only GLSL text by intent (<see cref="Raw"/>) is noted in <see cref="Unsupported"/>, the reasons the shader needs
+/// shaderc. Anything else with no operation does not cost the shader: it is left out, reads zero and is a warning
+/// (<see cref="LeftOut"/>).
 /// </summary>
 internal sealed partial class SpirvEmitter : IShaderEmitter
 {
@@ -43,6 +45,7 @@ internal sealed partial class SpirvEmitter : IShaderEmitter
     private readonly List<Statement> _statements = [];
     private readonly List<ShaderExpression> _temporaries = [];
     private readonly SortedSet<string> _notCovered = new(StringComparer.Ordinal);
+    private readonly SortedSet<string> _leftOut = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string> _textReasons = new(StringComparer.Ordinal); // GLSL of Text values, their reasons
     private int _clipDistances;
 
@@ -69,9 +72,12 @@ internal sealed partial class SpirvEmitter : IShaderEmitter
     /// <summary>Notes why the shader needs the GLSL compiler (each reason once).</summary>
     public void NotCovered(string reason) => _notCovered.Add(reason);
 
-    /// <summary>Notes why <paramref name="value"/> has no operation: the reasons of the <see cref="Text"/> values in it, or the
-    /// <see cref="Context"/>.</summary>
-    private void NotCovered(Val value)
+    /// <summary>The warnings about what the module does not have: the program's other instructions are all there.</summary>
+    public IReadOnlyCollection<string> LeftOut => _leftOut;
+
+    /// <summary>Notes that <paramref name="value"/> has no operation: the reasons of the <see cref="Text"/> values in it need the
+    /// GLSL compiler, anything else is left out of the module.</summary>
+    private void LeaveOut(Val value)
     {
         bool found = false;
         foreach ((string glsl, string reason) in _textReasons)
@@ -85,8 +91,41 @@ internal sealed partial class SpirvEmitter : IShaderEmitter
 
         if (!found)
         {
-            NotCovered(Context);
+            _leftOut.Add($"{Context}: a part with no operation is left out (0)");
         }
+    }
+
+    /// <summary>The operation of <paramref name="value"/> as <paramref name="count"/> components of <paramref name="kind"/>;
+    /// zero, with a warning, when it has none.</summary>
+    private ShaderExpression NodeOf(Val value, char kind, int count)
+    {
+        if (value.Node is { } node && node.Count == count && Fitted(node, kind) is { } fitted)
+        {
+            return fitted;
+        }
+
+        LeaveOut(value);
+        return Filled(0, kind, count);
+    }
+
+    /// <summary><paramref name="node"/> as <paramref name="kind"/>, with the conversions GLSL makes by itself (an integer to
+    /// float, an int to uint), or null when it has none for it.</summary>
+    private static ShaderExpression? Fitted(ShaderExpression node, char kind)
+    {
+        if (node.Kind == kind)
+        {
+            return node;
+        }
+
+        bool converts = (node.Kind, kind) is ('i', 'f') or ('u', 'f') or ('i', 'u');
+        return converts ? new ShaderExpression(ShaderOp.Convert, kind, node.Count, [node]) : null;
+    }
+
+    /// <summary>The constant with <paramref name="bits"/> in every component.</summary>
+    private static ShaderExpression Filled(uint bits, char kind, int count)
+    {
+        var scalar = new ShaderExpression(ShaderOp.Constant, kind, 1, [], bits);
+        return count <= 1 ? scalar : new ShaderExpression(ShaderOp.Splat, kind, count, [scalar]);
     }
 
     private static Val With(Val text, ShaderOp op, ShaderExpression[] args, uint data = 0, int index = 0) =>
@@ -114,11 +153,11 @@ internal sealed partial class SpirvEmitter : IShaderEmitter
     public Val Apply(ShaderOp op, char kind, int count, params ReadOnlySpan<Val> args)
     {
         Val text = _glsl.Apply(op, kind, count, args);
-        return Nodes(args) is { } nodes && !MixesTypes(op, args) ? With(text, op, nodes) : text;
+        return Nodes(args) is { } nodes && (!MixesTypes(op, args) || Unify(op, text, nodes)) ? With(text, op, nodes) : text;
     }
 
     /// <summary>GLSL spreads a scalar operand over a vector one, converts an int one to uint and takes the first component
-    /// in <c>int(vector)</c>: those are left to the GLSL compiler.</summary>
+    /// in <c>int(vector)</c>: SPIR-V wants those written (<see cref="Unify"/>).</summary>
     private static bool MixesTypes(ShaderOp op, ReadOnlySpan<Val> args)
     {
         if (op is ShaderOp.SignedShiftRight or ShaderOp.SignedSubtract)
@@ -147,10 +186,65 @@ internal sealed partial class SpirvEmitter : IShaderEmitter
         return false;
     }
 
+    /// <summary>Gives the operands of an operation that mixes types one kind and one count, as GLSL does; false when GLSL has no
+    /// such operation.</summary>
+    private static bool Unify(ShaderOp op, Val result, ShaderExpression[] nodes)
+    {
+        if (op is ShaderOp.SignedShiftRight or ShaderOp.SignedSubtract)
+        {
+            for (int i = 0; i < nodes.Length; i++)
+            {
+                nodes[i] = nodes[i].Count == 1 ? nodes[i] : new ShaderExpression(ShaderOp.Component, nodes[i].Kind, 1, [nodes[i]]);
+            }
+
+            return result.N == 1;
+        }
+
+        int first = op == ShaderOp.Select ? 1 : 0; // the condition keeps its kind
+        bool shift = op is ShaderOp.ShiftLeft or ShaderOp.ShiftRight; // so does the number of bits
+        int count = nodes.Max(node => node.Count);
+        char kind = nodes[first].Kind;
+        foreach (ShaderExpression node in nodes.AsSpan(first + 1))
+        {
+            kind = shift || Fitted(node, kind) != null ? kind : node.Kind;
+        }
+
+        bool compares = result.K == 'b';
+        if ((!compares && result.K != kind) || (op != ShaderOp.Dot && result.N != count))
+        {
+            return false;
+        }
+
+        for (int i = 0; i < nodes.Length; i++)
+        {
+            bool keepsKind = i < first || (shift && i > 0);
+            if ((keepsKind ? nodes[i] : Fitted(nodes[i], kind)) is not { } node || (node.Count != 1 && node.Count != count))
+            {
+                return false;
+            }
+
+            nodes[i] = node.Count == count ? node : new ShaderExpression(ShaderOp.Splat, node.Kind, count, [node]);
+        }
+
+        return true;
+    }
+
     public Val Convert(Val value, char kind)
     {
         Val text = _glsl.Convert(value, kind);
-        return value.Node is { Kind: not 'b' } node ? With(text, ShaderOp.Convert, [node]) : text;
+        if (value.Node is not { } node)
+        {
+            return text;
+        }
+
+        if (node.Kind != 'b')
+        {
+            return With(text, ShaderOp.Convert, [node]);
+        }
+
+        // a bool is the number 1 or 0
+        uint one = kind == 'f' ? BitConverter.SingleToUInt32Bits(1f) : 1;
+        return kind == 'b' ? text with { Node = node } : With(text, ShaderOp.Select, [node, Filled(one, kind, node.Count), Filled(0, kind, node.Count)]);
     }
 
     public Val Splat(Val scalar, int count)
@@ -162,9 +256,19 @@ internal sealed partial class SpirvEmitter : IShaderEmitter
     public Val Compose(IReadOnlyList<Val> components, char kind)
     {
         Val text = _glsl.Compose(components, kind);
-        if (Nodes([.. components]) is not { } nodes || !Array.TrueForAll(nodes, node => node.Count == 1 && node.Kind == kind))
+        if (Nodes([.. components]) is not { } nodes)
         {
             return text;
+        }
+
+        for (int i = 0; i < nodes.Length; i++)
+        {
+            if (nodes[i].Count != 1 || Fitted(nodes[i], kind) is not { } component)
+            {
+                return text;
+            }
+
+            nodes[i] = component;
         }
 
         return nodes.Length == 1 ? text with { Node = nodes[0] } : With(text, ShaderOp.Compose, nodes);
@@ -210,13 +314,13 @@ internal sealed partial class SpirvEmitter : IShaderEmitter
 
     private void Record(Val target, Val value)
     {
-        if (target.Node is { } to && value.Node is { } from && to.Kind == from.Kind && to.Count == from.Count)
+        if (target.Node is { } to)
         {
-            _statements.Add(new Statement(StatementKind.Assign, to, from));
+            _statements.Add(new Statement(StatementKind.Assign, to, NodeOf(value, to.Kind, to.Count)));
         }
         else
         {
-            NotCovered(value.Node == null ? value : target);
+            LeaveOut(target);
         }
     }
 
@@ -260,11 +364,6 @@ internal sealed partial class SpirvEmitter : IShaderEmitter
     public byte[]? Build(bool vertex, IReadOnlyDictionary<Bank, int> bankSizes, bool earlyTests = false)
     {
         const uint ShaderCapability = 1, ClipDistanceCapability = 32;
-        if (vertex && _discards)
-        {
-            NotCovered("discard in a vertex program");
-        }
-
         if (_notCovered.Count > 0)
         {
             return null;

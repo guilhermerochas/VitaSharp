@@ -182,6 +182,8 @@ public sealed unsafe partial class VulkanRenderer
         public ShaderOrigin Origin;
         public bool Failed;
         public ulong ProgramHash, HintKey;
+        /// <summary>The texture units the shader reads as cubes (<see cref="CubeSamplersOf"/>).</summary>
+        public uint CubeSamplers;
     }
 
     /// <summary>A translated shader: its module (default when translation failed) and the metadata the renderer needs.</summary>
@@ -741,6 +743,28 @@ public sealed unsafe partial class VulkanRenderer
     private static Func<DrawCommand, uint, ShaderHints> WithFragmentClipHints(Func<DrawCommand, uint, ShaderHints> plain, uint fragmentClip) =>
         (dd, extra) => plain(dd, extra) with { FragmentClip = fragmentClip };
 
+    /// <summary>The texture units a program's shader reads as cubes: the ones its parameters name and, in the SPIR-V the
+    /// translator writes, the ones a program without symbols reads with three coordinates (but for a unit with a
+    /// reinterpreted render target, which stays 2D), as ShaderGenerator declares them.</summary>
+    private uint CubeSamplersOf(GxmProgramInfo info, uint[]? rtBits)
+    {
+        if (!_spirvDirect)
+        {
+            return info.CubeSamplers;
+        }
+
+        uint unnamed = info.Program.UnnamedCubeSamplers;
+        for (int unit = 0; unnamed != 0 && unit < (rtBits?.Length ?? 0); unit++)
+        {
+            if ((rtBits![unit] & ShaderGenerator.RtReinterpretFlag) != 0)
+            {
+                unnamed &= ~(1u << unit);
+            }
+        }
+
+        return info.CubeSamplers | unnamed;
+    }
+
     private FsEntry GetFragmentShaderKeyed(DrawCommand d, GxmFragmentProgram gxmFragmentProgram, uint colorFormat, bool fetchInput, bool tileWord1, bool fetchSingle,
         bool floatBits = false, bool interlock = false, uint fragmentClip = 0)
     {
@@ -777,7 +801,7 @@ public sealed unsafe partial class VulkanRenderer
         }
 
         ModuleEntry moduleEntry = GetModule(gxmFragmentProgram.Info.Program, hk, hints, d, colorFormat);
-        fsEntry = new FsEntry { Module = moduleEntry.Module, Gen = moduleEntry.Gen, Origin = moduleEntry.Origin, Failed = moduleEntry.Module.Handle == 0 || moduleEntry.Gen == null, ProgramHash = gxmFragmentProgram.Info.Program.Hash, HintKey = hk };
+        fsEntry = new FsEntry { Module = moduleEntry.Module, Gen = moduleEntry.Gen, Origin = moduleEntry.Origin, Failed = moduleEntry.Module.Handle == 0 || moduleEntry.Gen == null, ProgramHash = gxmFragmentProgram.Info.Program.Hash, HintKey = hk, CubeSamplers = CubeSamplersOf(gxmFragmentProgram.Info, rtBits) };
         _fsCache[(gxmFragmentProgram, hk)] = fsEntry;
         _fNewShaders++;
         if (DebugMode.Enabled)
@@ -1475,8 +1499,8 @@ public sealed unsafe partial class VulkanRenderer
         _feedbackUsed = false;
         _feedbackAllowed = DepthFeedback && !drawState.Front.DepthWrite && SingleFetchPossible() && !_supersampled && SceneScale == 1
             && fs.Gen!.RawColorBits == 0 && fs.Gen.TileWord1 == 0;
-        DescriptorSet vSet = BuildTextureSet(_texLayoutV, d.VertexTextures, d.VertexProgram.Info.TexturesUsed, d.VertexProgram.Info.CubeSamplers);
-        DescriptorSet fSet = BuildTextureSet(_texLayoutF, d.FragmentTextures, d.FragmentProgram.Info.TexturesUsed, d.FragmentProgram.Info.CubeSamplers);
+        DescriptorSet vSet = BuildTextureSet(_texLayoutV, d.VertexTextures, d.VertexProgram.Info.TexturesUsed, CubeSamplersOf(d.VertexProgram.Info, null));
+        DescriptorSet fSet = BuildTextureSet(_texLayoutF, d.FragmentTextures, d.FragmentProgram.Info.TexturesUsed, fs.CubeSamplers);
         ProfMark(ProfPhase.TexSets);
         _feedbackAllowed = false;
         // programmable blending in a multisampled render pass reads the attachment itself (input attachment);

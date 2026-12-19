@@ -234,6 +234,94 @@ public sealed class GxpProgram
         return m;
     }
 
+    /// <summary>The texture units there are.</summary>
+    public const int TextureUnits = 16;
+
+    /// <summary>Bitmask of texture units (0..15) no parameter names (a program without symbols) that every SMP of the code
+    /// reads with three coordinates: cubes, the only GXM texture that has a third one (gxm.h: SceGxmTextureType is 2D or
+    /// CUBE).</summary>
+    public uint UnnamedCubeSamplers
+    {
+        get
+        {
+            // (computed once; two threads at the same time compute the same value)
+            if (_unnamedCubeSamplers < 0)
+            {
+                _unnamedCubeSamplers = (int)FindUnnamedCubeSamplers();
+            }
+
+            return (uint)_unnamedCubeSamplers;
+        }
+    }
+
+    private int _unnamedCubeSamplers = -1;
+
+    private uint FindUnnamedCubeSamplers()
+    {
+        const int DependentSamplerContainer = 19;
+        if (DependentSamplers.Count == 0)
+        {
+            return 0;
+        }
+
+        int baseWord = ContainerByIndex(DependentSamplerContainer)?.BaseSaOffset ?? 0;
+        uint cubes = 0, flat = 0;
+        AddSamplersByCoordinates(PrimaryProgramStart, (int)PrimaryInstrCount, baseWord, ref cubes, ref flat);
+        AddSamplersByCoordinates(SecondaryProgramStart, SecondaryInstrCount, baseWord, ref cubes, ref flat);
+        foreach (GxpParameter parameter in Parameters)
+        {
+            if (parameter.Category == ParamCategory.Sampler && parameter.ResourceIndex < TextureUnits)
+            {
+                flat |= 1u << (int)parameter.ResourceIndex;
+            }
+        }
+
+        return cubes & ~flat;
+    }
+
+    /// <summary>Adds the units the SMP instructions name by the secondary attribute that holds the texture's state:
+    /// "11100pppsn-ymrceffaaddlltbbggkhhiijjoooooooqqqqqqquuuuuuuvvvvvvv", c 0 and i 3 the bank, u half the register, d the
+    /// coordinates less one.</summary>
+    private void AddSamplersByCoordinates(int start, int count, int baseWord, ref uint cubes, ref uint flat)
+    {
+        const uint Smp = 0b11100, SecondaryAttributes = 3, ThreeCoordinates = 2, Reserved = 3;
+        // a block that is not a real program can claim instructions outside its bytes (ShaderGenerator.ReadCode)
+        if (count <= 0 || start < 0 || (long)start + (long)count * 8 > Data.Length)
+        {
+            return;
+        }
+
+        for (int i = 0; i < count; i++)
+        {
+            ulong instruction = ReadInstruction(start, i);
+            uint coordinates = (uint)(instruction >> 42) & 3;
+            bool namesState = instruction >> 59 == Smp && (instruction >> 49 & 1) == 0 && (instruction >> 30 & 3) == SecondaryAttributes;
+            if (!namesState || coordinates == Reserved)
+            {
+                continue;
+            }
+
+            int word = (int)(instruction >> 7 & 0x7F) << 1;
+            foreach (GxpDependentSampler sampler in DependentSamplers)
+            {
+                int unit = sampler.ResourceIndexLayoutOffset / 4;
+                if (baseWord + sampler.SaOffset != word || unit >= TextureUnits)
+                {
+                    continue;
+                }
+
+                if (coordinates == ThreeCoordinates)
+                {
+                    cubes |= 1u << unit;
+                }
+                else
+                {
+                    flat |= 1u << unit;
+                }
+            }
+        }
+    }
+
     // ---- vertex outputs (gxp::get_vertex_outputs)
     public const int OutPosition = 1 << 0, OutFog = 1 << 1, OutColor0 = 1 << 2, OutColor1 = 1 << 3, OutTexcoord0 = 1 << 4, OutPsize = 1 << 14;
 

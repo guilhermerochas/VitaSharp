@@ -68,6 +68,7 @@ public sealed partial class UsseTranslator
         {
             v = lodMode switch
             {
+                1 when FixesInvalidReads && _program.IsVertex => _emitter.Sample(ShaderOp.SampleLod, samplerUse, 0, coords, extra1), // over level 0
                 1 => _emitter.Sample(ShaderOp.SampleBias, samplerUse, 0, coords, extra1),
                 2 => _emitter.Sample(ShaderOp.SampleLod, samplerUse, 0, coords, extra1),
                 3 => _emitter.Sample(ShaderOp.SampleGradients, samplerUse, 0, coords, extra1, extra2),
@@ -81,6 +82,11 @@ public sealed partial class UsseTranslator
     /// <summary>The level of detail a read at <paramref name="coords"/> takes.</summary>
     private Val SampledLevel(SamplerUse sampler, Val coords)
     {
+        if (FixesInvalidReads && _program.IsVertex)
+        {
+            return Literal(0f); // no derivatives: the level of a vertex program's plain read
+        }
+
         Val query = _emitter.Sample(ShaderOp.QueryLod, sampler, 0, coords);
         return Comp(query, 0).As($"{query}.x");
     }
@@ -92,6 +98,36 @@ public sealed partial class UsseTranslator
         Val texel = _emitter.Apply(ShaderOp.Multiply, 'f', 2, _emitter.Swizzle(coords, "xy"), size);
         Val corner = _emitter.Apply(ShaderOp.Subtract, 'f', 2, texel, SplatLiteral(0.5f, 2));
         return _emitter.Apply(ShaderOp.Fract, 'f', 2, corner).As($"fract({coords}.xy * {size} - vec2(0.5))");
+    }
+
+    /// <summary>The registers of a read that cannot be made: zero, with the stores of the read itself.</summary>
+    private void StoreZeroRead(Operand dest, uint mode, int componentCount)
+    {
+        Val zero = SplatLiteral(0f, 4);
+        Val Zeros(DataType type) => GxpProgram.IsInteger(type) ? ToInt(zero, type, true) : zero;
+        switch (mode)
+        {
+            case 0:
+                Store(dest, Zeros(dest.Type), (1 << componentCount) - 1);
+                return;
+            case 2:
+                dest.Type = DataType.UInt8;
+                Store(dest, Zeros(dest.Type), 0b1111);
+                return;
+        }
+
+        int step = GxpProgram.TypeSize(dest.Type);
+        for (int pixels = 0; pixels < componentCount; pixels++)
+        {
+            Store(dest, Zeros(dest.Type), 0b1111);
+            dest.Num += step;
+        }
+
+        if (mode == 3)
+        {
+            dest.Type = DataType.F16;
+            Store(dest, zero, 0b1111);
+        }
     }
 
     private void Smp(UsseInst i)
@@ -131,6 +167,14 @@ public sealed partial class UsseTranslator
         int coordMask = dim == 3 ? 0b0111 : dim == 1 ? 0b0001 : 0b0011;
         uint sbMode = i['b'];
         int lodMode = (int)i['l'];
+        int compCount = Math.Clamp(sampler.ComponentCount, 1, 4);
+        if (FixesInvalidReads && dim == 4)
+        {
+            Warnings.Add("SMP: reserved number of coordinates (the read gives 0)");
+            StoreZeroRead(dest, sbMode, compCount);
+            return;
+        }
+
         Val c = Load(src0, coordMask);
         if (dim == 1)
         {
@@ -142,7 +186,15 @@ public sealed partial class UsseTranslator
             Warnings.Add("cube sampled with 2D coords");
             c = _emitter.Compose([Comp(c, 0), Comp(c, 1), Literal(1f)], 'f').As($"vec3({c}, 1.0)");
         }
-        c = Bind(c with { N = sampler.IsCube ? 3 : dim, Sources = null });
+        // a reinterpreted target's texel is fetched by x and y: that read was always written
+        bool dropsThird = FixesInvalidReads && dim == 3 && !sampler.IsCube && !(sampler.Reinterpreted && sbMode == 0);
+        if (dropsThird)
+        {
+            Warnings.Add("SMP: 2D texture read with 3 coordinates (the third is not used)");
+            c = _emitter.Swizzle(c, "xy").As($"({c}).xy");
+        }
+
+        c = Bind(c with { N = sampler.IsCube ? 3 : dropsThird ? 2 : dim, Sources = null });
 
         if (sbMode == 2)
         {
@@ -180,10 +232,21 @@ public sealed partial class UsseTranslator
                         e1 = Bind(Load(src2, 0b0111));
                         e2 = Bind(Load(src2, 0b0111, 1));
                     }
+
+                    if (dropsThird)
+                    {
+                        e1 = _emitter.Swizzle(e1, "xy");
+                        e2 = _emitter.Swizzle(e2, "xy");
+                    }
+                    else if (FixesInvalidReads && sampler.IsCube && dim == 2 && sbMode == 0)
+                    {
+                        // the third coordinate is the constant 1: it does not change from pixel to pixel
+                        e1 = Bind(_emitter.Compose([Comp(e1, 0), Comp(e1, 1), Literal(0f)], 'f'));
+                        e2 = Bind(_emitter.Compose([Comp(e2, 0), Comp(e2, 1), Literal(0f)], 'f'));
+                    }
                     break;
             }
         }
-        int compCount = Math.Clamp(sampler.ComponentCount, 1, 4);
         if (sbMode == 0)
         {
             Val res = FetchTexture(sampler, c, dest.Type, lodMode, e1, e2);

@@ -55,14 +55,9 @@ internal sealed partial class SpirvEmitter
     public void EndPixelInterlock(PixelImage image, Val colour)
     {
         _glsl.EndPixelInterlock(image, colour);
-        if (colour.Node == null)
-        {
-            NotCovered(colour);
-        }
-
         _readsSampleId |= image.Multisampled;
         _interlockImage = IndexOf(image);
-        _statements.Add(new Statement(StatementKind.EndPixelInterlock, Value: colour.Node));
+        _statements.Add(new Statement(StatementKind.EndPixelInterlock, Value: NodeOf(colour, colour.K, colour.N)));
     }
 
     // ------------------------------------------------------------------ SPIR-V

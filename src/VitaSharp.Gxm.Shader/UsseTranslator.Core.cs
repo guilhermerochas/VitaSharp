@@ -243,6 +243,10 @@ public sealed partial class UsseTranslator
     public HashSet<int> ConstantPointerWords { get; } = new();
     public readonly Dictionary<int, SamplerUse> Samplers = new(); // keyed by SA offset (dependent) or REG_SA_COUNT+index
     public readonly HashSet<string> Warnings = new();
+
+    /// <summary>The program is written as SPIR-V: a texture read GLSL has no function for is written without what makes it
+    /// invalid, with a warning. In the GLSL of the other path it stays as it is (its recorded text is the shader cache's).</summary>
+    public bool FixesInvalidReads { get; init; }
     /// <summary>The warnings that name an instruction (or an encoding of one) the translator does not implement: the
     /// program runs without it. A subset of <see cref="Warnings"/>, kept apart so tools can tell a missing instruction
     /// from a degraded operand (the shader corpus verdict).</summary>
@@ -1085,7 +1089,7 @@ public sealed partial class UsseTranslator
             return c;
         }
 
-        static Val OneIfTrue(Val c) => new($"({c} ? 1.0 : 0.0)", 'f', 1);
+        Val OneIfTrue(Val c) => _emitter.Apply(ShaderOp.Select, 'f', 1, c, Literal(1f), Literal(0f)).As($"({c} ? 1.0 : 0.0)");
         Val AsF32Bits(Val c) => v.K switch
         {
             'f' => c,

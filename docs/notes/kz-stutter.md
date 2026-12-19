@@ -36,6 +36,9 @@ loading frames that are present warm too (boot, menu transitions, level load: gp
 - `VITASHARP_SHADER_SPIRV_DIRECT` (default 1; on Android 0): the translator writes the SPIR-V of the shaders it fully covers,
   without shaderc; the rest goes through GLSL, and the log and the F8 report count both and say why. The path is part
   of the shader pack key.
+  A read or a value with no valid form (SMP with a reserved number of coordinates, a third coordinate over a 2D texture,
+  KILL in a vertex program) does not send a shader to GLSL: the module is written without it, with a warning in the log and
+  in the F8 table. Three coordinates over a sampler without a name (a program without symbols) are a cube read.
   The `shader path` line names, for each shader left to GLSL, everything that keeps it there ("instruction VLDST +
   texture read 3"), and counts the shaders under that set. Covered: the float and integer arithmetic, bitwise
   instructions, integer multiply-adds, tests, masks and conditional moves, control flow, the fragment depth, every
