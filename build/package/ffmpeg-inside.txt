@@ -1,0 +1,18 @@
+O FFmpeg 8.1.3, que toca os vídeos e sons dos jogos, está dentro do core deste sistema.
+A pasta "ffmpeg" só é usada para gravar vídeos com a câmera. Sem ela, só isso deixa de funcionar.
+
+Licença: LGPL 2.1 ou posterior, aqui na versão 3 (FFmpeg-LICENSE-LGPL.txt). O fonte não foi modificado.
+Fonte: https://ffmpeg.org/releases/ffmpeg-8.1.3.tar.xz
+SHA-256: 7138d28c96d9d3e3af4ee3d8cad72741f8ffb40da90c1112235dea3ecd3178a3
+Para compilar de novo, ou com outro FFmpeg: build/build-ffmpeg.sh, build/build-ffmpeg.ps1 e build/ffmpeg-options.txt, em
+https://github.com/guilhermerochas/VitaSharp
+
+
+FFmpeg 8.1.3, which plays the games' movies and sounds, is inside this system's core.
+The folder "ffmpeg" is only used to record videos with the camera. Without it, only that stops working.
+
+License: LGPL 2.1 or later, here under version 3 (FFmpeg-LICENSE-LGPL.txt). The source was not modified.
+Source: https://ffmpeg.org/releases/ffmpeg-8.1.3.tar.xz
+SHA-256: 7138d28c96d9d3e3af4ee3d8cad72741f8ffb40da90c1112235dea3ecd3178a3
+To build it again, or with another FFmpeg: build/build-ffmpeg.sh, build/build-ffmpeg.ps1 and build/ffmpeg-options.txt, in
+https://github.com/guilhermerochas/VitaSharp

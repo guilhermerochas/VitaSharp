@@ -372,7 +372,7 @@ jobs:
           - rid: osx-arm64
             os: macos-latest
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 85
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-dotnet@v5
@@ -422,6 +422,30 @@ jobs:
           name: VitaSharp-aot-${{ matrix.rid }}-symbols
           path: artifacts/publish/${{ matrix.rid }}-symbols
           if-no-files-found: ignore
+      # FFmpeg for the inside of the libretro core, kept between builds. When these steps fail, their log says why and the core
+      # is built with the folder ffmpeg next to it, as before
+      - uses: actions/cache@v5
+        id: ffmpeg-static
+        continue-on-error: true
+        with:
+          path: third_party/ffmpeg-static
+          key: ffmpeg-static-${{ matrix.rid }}-${{ hashFiles('build/build-ffmpeg.sh', 'build/build-ffmpeg.ps1', 'build/ffmpeg-options.txt') }}
+      - name: Build FFmpeg for the libretro core (Windows)
+        if: runner.os == 'Windows' && steps.ffmpeg-static.outputs.cache-hit != 'true'
+        continue-on-error: true
+        timeout-minutes: 30
+        shell: pwsh
+        run: |
+          C:\msys64\usr\bin\bash.exe -lc 'pacman -Sy --noconfirm --needed make nasm diffutils'
+          ./build/build-ffmpeg.ps1 -Jobs 4
+      - name: Build FFmpeg for the libretro core
+        if: runner.os != 'Windows' && steps.ffmpeg-static.outputs.cache-hit != 'true'
+        continue-on-error: true
+        timeout-minutes: 30
+        shell: bash
+        run: |
+          if [[ "$RUNNER_OS" == Linux ]]; then sudo apt-get install -y nasm; fi
+          JOBS=4 bash build/build-ffmpeg.sh
       # the libretro core and the games' installer of this system, joined by libretro-zip below. Last and allowed to fail: the
       # app's packages are uploaded by then, and a system that fails is only left out of that zip
       - name: Publish the libretro core (Windows)

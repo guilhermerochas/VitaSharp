@@ -1,0 +1,13 @@
+--disable-autodetect
+--disable-programs
+--disable-doc
+--disable-debug
+--disable-network
+--disable-avdevice
+--disable-avfilter
+--disable-swscale
+--disable-encoders
+--disable-muxers
+--enable-static
+--disable-shared
+--enable-pic

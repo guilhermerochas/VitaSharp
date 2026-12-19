@@ -25,7 +25,8 @@
 # -Libretro adds one system's files to <out>\vitasharp-libretro\, for people who play only in a libretro frontend: the
 # core, to copy by hand (folder core), and the games' installer. The names say the system, so the files of all of them
 # fit in one folder, which build\libretro-zip.ps1 packs. The core is Native AOT: only the host's own platform. Same needs
-# as -Aot. Linux and macOS: build/publish.sh --libretro on those systems.
+# as -Aot. FFmpeg goes inside the core when build\build-ffmpeg.ps1 was run before. Linux and macOS: build/publish.sh --libretro
+# on those systems.
 param(
     [string[]]$Rid = @('win-x64', 'linux-x64', 'linux-arm64', 'osx-x64', 'osx-arm64'),
     [string]$Out = (Join-Path $PSScriptRoot '..\artifacts\publish'),
@@ -109,6 +110,14 @@ function Publish-Libretro([string]$r, [string]$dest) {
     Build-CoreSqlite $r
     $core = Join-Path $root 'src\VitaSharp.Libretro\VitaSharp.Libretro.csproj'
     dotnet publish $core -c Release -r $r -p:VitaSharpAot=true @versionProps -o (Join-Path $dest 'core')
+    # the core has FFmpeg inside when build\build-ffmpeg.ps1 was run before (build\FFmpegInside.targets), unless it fails with it
+    if ($LASTEXITCODE -ne 0 -and (Test-Path (Join-Path $root "third_party\ffmpeg-static\*\$r\avcodec.lib"))) {
+        $warning = if ($env:GITHUB_ACTIONS -eq 'true') { '::warning::' } else { 'warning: ' }
+        Write-Host "${warning}the $r core with FFmpeg inside failed, building it with the folder ffmpeg instead"
+        if (Test-Path $dest) { Remove-Item -Recurse -Force $dest }
+        Remove-Item -Recurse -Force (Join-Path $root "src\VitaSharp.Libretro\obj\Release\*\$r\native") -ErrorAction SilentlyContinue
+        dotnet publish $core -c Release -r $r -p:VitaSharpAot=true @versionProps -o (Join-Path $dest 'core') -p:VitaSharpFFmpegInside=false
+    }
     if ($LASTEXITCODE -ne 0) { throw "publish of the $r libretro core failed" }
     $setup = Join-Path $root 'src\VitaSharp.LibretroSetup\VitaSharp.LibretroSetup.csproj'
     dotnet publish $setup -c Release -r $r --self-contained -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -p:DebugType=embedded @versionProps -o (Join-Path $dest 'setup')
@@ -122,6 +131,12 @@ function Copy-LibretroFiles([string]$src, [string]$dir) {
     foreach ($f in 'shaderc_shared.dll', 'e_sqlite3.dll', 'ffmpeg') {
         $file = Join-Path $src "core\$f"
         if (Test-Path $file) { Copy-Item -Recurse -Force $file $core }
+    }
+    # where this system's FFmpeg is, and its license when it is inside the core (build\FFmpegInside.targets)
+    $notices = @{ 'FFmpeg.txt' = 'FFmpeg-Windows.txt'; 'FFmpeg-LICENSE-LGPL.txt' = 'FFmpeg-LICENSE-LGPL.txt' }
+    foreach ($f in $notices.Keys) {
+        $file = Join-Path $src "core\$f"
+        if (Test-Path $file) { Copy-Item -Force $file (Join-Path $dir $notices[$f]) }
     }
     Copy-Item (Join-Path $src 'setup\VitaSharp.LibretroSetup.exe') (Join-Path $dir 'VitaSharp-Instalador-Windows.exe') -Force
     Write-Host "   $dir"

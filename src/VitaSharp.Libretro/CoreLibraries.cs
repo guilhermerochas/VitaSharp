@@ -7,7 +7,7 @@ using VitaSharp.Renderer.Vulkan;
 namespace VitaSharp.Libretro;
 
 /// <summary>The core's native libraries. SQLite and shaderc are inside the core when it was built so (build/Sqlite.targets,
-/// build/Shaderc.targets), and FFmpeg would be found there too. The others are next to the core: .NET looks for them next to the program, which is the frontend.
+/// build/Shaderc.targets), and FFmpeg's decoders too (build/FFmpegInside.targets). The others are next to the core: .NET looks for them next to the program, which is the frontend.
 /// (shaderc has its own search: <see cref="ShadercLoader.LibraryFolder"/>.)</summary>
 internal static class CoreLibraries
 {

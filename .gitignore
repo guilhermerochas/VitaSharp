@@ -493,6 +493,9 @@ third_party/android-shaderc/
 # SQLite's static library for the libretro core (build/build-sqlite.ps1)
 third_party/sqlite/
 
+# FFmpeg's static libraries for the libretro core (build/build-ffmpeg)
+third_party/ffmpeg-static/
+
 # shaderc's static library for the libretro core (build/build-shaderc.ps1)
 third_party/shaderc/
 

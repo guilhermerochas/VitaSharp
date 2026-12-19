@@ -33,9 +33,15 @@ needed next to the core. The sources are the ones of the shaderc in the Silk.NET
 that the code calls; `ShadercBuildTests` fails when that list, or the package's version, no longer matches. `build/build-shaderc.sh`
 is the same build for Linux and macOS, not used by the core yet.
 
-FFmpeg is looked for inside the core too, though no build puts it there yet. `FFmpegInside.Functions` is the list of what such a
-build has to export; `FFmpegInsideTests` compares it with the code. Without all of them, or with another version of avcodec, the
-`ffmpeg` folder's libraries are used for everything, as today: two FFmpegs are never mixed. The H.264 encoder (camera videos) is
+FFmpeg can be inside too, on every system: run `build/build-ffmpeg.sh` (Linux and macOS: make, a C compiler and, on x64, nasm) or
+`build/build-ffmpeg.ps1` (Windows: MSVC and MSYS2 with make, nasm and diffutils) once before the publish. It has every decoder,
+demuxer and parser of FFmpeg's own (`build/ffmpeg-options.txt`), but not those that need another library, such as PNG's and
+Flash Screen Video's (zlib). `build/FFmpegInside.targets` links the libraries and exports `FFmpegInside.Functions`, which the tests
+compare with the code. GitHub's build does the step by itself. Without it, or when the core does not link with the libraries,
+`build/publish` makes the core with the folder `ffmpeg`, and the package's `FFmpeg-<system>.txt` says which of the two it is.
+
+A folder named in `VITASHARP_FFMPEG` comes first, then the FFmpeg inside, then the folder. Without all the functions, or with another
+version of avcodec, the folder's libraries are used for everything: two FFmpegs are never mixed. The H.264 encoder (camera videos) is
 the exception, as it stays outside: it takes all its functions from the folder's FFmpeg, and shares no picture with the one inside.
 
 At its start the core logs each library's version and where it came from: `libretro: library: SQLite 3.50.4, from inside the core`
@@ -202,7 +208,7 @@ What that takes for this core:
    Ubuntu 24.04 for Linux and cross-builds Windows on Linux with clang-cl. .NET has no supported build of a Windows library
    on Linux, so Windows needs a runner with MSVC 2022, which libretro would have to agree to, or an unofficial cross linker.
 3. One file. The jobs' artifact is `<name>_libretro.dll` or `.so` alone, and the downloader brings nothing else. SQLite can be
-   inside the core, and on Windows shaderc too; on Linux it is not yet. FFmpeg (130 MB) would be the system's or a smaller static build.
+   inside the core, and on Windows shaderc too; on Linux it is not yet. FFmpeg can be inside on every system; only the recording of camera videos needs the folder (130 MB).
 4. Android: a Native AOT `.so` for `linux-bionic-arm64`, which was not tried for this project.
 
 The decision to ask for it is open.

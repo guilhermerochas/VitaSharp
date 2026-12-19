@@ -29,7 +29,7 @@
 # --libretro adds one system's files to <out>/vitasharp-libretro/, for people who play only in a libretro frontend: the
 # core, to copy by hand (folder core), and the games' installer. The names say the system, so the files of all of them
 # fit in one folder, which build/libretro-zip.sh packs. The core is Native AOT: only the host's own platform (win-x64,
-# linux-x64, osx-arm64). Same needs as --aot.
+# linux-x64, osx-arm64). Same needs as --aot. FFmpeg goes inside the core when build/build-ffmpeg.sh was run before.
 
 set -euo pipefail
 
@@ -44,6 +44,12 @@ ICON_SIZES=(16 24 32 48 64 128 256 512)
 readonly ICON_SIZES
 DEFAULT_RIDS=(win-x64 linux-x64 linux-arm64 osx-x64 osx-arm64)
 readonly DEFAULT_RIDS
+# a warning that the GitHub build shows on its page
+WARNING='warning: '
+if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
+  WARNING='::warning::'
+fi
+readonly WARNING
 # package names; set by main from VERSION
 PUBLISH_VERSION=dev
 
@@ -252,6 +258,7 @@ build_core_sqlite() {
 
 #######################################
 # Publishes the libretro core (Native AOT) and the games' installer (one file) to <folder>/core and <folder>/setup.
+# The core has FFmpeg inside when build/build-ffmpeg was run before (build/FFmpegInside.targets), unless it fails with it.
 # Arguments:
 #   Runtime identifier, folder, extra properties for dotnet publish.
 #######################################
@@ -260,7 +267,15 @@ publish_libretro() {
   shift 2
   rm -rf "${dest}"
   build_core_sqlite "${rid}"
-  dotnet publish "${LIBRETRO_CORE}" -c Release -r "${rid}" -p:VitaSharpAot=true "$@" -o "${dest}/core"
+  local -a core=(dotnet publish "${LIBRETRO_CORE}" -c Release -r "${rid}" -p:VitaSharpAot=true "$@" -o "${dest}/core")
+  if ! "${core[@]}"; then
+    if ! compgen -G "${ROOT}/third_party/ffmpeg-static/*/${rid}/*avcodec.*" >/dev/null; then
+      return 1
+    fi
+    echo "${WARNING}the ${rid} core with FFmpeg inside failed, building it with the folder ffmpeg instead"
+    rm -rf "${dest}" "${ROOT}/src/VitaSharp.Libretro/obj/Release/"*/"${rid}/native"
+    "${core[@]}" -p:VitaSharpFFmpegInside=false
+  fi
   dotnet publish "${LIBRETRO_SETUP}" -c Release -r "${rid}" --self-contained -p:PublishSingleFile=true \
     -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -p:DebugType=embedded "$@" \
     -o "${dest}/setup"
@@ -273,21 +288,24 @@ publish_libretro() {
 #######################################
 collect_libretro() {
   local rid="$1" src="$2" dir="$3"
-  local exe='' installer core f
+  local exe='' installer core system f
   local -a libraries
   case "${rid}" in
     win-*)
       exe=.exe
+      system=Windows
       installer=VitaSharp-Instalador-Windows.exe
       core=vitasharp_libretro.dll
       libraries=(shaderc_shared.dll e_sqlite3.dll)
       ;;
     osx-*)
+      system=macOS
       installer=VitaSharp-Instalador-macOS
       core=vitasharp_libretro.dylib
       libraries=(libshaderc_shared.dylib libe_sqlite3.dylib)
       ;;
     *)
+      system=Linux
       installer=VitaSharp-Instalador-Linux
       core=vitasharp_libretro.so
       libraries=(libshaderc_shared.so libe_sqlite3.so)
@@ -300,6 +318,13 @@ collect_libretro() {
       cp -R "${src}/core/${f}" "${dir}/core/"
     fi
   done
+  # where this system's FFmpeg is, and its license when it is inside the core (build/FFmpegInside.targets)
+  if [[ -f "${src}/core/FFmpeg.txt" ]]; then
+    cp "${src}/core/FFmpeg.txt" "${dir}/FFmpeg-${system}.txt"
+  fi
+  if [[ -f "${src}/core/FFmpeg-LICENSE-LGPL.txt" ]]; then
+    cp "${src}/core/FFmpeg-LICENSE-LGPL.txt" "${dir}/"
+  fi
   cp "${src}/setup/VitaSharp.LibretroSetup${exe}" "${dir}/${installer}"
   echo "   ${dir}/${installer}, ${dir}/core/${core}"
 }

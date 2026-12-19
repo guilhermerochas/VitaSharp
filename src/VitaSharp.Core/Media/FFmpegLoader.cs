@@ -8,7 +8,7 @@ namespace VitaSharp.Core.Media;
 /// (Windows and Linux, downloaded at build time by build/FFmpeg.targets) or come from the system: Homebrew on macOS,
 /// the distribution's packages on Linux. Without them, video playback and the MP3/AAC audio decoders report
 /// "no media" instead of failing. A build can have FFmpeg's decoders linked into VitaSharp itself (<see cref="Inside"/>): they
-/// come first, and then only the H.264 encoder is taken from those places.
+/// come first, but for a folder named in VITASHARP_FFMPEG, and then only the H.264 encoder is taken from those places.
 /// </summary>
 public static class FFmpegLoader
 {
@@ -79,7 +79,7 @@ public static class FFmpegLoader
                 if (!s_encoderLibrariesLookedFor)
                 {
                     s_encoderLibrariesLookedFor = true;
-                    s_encoderLibraries = OutsideFolders().Select(TryOpenForEncoder).FirstOrDefault(libraries => libraries != null);
+                    s_encoderLibraries = Places().Where(place => place != InsideVitaSharp).Select(TryOpenForEncoder).FirstOrDefault(libraries => libraries != null);
                     if (s_encoderLibraries == null)
                     {
                         Log.Warn("The FFmpeg inside VitaSharp has no H.264 encoder and there is no other FFmpeg: camera videos disabled");
@@ -93,14 +93,9 @@ public static class FFmpegLoader
 
     private static bool Init()
     {
-        if (Inside is { } inside && TryInside(new FFmpegInside(inside)))
+        foreach (string place in Places())
         {
-            return true;
-        }
-
-        foreach (string dir in OutsideFolders())
-        {
-            if (TryLoad(dir))
+            if (place == InsideVitaSharp ? TryInside(new FFmpegInside(Inside!)) : TryLoad(place))
             {
                 return true;
             }
@@ -111,15 +106,23 @@ public static class FFmpegLoader
         return false;
     }
 
-    /// <summary>The places with an FFmpeg to try, in order; "" is the system's search.</summary>
-    private static IEnumerable<string> OutsideFolders()
+    /// <summary>The places with an FFmpeg to try, in order: the folder that the person named in VITASHARP_FFMPEG,
+    /// <see cref="InsideVitaSharp"/>, then the other folders; "" is the system's search.</summary>
+    private static IEnumerable<string> Places()
     {
-        IReadOnlyList<string> candidates = SearchFolders(Environment.GetEnvironmentVariable(EnvVars.Ffmpeg),
+        IReadOnlyList<string> folders = SearchFolders(Environment.GetEnvironmentVariable(EnvVars.Ffmpeg),
             LibraryFolder ?? AppContext.BaseDirectory, OperatingSystem.IsMacOS());
-        // "avcodec-62.dll" on Windows, "libavcodec.so.62" on Linux, "libavcodec.62.dylib" on macOS
-        foreach (string dir in candidates.Where(d => d.Length > 0 && HasAvcodec(d)))
+        for (int i = 0; i < folders.Count; i++)
         {
-            yield return dir;
+            if (i == 1 && Inside != null) // after VITASHARP_FFMPEG's
+            {
+                yield return InsideVitaSharp;
+            }
+            // "avcodec-62.dll" on Windows, "libavcodec.so.62" on Linux, "libavcodec.62.dylib" on macOS
+            if (folders[i].Length > 0 && HasAvcodec(folders[i]))
+            {
+                yield return folders[i];
+            }
         }
         // Linux: the distribution's FFmpeg, found by the dynamic loader's default search path
         if (OperatingSystem.IsLinux())

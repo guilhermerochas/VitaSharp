@@ -8,6 +8,7 @@ Não vêm jogos nem firmware: use os seus.
    - Windows: os arquivos .dll e a pasta ffmpeg
    - Linux:   os arquivos .so e a pasta ffmpeg
    - macOS:   os arquivos .dylib
+   O arquivo FFmpeg do seu sistema (FFmpeg-Windows.txt, por exemplo) diz para que a pasta ffmpeg serve nele.
 3. Copie o arquivo vitasharp_libretro.info para a pasta "info" do RetroArch.
 4. Ponha o PSVUPDAT.PUP (o firmware oficial do PS Vita) na pasta "system" do RetroArch. O core o instala sozinho.
 5. Abra o VitaSharp-Instalador do seu sistema e instale os seus jogos.
@@ -30,6 +31,7 @@ No games or firmware are included: use your own.
    - Windows: the .dll files and the folder ffmpeg
    - Linux:   the .so files and the folder ffmpeg
    - macOS:   the .dylib files
+   Your system's FFmpeg file (FFmpeg-Windows.txt, for example) says what the folder ffmpeg is for in it.
 3. Copy the file vitasharp_libretro.info to RetroArch's "info" folder.
 4. Put PSVUPDAT.PUP (the official PS Vita firmware) in RetroArch's "system" folder. The core installs it by itself.
 5. Open the VitaSharp-Instalador of your system and install your games.
