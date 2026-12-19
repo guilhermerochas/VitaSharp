@@ -1,4 +1,4 @@
-<!-- pair: hardware-coverage.md sha256=e8a19bb28f89f59473a59e4c98535f235b750c231cbba6cf3a798674942f9128 -->
+<!-- pair: hardware-coverage.md sha256=3a4449e8fdf961130e4111090e18487f545ce88188cda3fe287b13ac539fd81a -->
 # Cobertura do hardware (SoC e console do PS Vita)
 
 *English: [hardware-coverage.md](hardware-coverage.md).*
@@ -54,7 +54,7 @@ registrado, não é para emular); **ok** coberto.
 | Controladores de DMA, DMA de cripto DMAC5 | `dmacmgr.skprx`, `ss_mgr` (DMAC5) | cópias em HLE; AES/DES/HMAC do DMAC5 com chave em memória implementados; slots de chave preenchidos pelo processador seguro recusam | ok; slots de chave (c) |
 | Tela: planos IFTU, cabeças DSI, painel OLED / LCD | `display.skprx`, `lowio` (IFTU, DSI), `oled.skprx`, `lcd.skprx` | o HLE do SceDisplay compõe os planos; cabeça 0 = painel OLED (DDB id 0); o LCD responde "sem painel" (PCH-1000) | ok (PCH-1000) |
 | Transmissor HDMI + CEC (PS TV) | `hdmi.skprx`, cabeça DSI 1, HDMI do `SceAVConfig` | portátil: "sem transmissor, sem monitor", chamadas HDMI do AVConfig `0x803A0109` depois da checagem de NULL; modelo PS TV: um monitor que aceita todo modo de vídeo/áudio da tabela, resolução, faixa RGB, escala da saída (planos da cabeça 1), volume master, escurecimento automático; a informação do monitor (`sceAVConfigHdmiGetMonitorInfo`) e a resolução automática escolhida pelos bits de modo do monitor (720p, senão 480p), como no 3.74 | **(b)**: barramento CEC |
-| Câmeras (frontal/traseira), MIPI CSI-2, ISP | `SceCamera`, `lowio` (CSI) | webcam do host / imagem fixa / cinza por câmera (`Host/Camera.cs`, `CameraSetup.cs`); registradores do sensor guardados | ok |
+| Câmeras (frontal/traseira), MIPI CSI-2, ISP | `SceCamera`, `lowio` (CSI) | webcam do host / imagem fixa / cinza por câmera (`Host/Camera.cs`, `CameraSetup.cs`); registradores do sensor guardados; modelo PS TV: sem câmeras (`0x802E0010`, como o `SceCameraDummy`) | ok |
 | Tela de toque frontal, touchpad traseiro | `SceTouch` | mouse/toque do host nos dois painéis | ok |
 | Movimento: acelerômetro, giroscópio | `SceMotionDev`, `SceMotion` | giroscópio/acelerômetro do host (controle SDL, sensores do celular) | ok |
 | Movimento: magnetômetro | `SceMotionDev`, `SceMotion` | campo do host (magnetômetro do celular no Android, `heading@` roteirizado no PC): matriz NED e campo estável com o magnetômetro ligado | feito (era **(b)**); a calibração gravada como o 3.74; falta o anel de registros brutos |
@@ -167,7 +167,7 @@ compatibilidade PSP". Impacto: todo título de PSP e PSone, homebrew de PSP, cam
   da saída na cabeça 1, volume master em `/CONFIG/SOUND/master_volume`, escurecimento como o timer de ociosidade 1 do
   ScePower). No portátil o `sceAVConfigSetDisplayColorSpaceMode` ajusta o espaço de cor do painel (respondia a recusa
   do PS TV). O contexto da captura F8 diz o modelo e o que muda nele. Falta: o `vs0` do PS TV, os dispositivos do PS
-  TV (câmera/toque/movimento "dummy"), o barramento CEC, USB host e Ethernet, light
+  TV (toque/movimento "dummy"; o da câmera está feito), o barramento CEC, USB host e Ethernet, light
   bar, os controles no Android.
 - **Impacto:** multijogador local com vários controles (títulos que consultam `sceCtrlIsMultiControllerSupported` e
   leem as portas 1-4; quais títulos, a confirmar), vibração nos controles do host, o software de sistema do próprio

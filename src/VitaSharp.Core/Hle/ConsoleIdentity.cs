@@ -62,7 +62,7 @@ public static class ConsoleIdentity
 
     /// <summary>The model as the F8 capture and the log name it, with what changes on it.</summary>
     public static string DescribeModel(ConsoleModel model) => model == ConsoleModel.PsTv
-        ? "PS TV (VTE-1000): sub code 0x201, board 0x70; controllers on ports 1-4 with rumble; HDMI monitor accepts every mode; master volume"
+        ? "PS TV (VTE-1000): sub code 0x201, board 0x70; controllers on ports 1-4 with rumble; HDMI monitor accepts every mode; master volume; no cameras (SceCamera answers 0x802E0010)"
         : "PS Vita handheld (PCH-1000): sub code 0x10, board 0x00; built-in pad on port 0 only; no HDMI";
 
     /// <summary>

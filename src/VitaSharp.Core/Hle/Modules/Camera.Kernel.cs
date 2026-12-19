@@ -13,7 +13,9 @@ namespace VitaSharp.Core.Hle.Modules;
 /// settings need the camera streaming in some process (0x802E000E otherwise, the driver's "not active"). The
 /// sensor's registers have no source behind them: the driver lets 0x0D and 0x19 through its first write entry and
 /// every other one but 0x19 (and 0x0D with 0xF000) through the second; they are kept per camera and read back as
-/// written (0 until written, the sensor's power-on value VitaSharp has no source for).
+/// written (0 until written, the sensor's power-on value VitaSharp has no source for). On a PS TV the entries are
+/// SceCameraDummy's: 0x802E0010 before any argument is looked at, but for the suspend and resume steps and the owner
+/// process, 0.
 /// </summary>
 public sealed partial class Camera
 {
@@ -94,6 +96,11 @@ public sealed partial class Camera
     /// 0x802E0004.</summary>
     int CallerCameraStep(uint camera)
     {
+        if (NotMounted)
+        {
+            return ERR_NOT_MOUNTED;
+        }
+
         if (!IsCamera(camera))
         {
             return ERR_PARAM;
@@ -112,16 +119,37 @@ public sealed partial class Camera
 
     /// <summary>NID_8C3354E5(camera): the caller's capture stop step (another camera, or one not open, 0x802E0000).</summary>
     [Hle(Nid = 0x8C3354E5, Library = "SceCameraForDriver")]
-    int NID_8C3354E5(uint camera) => CallerCameraStep(camera) == 0 ? 0 : ERR_PARAM;
+    int NID_8C3354E5(uint camera)
+    {
+        if (NotMounted)
+        {
+            return ERR_NOT_MOUNTED;
+        }
+
+        return CallerCameraStep(camera) == 0 ? 0 : ERR_PARAM;
+    }
 
     /// <summary>NID_6443EEDB(camera): resets the sensor (its power line through the GPIO); 0.</summary>
     [Hle(Nid = 0x6443EEDB, Library = "SceCameraForDriver")]
-    int NID_6443EEDB(uint camera) => IsCamera(camera) ? 0 : ERR_PARAM;
+    int NID_6443EEDB(uint camera)
+    {
+        if (NotMounted)
+        {
+            return ERR_NOT_MOUNTED;
+        }
+
+        return IsCamera(camera) ? 0 : ERR_PARAM;
+    }
 
     /// <summary>NID_22E70D83(camera, ?, ?): 1 while some process has the camera streaming, else 0.</summary>
     [Hle(Nid = 0x22E70D83, Library = "SceCameraForDriver")]
     int NID_22E70D83(uint camera, uint first, uint second)
     {
+        if (NotMounted)
+        {
+            return ERR_NOT_MOUNTED;
+        }
+
         if (!IsCamera(camera))
         {
             return ERR_PARAM;
@@ -135,6 +163,11 @@ public sealed partial class Camera
     [Hle(Nid = 0xE487870A, Library = "SceCameraForDriver")]
     int NID_E487870A(uint camera, uint info)
     {
+        if (NotMounted)
+        {
+            return ERR_NOT_MOUNTED;
+        }
+
         if (!IsCamera(camera) || info == 0 || GuestMemory.R32(info) - 0x28 >= 9)
         {
             return ERR_PARAM;
@@ -147,6 +180,11 @@ public sealed partial class Camera
     [Hle(Nid = 0x2D12FDF3, Library = "SceCameraForDriver")]
     int NID_2D12FDF3(uint camera, uint read)
     {
+        if (NotMounted)
+        {
+            return ERR_NOT_MOUNTED;
+        }
+
         if (!IsCamera(camera))
         {
             return ERR_PARAM;
@@ -159,6 +197,11 @@ public sealed partial class Camera
     /// streaming somewhere (else 0x802E000E); kept; 0.</summary>
     int IspSetting(uint camera, uint operation, uint value)
     {
+        if (NotMounted)
+        {
+            return ERR_NOT_MOUNTED;
+        }
+
         if (!IsCamera(camera))
         {
             return ERR_PARAM;
@@ -198,6 +241,11 @@ public sealed partial class Camera
     [Hle(Nid = 0x96C63737, Library = "SceCameraForDriver")]
     int NID_96C63737(uint camera, uint interfaceIndex, uint mode)
     {
+        if (NotMounted)
+        {
+            return ERR_NOT_MOUNTED;
+        }
+
         return IsCamera(camera) && interfaceIndex == 2 && mode is 0 or 3 or 4 ? 0 : ERR_PARAM;
     }
 
@@ -206,6 +254,11 @@ public sealed partial class Camera
     [Hle(Nid = 0xD0810455, Library = "SceCameraForDriver")]
     int NID_D0810455(uint camera, uint interfaceIndex, uint identification)
     {
+        if (NotMounted)
+        {
+            return ERR_NOT_MOUNTED;
+        }
+
         if (!IsCamera(camera))
         {
             return ERR_PARAM;
@@ -236,6 +289,11 @@ public sealed partial class Camera
     [Hle(Nid = 0xB312CE90, Library = "SceCameraForDriver")]
     int NID_B312CE90(uint camera, uint register, uint value, uint extra)
     {
+        if (NotMounted)
+        {
+            return ERR_NOT_MOUNTED;
+        }
+
         if (register is not (0x0D or 0x19))
         {
             return ERR_PARAM;
@@ -250,6 +308,11 @@ public sealed partial class Camera
     [Hle(Nid = 0xD56A12BD, Library = "SceCameraForDriver")]
     int NID_D56A12BD(uint camera, uint register, uint value, uint extra)
     {
+        if (NotMounted)
+        {
+            return ERR_NOT_MOUNTED;
+        }
+
         if (register == 0x19 || (register == 0x0D && value == 0xF000))
         {
             return ERR_PARAM;
@@ -264,6 +327,11 @@ public sealed partial class Camera
     [Hle(Nid = 0xC2E71BE8, Library = "SceCameraForDriver")]
     int NID_C2E71BE8(uint camera, uint register, uint output, uint extra)
     {
+        if (NotMounted)
+        {
+            return ERR_NOT_MOUNTED;
+        }
+
         if (register == 0x19 || !IsCamera(camera) || output == 0)
         {
             return ERR_PARAM;
@@ -278,6 +346,11 @@ public sealed partial class Camera
     [Hle(Nid = 0xFE3C170C, Library = "SceCameraForDriver")]
     int NID_FE3C170C(uint camera, uint register, uint output, uint extra)
     {
+        if (NotMounted)
+        {
+            return ERR_NOT_MOUNTED;
+        }
+
         if (register is not (0x0D or 0x19) || !IsCamera(camera) || output == 0)
         {
             return ERR_PARAM;
@@ -292,6 +365,11 @@ public sealed partial class Camera
     [Hle(Nid = 0xEE3D4B1C, Library = "SceCameraForDriver")]
     int NID_EE3D4B1C(uint camera, uint output)
     {
+        if (NotMounted)
+        {
+            return ERR_NOT_MOUNTED;
+        }
+
         if (!IsCamera(camera) || output == 0)
         {
             return ERR_PARAM;
@@ -329,6 +407,11 @@ public sealed partial class Camera
     [Hle(Nid = 0xD259707C, Library = "SceCameraForDriver")]
     int NID_D259707C(uint value, uint selection)
     {
+        if (NotMounted)
+        {
+            return ERR_NOT_MOUNTED;
+        }
+
         if (selection >= 2)
         {
             return ERR_PARAM;
@@ -343,6 +426,11 @@ public sealed partial class Camera
     [Hle(Nid = 0xDFBBA264, Library = "SceCameraForDriver")]
     int NID_DFBBA264(uint camera, uint output)
     {
+        if (NotMounted)
+        {
+            return ERR_NOT_MOUNTED;
+        }
+
         if (!IsCamera(camera))
         {
             return ERR_PARAM;
@@ -357,6 +445,11 @@ public sealed partial class Camera
     [Hle(Nid = 0xE81EADE1, Library = "SceCameraForDriver")]
     int NID_E81EADE1(int pid)
     {
+        if (NotMounted)
+        {
+            return 0;
+        }
+
         if (pid < 0)
         {
             return pid;
@@ -379,6 +472,11 @@ public sealed partial class Camera
     [Hle(Nid = 0xEB1CC2CA, Library = "SceCameraForDriver")]
     int ksceCameraIsActive(int pid, uint activeOut)
     {
+        if (NotMounted)
+        {
+            return ERR_NOT_MOUNTED;
+        }
+
         if (activeOut == 0)
         {
             return ERR_PARAM;

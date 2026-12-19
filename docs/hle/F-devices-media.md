@@ -720,7 +720,8 @@ câmera e usa 15 setters.
   uniforme não tem bordas nem cantos, então o detector de rostos e o mapeador de cena não acham nada. Opcional para
   depuração: uma imagem estática configurável, como o `CameraType::Image` do Vita3K.
 - Ritmo: um quadro novo a cada `1/framerate` s. `SCE_CAMERA_FRAMERATE_3_FPS` significa 3,75 fps e `7` significa 7,5 fps.
-- Plataforma: o VitaSharp emula o portátil, então não há o caminho `NOT_MOUNTED` (0x802E0010) do PSTV.
+- Plataforma: no modelo PS TV não há câmeras; as chamadas respondem `NOT_MOUNTED` (0x802E0010) depois de validar a
+  câmera, o ponteiro e o tamanho da estrutura, como o `SceCameraDummy` do 3.74.
 
 Valores-padrão dos atributos (Vita3K `camera/src/camera.cpp` `Camera::get_attribute`):
 

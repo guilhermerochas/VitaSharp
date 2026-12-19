@@ -28,6 +28,9 @@ public sealed partial class Camera : HleModule
     const int ERR_RESOLUTION_UNKNOWN = unchecked((int)0x802E0008);
     const int ERR_BAD_FRAMERATE = unchecked((int)0x802E0009);
     const int ERR_ATTRIBUTE_UNKNOWN = unchecked((int)0x802E000C);
+
+    /// <summary>The unit has no cameras (a PS TV).</summary>
+    const int ERR_NOT_MOUNTED = unchecked((int)0x802E0010);
     const int ERR_DATA_RANGE_UNKNOWN = unchecked((int)0x802E0011);
     const int ERR_OTHER_ALREADY_START = unchecked((int)0x802E0012);
 
@@ -117,6 +120,13 @@ public sealed partial class Camera : HleModule
 
     static bool ValidDev(int dev) => dev is 0 or 1;
 
+    /// <summary>A PS TV has no cameras: it loads SceCameraDummy in SceCamera's place (FW 3.74), whose calls answer
+    /// <see cref="ERR_NOT_MOUNTED"/> after the checks of the camera, the pointer and the structure's size.</summary>
+    bool NotMounted => Emu is { } emulator && emulator.Options.Model == ConsoleModel.PsTv;
+
+    /// <summary>The structure sizes SceCameraDummy takes: the open request's and the frame read's.</summary>
+    const uint NotMountedOpenSmallest = 0x28, NotMountedReadSmallest = 0x18;
+
     // ------------------------------------------------------------------ open / close
 
     [Hle]
@@ -124,6 +134,11 @@ public sealed partial class Camera : HleModule
     {
         if (!ValidDev(devnum) || pInfo == 0) return ERR_PARAM;
         uint size = GuestMemory.R32(pInfo + INFO_SIZE);
+        if (NotMounted)
+        {
+            return size is >= NotMountedOpenSmallest and <= INFO_STRUCT_SIZE ? ERR_NOT_MOUNTED : ERR_PARAM;
+        }
+
         if (size < INFO_PITCH || size > INFO_STRUCT_SIZE) return ERR_PARAM;
         int priority = GuestMemory.Read<ushort>(pInfo + INFO_PRIORITY);
         int format = GuestMemory.Read<ushort>(pInfo + INFO_FORMAT);
@@ -171,6 +186,11 @@ public sealed partial class Camera : HleModule
     int sceCameraClose(int devnum)
     {
         if (!ValidDev(devnum)) return ERR_PARAM;
+        if (NotMounted)
+        {
+            return ERR_NOT_MOUNTED;
+        }
+
         lock (_lock)
         {
             var d = _dev[devnum];
@@ -187,6 +207,11 @@ public sealed partial class Camera : HleModule
     int sceCameraStart(int devnum)
     {
         if (!ValidDev(devnum)) return ERR_PARAM;
+        if (NotMounted)
+        {
+            return ERR_NOT_MOUNTED;
+        }
+
         lock (_lock)
         {
             var d = _dev[devnum];
@@ -232,6 +257,11 @@ public sealed partial class Camera : HleModule
     int sceCameraStop(int devnum)
     {
         if (!ValidDev(devnum)) return ERR_PARAM;
+        if (NotMounted)
+        {
+            return ERR_NOT_MOUNTED;
+        }
+
         lock (_lock)
         {
             var d = _dev[devnum];
@@ -246,6 +276,11 @@ public sealed partial class Camera : HleModule
     int sceCameraIsActive(int devnum)
     {
         if (!ValidDev(devnum)) return ERR_PARAM;
+        if (NotMounted)
+        {
+            return ERR_NOT_MOUNTED;
+        }
+
         lock (_lock)
         {
             var d = _dev[devnum];
@@ -262,6 +297,11 @@ public sealed partial class Camera : HleModule
     {
         if (!ValidDev(devnum) || pRead == 0) return ERR_PARAM;
         uint size = GuestMemory.R32(pRead + READ_SIZE);
+        if (NotMounted)
+        {
+            return size is >= NotMountedReadSmallest and <= READ_STRUCT_SIZE ? ERR_NOT_MOUNTED : ERR_PARAM;
+        }
+
         if (size <= 24 || size > READ_STRUCT_SIZE) return ERR_PARAM;
         int mode = (int)GuestMemory.R32(pRead + READ_MODE);
         var d = _dev[devnum];
@@ -376,6 +416,11 @@ public sealed partial class Camera : HleModule
     int SetAttr(int devnum, Attr a, int value)
     {
         if (!ValidDev(devnum)) return ERR_PARAM;
+        if (NotMounted)
+        {
+            return ERR_NOT_MOUNTED;
+        }
+
         lock (_lock)
         {
             var d = _dev[devnum];
@@ -389,6 +434,11 @@ public sealed partial class Camera : HleModule
     int GetAttr(int devnum, Attr a, uint pValue)
     {
         if (!ValidDev(devnum) || pValue == 0) return ERR_PARAM;
+        if (NotMounted)
+        {
+            return ERR_NOT_MOUNTED;
+        }
+
         lock (_lock)
         {
             var d = _dev[devnum];
@@ -445,6 +495,11 @@ public sealed partial class Camera : HleModule
     int sceCameraGetDeviceLocation(int dev, uint pLocation)
     {
         if (!ValidDev(dev) || pLocation == 0) return ERR_PARAM;
+        if (NotMounted)
+        {
+            return ERR_NOT_MOUNTED;
+        }
+
         GuestMemory.Fill(pLocation, 0, 12);
         return 0;
     }

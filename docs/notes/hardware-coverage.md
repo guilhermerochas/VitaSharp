@@ -1,4 +1,4 @@
-<!-- pair: hardware-coverage.pt-BR.md sha256=969e21daf7c5db9d4c01b7c6a475241fc46d4bbf09d0fdeb0fe4a715d46ac1f3 -->
+<!-- pair: hardware-coverage.pt-BR.md sha256=286ad634004b6f7c0f7824853de270cda44958b2c66a120e05a17c5a9423b2bb -->
 # Hardware coverage (PS Vita SoC and console)
 
 *Português: [hardware-coverage.pt-BR.md](hardware-coverage.pt-BR.md).*
@@ -52,7 +52,7 @@ recorded, not to be emulated); **ok** covered.
 | DMA controllers, DMAC5 crypto DMA | `dmacmgr.skprx`, `ss_mgr` (DMAC5) | copies in HLE; DMAC5 AES/DES/HMAC with a key in memory implemented; key slots filled by the secure processor refuse | ok; key slots (c) |
 | Display: IFTU planes, DSI heads, OLED / LCD panel | `display.skprx`, `lowio` (IFTU, DSI), `oled.skprx`, `lcd.skprx` | SceDisplay HLE composes the planes; head 0 = OLED panel (DDB id 0); LCD answers "no panel" (PCH-1000) | ok (PCH-1000) |
 | HDMI transmitter + CEC (PS TV) | `hdmi.skprx`, DSI head 1, `SceAVConfig` HDMI | handheld: "no transmitter, no monitor", AVConfig HDMI calls `0x803A0109` after the NULL check; PS TV model: a monitor that accepts every video/audio mode of the table, resolution, RGB range, output scaling (head 1 planes), master volume, auto dimming; the monitor information (`sceAVConfigHdmiGetMonitorInfo`) and the automatic resolution chosen by the monitor's mode bits (720p, else 480p), as in 3.74 | **(b)**: CEC bus |
-| Cameras (front/back), MIPI CSI-2, ISP | `SceCamera`, `lowio` (CSI) | host webcam / still picture / grey per camera (`Host/Camera.cs`, `CameraSetup.cs`); sensor registers kept | ok |
+| Cameras (front/back), MIPI CSI-2, ISP | `SceCamera`, `lowio` (CSI) | host webcam / still picture / grey per camera (`Host/Camera.cs`, `CameraSetup.cs`); sensor registers kept; PS TV model: no cameras (`0x802E0010`, as `SceCameraDummy`) | ok |
 | Front touch screen, rear touchpad | `SceTouch` | host mouse/touch for both panels | ok |
 | Motion: accelerometer, gyroscope | `SceMotionDev`, `SceMotion` | host gyro/accelerometer (SDL controller, phone sensors) | ok |
 | Motion: magnetometer | `SceMotionDev`, `SceMotion` | host field (phone magnetometer on Android, scripted `heading@` on the PC): NED matrix and stable field while the magnetometer is on | done (was **(b)**); the stored calibration as 3.74; the driver record ring |
@@ -167,7 +167,7 @@ Impact: every PSP and PSone title, PSP homebrew, PSP compat layer. The largest p
   head 1, master volume in `/CONFIG/SOUND/master_volume`, auto dimming as ScePower idle timer 1). The handheld's
   `sceAVConfigSetDisplayColorSpaceMode` sets the panel's colour space (it was answering the PS TV refusal). The F8
   capture's context names the model and what changes on it. Missing: the PS TV `vs0`, the PS TV devices
-  (camera/touch/motion dummies), the CEC bus, USB host and Ethernet, light bar,
+  (touch/motion dummies; the camera one is done), the CEC bus, USB host and Ethernet, light bar,
   Android controllers.
 - **Impact:** local multiplayer with several controllers (titles that check `sceCtrlIsMultiControllerSupported` and
   read ports 1-4; which titles is to confirm), rumble on host gamepads, the PS TV's own system software and its
