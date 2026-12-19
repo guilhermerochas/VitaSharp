@@ -426,6 +426,86 @@ public sealed class PsTvModelTests(GuestMemoryFixture fixture)
         }
     }
 
+    private const int CecOff = unchecked((int)0x8037000F);
+
+    private static (uint Size, ulong FirstPlayUs, uint Plays) CecStatistics(HleHarness harness)
+    {
+        uint stats = SizedBlock(harness, 0x20, 0);
+        Assert.Equal(0, Call(harness.Module<SystemServicesVsh>(), "ksceHdmiCecGetStats", stats));
+        return (GuestMemory.R32(stats), GuestMemory.Read<ulong>(stats + 8), GuestMemory.R32(stats + 16));
+    }
+
+    /// <summary>hdmi.skprx 3.74 (read in the module, study only): a PS TV turns CEC on and off and sends the one-touch play
+    /// whether or not a device answers: the call only queues it. One already queued (5 s) is not counted again.</summary>
+    [Fact]
+    public void CecTurnsOnAndSendsWithNobodyOnTheBus()
+    {
+        using var clock = ControlledGuestClock.Stop();
+        (HleHarness harness, _) = Make(ConsoleModel.PsTv, 1);
+        using (harness)
+        {
+            SystemServicesVsh services = harness.Module<SystemServicesVsh>();
+            VshBridge vsh = harness.Module<VshBridge>();
+            harness.Emu.IsSystemProgram = true;
+            Assert.Equal(CecOff, Call(vsh, "sceAVConfigHdmiCecCmdOneTouchPlay", 2));
+            Assert.Equal(-1, Call(services, "ksceHdmiCecGetPowerStatus"));
+            Assert.Equal(0, Call(services, "ksceHdmiCecWakeup"));
+            Assert.DoesNotContain("CEC on", CaptureContext.HdmiLine(harness.Emu));
+
+            Assert.Equal(0, Call(vsh, "sceAVConfigHdmiCecEnable"));
+            Assert.Equal(0, Call(vsh, "sceAVConfigHdmiCecEnable"));
+            Assert.Equal(0, Call(services, "ksceHdmiCecWakeup"));
+            Assert.Equal(0, Call(services, "ksceHdmiCecGetPowerStatus")); // the bus is free: the poll is not refused
+            Assert.Equal(0, Call(vsh, "sceAVConfigHdmiClearCecInfo"));
+            (_, ulong reset, uint none) = CecStatistics(harness);
+            Assert.Equal(0u, none);
+
+            Assert.Equal(0, Call(vsh, "sceAVConfigHdmiCecCmdOneTouchPlay", 2));
+            Assert.Equal(0, Call(vsh, "sceAVConfigHdmiCecCmdOneTouchPlay", 2)); // still queued
+            Assert.Equal((0x20u, reset, 1u), CecStatistics(harness));
+            Assert.Contains("CEC on, no device, 1 one-touch plays", CaptureContext.HdmiLine(harness.Emu));
+            clock.AdvanceTo(harness.Emu.Kernel.ProcessTimeUs + 5_000_001);
+            Assert.Equal(0, Call(vsh, "sceAVConfigHdmiCecCmdOneTouchPlay", 2));
+            Assert.Equal(2u, CecStatistics(harness).Plays);
+
+            Assert.Equal(0, Call(services, "ksceHdmiCecOneTouchPlay", 1u)); // kind 1 is not counted
+            Assert.Equal(2u, CecStatistics(harness).Plays);
+            Assert.Equal(unchecked((int)0x80370001), Call(services, "ksceHdmiCecOneTouchPlay", 3u));
+
+            Assert.Equal(0, Call(vsh, "sceAVConfigHdmiClearCecInfo"));
+            Assert.Equal(0u, CecStatistics(harness).Plays);
+            Assert.Equal(0, Call(vsh, "sceAVConfigHdmiCecDisable"));
+            Assert.Equal(0, Call(vsh, "sceAVConfigHdmiCecDisable"));
+            Assert.Equal(CecOff, Call(services, "ksceHdmiCecOneTouchPlay", 1u));
+            Assert.Equal(-1, Call(services, "ksceHdmiCecGetPowerStatus"));
+        }
+    }
+
+    /// <summary>Kind 0 sends within 8 s of the CEC's last activity and counts one play per activity.</summary>
+    [Fact]
+    public void CecCountsOnePlayPerActivity()
+    {
+        using var clock = ControlledGuestClock.Stop();
+        (HleHarness harness, _) = Make(ConsoleModel.PsTv, 1);
+        using (harness)
+        {
+            SystemServicesVsh services = harness.Module<SystemServicesVsh>();
+            Assert.Equal(0, Call(services, "ksceHdmiCecSetActive", 1u));
+            Assert.Equal(CecOff, Call(services, "ksceHdmiCecOneTouchPlay", 0u));
+            Assert.Equal(0, Call(services, "ksceHdmiCecEnable"));
+            Assert.Equal(0, Call(services, "ksceHdmiCecOneTouchPlay", 0u));
+            Assert.Equal(0, Call(services, "ksceHdmiCecOneTouchPlay", 0u));
+            Assert.Equal(1u, CecStatistics(harness).Plays);
+            Assert.Equal(0, Call(services, "ksceHdmiCecSetActive", 1u));
+            Assert.Equal(0, Call(services, "ksceHdmiCecOneTouchPlay", 0u));
+            Assert.Equal(2u, CecStatistics(harness).Plays);
+            Assert.Equal(0, Call(services, "ksceHdmiCecSetActive", 1u));
+            clock.AdvanceTo(harness.Emu.Kernel.ProcessTimeUs + 8_000_001);
+            Assert.Equal(0, Call(services, "ksceHdmiCecOneTouchPlay", 0u)); // too late: nothing sent
+            Assert.Equal(2u, CecStatistics(harness).Plays);
+        }
+    }
+
     private const int Automatic = 0x10000000;
 
     /// <summary>
