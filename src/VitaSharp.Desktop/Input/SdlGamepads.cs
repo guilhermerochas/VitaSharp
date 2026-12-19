@@ -195,6 +195,10 @@ public sealed unsafe class SdlGamepads : IDisposable
         _sdl.QuitSubSystem(InitJoystick | InitGameController);
     }
 
+    /// <summary>Tests: only simulated controllers (<see cref="AttachVirtual"/>) are reported, so no result depends on what is
+    /// plugged into the machine that runs them.</summary>
+    internal static bool VirtualOnly { get; set; }
+
     /// <summary>Opens newly attached devices and closes removed ones; true when the set changed.</summary>
     bool SyncDevices()
     {
@@ -207,6 +211,11 @@ public sealed unsafe class SdlGamepads : IDisposable
             int id = sdl.JoystickGetDeviceInstanceID(i);
             present[i] = id;
             if (id < 0 || _devices.ContainsKey(id))
+            {
+                continue;
+            }
+
+            if (VirtualOnly && sdl.JoystickIsVirtual(i) != SdlBool.True)
             {
                 continue;
             }
