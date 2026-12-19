@@ -226,6 +226,15 @@ public sealed partial class SystemServicesVsh : HleModule
         return (_wlanOff ? 0 : WlanStateOn | WlanStateRunning) | (_wlanFlight ? WlanStateFlight : 0);
     }
 
+    /// <summary>context.txt's line of the Wi-Fi state the Content Manager connects with.</summary>
+    internal string ContentManagerConsoleLine()
+    {
+        string wifi = !NetConfig.Current.Real ? "no network (--net=real turns it on)"
+            : _wlanFlight ? (_wlanOff ? "Wi-Fi off (airplane mode)" : "Wi-Fi on (airplane mode)")
+            : _wlanOff ? "Wi-Fi off" : "Wi-Fi on";
+        return $"content manager console: {wifi}";
+    }
+
     /// <summary>Applies a request to the state (SceWlanBt 3.74 0x810098AC): 0 Wi-Fi off, 1 on, 3 airplane mode (Wi-Fi
     /// off until 2 ends it, when it was on at the last request 3). The other requests do not touch these bits.</summary>
     void ApplyWlanRequest(int request)

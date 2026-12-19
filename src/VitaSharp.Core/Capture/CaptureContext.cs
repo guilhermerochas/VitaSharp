@@ -420,6 +420,13 @@ public static class CaptureContext
         // the Content Manager's Wi-Fi connection to a PC (Hle/ContentManagerLink.cs): state, last operation and code
         sb.AppendLine(Hle.ContentManagerLink.ContextLine(Hle.NetConfig.Current.Real));
 
+        // and the Wi-Fi state, as the shell (where libmtp runs) sees it
+        Emulator mtpProcess = vitaSystem.Processes.FirstOrDefault(p => p.IsShell) ?? emu;
+        if (mtpProcess.Hle.Modules.OfType<Hle.Modules.SystemServicesVsh>().FirstOrDefault() is { } wireless)
+        {
+            sb.AppendLine(wireless.ContentManagerConsoleLine());
+        }
+
         // the syscon chip model (Kernel/SysconChip.cs): its state and the commands answered by the model and by the default
         sb.AppendLine(vitaSystem.Syscon.CaptureLine());
 
