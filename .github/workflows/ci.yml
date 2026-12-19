@@ -103,8 +103,9 @@ jobs:
 
       # a Vulkan device for the renderer tests (tests/VitaSharp.Tests/SoftwareVulkan.cs): Mesa's lavapipe on Linux,
       # MoltenVK on macOS; the Windows runner's Microsoft Edge ships SwiftShader. Linux also gets the distribution's
-      # shaderc (libshaderc-dev: libshaderc_shared.so, the name Silk.NET.Shaderc loads), which the renderer and
-      # ShaderFuzzTests fall back to when the copy from Silk.NET.Shaderc.Native does not load on the runner.
+      # shaderc (libshaderc-dev) for the tests only: the emulator has no GLSL compiler, the test project compiles the
+      # renderer's own shaders and the reference modules with it (tests/VitaSharp.Tests/GlslCompiler.cs, which looks for
+      # libshaderc.so.1 on Linux when the copy from Silk.NET.Shaderc.Native is not found). Nothing else installs it.
       # tesseract: the OCR of screen-text (ScreenTextTests; Windows uses the system's Windows.Media.Ocr)
       # spirv-tools: spirv-val checks every module the shader translator writes (SpirvDirectParityTests); Windows goes without
       # fonts-noto-cjk: the IME overlay's CJK font fallback (ImeTextInputTests; Windows and macOS have CJK fonts)
@@ -233,10 +234,10 @@ jobs:
         with:
           path: third_party/ffmpeg
           key: ffmpeg-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('build/FFmpeg.targets') }}
-      # the same software Vulkan devices as build-test (the game draws with GXM)
-      - name: Install a software Vulkan device and shaderc (Linux)
+      # the same software Vulkan devices as build-test (the game draws with GXM); no shaderc: the emulator needs none
+      - name: Install a software Vulkan device (Linux)
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y mesa-vulkan-drivers libvulkan1 libshaderc-dev
+        run: sudo apt-get update && sudo apt-get install -y mesa-vulkan-drivers libvulkan1
       # FFmpeg: macOS has no download in build/FFmpeg.targets, the movie decoder of the video checks uses Homebrew's
       - name: Install MoltenVK and FFmpeg (macOS)
         if: runner.os == 'macOS'
@@ -496,14 +497,14 @@ jobs:
 
   # The Android app (src/VitaSharp.Android): the Release APK for arm64 phones, Native AOT (the project's Release
   # default), built and checked by build/build-android-apk.sh, the script developers run locally too (the check fails
-  # without lib/arm64-v8a/libshaderc_shared.so, libadrenotools and its hooks, or with a Mono/CoreCLR runtime inside).
+  # without libadrenotools and its hooks, or with a Mono/CoreCLR runtime inside).
   # ubuntu-latest: the image has the Android SDK (sdkmanager, ANDROID_HOME writable by the runner) and bash for the
   # ndk-build scripts, its runners are the fastest, and .NET for Android builds Native AOT from a Linux host. The APK
   # is signed with the keystore in the ANDROID_KEYSTORE_BASE64 secret (password ANDROID_KEYSTORE_PASS, key
   # ANDROID_KEY_ALIAS; docs/android/README.md, "Signing"), so every APK updates the last one in place and the phone keeps
   # its data; a fork without the secret signs with a debug keystore made on the fly (a new key each run: installing it
-  # over another build needs an uninstall, which deletes the app's data). Installable with adb, not a store release. Caches: NuGet packages, the NDK (about 2 GB) and the compiled libshaderc/libadrenotools
-  # (third_party, keyed on their build files and the NDK version: the shaderc compile is the longest step). About
+  # over another build needs an uninstall, which deletes the app's data). Installable with adb, not a store release. Caches: NuGet packages, the NDK (about 2 GB) and the compiled libadrenotools
+  # (third_party, keyed on its build files and the NDK version). About
   # 15-20 min with warm caches, 25-35 min on a cold run.
   android-arm64:
     name: Publish Android APK (android-arm64, Native AOT)
@@ -562,9 +563,8 @@ jobs:
       - uses: actions/cache@v5
         with:
           path: |
-            third_party/android-shaderc/libs
             third_party/android-adrenotools/libs
-          key: android-native-${{ env.NDK_VERSION }}-${{ hashFiles('build/android-shaderc/**', 'build/android-adrenotools/**', 'build/build-android-shaderc.sh', 'build/build-android-adrenotools.sh') }}
+          key: android-native-${{ env.NDK_VERSION }}-${{ hashFiles('build/android-adrenotools/**', 'build/build-android-adrenotools.sh') }}
 
       - name: Build and check the APK
         shell: bash

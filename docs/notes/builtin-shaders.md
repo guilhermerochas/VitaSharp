@@ -6,7 +6,7 @@ stencil scale, the GE rasterizer, the GPU bench's discard) are SPIR-V files embe
 `--shaderc-opt`, which is accepted with a warning in the log and does nothing.
 
 - The renderer finds a module by its name and stage (`BuiltinShaders.Load`). A name without a module is an error that
-  gives the file's name; nothing is compiled at run time, and shaderc is never loaded for them.
+  gives the file's name; nothing is compiled at run time (the emulator has no shader compiler).
 - Two sets of parameters with the same GLSL share a name: the 2X depth pack in a 4-sample image uses the modules of the
   2-sample one.
 - The session line and the F8 report say `built-in shaders: N from the embedded SPIR-V, M missing`.
@@ -19,5 +19,5 @@ build/builtin-shaders.sh      # Linux, macOS
 ```
 
 `Shaders/sources.tsv` records the hash of the GLSL each module was written from (line ends do not count).
-`BuiltinShadersTests` fails while a source and its recorded hash differ, naming the shader; with shaderc on the machine it
-also compiles every source and compares the bytes.
+`BuiltinShadersTests` fails while a source and its recorded hash differ, naming the shader; with the test project's GLSL compiler
+(shaderc, `tests/VitaSharp.Tests/GlslCompiler.cs`, development only) on the machine it also compiles every source and compares the bytes.

@@ -41,7 +41,7 @@ platform-neutral `VitaSharp.Mobile.Core` (plain `net10.0`).
 | SDK | .NET 10 SDK + `dotnet workload install maui-android` | the same | the same |
 | Android SDK (platform 36, build-tools) | Android Studio or `sdkmanager`; default `%LOCALAPPDATA%\Android\Sdk` | default `~/Android/Sdk` | default `~/Library/Android/sdk` |
 | JDK 17 | `winget install Microsoft.OpenJDK.17` | `sudo apt install openjdk-17-jdk` (Fedora: `java-17-openjdk-devel`) | `brew install openjdk@17` |
-| NDK (only for the shaderc and libadrenotools builds below) | `sdkmanager "ndk;30.0.16248370"` | the same | the same |
+| NDK (only for the libadrenotools build below) | `sdkmanager "ndk;30.0.16248370"` | the same | the same |
 | Phone | arm64, Android 8.0+ (API 26), Vulkan 1.1+ | the same | the same |
 
 ### Build
@@ -49,14 +49,12 @@ platform-neutral `VitaSharp.Mobile.Core` (plain `net10.0`).
 Windows (PowerShell):
 
 ```powershell
-build/build-android-shaderc.ps1            # once per checkout: the device's shader compiler
 dotnet build src/VitaSharp.Android -c Release -m:2
 ```
 
 Linux and macOS:
 
 ```sh
-build/build-android-shaderc.sh             # once per checkout: the device's shader compiler
 dotnet build src/VitaSharp.Android -c Release -m:2
 ```
 
@@ -106,17 +104,8 @@ the data folder out first (`adb pull /sdcard/Android/data/io.github.vitasharp/fi
 
 ### Native libraries
 
-The renderer needs shaderc on the device, and `Silk.NET.Shaderc.Native` has no Android build: once per checkout,
-`build/build-android-shaderc.ps1` (or `.sh`) compiles `libshaderc_shared.so` for arm64-v8a and x86_64 from the shaderc sources
-the NDK ships (`sources/third_party/shaderc`, ndk-build, libc++ static, 16 KiB-page aligned) into
-`third_party/android-shaderc/libs/<abi>/` (not committed); the app packages them when they exist. **The app does not
-build for arm64 without `third_party/android-shaderc/libs/arm64-v8a/libshaderc_shared.so`** (error `VITASHARP001` from
-`_VitaSharpCheckShaderc` in the csproj, naming the file and these scripts; an APK without it opens no game: "Could not
-load from any of the possible library names" in `ShadercLoader`). `build/build-android-apk.ps1` / `.sh` (and so the CI)
-build it first; `-p:VitaSharpAllowMissingNativeLibs=true` skips the check for a build that is never installed, and an
-`android-x64`-only build (`-r android-x64`) is not checked. It needs the NDK
-(`sdkmanager "ndk;30.0.16248370"`, r30 was used) and takes long (glslang + SPIRV-Tools, about 460 files per ABI;
-`-Jobs 2` by default).
+The app carries no shader compiler: the shader translator writes the SPIR-V of every shader itself, so the build needs no native
+library for shaders (the shaderc library the app carried until December 2026, and its scripts, are gone).
 
 Custom GPU drivers need libadrenotools: `build/build-android-adrenotools.ps1` (or `.sh`) fetches its sources at a
 pinned commit (git, once) into `third_party/android-adrenotools/src` and builds `libadrenotools.so` and its four hook
@@ -128,20 +117,20 @@ is unavailable). Details: [mobile GPU notes](../notes/mobile-gpu.md#custom-drive
 ### Output and build times
 
 Output: `src/VitaSharp.Android/bin/Release/net10.0-android/io.github.vitasharp-Signed.apk` (debug-keystore signed,
-arm64-v8a + x86_64). Size on 30/10/2026: 43,713,556 bytes (41.7 MiB) with libshaderc (38,974,327 without); with the
+arm64-v8a + x86_64). Size on 30/10/2026 (historical: the app carried libshaderc then, which is gone): 43,713,556 bytes (41.7 MiB) with libshaderc (38,974,327 without); with the
 MediaCodec/AAudio backends, libadrenotools and `extractNativeLibs` (native libraries stored compressed), without
 libshaderc: 39,253,246 (+278,919; libadrenotools and hooks are about 142 KB of it compressed); with both libshaderc
 builds and libadrenotools: 44,136,042. A Release rebuild of both ABIs takes about 3 minutes with `-m:2`. Since the
 full AOT default (30/10/2026, [Runtime and AOT choice](#runtime-and-aot-choice-vitasharpandroidruntime)): 66,860,650
 bytes and about 5 minutes; since the LLVM default (31/10/2026): about 17 minutes for `-r android-arm64` (82 MB APK);
 `-p:VitaSharpAndroidRuntime=mono-aot` builds in 5, `mono-jit` gives the old build.
-**CI and the one-command build.** `build/build-android-apk.sh` (or `.ps1`) builds what the CI publishes: libshaderc
-for arm64-v8a and libadrenotools when `third_party` has not got them, then `dotnet publish -c Release -r android-arm64
+**CI and the one-command build.** `build/build-android-apk.sh` (or `.ps1`) builds what the CI publishes: libadrenotools
+for arm64-v8a when `third_party` has not got it, then `dotnet publish -c Release -r android-arm64
 -p:VitaSharpAndroidRuntime=nativeaot` into `artifacts/android/publish` (`OUT` / `-Out` changes the folder), copies
 the signed APK to `artifacts/android/packages/VitaSharp-<version>-android-arm64.apk` (`VERSION` / `-Version`, default
 `dev`) and checks it: `build/AndroidApkCheck` fails without `lib/arm64-v8a/libVitaSharp.Android.so` (the Native AOT
-app), `libshaderc_shared.so`, `libadrenotools.so` and its four hooks, or with a Mono/CoreCLR runtime library or another
-ABI inside (`AndroidApkContentsTests`), and `build/check-dev-gating` fails with developer tooling inside. `--check
+app), `libadrenotools.so` and its four hooks, or with a Mono/CoreCLR runtime library or another
+ABI inside (`AndroidApkContentsTests`; an APK that has a shaderc library inside fails too), and `build/check-dev-gating` fails with developer tooling inside. `--check
 <apk>` / `-Check <apk>` only checks. Requirements: the .NET 10 SDK with `maui-android`, a JDK 17, the Android SDK
 (`platforms;android-36`, `build-tools;36.0.0`) and the NDK r30 (`ndk;30.0.16248370`; `ANDROID_NDK_HOME` or
 `ANDROID_NDK_ROOT` picks it, else the newest under the SDK), git. The CI job **Publish Android APK (android-arm64, Native
@@ -538,7 +527,7 @@ above 90%; the csproj sets `_DisableParallelAot=true` (one assembly at a time pe
 says which one ran: `Runtime: .NET 10.0.x (Mono), Arm64, android-arm64, build mono-aot`.
 
 Measured on 30/10/2026 (both ABIs, `-m:2`, only the app's `obj/Release` cleaned; the referenced projects already
-built; with libshaderc and libadrenotools):
+built; measured with libshaderc and libadrenotools in the app, before libshaderc left):
 
 | Variant | Builds | App build | Signed APK | arm64 AOT images | `VitaSharp.Core` image | `Renderer.Vulkan` image |
 |---|---|---|---|---|---|---|
@@ -1146,7 +1135,7 @@ boots on an idle PC chose the TSC. Forcing `clocksource=tsc tsc=reliable` with `
 
 | Checklist item | Result |
 |---|---|
-| 1. shaderc | **pass**: `libshaderc_shared.so` for both ABIs in the APK, loaded by Silk.NET; Devious Dungeon compiled its 6 shaders (`shaderc (Zero): 6 compiled in 220 ms`), the pipeline cache and shader recipes are reused on the next start |
+| 1. shaderc (historical: the app has no shader compiler any more) | **pass**: `libshaderc_shared.so` for both ABIs in the APK, loaded by Silk.NET; Devious Dungeon compiled its 6 shaders (`shaderc (Zero): 6 compiled in 220 ms`), the pipeline cache and shader recipes are reused on the next start |
 | 2. screens, SAF | **pass**: Biblioteca (empty and with games, "Continuar jogando"), Detalhes, Troféus, Controles, Desempenho (Mono, dynamic code, Nativo (x64)), Informações da GPU, Driver da GPU, Ajustes, Firmware; the PUP picker (`ACTION_OPEN_DOCUMENT`) opens and returns on cancel. **Untested**: picking a real VPK/PUP/driver zip end to end (nothing may be put in public storage here), Keystore (no RPCN password set) |
 | 3. game process, surface | **pass**: surface → renderer → `LoadTitle` → frames; landscape 2400x1080 swapchain, IDENTITY on a `ROTATE_90` surface; home → back (`Presentation surface detached`/`attached`, `suspended`/`resumed`); PS and Back open the pause menu; "Sair do jogo" ends the `:game` process and Detalhes shows the play time (after the fix below). **Inconclusive**: 180° rotation (the emulator's rotation commands did not flip the sensor-landscape activity) |
 | 4. CPU | **pass**: `Runtime: .NET 10.0.11 (Mono), X64, android-x64`, `Dynamic code: supported True, compiled True`, chain `native > il > interp`; the native x64 JIT executes from the memfd dual mapping (SELinux allowed it on API 36); Detalhes > CPU switches native / IL / interpreter per game |
@@ -1479,10 +1468,8 @@ runs, Devious Dungeon 11.2 M); Devious Dungeon town 49.3-49.8 fps against 47.2-4
 
 ## Before the first run: what the emulator/device step must verify
 
-1. **Shader compiler**: `libshaderc_shared.so` (built from the NDK r30 sources, 42 `shaderc_*` exports, 16 KiB
-   aligned, needs only libc/libm/libdl) is in the APK when `build/build-android-shaderc.ps1` (or `.sh`) ran; check that
-   Silk.NET.Shaderc loads it by that name and that the first shaders compile (a missing library shows as a
-   DllNotFoundException in the session dialog and the log).
+1. **Shaders**: no library to load (the translator writes SPIR-V); check that the first shaders of a game become pipelines
+   (the `[shadercache] session` line of the log, no `invalid-spirv` verdict in `shaders.tsv`).
 2. Install, launch, navigate every screen (portrait), fonts and colours; SAF pickers return (VPK, PUP, driver zip);
    VPK install and firmware install end to end; the Keystore stores the RPCN password.
 3. Game process: `surfaceCreated` → renderer → `LoadTitle` → frames on screen; landscape orientation and the

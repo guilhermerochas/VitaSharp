@@ -1,4 +1,4 @@
-<!-- pair: development.pt-BR.md sha256=927d0ebdd90dd04fc2003cd109658c978d77e90a23a0cb935df1220a1abc21ae -->
+<!-- pair: development.pt-BR.md sha256=fd778198f4f0fb5c10ddbd8920ef7bf0096e50d68cb97da045d08aea57c90c52 -->
 # Development
 
 **English** | [Português](development.pt-BR.md)
@@ -45,7 +45,7 @@ build/testgame-compare.ps1 <results.txt> <recording>          # a test game run 
 
 The renderer's own shaders are embedded as SPIR-V (`src/VitaSharp.Renderer.Vulkan/Shaders/*.spv`). After a change to the
 GLSL of one, or a new one in `BuiltinShaders.All`, write the files again (same command on Windows, Linux and macOS) and
-commit them; `BuiltinShadersTests` fails until then, and that shader goes through shaderc meanwhile:
+commit them; `BuiltinShadersTests` fails until then:
 
 ```sh
 dotnet run --project tests/VitaSharp.Tests -c Release -- builtin-shaders src/VitaSharp.Renderer.Vulkan/Shaders
@@ -71,7 +71,7 @@ an error. A case whose behaviour is corrected on purpose stays in the `.tsv` as 
 `generator N; Class.Test: why`, where that test checks the calculated value.
 
 Projects in `src/`: `VitaSharp.Core` (CPU, HLE, kernel, memory; no window or graphics API), `VitaSharp.Gxm.Shader`
-(the shader translator: Vita GXP/USSE programs to the GLSL compiled to SPIR-V, with no emulator state; used by the
+(the shader translator: Vita GXP/USSE programs to SPIR-V written directly, with no GLSL and no shader compiler, and no emulator state; used by the
 core, the Vulkan renderer, the Desktop `shadercorpus` command and Android, and buildable on its own with `dotnet build
 src/VitaSharp.Gxm.Shader`), `VitaSharp.Renderer.Vulkan`, `VitaSharp.HostDevices`, `VitaSharp.Desktop`, `VitaSharp.Mobile.Core`,
 `VitaSharp.Android`, `VitaSharp.Libretro` (the libretro core: [build and design](notes/libretro.md)),
@@ -206,7 +206,7 @@ What `dotnet test tests/VitaSharp.Tests` needs per system; a test whose requirem
 |---|---|---|---|
 | SDK | .NET 10 SDK | .NET 10 SDK | .NET 10 SDK |
 | Vulkan device (renderer, GPU dump and game-run tests) | Mesa lavapipe (Vulkan 1.4, the Linux CI's driver): unpack the `x64` folder of a [mesa-dist-win](https://github.com/pal1000/mesa-dist-win/releases) release (`vulkan_lvp.dll` + `lvp_icd.x86_64.json`) into `%LOCALAPPDATA%\VitaSharpTools\mesa\<version>\x64`; without it, or when the system loader `vulkan-1.dll` cannot take it, SwiftShader as Microsoft Edge or Google Chrome ship it (both found by themselves) | Mesa lavapipe newer than 22.3 (the CI has 25.2): `sudo apt install mesa-vulkan-drivers libvulkan1` (Fedora: `mesa-vulkan-drivers vulkan-loader`; Debian 12: `sudo apt install -t bookworm-backports mesa-vulkan-drivers`, its own 22.3 crashes the texture tests) | MoltenVK: the LunarG Vulkan SDK, or `brew install molten-vk vulkan-loader` |
-| shaderc (shader-compile tests and the tests of the renderer's GLSL path; the other renderer tests run without it) | from the Silk.NET.Shaderc.Native package | from the package (found under `runtimes/linux-x64` also where Silk.NET's search misses it, as on Ubuntu); when that copy does not load: `sudo apt install libshaderc-dev` (Fedora, Arch: `shaderc`; loaded as `libshaderc.so.1`) | from the package, else Homebrew's `brew install shaderc` |
+| shaderc (development only: the test project's GLSL compiler, `tests/VitaSharp.Tests/GlslCompiler.cs`, writes the renderer's own shader modules and the reference modules above; the emulator, the apps and the other tests need none) | from the Silk.NET.Shaderc.Native package | from the package (found under `runtimes/linux-x64` also where Silk.NET's search misses it, as on Ubuntu); when that copy does not load: `sudo apt install libshaderc-dev` (Fedora, Arch: `shaderc`; loaded as `libshaderc.so.1`) | from the package, else Homebrew's `brew install shaderc` |
 | spirv-val (`SpirvDirectParityTests` checks the modules the shader translator writes; without it only their pixels are compared; `shadertest` and `shadercorpus` use it too) | the [Vulkan SDK](https://vulkan.lunarg.com/) (`VULKAN_SDK`) or `spirv-val.exe` on the PATH | `sudo apt install spirv-tools` | `brew install spirv-tools` |
 | A desktop window (game overlay tests) | always | an X11 or Wayland display; headless: `xvfb-run dotnet test tests/VitaSharp.Tests` (`sudo apt install xvfb`) | skipped: AppKit creates windows only on the main thread, and the tests run on worker threads |
 | CJK text in the desktop text entry (the IME overlay's font fallback; `ImeTextInputTests` CJK cases) | the system fonts (Microsoft YaHei, Meiryo, Malgun Gothic) | `sudo apt install fonts-noto-cjk` | the system fonts (PingFang, Hiragino, Apple SD Gothic Neo) |

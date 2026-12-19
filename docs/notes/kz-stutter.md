@@ -1,11 +1,13 @@
 # Killzone stutter (perf/kz-stutter)
 
+> Historical measurements: the shaderc times below are from when the emulator still compiled GLSL; the library is gone ("What the branch changes").
+
 Killzone Mercenary (PCSC00045), scenario = kz_skin inputs, 4700 frames, `--profile`. The NVIDIA driver's own
 shader disk cache was isolated per run with `__GL_SHADER_DISK_CACHE_PATH` (without it, "cold" pipeline creation
 hits the global driver cache and looks 12x cheaper than for a user after a GeneratorVersion bump).
 
 ## Tooling
-- `Core/Util/FrameLedger`: host time per cause (shader translate, shaderc, pack load, pipeline create, texture
+- `Core/Util/FrameLedger`: host time per cause (shader translate, pack load, pipeline create, texture
   upload, fence wait, writeback, guest waits on the GPU, file IO, JIT, GPU idle, pacing sleeps, GC, background
   shader/pipeline work), sampled at every present. With `--profile` the report adds `PROFILE ledger`,
   `PROFILE hitch frames >50 ms` (causes summed over [f-1,f]), `PROFILE hitch list` (every hitch with its top cause)

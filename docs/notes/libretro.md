@@ -25,13 +25,8 @@ from sqlite.org). On Windows it adds about 1.5 MB. `e_sqlite3` is then neither u
 makes the Releases page's core, does that step itself; when it fails, the core is built with `e_sqlite3` next to it, as without
 the step. When the SQLite package is updated, `SqliteBuildTests` says what to change in the scripts.
 
-shaderc can be inside too: run `build/build-shaderc.ps1` once before the publish. It needs git, Python 3, the MSVC build tools
-with their CMake, and takes about 10 minutes with two parallel compiles; 210 MB stay in `third_party/shaderc`.
-It adds about 4.6 MB, and `shaderc_shared.dll` is no longer used; without that step, and on Linux and macOS, it is
-needed next to the core. The sources are the ones of the shaderc in the Silk.NET package, at the commits in
-`build/shaderc-sources.txt`. The core finds its functions by name in its own library, so `build/Shaderc.targets` exports each one
-that the code calls; `ShadercBuildTests` fails when that list, or the package's version, no longer matches. `build/build-shaderc.sh`
-is the same build for Linux and macOS, not used by the core yet.
+The core needs no shader compiler: the translator writes the SPIR-V of every shader itself (the shaderc build, `build/build-shaderc.*`
+and `Shaderc.targets`, is gone).
 
 FFmpeg can be inside too, on every system: run `build/build-ffmpeg.sh` (Linux and macOS: make, a C compiler and, on x64, nasm) or
 `build/build-ffmpeg.ps1` (Windows: MSVC and MSYS2 with make, nasm and diffutils) once before the publish. It has every decoder,
@@ -91,13 +86,13 @@ games back. The last result is in `retroarch-list.txt` in the data folder and in
 
 ## Install and use
 
-1. `vitasharp_libretro` (`.dll`, `.so`, `.dylib`) goes into the frontend's cores folder. A core without shaderc and SQLite
-   inside (Build, above) needs the ones of its publish folder next to it
-   (`shaderc_shared.dll`, `e_sqlite3.dll`; `libshaderc_shared` and `libe_sqlite3`, `.so` or `.dylib`):
+1. `vitasharp_libretro` (`.dll`, `.so`, `.dylib`) goes into the frontend's cores folder. A core without SQLite
+   inside (Build, above) needs the one of its publish folder next to it
+   (`e_sqlite3.dll`; `libe_sqlite3`, `.so` or `.dylib`):
    the core looks for them there (`RETRO_ENVIRONMENT_GET_LIBRETRO_PATH`). SQLite is
    only needed without the firmware's own SceSqliteVsh. The folder `ffmpeg` goes there too, for the games' movies: without
    it some games stay on a black screen at their first one. `vitasharp_libretro.info` goes into RetroArch's `info` folder.
-   The core's own shaderc, inside or next to it, comes first, also when the frontend or the PATH has another one.
+   The core's own SQLite, inside or next to it, comes first, also when the frontend or the PATH has another one.
 2. A Vulkan driver is needed for the games' picture. Without one the core logs it and only CPU framebuffers are shown.
 3. The content to load is a game's `.vpk`, `.zip` or `.pkg` (see Content), or the `eboot.bin` of an installed game's folder
    (`.../ux0/app/<title ID>/eboot.bin`).
@@ -120,7 +115,7 @@ own is used. The shader cache always stays in `<system directory>/VitaSharp/shad
 | `FramePace.cs` | guest time: one vblank period per `retro_run` |
 | `SoundOutput.cs` | `IAudioBackend`: the guest's ports mixed into each frame's samples |
 | `RetroCore.States.cs`, `GameSession.States.cs` | the frontend's "Save State" and "Load State" |
-| `CoreLibraries.cs` | finds SQLite's and shaderc's native code, inside the core or next to it; logs where the libraries came from |
+| `CoreLibraries.cs` | finds SQLite's native code, inside the core or next to it; logs where the libraries came from |
 | `SoftwareDisplay.cs` | `IGpuBackend` for CPU framebuffers, when there is no Vulkan device |
 | `GameOpening.cs`, `PackageLicense.cs`, `GameList.cs`, `RetroMessage.cs` | installs what a game needs, its licence, the frontend's list, messages (Content, below) |
 | `PictureQueue.cs` | XRGB8888 pictures from the GPU worker to the frontend's thread |
@@ -209,8 +204,8 @@ What that takes for this core:
    16.04 with gcc 9, older than .NET 10 supports). A job may name another image: Vita3K's core, which is built there, uses
    Ubuntu 24.04 for Linux and cross-builds Windows on Linux with clang-cl. .NET has no supported build of a Windows library
    on Linux, so Windows needs a runner with MSVC 2022, which libretro would have to agree to, or an unofficial cross linker.
-3. One file. The jobs' artifact is `<name>_libretro.dll` or `.so` alone, and the downloader brings nothing else. SQLite can be
-   inside the core, and on Windows shaderc too; on Linux it is not yet. FFmpeg can be inside on every system; only the recording of camera videos needs the folder (130 MB).
+3. One file. The jobs' artifact is `<name>_libretro.dll` or `.so` alone, and the downloader brings nothing else. SQLite and
+   FFmpeg can be inside the core on every system; only the recording of camera videos needs the folder (130 MB).
 4. Android: a Native AOT `.so` for `linux-bionic-arm64`, which was not tried for this project.
 
 The decision to ask for it is open.
@@ -498,7 +493,7 @@ The log says which folder it is, in the line `libretro: save data:`, without the
 1. Done: the API, the Native AOT library, CPU framebuffers, pad, log.
 2. Done: GXM games, with the headless Vulkan renderer and its frames read back; the data folder of an installed VitaSharp;
    the `.info` file. Checked on Windows with the Native AOT library in a minimal frontend (a commercial game's picture,
-   shaderc loaded from next to the core, a second load in the same process). Not yet in RetroArch itself.
+   a second load in the same process). Not yet in RetroArch itself.
 3. Done: one vblank of guest time per `retro_run` (menu pause, fast-forward), sound, and `e_sqlite3` found next to the core.
    Checked as a Native AOT library in a minimal frontend on Windows (a commercial game: its movies, sound, touch and the
    pause). Not yet in RetroArch itself.
@@ -515,4 +510,4 @@ The log says which folder it is, in the line `libretro: save data:`, without the
    - 6f. Done: the mouse's pointer in full screen and the core's log (Input, above), after the first test in RetroArch itself
      (1.15 on Windows), where a click without a visible pointer missed the buttons.
 7. `RETRO_HW_CONTEXT_VULKAN`.
-8. Packages: the installer with the core, shaderc and the `.info` file in the release builds, Android (`arm64`). The capture is in ("The capture", above).
+8. Packages: the installer with the core and the `.info` file in the release builds, Android (`arm64`). The capture is in ("The capture", above).

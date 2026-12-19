@@ -439,8 +439,8 @@ Third-party components:
 
 | Component | Used for | License |
 | --- | --- | --- |
-| [Silk.NET](https://github.com/dotnet/Silk.NET) | Vulkan, OpenAL, SDL2, windowing and shaderc bindings | MIT |
-| [OpenAL Soft](https://openal-soft.org/), [SDL2](https://www.libsdl.org/), [shaderc](https://github.com/google/shaderc) | sound and microphone, controllers, shader compiler (native libraries) | LGPL-2.0-or-later, zlib, Apache-2.0 |
+| [Silk.NET](https://github.com/dotnet/Silk.NET) | Vulkan, OpenAL, SDL2 and windowing bindings | MIT |
+| [OpenAL Soft](https://openal-soft.org/), [SDL2](https://www.libsdl.org/) | sound and microphone, controllers (native libraries) | LGPL-2.0-or-later, zlib |
 | [Avalonia](https://avaloniaui.net/) | the desktop launcher | MIT |
 | [.NET MAUI](https://github.com/dotnet/maui), [MauiReactor](https://github.com/adospace/reactorui-maui) | the Android app | MIT |
 | [FFmpeg](https://ffmpeg.org/) through FFmpeg.AutoGen | video and MP3/AAC decoding (downloaded at build time) | LGPL |

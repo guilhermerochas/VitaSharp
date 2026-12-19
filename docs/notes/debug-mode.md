@@ -185,7 +185,7 @@ Folder contents:
 | `replay/` | debug mode only: `frame_<present>.png` for each of the last ~128 presented frames (480x272), `sheet_<first>-<last>.png` contact sheets of 30 frames (6 per row, oldest top left; red border = the trigger frame, yellow = a frame over a per-frame threshold), `replay.txt` (below) |
 | `drawring/` | debug mode only: `frame_<present>.txt`, the draw list of each of the last 128 presented frames (one per `replay/` image, same format as draws.txt), `index.txt` and `diff.txt` (see "Draw ring" below) |
 | `draws.txt` | every `[scene] begin` (render target, GXM MSAA mode, downscale, depth surface) and `[draw]` of the frame, in order |
-| `shaders/` | GLSL of every program drawn, `<gxp hash>_<hint key>.vert/.frag` (shaders loaded from the shader pack are re-translated for this, nothing is recompiled), and, after the same name, `.gxp` (the game's program as the game gave it: keep it local), `.usse.txt` (where the module came from, the translator's warnings, the program's inputs with the texture reads made before it runs, its parameters and literals, and its USSE instructions) and `.spv` (the SPIR-V module the draw ran; `spirv-dis` reads it). A shader loaded from the pack and one that failed have the `.gxp` and the `.usse.txt` too. Only a shader compiled from GLSL in a run without a shader pack has no `.spv`, and its `.usse.txt` says so |
+| `shaders/` | every program drawn, named `<gxp hash>_<hint key>`, in three files: `.gxp` (the game's program as the game gave it: keep it local, it is the game's content), `.usse.txt` (where the module came from, the translator's warnings, the program's inputs with the texture reads made before it runs, its parameters and literals, and its USSE instructions) and `.spv` (the SPIR-V module the draw ran; `spirv-dis` reads it). A shader loaded from the pack and one that failed have the `.gxp` and the `.usse.txt` too; one that failed has no `.spv`, and its `.usse.txt` says why. There is no GLSL: the translator writes the SPIR-V directly |
 | `targets/` | every render target as `rt_<addr>_<w>x<h>.png` (replaced targets with `_<fmt>`), plus `targets.txt` |
 | `textures/` | every texture sampled in the frame as PNG plus `textures.txt` |
 | `frames.txt` | the last 120 presented frames (rolling summary, below) |
@@ -194,10 +194,10 @@ Folder contents:
 | `audio.txt` | audio device and buffering, open and released ports (outputs/s, gaps, underruns, silent grains, host queue), NGS systems and decoder streams (see Audio below) |
 | `log.txt` | the session log up to the capture |
 
-An instruction of a `.usse.txt` reads `12: VMAD 18A0...  if !p0 a=1 d=3`: its index, the opcode, the 64-bit word (the same
-`index: opcode word` is the comment in the GLSL), `-> N` = the target of a branch, its predicate, and the fields that
+To read a shader of a capture: the `.usse.txt` lists the game's USSE instructions; the `.spv` is what the draw ran (`spirv-dis`, from SPIRV-Tools, turns it into text, `spirv-val` checks it); the `.gxp` is the program itself.
+An instruction of a `.usse.txt` reads `12: VMAD 18A0...  if !p0 a=1 d=3`: its index, the opcode, the 64-bit word, `-> N` = the target of a branch, its predicate, and the fields that
 are not zero by the letter they have in the patterns of `UsseDecoder.cs`. `origin:` is `translated, SPIR-V written
-directly`, `translated, SPIR-V compiled from GLSL (<why>)`, `from the shader pack` or `FAILED`.
+directly`, `from the shader pack` or `FAILED`.
 
 If no frame is presented within 15 s after the request (a hang), the GPU part is skipped and `info.txt` says
 `NOTE: no frame was presented within 15 s (hang?)`; `state.txt`, `frames.txt` and the log are still written, which is
@@ -242,7 +242,7 @@ also keeps a compact record of every draw and scene of the last 128 presented fr
   (it was still on the GPU when the capture was armed; replay/ ends one present earlier).
 - Lines use the draws.txt format (`[scene] begin ...`, `[draw] id= f= rt= ds= vs= fs= prim= n= blend= ... tN= ... msaa=`)
   without the vertex data and uniforms (`a[]`, `st[]`, `v0/v1`, `vu/fu`, `fub`, `vuf/fuh`, `fu0`), which are not
-  recorded. Added fields: `vh=`/`fh=` hint keys (the `shaders/<hash>_<hint>` names; GLSL exists only for programs of
+  recorded. Added fields: `vh=`/`fh=` hint keys (the `shaders/<hash>_<hint>` names; those files exist only for programs of
   the traced frame), `scene=` (index in the file), `rtsize=`, failed shaders as `FAILED=vs|fs`; on textures `:Z<swizzle>`
   and `:K<source>`; vertex textures as `vtN=`; scenes add `fmt= rtsize= st= dsfmt= store= bgStencil= gamma= path=
   scale=` (the internal resolution of the scene's attachments).
@@ -321,7 +321,7 @@ p4301 f4301 33.4ms draws=812 scenes=9 newSh=0 newPipe=2 newRT=0 newTex=1 hitch=f
 
 `intervalMs` = host time since the previous present; `newSh/newPipe/newRT/newTex` = shaders, pipelines, render targets,
 textures first used in that frame; `hitch` = the biggest stall cause of the frame from the FrameLedger (shTrans,
-shaderc, shPack, pipeline, texUpload, fence, writeback, guestGpuWait, fileIo, shWait) with its milliseconds.
+shPack, pipeline, texUpload, fence, writeback, guestGpuWait, fileIo, shWait) with its milliseconds.
 
 **GPU worker split (every build, Gpu/GpuWorkerMeter.cs).** The worker's host time per kind of command (draw, beginScene, endScene,
 present, callback, other, and idleWork = the backend's work while the queue is empty), each without the fence waits, display holds
@@ -861,7 +861,7 @@ the zip was 68 MB), 0.3 s for a menu frame.
 - Debug mode off: per present a few counter reads and field writes (frame summary ring) and one null check for a
   pending capture; per HLE call one static flag read; per GPU command two field writes; the watchdog wakes once per
   second. The shader/pipeline cache is not touched (only `--trace-draws` still bypasses it, as before: it is chosen at
-  launch and needs freshly generated GLSL for every shader).
+  launch and needs every shader translated again).
 - Debug mode on: per present a 960x544 -> 480x272 blit and a 510 KB copy into the replay ring (GPU, no wait) and, when
   the frame retires, an ~8K-sample scan plus the anomaly rules on the GPU worker; 64 MB of host memory for the ring; a
   16-entry HLE call ring per thread; the rate-limited lines above. Measured cost: see "Replay ring cost" below.
