@@ -567,9 +567,9 @@ public sealed unsafe partial class VulkanRenderer
             }
         }
 
-        var vs = new VsEntry { Module = vsM.Module, Gen = vsM.Gen, ProgramHash = j.Vp.Info.Program.Hash, HintKey = j.Vk };
+        var vs = new VsEntry { Module = vsM.Module, Gen = vsM.Gen, Origin = vsM.Origin, ProgramHash = j.Vp.Info.Program.Hash, HintKey = j.Vk };
         BuildVertexInput(j.Vp, vsM.Gen, vs);
-        var fs = new FsEntry { Module = fsM.Module, Gen = fsM.Gen, ProgramHash = j.Fs.Hash, HintKey = fsKey };
+        var fs = new FsEntry { Module = fsM.Module, Gen = fsM.Gen, Origin = fsM.Origin, ProgramHash = j.Fs.Hash, HintKey = fsKey };
         PrimitiveTopology topology = Formats.Topology(j.PrimitiveType, _core.TriangleFansAsLists);
         byte mask = !j.FragEnabled || j.Fs.IsOutputUndefined ? (byte)0 : j.Blend?.ColorMask ?? 0xF; // see Draw
         bool blendOn = j.Blend is { } bi && !fsM.Gen.UsesFragColor && fsM.Gen.RawColorBits == 0 && !(bi.ColorFunc == 0 && bi.AlphaFunc == 0)

@@ -180,6 +180,7 @@ public sealed unsafe partial class VulkanRenderer
                     entry.Module = CreateShaderModule(spv);
                     _clipZwModules.Add(entry.Module);
                     entry.Gen = gen;
+                    entry.Origin = ShaderOrigins.Of(gen);
                     entry.Failed = false;
                     BuildVertexInput(gxmVertexProgram, gen, entry);
                 }

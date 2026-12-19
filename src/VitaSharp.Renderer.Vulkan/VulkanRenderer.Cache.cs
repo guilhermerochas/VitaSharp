@@ -717,7 +717,7 @@ public sealed unsafe partial class VulkanRenderer
                 (char)BinaryPrimitives.ReadUInt16LittleEndian(s[8..]), BinaryPrimitives.ReadInt32LittleEndian(s[10..]), BinaryPrimitives.ReadInt32LittleEndian(s[14..]),
                 BinaryPrimitives.ReadInt32LittleEndian(s[18..]), BinaryPrimitives.ReadInt32LittleEndian(s[22..])));
         }
-        return new ModuleEntry(CreateShaderModule(data.Slice(spvOffset, spvLength)), gen);
+        return new ModuleEntry(CreateShaderModule(data.Slice(spvOffset, spvLength)), gen) { Origin = ShaderOrigin.Pack };
     }
 
     // =================================================================== pipeline list
@@ -796,7 +796,7 @@ public sealed unsafe partial class VulkanRenderer
             stale = true;
             return SharedBuild.Failed;
         }
-        var vs = new VsEntry { Module = vsM.Module, Gen = vsM.Gen, ProgramHash = r.VsHash, HintKey = r.VsHint };
+        var vs = new VsEntry { Module = vsM.Module, Gen = vsM.Gen, Origin = vsM.Origin, ProgramHash = r.VsHash, HintKey = r.VsHint };
         BuildVertexInput(r.Attributes, r.Streams, vsM.Gen, vs);
         PrimitiveTopology topology = DeviceTopology((PrimitiveTopology)r.Topology);
         var key = new PipelineKey(vs.Module.Handle, fsM.Module.Handle, vs.LayoutHash, (Format)r.AttachFormat, r.HasColor, r.Blend,
@@ -1018,7 +1018,7 @@ public sealed unsafe partial class VulkanRenderer
         var key = new PipelineKey(vs.Module.Handle, fs.Module.Handle, LayoutHash(bindings, attrs), (Format)BinaryPrimitives.ReadInt32LittleEndian(r[32..]),
             r[36] != 0, r[37] != 0, r[38], r[39], r[40], r[41], r[42], r[43], r[44], TopologyClass(topology), (PolygonMode)r[46],
             r[51] == 0 ? SampleCountFlags.Count1Bit : (SampleCountFlags)r[51], DepthClamp: FragmentDepthClamp(fs.Gen));
-        var entry = new VsEntry { Module = vs.Module, Gen = vs.Gen, Bindings = bindings, Attributes = attrs, LayoutHash = key.VertexLayout };
+        var entry = new VsEntry { Module = vs.Module, Gen = vs.Gen, Origin = vs.Origin, Bindings = bindings, Attributes = attrs, LayoutHash = key.VertexLayout };
         SharedBuild res = BuildSharedPipeline(key, entry, fs.Module, topology);
         if (res == SharedBuild.Built)
         {

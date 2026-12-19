@@ -157,6 +157,7 @@ public sealed unsafe partial class VulkanRenderer
     {
         public ShaderModule Module;
         public GeneratedShader? Gen;
+        public ShaderOrigin Origin;
         public VertexInputBindingDescription[] Bindings = [];
         public VertexInputAttributeDescription[] Attributes = [];
         public ulong LayoutHash;
@@ -178,12 +179,16 @@ public sealed unsafe partial class VulkanRenderer
     {
         public ShaderModule Module;
         public GeneratedShader? Gen;
+        public ShaderOrigin Origin;
         public bool Failed;
         public ulong ProgramHash, HintKey;
     }
 
     /// <summary>A translated shader: its module (default when translation failed) and the metadata the renderer needs.</summary>
-    private sealed record ModuleEntry(ShaderModule Module, GeneratedShader? Gen, ShaderBuildTimes Built = default);
+    private sealed record ModuleEntry(ShaderModule Module, GeneratedShader? Gen, ShaderBuildTimes Built = default)
+    {
+        public ShaderOrigin Origin { get; init; } = ShaderOrigins.Of(Gen);
+    }
 
     /// <summary>(program hash, hint key) → module. Shared with the prewarm thread, which loads modules from the
     /// per-title shader pack ahead of the first draws.</summary>
@@ -682,7 +687,7 @@ public sealed unsafe partial class VulkanRenderer
 
         Func<DrawCommand, uint, ShaderHints> hints = fragmentClip != 0 ? WithFragmentClipHints(VertexHints, fragmentClip) : VertexHints;
         ModuleEntry moduleEntry = GetModule(gxmVertexProgram.Info.Program, hk, hints, d, mask);
-        vsEntry = new VsEntry { Module = moduleEntry.Module, Gen = moduleEntry.Gen, Failed = moduleEntry.Module.Handle == 0 || moduleEntry.Gen == null, ProgramHash = gxmVertexProgram.Info.Program.Hash, HintKey = hk, Vp = gxmVertexProgram };
+        vsEntry = new VsEntry { Module = moduleEntry.Module, Gen = moduleEntry.Gen, Origin = moduleEntry.Origin, Failed = moduleEntry.Module.Handle == 0 || moduleEntry.Gen == null, ProgramHash = gxmVertexProgram.Info.Program.Hash, HintKey = hk, Vp = gxmVertexProgram };
         if (moduleEntry.Gen != null)
         {
             BuildVertexInput(gxmVertexProgram, moduleEntry.Gen, vsEntry);
@@ -772,7 +777,7 @@ public sealed unsafe partial class VulkanRenderer
         }
 
         ModuleEntry moduleEntry = GetModule(gxmFragmentProgram.Info.Program, hk, hints, d, colorFormat);
-        fsEntry = new FsEntry { Module = moduleEntry.Module, Gen = moduleEntry.Gen, Failed = moduleEntry.Module.Handle == 0 || moduleEntry.Gen == null, ProgramHash = gxmFragmentProgram.Info.Program.Hash, HintKey = hk };
+        fsEntry = new FsEntry { Module = moduleEntry.Module, Gen = moduleEntry.Gen, Origin = moduleEntry.Origin, Failed = moduleEntry.Module.Handle == 0 || moduleEntry.Gen == null, ProgramHash = gxmFragmentProgram.Info.Program.Hash, HintKey = hk };
         _fsCache[(gxmFragmentProgram, hk)] = fsEntry;
         _fNewShaders++;
         if (DebugMode.Enabled)
