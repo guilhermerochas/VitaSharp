@@ -170,7 +170,7 @@ public sealed class RendererRasterStateTests(GuestMemoryFixture fx)
         [0xFF] = "cd=FF/00:8",
     };
 
-    /// <summary>The layout the F8 shows is the one the GLSL has: for every plane set (all 256) and far plane mode,
+    /// <summary>The layout the F8 shows is the one the shader has: for every plane set (all 256) and far plane mode,
     /// <see cref="ShaderGenerator.ClipDistances"/> names exactly the elements the generated vertex shader writes and the
     /// ones it fills with 1.0; the size is the highest written element + 1.</summary>
     [Fact]
@@ -180,24 +180,27 @@ public sealed class RendererRasterStateTests(GuestMemoryFixture fx)
         {
             foreach (ShaderGenerator.FarPlaneClip mode in new[] { ShaderGenerator.FarPlaneClip.ClipDistance, ShaderGenerator.FarPlaneClip.Discard })
             {
-                string glsl = VertexGlsl(planes, mode);
+                SpirvReader module = VertexModule(planes, mode);
                 int written = 0, filled = 0, size = 0;
                 for (int index = 0; index < 8; index++)
                 {
-                    if (glsl.Contains($"gl_ClipDistance[{index}] = ", StringComparison.Ordinal))
+                    string[] values = module.ValuesOf($"ClipDistance[{index}]");
+                    if (values.Length > 0)
                     {
                         written |= 1 << index;
                         size = index + 1;
                     }
 
-                    if (glsl.Contains($"gl_ClipDistance[{index}] = 1.0;", StringComparison.Ordinal))
+                    if (values.Contains("1"))
                     {
                         filled |= 1 << index;
                     }
                 }
 
                 ShaderGenerator.ClipDistanceLayout layout = ShaderGenerator.ClipDistances(planes, mode);
-                Assert.True(layout == new ShaderGenerator.ClipDistanceLayout((byte)written, (byte)filled, size), $"planes {planes:X2} {mode}: layout {layout}, GLSL writes {written:X2} fills {filled:X2} size {size}");
+                Assert.True(layout == new ShaderGenerator.ClipDistanceLayout((byte)written, (byte)filled, size), $"planes {planes:X2} {mode}: layout {layout}, the module writes {written:X2} fills {filled:X2} size {size}");
+                // the device clips on every element of the array: none past the written ones
+                Assert.Equal(size == 0 ? null : $"float[{size}]", module.Variables().GetValueOrDefault("ClipDistance"));
             }
         }
     }
@@ -266,17 +269,17 @@ public sealed class RendererRasterStateTests(GuestMemoryFixture fx)
     [Fact]
     public void UserClipPlanesWriteTheirClipDistances()
     {
-        string none = VertexGlsl(0, ShaderGenerator.FarPlaneClip.ClipDistance);
-        Assert.Contains("gl_ClipDistance[0] = gl_Position.w - gl_Position.z;", none);
-        Assert.DoesNotContain("gl_ClipDistance[1]", none);
+        SpirvReader none = VertexModule(0, ShaderGenerator.FarPlaneClip.ClipDistance);
+        Assert.Equal([SpirvModules.FarDistance], none.ValuesOf("ClipDistance[0]"));
+        Assert.Empty(none.ValuesOf("ClipDistance[1]"));
 
-        string four = VertexGlsl(0x0F, ShaderGenerator.FarPlaneClip.ClipDistance);
+        SpirvReader four = VertexModule(0x0F, ShaderGenerator.FarPlaneClip.ClipDistance);
         for (int plane = 0; plane < 4; plane++)
         {
-            Assert.Contains($"gl_ClipDistance[{plane + 1}] = ", four);
+            Assert.StartsWith("o[", Assert.Single(four.ValuesOf($"ClipDistance[{plane + 1}]")), StringComparison.Ordinal);
         }
 
-        Assert.DoesNotContain("gl_ClipDistance[5]", four);
+        Assert.Empty(four.ValuesOf("ClipDistance[5]"));
     }
 
     /// <summary>A program whose planes leave a gap (plane 3 without planes 0-2) still writes every clip distance below
@@ -285,16 +288,16 @@ public sealed class RendererRasterStateTests(GuestMemoryFixture fx)
     [Fact]
     public void AGapInTheUserClipPlanesLeavesNoClipDistanceUndefined()
     {
-        string glsl = VertexGlsl(0x08, ShaderGenerator.FarPlaneClip.ClipDistance);
+        SpirvReader module = VertexModule(0x08, ShaderGenerator.FarPlaneClip.ClipDistance);
         for (int index = 0; index <= 4; index++)
         {
-            Assert.Contains($"gl_ClipDistance[{index}] = ", glsl);
+            Assert.NotEmpty(module.ValuesOf($"ClipDistance[{index}]"));
         }
     }
 
     /// <summary>The contract per plane set: every element up to the highest plane is written once, a plane the program
     /// outputs from its register, a plane it does not output (a gap) with 1.0 (inside: no plane on the Vita); nothing
-    /// above the highest plane is written, so sets without a gap (none, 0, 0-3, 0-7) keep the GLSL they had.</summary>
+    /// above the highest plane is written, so sets without a gap (none, 0, 0-3, 0-7) keep the shader they had.</summary>
     [Theory]
     [InlineData(0x00u)]
     [InlineData(0x01u)]
@@ -307,15 +310,16 @@ public sealed class RendererRasterStateTests(GuestMemoryFixture fx)
     [InlineData(0xFFu)]
     public void EachClipDistanceUpToTheHighestPlaneIsWrittenOnce(uint planes)
     {
-        string glsl = VertexGlsl(planes, ShaderGenerator.FarPlaneClip.ClipDistance);
+        SpirvReader module = VertexModule(planes, ShaderGenerator.FarPlaneClip.ClipDistance);
         uint mapped = planes & 0x7F; // plane 7 has no element (8 clip distances, index 0 the far plane)
         int highest = mapped == 0 ? -1 : 31 - System.Numerics.BitOperations.LeadingZeroCount(mapped);
-        Assert.Single(System.Text.RegularExpressions.Regex.Matches(glsl, @"gl_ClipDistance\[0\] = "));
+        Assert.Single(module.ValuesOf("ClipDistance[0]"));
         for (int plane = 0; plane < 8; plane++)
         {
             int index = plane + 1;
-            int writes = System.Text.RegularExpressions.Regex.Matches(glsl, $@"gl_ClipDistance\[{index}\] = ").Count;
-            bool filled = glsl.Contains($"gl_ClipDistance[{index}] = 1.0;", StringComparison.Ordinal);
+            string[] values = module.ValuesOf($"ClipDistance[{index}]");
+            int writes = values.Length;
+            bool filled = values.Contains("1");
             if (index >= 8 || plane > highest)
             {
                 Assert.True(writes == 0, $"planes {planes:X2}: gl_ClipDistance[{index}] written above the highest plane");
@@ -333,16 +337,20 @@ public sealed class RendererRasterStateTests(GuestMemoryFixture fx)
     [Fact]
     public void WithoutClipDistancesThePlanesWriteNone()
     {
-        Assert.DoesNotContain("gl_ClipDistance", VertexGlsl(0x0F, ShaderGenerator.FarPlaneClip.Discard));
+        const uint ClipDistanceCapability = 32;
+        SpirvReader discarding = VertexModule(0x0F, ShaderGenerator.FarPlaneClip.Discard), clipping = VertexModule(0x0F, ShaderGenerator.FarPlaneClip.ClipDistance);
+        Assert.DoesNotContain("ClipDistance", discarding.Variables().Keys);
+        Assert.DoesNotContain(discarding.Find(SpirvOp.Capability), capability => capability.Operands[0] == ClipDistanceCapability);
+        Assert.Contains(clipping.Find(SpirvOp.Capability), capability => capability.Operands[0] == ClipDistanceCapability);
     }
 
-    private static string VertexGlsl(uint planes, ShaderGenerator.FarPlaneClip mode)
+    private static SpirvReader VertexModule(uint planes, ShaderGenerator.FarPlaneClip mode)
     {
         ShaderGenerator.FarPlaneClip saved = ShaderGenerator.FarPlane;
         ShaderGenerator.FarPlane = mode;
         try
         {
-            return ShaderGenerator.Generate(new GxpProgram(ClipPlaneVertexGxp(planes), 0x81000000), new ShaderHints([], [], 0x00000000, false, 0)).Glsl;
+            return SpirvModules.Read(new GxpProgram(ClipPlaneVertexGxp(planes), 0x81000000), new ShaderHints([], [], 0x00000000, false, 0));
         }
         finally
         {
