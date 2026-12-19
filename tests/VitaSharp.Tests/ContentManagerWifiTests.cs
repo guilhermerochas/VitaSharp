@@ -6,6 +6,7 @@ using System.Text;
 using VitaSharp.Core;
 using VitaSharp.Core.Hle;
 using VitaSharp.Core.Hle.Modules;
+using VitaSharp.Core.Host.Mtp;
 using VitaSharp.Core.Io;
 using VitaSharp.Core.Kernel;
 using VitaSharp.Core.Memory;
@@ -363,8 +364,7 @@ public sealed class ContentManagerWifiTests : IDisposable
                         Send(command, Packet(12, [.. request[6..10], 1, 0, 0, 0, 7, 0, 0, 0]));
                         break;
                     case SendObject:
-                        Assert.Equal(9u, ReadPacket(command).Type);
-                        stored = ReadPacket(command).Payload[4..];
+                        stored = ReadSentData(command);
                         break;
                     case GetObject:
                         Send(command, Packet(12, [.. request[6..10], .. stored]));
@@ -388,6 +388,23 @@ public sealed class ContentManagerWifiTests : IDisposable
         Assert.StartsWith("content manager: disconnected; last operation MTP 0x1009", Line);
     }
 
+    /// <summary>The data phase of the PC: its start, then blocks up to the one marked as the last.</summary>
+    private byte[] ReadSentData(int command)
+    {
+        Assert.Equal(9u, ReadPacket(command).Type);
+        using var data = new MemoryStream();
+        uint type;
+        do
+        {
+            (type, byte[] payload) = ReadPacket(command);
+            Assert.True(type is 10 or 12, $"a packet of type {type} in the data phase");
+            data.Write(payload.AsSpan(4));
+        }
+        while (type != 12);
+
+        return data.ToArray();
+    }
+
     /// <summary>The console's side of one operation of the PC: the data the PC sent with it, after the console's own data
     /// and response went back.</summary>
     private byte[] Serve(int command, ushort operation, uint[] answer, byte[]? data = null)
@@ -398,8 +415,7 @@ public sealed class ContentManagerWifiTests : IDisposable
         byte[] transaction = request[6..10], sent = [];
         if (BinaryPrimitives.ReadUInt32LittleEndian(request) == 2)
         {
-            Assert.Equal(9u, ReadPacket(command).Type);
-            sent = ReadPacket(command).Payload[4..];
+            sent = ReadSentData(command);
         }
 
         if (data != null)
