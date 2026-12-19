@@ -88,6 +88,12 @@ internal sealed class ContentManagerCopy
             case MtpInitiator.GetObject:
                 Start("from the console", _saveHandles.Contains(first));
                 break;
+            case MtpInitiator.SendPartOfObject:
+                StartPart("to the console");
+                break;
+            case MtpInitiator.GetPartOfObject:
+                StartPart("from the console");
+                break;
         }
     }
 
@@ -104,6 +110,10 @@ internal sealed class ContentManagerCopy
         {
             case MtpInitiator.GetBrowseInfo or MtpInitiator.GetTreatObject when data.Length >= 4:
                 EnterFolder(BinaryPrimitives.ReadUInt32LittleEndian(data));
+                break;
+            case MtpInitiator.OperateObject when data.Length >= 8:
+                // the operation, then the folder a backup's own folder is made in
+                EnterFolder(BinaryPrimitives.ReadUInt32LittleEndian(data[4..]));
                 break;
             case MtpInitiator.SendObjectInfo when data.Length > MtpObject.NameOffset:
                 _format = MtpObject.FormatOf(data);
@@ -152,6 +162,14 @@ internal sealed class ContentManagerCopy
     private void Start(string direction, bool save)
     {
         _copy = $"{Kind(save)} {direction}";
+        _copying = true;
+    }
+
+    /// <summary>A part of a file of the PC, written or read, as the system backup is made and restored: nothing describes
+    /// the file, so the PC's folder tells the kind.</summary>
+    private void StartPart(string direction)
+    {
+        _copy = $"{_folder ?? "file"} {direction}";
         _copying = true;
     }
 
