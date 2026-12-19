@@ -21,9 +21,9 @@ public sealed class DesktopLogicTests : IDisposable
     {
         var s = new LauncherSettings();
         var opts = s.RunOptions().ToList();
-        // the defaults: no window or camera options, the shader and PSN switches spelled out
+        // the defaults: no window or camera options, the shader and PSN switches spelled out; --shaderc-opt does nothing any more
         Assert.DoesNotContain("--fullscreen", opts);
-        Assert.Contains("--shaderc-opt=zero", opts);
+        Assert.DoesNotContain(opts, o => o.StartsWith("--shaderc-opt", StringComparison.Ordinal));
         Assert.Contains("--async-shaders=on", opts);
         Assert.Contains("--trophy-sound=on", opts);
         Assert.Contains("--psn=off", opts);
@@ -36,7 +36,6 @@ public sealed class DesktopLogicTests : IDisposable
         s.CameraFront = "none";
         s.CpuBackend = "interp";
         s.CpuMhz = 444;
-        s.FastShaderCompile = false;
         s.BackgroundShaderCompile = false;
         s.CapturePreRoll = true;
         s.TrophySound = false;
@@ -47,12 +46,13 @@ public sealed class DesktopLogicTests : IDisposable
         s.HleModules = "libc, libm;libfios2";
         opts = s.RunOptions().ToList();
         foreach (string? o in new[] { "--fullscreen", "--scale=2", "--no-vsync", "--validation", "--camera-front=none", "--cpu=interp", "--cpu-mhz=444",
-            "--shaderc-opt=perf", "--async-shaders=off", "--capture-preroll", "--trophy-sound=off", "--psn=on", "--psn-local=off",
+            "--async-shaders=off", "--capture-preroll", "--trophy-sound=off", "--psn=on", "--psn-local=off",
             "--net=real", "--audio-device=Speakers", "--hle-modules=libc,libm,libfios2" })
         {
             Assert.Contains(o, opts);
         }
 
+        Assert.DoesNotContain(opts, o => o.StartsWith("--shaderc-opt", StringComparison.Ordinal));
         Assert.DoesNotContain(opts, o => o.StartsWith("--rpcn", StringComparison.Ordinal)); // no RPCN account configured
 
         // a game's own options come first, its resolution (own or global, InternalResolutionDefaultTests) right after,
