@@ -162,6 +162,9 @@ bool gfx_draw_textured_clip(const float *vertices, int count, const SceGxmTextur
 /* Draws triangles given in clip coordinates (x, y, z, w per vertex) in one colour through a vertex program with the
  * user clip planes `planes` (vertex outputs 1 bits 0-7) whose distances are the vertex components in plane order. */
 bool gfx_draw_clip_planes(uint32_t planes, const float *clipVertices, int count, uint32_t color);
+/* Draws points given in clip coordinates (x, y, z, w per vertex) with the given fragment program and texture in unit 0;
+ * the size of each point in pixels is its x (before the division by w). */
+bool gfx_draw_points_with(SceGxmFragmentProgram *fragment, const float *clipVertices, int count, const SceGxmTexture *texture);
 
 /* The same triangles (only x, y, z and u, v read) through the precompiled texture vertex program, which transforms the
  * position by its uniform matrix (float4(position, 1) * wvp, identity here), as Table Top Tanks' bloom programs do. */

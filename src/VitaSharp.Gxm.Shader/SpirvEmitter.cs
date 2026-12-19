@@ -27,6 +27,9 @@ internal sealed partial class SpirvEmitter : IShaderEmitter
         EndPixelInterlock,
         ClearIndexRegisters,
         StoreMemory,
+        StoreLowest,
+        StoreHighest,
+        AssignBySwitch,
     }
 
     private readonly record struct Statement(StatementKind Kind, ShaderExpression? Target = null, ShaderExpression? Value = null, Bank Bank = default, UniformWord Uniform = default);
@@ -326,6 +329,13 @@ internal sealed partial class SpirvEmitter : IShaderEmitter
                 case StatementKind.StoreMemory:
                     BuildStoreMemory(statement.Target!, statement.Value!);
                     break;
+                case StatementKind.StoreLowest:
+                case StatementKind.StoreHighest:
+                    BuildStoreExtreme(statement);
+                    break;
+                case StatementKind.AssignBySwitch:
+                    BuildAssignBySwitch(statement.Target!, statement.Value!);
+                    break;
                 default:
                     throw new InvalidOperationException($"no SPIR-V for {statement.Kind}");
             }
@@ -480,6 +490,7 @@ internal sealed partial class SpirvEmitter : IShaderEmitter
             >= ShaderOp.IndexRegister and <= ShaderOp.MemoryQuad => EvaluateMemory(expression),
             < ShaderOp.Component => _module.Emit(SpirvOp.Load, _module.Type(expression.Kind, expression.Count), Pointer(expression)),
             >= ShaderOp.Sample => TextureOperation(expression),
+            ShaderOp.SwitchedWord => ReadBySwitch(expression),
             ShaderOp.ReadPixel => PixelRead(expression),
             ShaderOp.Choose => Chosen(expression),
             _ => Operation(expression),
@@ -535,7 +546,7 @@ internal sealed partial class SpirvEmitter : IShaderEmitter
             case ShaderOp.Multiply:
                 return _module.Emit(kind == 'f' ? SpirvOp.FMul : SpirvOp.IMul, type, a[0], a[1]);
             case ShaderOp.Divide:
-                return _module.Emit(SpirvOp.FDiv, type, a[0], a[1]);
+                return _module.Emit(kind switch { 'f' => SpirvOp.FDiv, 'i' => SpirvOp.SDiv, _ => SpirvOp.UDiv }, type, a[0], a[1]);
             case ShaderOp.MultiplyAdd:
                 uint product = _module.Emit(kind == 'f' ? SpirvOp.FMul : SpirvOp.IMul, type, a[0], a[1]);
                 return _module.Emit(kind == 'f' ? SpirvOp.FAdd : SpirvOp.IAdd, type, product, a[2]);
@@ -547,6 +558,14 @@ internal sealed partial class SpirvEmitter : IShaderEmitter
                 return _module.EmitExtended(kind switch { 'f' => GlslStd450.FMin, 'i' => GlslStd450.SMin, _ => GlslStd450.UMin }, type, a[0], a[1]);
             case ShaderOp.Max:
                 return _module.EmitExtended(kind switch { 'f' => GlslStd450.FMax, 'i' => GlslStd450.SMax, _ => GlslStd450.UMax }, type, a[0], a[1]);
+            case ShaderOp.Clamp:
+                return _module.EmitExtended(kind switch { 'f' => GlslStd450.FClamp, 'i' => GlslStd450.SClamp, _ => GlslStd450.UClamp }, type, a[0], a[1], a[2]);
+            case ShaderOp.Power:
+                return _module.EmitExtended(GlslStd450.Pow, type, a[0], a[1]);
+            case ShaderOp.Floor:
+                return _module.EmitExtended(GlslStd450.Floor, type, a[0]);
+            case ShaderOp.Remainder:
+                return _module.Emit(kind == 'i' ? SpirvOp.SMod : SpirvOp.UMod, type, a[0], a[1]);
             case ShaderOp.Fract:
                 return _module.EmitExtended(GlslStd450.Fract, type, a[0]);
             case ShaderOp.Round:

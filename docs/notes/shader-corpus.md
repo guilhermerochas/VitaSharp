@@ -41,9 +41,12 @@ Default: `VitaSharpTools/shader-corpus/<yyyyMMdd-HHmmss>.tsv` under the local ap
 Next to it, `<name>.summary.tsv` has one line per title (program count and the count of each verdict), the total and
 the number of distinct programs (the SDK's programs repeat across games).
 
-Table columns (tab separated, header `title hash stage verdict detail`): the title folder, the program hash
+Table columns (tab separated, header `title hash stage verdict detail needs-glsl`; a table without the last one still reads): the title folder, the program hash
 (`GxpProgram.Hash`, the same hash the renderer, the shader cache and the F8 capture use), `vert`/`frag`, the verdict,
-and the translator's warnings (sorted, `; `-joined) or the first line of the error.
+the translator's warnings (sorted, `; `-joined) or the first line of the error, and why the direct path to SPIR-V
+(`VITASHARP_SHADER_SPIRV_DIRECT`) still gives the program to the GLSL compiler, per kind of device (`PC`, `Mali`,
+`Qualcomm`: `ShaderCorpusTable.DeviceProfiles`); empty when it writes the program itself on all of them. The summary's last
+line counts those programs by reason.
 
 ## Verdicts (best to worst)
 
@@ -82,5 +85,6 @@ corpus does not have (built or decompressed at run time) as `new`.
 - `session.txt` has the line `shaders: shaders.tsv N distinct programs (<count per verdict>), SPIR-V checked, <ms>`;
   when the window closes while saving, the table holds what was evaluated so far and the line says `cut short`.
 - `report.txt` has a "Shaders" section: the count per verdict, then the programs that are not `ok`, the worst verdict
-  first, up to 20 per verdict (`ShaderCorpusTable.ReportListMax`).
+  first, up to 20 per verdict (`ShaderCorpusTable.ReportListMax`). Its second line counts the programs that need the GLSL
+  compiler, by reason (in a capture: with the generator options of the process, not of each kind of device).
 - The tests (`ShaderCaptureTableTests`) register synthetic programs and check the table, the comparison and the report.

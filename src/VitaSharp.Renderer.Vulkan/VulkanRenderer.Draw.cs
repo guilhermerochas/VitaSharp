@@ -417,6 +417,11 @@ public sealed unsafe partial class VulkanRenderer
             built = new ShaderBuildTimes(tg, tc, System.Diagnostics.Stopwatch.GetTimestamp());
             FrameLedger.Add(background ? FrameLedger.Cat.BgShaderCompile : FrameLedger.Cat.ShaderCompile, built.CompileEnd - tc);
             _shaderPath.CountShader(gen);
+            if (gen.Spirv != null)
+            {
+                ShaderCompiler.CountWritten();
+            }
+
             if (spv == null)
             {
                 Log.Error($"Shader {program.Hash:X16} failed to compile: {err}");
@@ -2669,7 +2674,7 @@ public sealed unsafe partial class VulkanRenderer
         }
         if (_diagActive is { } capture)
         {
-            // capture: the list goes to draws.txt, each program's GLSL once to shaders/ (shaders loaded from the
+            // capture: the list goes to draws.txt, each program's GLSL and module once to shaders/ (shaders loaded from the
             // per-title pack carry no GLSL: translated again here, without compiling)
             capture.DrawCount++;
             TraceLine(sb.ToString());
@@ -2707,7 +2712,13 @@ public sealed unsafe partial class VulkanRenderer
         try
         {
             string glsl = !string.IsNullOrEmpty(gen?.Glsl) ? gen!.Glsl : ShaderGenerator.Generate(program, hints(), _generatorOptions).Glsl;
-            File.WriteAllText(Path.Combine(dir, $"{program.Hash:x16}_{hintKey:x16}.{(program.IsVertex ? "vert" : "frag")}"), glsl);
+            string file = Path.Combine(dir, $"{program.Hash:x16}_{hintKey:x16}.{(program.IsVertex ? "vert" : "frag")}");
+            File.WriteAllText(file, glsl);
+            // the module the draw ran, never one made for the capture
+            if ((gen?.Spirv ?? PackedSpirv(program, hintKey, hints)) is { } spirv)
+            {
+                File.WriteAllBytes(file + ".spv", spirv);
+            }
         }
         catch (Exception e)
         {

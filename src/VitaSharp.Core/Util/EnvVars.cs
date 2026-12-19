@@ -521,10 +521,10 @@ public static class EnvVars
     public const string ThreadSpaces = "VITASHARP_THREAD_SPACES";
     public const string ShadercOpt = "VITASHARP_SHADERC_OPT";
     /// <summary>0 (A/B): no background shaderc warm-up at renderer start (ShaderCompiler.WarmProcessInBackground); there is
-    /// none either with VITASHARP_SHADER_SPIRV_DIRECT=1.</summary>
+    /// none either while VITASHARP_SHADER_SPIRV_DIRECT is on.</summary>
     public const string ShadercWarm = "VITASHARP_SHADERC_WARM";
     public const string ShaderRebuild = "VITASHARP_SHADER_REBUILD";
-    /// <summary>1 (default 0): the translator writes the SPIR-V of the shaders it fully covers itself
+    /// <summary>1 (default; on Android 0): the translator writes the SPIR-V of the shaders it fully covers itself
     /// (Gxm.Shader SpirvEmitter); every other shader still goes through GLSL and shaderc.</summary>
     public const string ShaderSpirvDirect = "VITASHARP_SHADER_SPIRV_DIRECT";
     public const string ShaderWorkers = "VITASHARP_SHADER_WORKERS";

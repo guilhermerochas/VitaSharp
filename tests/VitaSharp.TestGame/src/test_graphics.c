@@ -2212,6 +2212,7 @@ void test_graphics_run(void)
     test_graphics_face_run();
     test_graphics_c10_run();
     test_graphics_alu_run();
+    test_graphics_sop_run();
     test_graphics_global_run();
     test_graphics_stencilmem_run();
     test_graphics_memory_run();
@@ -2219,6 +2220,7 @@ void test_graphics_run(void)
     test_graphics_held_run();
     test_graphics_threads_run();
     test_graphics_bindings_run();
+    test_graphics_reads_run();
     check_user_clip_planes(&target);
     check_precomputed_set_all_uniform_buffers();
     gfx_offscreen_destroy(&target);

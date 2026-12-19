@@ -23,7 +23,9 @@ public enum ShaderVerdict
 /// <param name="Hash">the program hash (<see cref="GxpProgram.Hash"/>, the one the renderer and the F8 capture use)</param>
 /// <param name="Stage">"vert" or "frag"</param>
 /// <param name="Detail">the translator's warnings (sorted, "; "-joined) or the first error line</param>
-public sealed record ShaderCorpusEntry(string Title, ulong Hash, string Stage, ShaderVerdict Verdict, string Detail);
+/// <param name="NeedsGlsl">why the direct path to SPIR-V gives the program to the GLSL compiler ("device: reason" of each
+/// device that does, when several were asked); empty when it writes the program itself</param>
+public sealed record ShaderCorpusEntry(string Title, ulong Hash, string Stage, ShaderVerdict Verdict, string Detail, string NeedsGlsl = "");
 
 /// <summary>
 /// The table of static shader verdicts (<see cref="ShaderVerdict"/>), one line per (title, program): written by the
@@ -34,7 +36,19 @@ public sealed record ShaderCorpusEntry(string Title, ulong Hash, string Stage, S
 public static class ShaderCorpusTable
 {
     /// <summary>The table's header line.</summary>
-    public const string Header = "title\thash\tstage\tverdict\tdetail";
+    public const string Header = OldHeader + "\tneeds-glsl";
+
+    /// <summary>The header of the tables written before the last column.</summary>
+    private const string OldHeader = "title\thash\tstage\tverdict\tdetail";
+
+    /// <summary>The kinds of device whose shaders differ (<see cref="ShaderGenerator.DeviceOptions"/>): a program may need the
+    /// GLSL compiler on one of them only.</summary>
+    public static readonly IReadOnlyList<(string Name, ShaderGenerator.DeviceOptions Options)> DeviceProfiles =
+    [
+        ("PC", new(true, false, ShaderGenerator.FarPlaneClip.ClipDistance, true, true, false, false, false, false)),
+        ("Mali", new(true, false, ShaderGenerator.FarPlaneClip.Hardware, true, true, false, true, true, true)),
+        ("Qualcomm", new(true, true, ShaderGenerator.FarPlaneClip.ClipDistance, true, true, false, false, false, false)),
+    ];
 
     /// <summary>The verdict's name in the table.</summary>
     public static string Name(ShaderVerdict verdict) => verdict switch
@@ -64,15 +78,20 @@ public static class ShaderCorpusTable
     /// <summary>
     /// Translates one program as the renderer does with neutral hints and gives its verdict. <paramref name="compile"/>
     /// (GLSL, is vertex) returns null when the GLSL compiled to SPIR-V, else the compiler's error; null: the SPIR-V is
-    /// not checked (no compiler at hand), the verdict is the translator's alone.
+    /// not checked (no compiler at hand), the verdict is the translator's alone. <paramref name="devices"/>: the devices
+    /// asked whether the program needs the GLSL compiler; null: this process's own options.
     /// </summary>
-    public static ShaderCorpusEntry Evaluate(string title, GxpProgram program, Func<string, bool, string?>? compile)
+    public static ShaderCorpusEntry Evaluate(string title, GxpProgram program, Func<string, bool, string?>? compile,
+        IReadOnlyList<(string Name, ShaderGenerator.DeviceOptions Options)>? devices = null)
     {
         string stage = program.IsVertex ? "vert" : "frag";
+        var hints = new ShaderHints(Enumerable.Repeat(0x0C000000u, 16).ToArray(), [], 0);
         GeneratedShader generated;
+        string needsGlsl;
         try
         {
-            generated = ShaderGenerator.Generate(program, new ShaderHints(Enumerable.Repeat(0x0C000000u, 16).ToArray(), [], 0));
+            generated = ShaderGenerator.Generate(program, hints, ShaderGenerator.CaptureDeviceOptions(), spirvDirect: devices == null);
+            needsGlsl = Clean(devices == null ? generated.GlslReason ?? "" : NeedsGlslOn(devices, program, hints));
         }
         catch (Exception ex)
         {
@@ -83,13 +102,36 @@ public static class ShaderCorpusTable
         string? error = compile?.Invoke(generated.Glsl, generated.IsVertex);
         if (error != null)
         {
-            return new ShaderCorpusEntry(title, program.Hash, stage, ShaderVerdict.InvalidSpirv, Clean(FirstLine(error)));
+            return new ShaderCorpusEntry(title, program.Hash, stage, ShaderVerdict.InvalidSpirv, Clean(FirstLine(error)), needsGlsl);
         }
 
         ShaderVerdict verdict = generated.UnsupportedInstructions.Count > 0
             ? ShaderVerdict.UnsupportedInstruction
             : generated.Warnings.Count > 0 ? ShaderVerdict.TranslatorWarning : ShaderVerdict.Ok;
-        return new ShaderCorpusEntry(title, program.Hash, stage, verdict, warnings);
+        return new ShaderCorpusEntry(title, program.Hash, stage, verdict, warnings, needsGlsl);
+    }
+
+    private static string NeedsGlslOn(IReadOnlyList<(string Name, ShaderGenerator.DeviceOptions Options)> devices, GxpProgram program, ShaderHints hints)
+    {
+        var reasons = new List<string>();
+        foreach ((string name, ShaderGenerator.DeviceOptions options) in devices)
+        {
+            if (ShaderGenerator.Generate(program, hints, options, spirvDirect: true).GlslReason is { } reason)
+            {
+                reasons.Add($"{name}: {reason}");
+            }
+        }
+
+        return string.Join("; ", reasons);
+    }
+
+    /// <summary>"need the GLSL compiler: 3 of 20 programs (reason 2, other 1)".</summary>
+    private static string NeedsGlslLine(IReadOnlyCollection<ShaderCorpusEntry> entries)
+    {
+        var reasons = entries.Where(e => e.NeedsGlsl.Length > 0).GroupBy(e => e.NeedsGlsl)
+            .OrderByDescending(g => g.Count()).ThenBy(g => g.Key, StringComparer.Ordinal).Select(g => (Reason: g.Key, Count: g.Count())).ToList();
+        string list = reasons.Count == 0 ? "" : $" ({string.Join(", ", reasons.Select(r => FormattableString.Invariant($"{r.Reason} {r.Count}")))})";
+        return FormattableString.Invariant($"need the GLSL compiler: {reasons.Sum(r => r.Count)} of {entries.Count} programs{list}");
     }
 
     /// <summary>The table: the header, then one line per entry.</summary>
@@ -106,7 +148,7 @@ public static class ShaderCorpusTable
         foreach (ShaderCorpusEntry e in entries)
         {
             sb.Append(e.Title).Append('\t').Append(e.Hash.ToString("x16", CultureInfo.InvariantCulture)).Append('\t')
-                .Append(e.Stage).Append('\t').Append(Name(e.Verdict)).Append('\t').Append(e.Detail).Append('\n');
+                .Append(e.Stage).Append('\t').Append(Name(e.Verdict)).Append('\t').Append(e.Detail).Append('\t').Append(e.NeedsGlsl).Append('\n');
         }
 
         File.WriteAllText(path, sb.ToString());
@@ -117,11 +159,12 @@ public static class ShaderCorpusTable
     {
         var entries = new List<ShaderCorpusEntry>();
         string[] lines = File.ReadAllLines(path);
-        if (lines.Length == 0 || lines[0] != Header)
+        if (lines.Length == 0 || (lines[0] != Header && lines[0] != OldHeader))
         {
             throw new InvalidDataException($"{path}: not a shader corpus table (header '{Header}')");
         }
 
+        int columns = lines[0].Split('\t').Length;
         for (int i = 1; i < lines.Length; i++)
         {
             if (lines[i].Length == 0)
@@ -130,13 +173,13 @@ public static class ShaderCorpusTable
             }
 
             string[] cols = lines[i].Split('\t');
-            if (cols.Length != 5)
+            if (cols.Length != columns)
             {
-                throw new InvalidDataException($"{path}:{i + 1}: {cols.Length} columns, expected 5");
+                throw new InvalidDataException($"{path}:{i + 1}: {cols.Length} columns, expected {columns}");
             }
 
             entries.Add(new ShaderCorpusEntry(cols[0], ulong.Parse(cols[1], NumberStyles.HexNumber, CultureInfo.InvariantCulture),
-                cols[2], Parse(cols[3]), cols[4]));
+                cols[2], Parse(cols[3]), cols[4], columns > 5 ? cols[5] : ""));
         }
 
         return entries;
@@ -186,6 +229,7 @@ public static class ShaderCorpusTable
         }
 
         lines.Add(FormattableString.Invariant($"Shaders ({Path.GetFileName(table)}): {entries.Count} distinct programs: {Counts(entries)}"));
+        lines.Add("  " + NeedsGlslLine(entries));
         ShaderVerdict[] verdicts = Enum.GetValues<ShaderVerdict>();
         for (int v = verdicts.Length - 1; v > 0; v--)
         {
@@ -222,6 +266,7 @@ public static class ShaderCorpusTable
         lines.Add(SummaryLine("total", entries, verdicts));
         int distinct = entries.Select(e => e.Hash).Distinct().Count();
         lines.Add($"distinct programs: {distinct}");
+        lines.Add(NeedsGlslLine(entries));
         return lines;
     }
 

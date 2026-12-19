@@ -33,6 +33,10 @@ public enum ShaderOp : byte
     Dot,
     Min,
     Max,
+    Clamp,
+    Power,
+    Floor,
+    Remainder,
     Fract,
     Round,
     SubtractFloor,
@@ -76,6 +80,7 @@ public enum ShaderOp : byte
     ThreadWord,
     MemoryWord,
     MemoryQuad,
+    SwitchedWord,
     // the images of the fragment's own pixel (IShaderEmitter.ReadPixel)
     ReadPixel,
     // texture reads and queries (IShaderEmitter.Sample), kept last
@@ -87,6 +92,7 @@ public enum ShaderOp : byte
     SampleGather,
     QueryLod,
     QuerySize,
+    FetchTexel,
 }
 
 /// <summary>The stage built-ins the direct path knows (the values are SPIR-V's BuiltIn numbers).</summary>

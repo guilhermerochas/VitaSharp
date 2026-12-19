@@ -1461,7 +1461,9 @@ void gfx_draw_rect_z_program(SceGxmFragmentProgram *fragment, float x, float y, 
 #define CLIP_GXP_CODE_OFFSET 0x100
 #define CLIP_GXP_CODE_COUNT 3
 #define CLIP_GXP_SIZE (CLIP_GXP_CODE_OFFSET + CLIP_GXP_CODE_COUNT * 8)
-#define CLIP_PROGRAM_CACHE 8
+#define CLIP_PROGRAM_CACHE 9
+/* vertex outputs 1: the program writes the point size, the first component after texture coordinate 0 */
+#define POINT_SIZE_OUTPUT 0x100u
 
 typedef struct ClipProgram
 {
@@ -1579,6 +1581,27 @@ bool gfx_draw_clip_planes(uint32_t planes, const float *clipVertices, int count,
     set_fragment_color(g_clearColorParam, color);
     sceGxmSetVertexStream(g_context, 0, gpuVertices);
     draw_sequential(SCE_GXM_PRIMITIVE_TRIANGLES, count);
+    return true;
+}
+
+bool gfx_draw_points_with(SceGxmFragmentProgram *fragment, const float *clipVertices, int count, const SceGxmTexture *texture)
+{
+    if (fragment == NULL || count <= 0 || count > INDEX_COUNT)
+    {
+        return false;
+    }
+    SceGxmVertexProgram *vertex = clip_vertex_program(POINT_SIZE_OUTPUT);
+    float *gpuVertices = (float *)gfx_frame_alloc((size_t)count * 4 * sizeof(float), 16);
+    if (vertex == NULL || gpuVertices == NULL)
+    {
+        return false;
+    }
+    memcpy(gpuVertices, clipVertices, (size_t)count * 4 * sizeof(float));
+    sceGxmSetVertexProgram(g_context, vertex);
+    sceGxmSetFragmentProgram(g_context, fragment);
+    sceGxmSetFragmentTexture(g_context, 0, texture);
+    sceGxmSetVertexStream(g_context, 0, gpuVertices);
+    draw_sequential(SCE_GXM_PRIMITIVE_POINTS, count);
     return true;
 }
 

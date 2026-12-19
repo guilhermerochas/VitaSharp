@@ -53,7 +53,7 @@ public interface IShaderEmitter
     /// <summary>A texture read or query (<see cref="ShaderOp.Sample"/> and after).</summary>
     /// <param name="component">the texture component a <see cref="ShaderOp.SampleGather"/> reads, else 0</param>
     /// <param name="args">the coordinate and what follows it: the bias, the level or the two gradients; for
-    /// <see cref="ShaderOp.QuerySize"/> only the level</param>
+    /// <see cref="ShaderOp.QuerySize"/> only the level; for <see cref="ShaderOp.FetchTexel"/> the texel (two ints) and the level</param>
     Val Sample(ShaderOp op, UsseTranslator.SamplerUse sampler, int component, params ReadOnlySpan<Val> args);
 
     /// <summary>The pixel the fragment program shades, as earlier fragments left it.</summary>
@@ -80,6 +80,14 @@ public interface IShaderEmitter
     /// <summary>The word of <paramref name="bank"/> at the int <paramref name="word"/> the program computes.</summary>
     Val WordAt(Bank bank, Val word);
 
+    /// <summary><see cref="WordAt"/> for a driver whose dynamic vector component index is broken
+    /// (<see cref="ShaderGenerator.LowerDynamicIndexing"/>): a switch picks the component.</summary>
+    Val WordBySwitch(Bank bank, Val word);
+
+    /// <summary>Writes the word of <paramref name="bank"/> at the int <paramref name="word"/>, picking the component as
+    /// <see cref="WordBySwitch"/> does.</summary>
+    void AssignBySwitch(Bank bank, Val word, Val value);
+
     /// <summary>The float of the thread buffer at the int <paramref name="index"/>.</summary>
     Val ThreadWord(Val index);
 
@@ -93,6 +101,11 @@ public interface IShaderEmitter
     /// <summary>Stores <paramref name="value"/> (a float; an int of <paramref name="bits"/> 16 or 8) at
     /// <paramref name="address"/> of the mapped memory (<c>storeMemory</c>).</summary>
     void StoreMemory(Val address, Val value, int bits);
+
+    /// <summary>Keeps the lowest (or <paramref name="highest"/>) of the uint <paramref name="value"/> and the
+    /// <paramref name="index"/>-th uint of the writable storage buffer at <paramref name="binding"/> of set 0, which the GLSL
+    /// names <paramref name="glsl"/>, as one atomic operation.</summary>
+    void StoreExtreme(string glsl, int binding, Val index, Val value, bool highest);
 
     /// <summary>Declares a local variable holding <paramref name="value"/>.</summary>
     Val Declare(Val value, string name);

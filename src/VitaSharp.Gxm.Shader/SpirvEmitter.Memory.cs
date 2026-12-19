@@ -19,6 +19,17 @@ internal sealed partial class SpirvEmitter
     private IReadOnlyList<UniformBufferSlot> _splitSlots = [];
     private bool _storesMemory;
     private int _threadFloats;
+    private ShaderExpression? _storesNothing;
+
+    /// <summary>The program's memory stores do nothing where <paramref name="condition"/> holds, wherever they stand in it.</summary>
+    public void DropStoresWhere(Val condition)
+    {
+        _storesNothing = condition.Node;
+        if (condition.Node == null)
+        {
+            NotCovered(condition);
+        }
+    }
 
     /// <summary>The buffers of the program's stage: uniform data, mapped memory (<paramref name="hasMapped"/>) and the
     /// split slots, in the order fetchMemory tests them.</summary>
@@ -62,7 +73,33 @@ internal sealed partial class SpirvEmitter
         }
     }
 
+    private int _extremesBinding = -1;
+
+    public void StoreExtreme(string glsl, int binding, Val index, Val value, bool highest)
+    {
+        _glsl.StoreExtreme(glsl, binding, index, value, highest);
+        _extremesBinding = binding;
+        if (index.Node is { Kind: 'u', Count: 1 } at && value.Node is { Kind: 'u', Count: 1 } stored)
+        {
+            _statements.Add(new Statement(highest ? StatementKind.StoreHighest : StatementKind.StoreLowest, at, stored));
+        }
+        else
+        {
+            NotCovered(value.Node == null ? value : index);
+        }
+    }
+
     // ------------------------------------------------------------------ SPIR-V
+
+    private void BuildStoreExtreme(in Statement statement)
+    {
+        uint uintType = _module.Type('u', 1);
+        uint index = Evaluate(statement.Target!), value = Evaluate(statement.Value!);
+        uint buffer = BufferAt(_extremesBinding).Variable;
+        uint pointer = _module.Emit(SpirvOp.AccessChain, _module.PointerType(SpirvStorage.Uniform, uintType), buffer, Index(0), index);
+        SpirvOp op = statement.Kind == StatementKind.StoreHighest ? SpirvOp.AtomicUMax : SpirvOp.AtomicUMin;
+        _module.Emit(op, uintType, pointer, UintConstant(DeviceScope), UintConstant(RelaxedSemantics), value);
+    }
 
     private uint EvaluateMemory(ShaderExpression expression) => expression.Op switch
     {
@@ -276,6 +313,12 @@ internal sealed partial class SpirvEmitter
             return;
         }
 
+        (uint Else, uint Merge, bool InElse) kept = default;
+        if (_storesNothing != null)
+        {
+            kept = OpenBranch(_module.Emit(SpirvOp.LogicalNot, _module.Type('b', 1), Evaluate(_storesNothing)));
+        }
+
         uint uintType = _module.Type('u', 1);
         uint memory = BufferAt(MappedBinding).Variable;
         (uint Else, uint Merge, bool InElse) flagged = OpenBranch(HasFlag(address, ShaderGenerator.MappedFlag));
@@ -292,13 +335,17 @@ internal sealed partial class SpirvEmitter
         {
             uint lane = bits == 16 ? 2u : 3u, valueMask = (1u << bits) - 1;
             uint shift = _module.Emit(SpirvOp.IMul, uintType, _module.Emit(SpirvOp.BitwiseAnd, uintType, bytes, UintConstant(lane)), UintConstant(8));
-            uint kept = _module.Emit(SpirvOp.Not, uintType, _module.Emit(SpirvOp.ShiftLeftLogical, uintType, UintConstant(valueMask), shift));
-            _module.Emit(SpirvOp.AtomicAnd, uintType, pointer, UintConstant(DeviceScope), UintConstant(RelaxedSemantics), kept);
+            uint others = _module.Emit(SpirvOp.Not, uintType, _module.Emit(SpirvOp.ShiftLeftLogical, uintType, UintConstant(valueMask), shift));
+            _module.Emit(SpirvOp.AtomicAnd, uintType, pointer, UintConstant(DeviceScope), UintConstant(RelaxedSemantics), others);
             uint field = _module.Emit(SpirvOp.BitwiseAnd, uintType, _module.Emit(SpirvOp.Bitcast, uintType, stored), UintConstant(valueMask));
             _module.Emit(SpirvOp.AtomicOr, uintType, pointer, UintConstant(DeviceScope), UintConstant(RelaxedSemantics), _module.Emit(SpirvOp.ShiftLeftLogical, uintType, field, shift));
         }
 
         CloseBranch(inside);
         CloseBranch(flagged);
+        if (_storesNothing != null)
+        {
+            CloseBranch(kept);
+        }
     }
 }

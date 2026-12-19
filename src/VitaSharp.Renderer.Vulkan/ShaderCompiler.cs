@@ -41,6 +41,14 @@ public sealed unsafe class ShaderCompiler : IDisposable
     /// <summary>Shaders really compiled by shaderc, their total time (stopwatch ticks), and disk cache hits.</summary>
     public static long Compiled, CompileTicks, DiskHits;
 
+    /// <summary>Shaders the game had to wait for in this process: compiled by shaderc or written as SPIR-V by the translator.</summary>
+    public static long Built => Interlocked.Read(ref Compiled) + Interlocked.Read(ref s_written);
+
+    private static long s_written;
+
+    /// <summary>The translator wrote a shader of the game as SPIR-V (<see cref="Built"/>).</summary>
+    internal static void CountWritten() => Interlocked.Increment(ref s_written);
+
     public ShaderCompiler(string? cacheDir, OptimizationLevel optLevel = OptimizationLevel.Zero)
     {
         OptLevel = optLevel;

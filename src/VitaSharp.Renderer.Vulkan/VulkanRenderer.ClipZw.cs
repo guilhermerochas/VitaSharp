@@ -59,6 +59,8 @@ public sealed unsafe partial class VulkanRenderer
     private readonly List<string> _clipZwNamed = new();
     private readonly List<ShaderModule> _clipZwModules = new();
     private ShaderCompiler? _clipZwCompiler;
+    /// <summary>Tests: a position range variant of this renderer needed the GLSL compiler.</summary>
+    internal bool ClipZwUsedGlslCompiler => _clipZwCompiler != null;
     private long _clipZwWindowStart = -1, _clipZwWindowDraws;
     private bool _clipZwNoticeGiven;
 
@@ -161,12 +163,18 @@ public sealed unsafe partial class VulkanRenderer
         var entry = new VsEntry { Failed = true, ProgramHash = gxmVertexProgram.Info.Program.Hash, HintKey = hintKey, Vp = gxmVertexProgram, PositionRange = true };
         try
         {
-            GeneratedShader gen = ShaderGenerator.Generate(gxmVertexProgram.Info.Program, VertexHints(d, mask) with { PositionRange = true, FragmentClip = fragmentClip }, _generatorOptions);
+            GeneratedShader gen = ShaderGenerator.Generate(gxmVertexProgram.Info.Program, VertexHints(d, mask) with { PositionRange = true, FragmentClip = fragmentClip }, _generatorOptions, _spirvDirect);
             if (gen.MeasuresPositionRange)
             {
-                // a compiler without a disk cache: the variants exist only while a capture records
-                _clipZwCompiler ??= new ShaderCompiler(null);
-                byte[]? spv = _clipZwCompiler.Compile(gen.Glsl, true, out string? error, new ShadercNeed(gxmVertexProgram.Info.Program.Hash, "position range variant"));
+                string? error = null;
+                byte[]? spv = gen.Spirv;
+                if (spv == null)
+                {
+                    // a compiler without a disk cache: the variants exist only while a capture records
+                    _clipZwCompiler ??= new ShaderCompiler(null);
+                    spv = _clipZwCompiler.Compile(gen.Glsl, true, out error, new ShadercNeed(gxmVertexProgram.Info.Program.Hash, gen.GlslReason ?? "position range variant"));
+                }
+
                 if (spv != null)
                 {
                     entry.Module = CreateShaderModule(spv);

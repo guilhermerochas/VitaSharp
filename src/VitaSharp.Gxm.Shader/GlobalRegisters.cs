@@ -1,3 +1,4 @@
+using System.Numerics;
 using System.Text;
 
 namespace VitaSharp.Core.Gxm.Shader;
@@ -49,6 +50,31 @@ public static class GlobalRegisters
         TileXY => $"(({Pixel}.x / {TileSize}u) & 0xFFu | (({Pixel}.y / {TileSize}u) & 0xFFu) << 8)",
         _ => null,
     };
+
+    /// <summary>The same value with its operations, or null for the other registers.</summary>
+    internal static Val? PixelPosition(IShaderEmitter emitter, int number)
+    {
+        if (PixelPositionValue(number) is not { } glsl)
+        {
+            return null;
+        }
+
+        Val position = emitter.Swizzle(emitter.BuiltIn(ShaderBuiltIn.FragCoord), "xy");
+        Val scale = emitter.Splat(emitter.RenderInfo(RenderInfoField.ResMultiplier), 2);
+        Val pixel = emitter.Convert(emitter.Apply(ShaderOp.Divide, 'f', 2, position, scale), 'u');
+        Val value = number switch
+        {
+            QuadrantX => InTile(0),
+            TileY => InTile(1),
+            _ => Apply(ShaderOp.Or, Tile(0), Apply(ShaderOp.ShiftLeft, Tile(1), Number(8))),
+        };
+        return value.As(glsl);
+
+        Val Number(uint number) => emitter.Constant($"{number}u", 'u', number);
+        Val Apply(ShaderOp op, Val left, Val right) => emitter.Apply(op, 'u', 1, left, right);
+        Val InTile(int axis) => Apply(ShaderOp.And, emitter.Component(pixel, axis), Number(TileSize - 1));
+        Val Tile(int axis) => Apply(ShaderOp.And, Apply(ShaderOp.ShiftRight, emitter.Component(pixel, axis), Number((uint)BitOperations.Log2(TileSize))), Number(0xFF));
+    }
 
     /// <summary>Where each register of <paramref name="numbers"/> comes from in the generated shader, for the log/F8
     /// line: "G23 QUADRANTX = pixel x in the 16-pixel tile, G5 G5 = 0 (no value)".</summary>

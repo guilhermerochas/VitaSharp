@@ -34,6 +34,10 @@ internal sealed class GlslEmitter : IShaderEmitter
             ShaderOp.Dot => $"dot({a}, {b})",
             ShaderOp.Min => $"min({a}, {b})",
             ShaderOp.Max => $"max({a}, {b})",
+            ShaderOp.Clamp => $"clamp({a}, {b}, {c})",
+            ShaderOp.Power => $"pow({a}, {b})",
+            ShaderOp.Floor => $"floor({a})",
+            ShaderOp.Remainder => $"({a} % {b})",
             ShaderOp.Fract => $"fract({a})",
             ShaderOp.Round => $"round({a})",
             ShaderOp.SubtractFloor => $"({a} - floor({b}))",
@@ -140,6 +144,7 @@ internal sealed class GlslEmitter : IShaderEmitter
             ShaderOp.SampleGather => ("textureGather", 'f', 4),
             ShaderOp.QueryLod => ("textureQueryLod", 'f', 2),
             ShaderOp.QuerySize => ("textureSize", 'i', 2),
+            ShaderOp.FetchTexel => ("texelFetch", 'f', 4),
             _ => ("texture", 'f', 4),
         };
         string arguments = string.Join(", ", args.ToArray());
@@ -171,6 +176,10 @@ internal sealed class GlslEmitter : IShaderEmitter
 
     public Val WordAt(Bank bank, Val word) => new($"{ShaderEmitterText.BankName(bank)}[({word.E}) >> 2][({word.E}) & 3]", 'f', 1);
 
+    public Val WordBySwitch(Bank bank, Val word) => new($"dynR_{ShaderEmitterText.BankName(bank)}({word.E})", 'f', 1);
+
+    public void AssignBySwitch(Bank bank, Val word, Val value) => Raw($"dynW_{ShaderEmitterText.BankName(bank)}({word.E}, {value.E});");
+
     public Val ThreadWord(Val index) => new($"thread_buffer[{index.E}]", 'f', 1);
 
     public Val MemoryWord(Val address) => new($"fetchMemory({address.E})", 'f', 1);
@@ -179,6 +188,9 @@ internal sealed class GlslEmitter : IShaderEmitter
 
     public void StoreMemory(Val address, Val value, int bits) =>
         Raw($"{bits switch { 16 => "storeMemory16", 8 => "storeMemory8", _ => "storeMemory" }}({address.E}, {value.E});");
+
+    public void StoreExtreme(string glsl, int binding, Val index, Val value, bool highest) =>
+        Raw($"{(highest ? "atomicMax" : "atomicMin")}({glsl}[{index.E}], {value.E});");
 
     public Val Declare(Val value, string name)
     {

@@ -60,7 +60,7 @@ public static class ShaderCorpus
                 List<GxpProgram> programs = GxpScanner.ScanDirectory(titleDir, klicensee, out GxpScanner.Stats stats);
                 foreach (GxpProgram program in programs)
                 {
-                    entries.Add(Evaluate(title, program, compile));
+                    entries.Add(Evaluate(title, program, compile, DeviceProfiles));
                     if (keepGxpDir != null)
                     {
                         Directory.CreateDirectory(keepGxpDir);
