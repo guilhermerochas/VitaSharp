@@ -363,7 +363,9 @@ Found in this round (not fixed):
 - Content Manager over Wi-Fi (Copy Content > PC > Wi-Fi, `--net=real`; seen on 3 December 2026 with a prototype, headless
   shell and a scripted PC, not repeated since): the app lists the PC that answers on port 9309, pairs with its 8-digit code
   and connects; the PC then opens both connections to port 999 before it sends anything, and the app leaves
-  "Connecting..." when the PC sends SendHostStatus (0x952A). It then asks to sign up for PSN (the account is off).
+  "Connecting..." when the PC sends SendHostStatus (0x952A). It then asks to sign up for PSN (the account was off).
+  It asks np_manager NID_B24FC028 whether the console has an account and NID_DDF30B0E for its sign-in id and account id,
+  which it gives to the PC; with `--psn=on` both now answer with the emulated account (not repeated with the app yet).
   Copying a file was not reached.
 - (Fixed) Email (NPXS10072) "database from another PS Vita" (C2-14818-2) was not an ID mismatch: the app writes
   ux0:email/app/email_param.ini first (on a Vita that fails while ux0:email does not exist), then checks ux0:email and
