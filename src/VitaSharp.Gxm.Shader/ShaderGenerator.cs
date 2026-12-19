@@ -1024,7 +1024,7 @@ float packC10(vec3 c) {
 
     /// <summary>A slot is read in place: the only memory a store of the program can land in (the rest of the uniform data is a
     /// per-draw copy).</summary>
-    internal static bool HasMappedSlot(List<UniformBufferSlot> slots) => slots.Count > 0;
+    internal static bool HasMappedSlot(List<UniformBufferSlot> slots) => slots.Exists(slot => slot.Mapped);
 
     private static (List<UniformBufferSlot> Slots, int Bytes) UniformLayout(ProgramInput input)
     {
@@ -1239,7 +1239,7 @@ float packC10(vec3 c) {
 
         result.UniformBytes = lastBase;
         bool hasUb = fullBytes > 0;
-        bool hasMapped = slots.Any(s => s.Mapped);
+        bool hasMapped = HasMappedSlot(slots); // (a mapped slot has its header in the uniform data: hasUb too)
         direct?.UseMemory(vertex, hasUb, hasMapped, splitSlots);
         if (hasUb)
         {
@@ -1597,11 +1597,9 @@ float packC10(vec3 c) {
         {
             // stores land in the mapped-memory buffer only (the uniform data is a per-draw copy); without a mapped slot
             // the program has no pointer the renderer can keep, so its stores do nothing
-            string mapped = $"layout(std430, set = 0, binding = {(vertex ? 2 : 3)}) readonly restrict buffer MappedData";
-            string text = decl.ToString();
-            if (hasMapped && text.Contains(mapped))
+            if (hasMapped)
             {
-                decl.Clear().Append(text.Replace(mapped, $"layout(std430, set = 0, binding = {(vertex ? 2 : 3)}) restrict buffer MappedData"));
+                decl.Replace("readonly restrict buffer MappedData", "restrict buffer MappedData");
                 // the program runs for the fragments the user clip planes cut, until the discard: they store nothing
                 string inside = clipsFragments ? "if (clippedFragment()) return; " : "";
                 decl.AppendLine($"void storeMemory(int addr, float v) {{ {inside}if ((addr & 0x{MappedFlag:X}) != 0) {{ uint j = uint(addr & 0x{MappedFlag - 1:X}) >> 2; " +
