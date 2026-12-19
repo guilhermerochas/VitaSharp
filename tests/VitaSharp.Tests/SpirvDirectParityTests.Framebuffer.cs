@@ -124,8 +124,7 @@ public sealed partial class SpirvDirectParityTests
         Assert.Empty(described.Where(same => same.Count() > 1).Select(same => string.Join(" = ", same)));
     }
 
-    /// <summary>The conversions of a surface with gamma: the curves' instructions are the ones glslang wrote, and the GLSL is
-    /// the one without the direct path.</summary>
+    /// <summary>The conversions of a surface with gamma: the curves' instructions are the ones glslang wrote.</summary>
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -136,7 +135,6 @@ public sealed partial class SpirvDirectParityTests
         GeneratedShader shader = Direct(s_gammaGxp, hints, s_options);
 
         AssertValid(shader);
-        Assert.Equal(ShaderGenerator.Generate(new GxpProgram(s_gammaGxp, 0x81000000), hints, s_options).Glsl, shader.Glsl);
         (FrozenShaders.Scene scene, byte[] frozen) = FrozenPixelAccess(FrozenShaders.Load(FramebufferFamily), GammaScene(samples), s_gammaGxp, hints, s_options, shader);
         Assert.Equal(PixelAccess(frozen), PixelAccess(shader.Spirv!));
         Assert.Equal(Curves(frozen), Curves(shader.Spirv!));

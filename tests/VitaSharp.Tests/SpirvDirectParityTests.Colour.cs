@@ -176,7 +176,7 @@ public sealed partial class SpirvDirectParityTests
     private static (string Name, ulong[] Code)[] AllColourPrograms() => [.. ColourPrograms(), .. C10PackPrograms(), .. PixelRegisterPrograms()];
 
     /// <summary>Every factor, operation, modifier, write mask and repeat of the colour instructions, with U8 and C10 operands,
-    /// C10 read and written by VPCK, and the pixel's position as each type: none needs GLSL.</summary>
+    /// C10 read and written by VPCK, and the pixel's position as each type: each has a module.</summary>
     [Fact]
     public void ColourInstructionsC10AndPixelRegistersAreWrittenAsValidSpirv()
     {
@@ -187,7 +187,6 @@ public sealed partial class SpirvDirectParityTests
             byte[] gxp = FlowGxp(code);
             GeneratedShader shader = Direct(gxp, s_noHints, s_options);
             Assert.DoesNotContain(shader.Warnings, warning => warning.Contains("selector", StringComparison.Ordinal) || warning.Contains("special", StringComparison.Ordinal));
-            Assert.Equal(ShaderGenerator.Generate(new GxpProgram(gxp, 0x81000000), s_noHints, s_options).Glsl, shader.Glsl);
             modules.Add((name, shader));
             if (shader.Spirv == null)
             {

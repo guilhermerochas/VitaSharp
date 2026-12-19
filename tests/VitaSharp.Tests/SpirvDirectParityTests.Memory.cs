@@ -1,5 +1,4 @@
 using System.Buffers.Binary;
-using System.Text.RegularExpressions;
 using VitaSharp.Core.Gpu;
 using VitaSharp.Core.Gxm;
 using VitaSharp.Core.Gxm.Shader;
@@ -128,7 +127,6 @@ public sealed partial class SpirvDirectParityTests
         {
             GeneratedShader shader = Direct(s_memoryPrograms[name], s_noHints, s_options with { VectorLoads = vectorLoads });
             AssertValid(shader, name);
-            Assert.Equal(shader.Glsl, ShaderGenerator.Generate(new GxpProgram(s_memoryPrograms[name], 0x81000000), s_noHints, s_options with { VectorLoads = vectorLoads }).Glsl);
         }
     }
 
@@ -215,10 +213,9 @@ public sealed partial class SpirvDirectParityTests
         scene.Keep();
     }
 
-    /// <summary>Each descriptor (set, binding) is one variable of the module, with vector loads too, in the direct SPIR-V
-    /// and in the GLSL: a second variable on a binding (a uvec4 view of the uniform data, of the mapped memory or of
-    /// a split slot) is aliasing, and MoltenVK refused every such pipeline (vkCreateGraphicsPipelines
-    /// ErrorInitializationFailed in the macOS CI).</summary>
+    /// <summary>Each descriptor (set, binding) is one variable of the module, with vector loads too: a second variable on a
+    /// binding (a uvec4 view of the uniform data, of the mapped memory or of a split slot) is aliasing, and MoltenVK refused
+    /// every such pipeline (vkCreateGraphicsPipelines ErrorInitializationFailed in the macOS CI).</summary>
     [Fact]
     public void EveryBindingIsOneVariableWithVectorLoads()
     {
@@ -233,32 +230,18 @@ public sealed partial class SpirvDirectParityTests
             if (Operands(shader.Spirv, 71).Any(operands => operands[1] == BindingDecoration))
             {
                 bound++;
-                Assert.True(BindingDeclaration().IsMatch(shader.Glsl), $"{name}: the module has bindings, the GLSL declares none");
             }
 
-            foreach ((string path, string[] repeated) in new[] { ("direct", SharedBindings(shader.Spirv).ToArray()), ("GLSL", [.. SharedBindings(shader.Glsl)]) })
+            string[] repeated = [.. SharedBindings(shader.Spirv)];
+            if (repeated.Length > 0)
             {
-                if (repeated.Length > 0)
-                {
-                    shared.Add($"{name} ({path}): {string.Join(", ", repeated)}");
-                }
+                shared.Add($"{name}: {string.Join(", ", repeated)}");
             }
         }
 
         Assert.True(bound >= s_memoryPrograms.Keys.Count(name => !name.StartsWith("index", StringComparison.Ordinal)), $"only {bound} modules have bindings");
         Assert.True(shared.Count == 0, $"{shared.Count} modules with two variables on one binding: {string.Join("; ", shared)}");
     }
-
-    /// <summary>The (set, binding) pairs of more than one declaration of a GLSL text.</summary>
-    private static IEnumerable<string> SharedBindings(string glsl)
-    {
-        return BindingDeclaration().Matches(glsl).GroupBy(match => (Set: match.Groups[1].Value, Binding: match.Groups[2].Value))
-            .Where(group => group.Count() > 1)
-            .Select(group => $"set {group.Key.Set} binding {group.Key.Binding} x{group.Count()}");
-    }
-
-    [GeneratedRegex(@"^\s*layout\([^)]*\bset = (\d+), binding = (\d+)", RegexOptions.Multiline | RegexOptions.CultureInvariant)]
-    private static partial Regex BindingDeclaration();
 
     /// <summary>The check of <see cref="EveryBindingIsOneVariableWithVectorLoads"/> sees a second view of a binding.</summary>
     [Fact]

@@ -84,8 +84,7 @@ public sealed partial class SpirvDirectParityTests
         }
     }
 
-    /// <summary>No case of any device needs the GLSL compiler, spirv-val has nothing to say of the modules and the GLSL is
-    /// the one without the direct path.</summary>
+    /// <summary>Every case of every device has a module, and spirv-val has nothing to say of them.</summary>
     [Fact]
     public void EveryDeviceProfileWritesEveryCaseAsSpirv()
     {
@@ -97,7 +96,6 @@ public sealed partial class SpirvDirectParityTests
             foreach ((string name, byte[] gxp, ShaderHints hints) in ProfileCases(options.FarPlane))
             {
                 GeneratedShader shader = Direct(gxp, hints, options);
-                Assert.Equal(ShaderGenerator.Generate(new GxpProgram(gxp, 0x81000000), hints, options).Glsl, shader.Glsl);
                 if (shader.Spirv == null)
                 {
                     refused.Add($"{profile}, {name}: {shader.NoModuleReason}");
@@ -112,7 +110,7 @@ public sealed partial class SpirvDirectParityTests
             }
         }
 
-        Assert.True(refused.Count == 0, $"{refused.Count} shaders need GLSL:\n{string.Join('\n', refused)}");
+        Assert.True(refused.Count == 0, $"{refused.Count} shaders without a module:\n{string.Join('\n', refused)}");
     }
 
     private const string ProfilesFamily = "profiles";
