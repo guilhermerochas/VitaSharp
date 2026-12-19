@@ -154,7 +154,7 @@ public sealed partial class Videodec : HleModule
     {
         static string At(long pts) => pts == long.MinValue ? "none" : FormattableString.Invariant($"{pts / 90000.0:F2} s");
         return $"{(decoder.Mpeg4 ? "MPEG-4" : "H.264")} {decoder.MaxWidth}x{decoder.MaxHeight} {state}, codec {decoder.Codec?.Name ?? "MISSING"}, {decoder.Calls} calls ({decoder.Empty} without a picture), "
-            + $"last result 0x{decoder.LastResult:X8}, last unit at {At(decoder.AuPts)}, last picture at {At(decoder.LastTakenPts)}, {CallbackText(handle)}";
+            + $"last result 0x{decoder.LastResult:X8}, room for units 0x{AvailableBytes(decoder):X}, last unit at {At(decoder.AuPts)}, last picture at {At(decoder.LastTakenPts)}, {CallbackText(handle)}";
     }
 
     /// <summary>
@@ -168,18 +168,36 @@ public sealed partial class Videodec : HleModule
     uint _nextHandle = 1;
 
     /// <summary>The H.264 library (the only codec of the public calls; the Internal ones are in Videodec.Mpeg4.cs).</summary>
-    static int InitAvcLibrary(uint codecType) => codecType == TYPE_HW_AVCDEC ? 0 : ERR_INVALID_PARAM;
+    int InitAvcLibrary(uint codecType, uint initInfo)
+    {
+        if (codecType != TYPE_HW_AVCDEC)
+        {
+            return ERR_INVALID_PARAM;
+        }
+
+        KeepLibraryPicture(initInfo);
+        return 0;
+    }
 
     [Hle("sceVideodecInitLibraryNongameapp")]
     [Hle("_sceVideodecInitLibraryNongameapp")]
     [Hle("_sceVideodecInitLibrary")]
-    [Hle] int sceVideodecInitLibrary(uint codecType, uint initInfo) => InitAvcLibrary(codecType);
+    [Hle] int sceVideodecInitLibrary(uint codecType, uint initInfo) => InitAvcLibrary(codecType, initInfo);
     [Hle("sceVideodecInitLibraryWithUnmapMemNongameapp")]
     [Hle("_sceVideodecInitLibraryWithUnmapMemNongameapp")]
     [Hle("_sceVideodecInitLibraryWithUnmapMem")]
-    [Hle] int sceVideodecInitLibraryWithUnmapMem(uint codecType, uint initInfo, uint memInfo) => InitAvcLibrary(codecType);
+    [Hle] int sceVideodecInitLibraryWithUnmapMem(uint codecType, uint initInfo, uint memInfo) => InitAvcLibrary(codecType, initInfo);
     [Hle("_sceVideodecTermLibrary")]
-    [Hle] int sceVideodecTermLibrary(uint codecType) => 0;
+    [Hle]
+    int sceVideodecTermLibrary(uint codecType)
+    {
+        if (codecType == TYPE_HW_AVCDEC)
+        {
+            ForgetLibraryPicture();
+        }
+
+        return 0;
+    }
 
     /// <summary>Memory the codec library needs for its own state; the decoding happens host-side.</summary>
     const uint LibraryMemory = 0x40000;
@@ -463,7 +481,7 @@ public sealed partial class Videodec : HleModule
     int sceAvcdecDecodeAvailableSize(uint ctrl)
     {
         var d = Find(ctrl, out int err);
-        return d == null ? err : (int)(d.MaxWidth * d.MaxHeight * 3 / 2);
+        return d == null ? err : AvailableBytes(d);
     }
 
     [Hle("_sceAvcdecDeleteDecoder")]
