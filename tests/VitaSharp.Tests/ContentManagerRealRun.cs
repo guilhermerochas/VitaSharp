@@ -52,16 +52,26 @@ public sealed partial class ContentManagerRealRun
     [GeneratedRegex(@"Unimplemented HLE function|\[Error\]|\[MTP [^\]]*\].*(failed|err\])|failed 0x8|answered (?!200|210)\d+|refused port|crashed in thread")]
     private static partial Regex Refusal();
 
+    /// <summary>The test game goes to the PC and comes back over itself. A file of its save is deleted in between: the console
+    /// has to write it again as it was, and not only to receive it.</summary>
     [ContentManagerRunFact]
     [Trait("Category", "Slow")]
     public Task TheContentManagerCopiesTheTestGameWithItsSaveBothWays() => RunAsync((run, pc) =>
     {
-        string applications = Path.Combine(run.PcFolder, "APP", TestGame);
+        string applications = Path.Combine(run.PcFolder, "APP", TestGame), save = SaveOfTheTestGame(run.Data);
+        if (!Directory.Exists(save))
+        {
+            return false;
+        }
+
+        SortedDictionary<string, string> saved = ContentManagerStorage.Tree(save);
         bool ready = Connected(run, pc)
             && run.Step("copy to the PC", () => Answered(MtpInitiator.EventExport), ContentManagerGoal.CopyToThePc)
             && Forget(MtpInitiator.EventList, MtpInitiator.EventCount, MtpInitiator.EventImport)
             && run.Step("list", () => Answered(MtpInitiator.EventList) || Answered(MtpInitiator.EventCount), ContentManagerGoal.CopyToTheConsole)
-            && run.Step("copy to the console", () => Answered(MtpInitiator.EventImport), ContentManagerGoal.CopyToTheConsole);
+            && LoseTheLargestFile(save)
+            && run.Step("copy to the console", () => Answered(MtpInitiator.EventImport), ContentManagerGoal.CopyToTheConsole)
+            && run.Step("the save is back", () => IsAsBefore(save, saved), ContentManagerGoal.CopyToTheConsole);
         Say($"files on the PC: {(Directory.Exists(applications) ? ContentManagerStorage.Tree(applications).Count : 0)}");
         return ready;
     });
@@ -97,13 +107,37 @@ public sealed partial class ContentManagerRealRun
         }
 
         CopyFolder(aside, backups);
-        string lost = Directory.GetFiles(save, "*", SearchOption.AllDirectories).MaxBy(file => new FileInfo(file).Length)!;
-        File.Delete(lost);
+        LoseTheLargestFile(save);
         bool restored = run.Step("restore", () => _way.Restored || LogContains("ColdReset"), ContentManagerGoal.RestoreBackup);
         bool same = saved.SequenceEqual(ContentManagerStorage.Tree(save));
         Say($"the save after the restoration: {(same ? "as it was" : "NOT as it was")}");
         return restored && same;
     });
+
+    private static bool LoseTheLargestFile(string folder)
+    {
+        string? lost = Directory.GetFiles(folder, "*", SearchOption.AllDirectories).MaxBy(file => new FileInfo(file).Length);
+        if (lost == null)
+        {
+            return false;
+        }
+
+        File.Delete(lost);
+        return true;
+    }
+
+    /// <summary>Whether the folder is the saved one again; false while the console still writes in it.</summary>
+    private static bool IsAsBefore(string folder, SortedDictionary<string, string> saved)
+    {
+        try
+        {
+            return Directory.Exists(folder) && saved.SequenceEqual(ContentManagerStorage.Tree(folder));
+        }
+        catch (IOException)
+        {
+            return false;
+        }
+    }
 
     /// <summary>A backup with all its files, or null: it has the name "tmp" until the last one is written.</summary>
     private static string? WholeBackup(string backups) => !Directory.Exists(backups)

@@ -24,6 +24,15 @@ public sealed class ContentManagerScreensTests
     private static ScreenTextLine Line(string text, double x, double y) =>
         new(text, (int)Math.Round(x * 960) - 10, (int)Math.Round(y * 544) - 10, 20, 20) { FrameWidth = 960, FrameHeight = 544 };
 
+    /// <summary>The question of the run of 19/12/2026 23:38: its buttons are one over the other, with "Do Not Copy" below.</summary>
+    [Fact]
+    public void AnApplicationTheConsoleHasIsOverwritten()
+    {
+        (string, double, double)[] question = [(Game, 0.31, 0.178), ("Do you want to overwrite this application and all of its", 0.465, 0.479), ("related data?", 0.2, 0.553), ("Do Not Copy", 0.732, 0.846)];
+        AssertTap(0.733, 0.716, Move(ContentManagerGoal.CopyToTheConsole, question));
+        AssertTap(0.73, 0.72, Move(ContentManagerGoal.CopyToTheConsole, [.. question, ("Overwrite", 0.73, 0.72)]));
+    }
+
     /// <summary>The list of the run of 19/12/2026 23:18: the row has the backup's name and its date, and no size.</summary>
     [Fact]
     public void TheListToRestoreHasNoSizes()
@@ -293,7 +302,9 @@ public sealed class ContentManagerScreensTests
         AssertTap(0.4, 0.35, Move(ContentManagerGoal.RestoreBackup, list));
         Assert.Equal("tap 0.884 0.941", Move(ContentManagerGoal.RestoreBackup, list));
         Assert.True(_way.BackupListed);
-        Assert.Equal("tap 0.660 0.817", Move(ContentManagerGoal.RestoreBackup, ("Do you want to restore the backup file?", 0.5, 0.2), ("go back. Do not power off this system or remove the memory card", 0.5, 0.5)));
+        (string, double, double)[] page = [("Restore", 0.5, 0.117), ("Do you want to restore the backup file?", 0.34, 0.264), ("storage of this system will be formatted, and all data such as", 0.48, 0.40),
+            ("After you start restoring, you cannot go back. Do not power off", 0.5, 0.613), ("Cancel", 0.116, 0.941), ("Restore", 0.884, 0.941)];
+        Assert.Equal("tap 0.884 0.941", Move(ContentManagerGoal.RestoreBackup, page));
         Assert.Empty(Move(ContentManagerGoal.RestoreBackup, ("Restoring...", 0.5, 0.3), ("Do not power off the system, or remove the memory card", 0.5, 0.4)));
         Assert.False(_way.Restored);
         Assert.Equal("press cross", Move(ContentManagerGoal.RestoreBackup, ("Restoration complete.", 0.5, 0.4)));

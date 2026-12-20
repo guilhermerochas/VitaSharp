@@ -133,6 +133,16 @@ internal sealed partial class ContentManagerScreens(string pcName, string gameTi
             return null; // a page with a name to type and not a question: its button is at the bottom (Backup)
         }
 
+        if (Has("overwrite this application"))
+        {
+            return Press("overwrite the application?", "Overwrite", (0.733, 0.716)); // over "Do Not Copy", which has the place of the other questions' yes
+        }
+
+        if (Has("restore the backup file?") && !Has("Yes"))
+        {
+            return Touch("restore?", s_copy); // a page: "Restore" is its title too
+        }
+
         if (Has("Do you want to") || (Has("already") && Has("overwrit")))
         {
             return Press("question", "Yes", (0.66, 0.817));
