@@ -39,12 +39,23 @@ public static class DeviceCapacity
 
     /// <summary><see cref="Of(string)"/> as the system software gets it: the same free space, and a capacity that leaves
     /// as used what the device's own files take (<see cref="DeviceUsage"/>) and not what else is on the host's drive. The
-    /// backup of the Content Manager takes the difference as its size.</summary>
-    public static (ulong Total, ulong Free) ForTheSystem(string hostFolder)
+    /// backup of the Content Manager takes the difference as its size, less <see cref="CardReserve"/> on the memory card.
+    /// </summary>
+    public static (ulong Total, ulong Free) ForTheSystem(string device, string hostFolder)
     {
         (ulong total, ulong free) = Of(hostFolder);
-        return DeviceUsage.Of(hostFolder) is { } used ? (free + used, free) : (total, free);
+        if (DeviceUsage.Of(hostFolder) is not { } used)
+        {
+            return (total, free);
+        }
+
+        bool reserved = device.StartsWith("ux0:", StringComparison.Ordinal) && free > CardReserve;
+        return (free + used + (reserved ? CardReserve : 0), free);
     }
+
+    /// <summary>What the memory card's capacity has and its free space leaves out: backup_restore 3.74 adds 32 MiB to
+    /// ux0:'s free space when that is over 32 MiB, before it takes it from the capacity.</summary>
+    private const ulong CardReserve = 32UL << 20;
 
     /// <summary>The file system that holds the folder (<see cref="Util.HostDisk"/>), not the root of its path.</summary>
     private static (ulong Total, ulong Free) RealDrive(string hostFolder) => Util.HostDisk.Of(hostFolder);
@@ -59,10 +70,11 @@ public static class DeviceCapacity
 
     /// <summary>Fills the first <paramref name="length"/> bytes (at most <see cref="DevInfoSize"/>) of the SceIoDevInfo
     /// at <paramref name="info"/> for the device served at <paramref name="hostFolder"/> (null: no readable drive).
-    /// <paramref name="system"/>: the caller is the system software (<see cref="ForTheSystem"/>).</summary>
-    public static void WriteDevInfo(uint info, uint length, string? hostFolder, bool system = false)
+    /// <paramref name="systemDevice"/>: the device's name when the caller is the system software (<see cref="ForTheSystem"/>).
+    /// </summary>
+    public static void WriteDevInfo(uint info, uint length, string? hostFolder, string? systemDevice = null)
     {
-        (ulong total, ulong free) = hostFolder == null ? (MaxBytes, MaxBytes / 2) : system ? ForTheSystem(hostFolder) : Of(hostFolder);
+        (ulong total, ulong free) = hostFolder == null ? (MaxBytes, MaxBytes / 2) : systemDevice != null ? ForTheSystem(systemDevice, hostFolder) : Of(hostFolder);
         Span<byte> block = stackalloc byte[(int)DevInfoSize];
         block.Clear();
         BinaryPrimitives.WriteUInt64LittleEndian(block, total);

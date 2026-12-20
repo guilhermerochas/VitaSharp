@@ -966,7 +966,7 @@ public sealed partial class AppMgr : HleModule
         if (!d.Contains(':')) d += ":";
         var host = Emu.Vfs.Resolve(d);
         if (host == null) return ERRNO_ENOENT;
-        (ulong total, ulong free) = Emu.IsSystemProgram ? DeviceCapacity.ForTheSystem(host) : DeviceCapacity.Of(host);
+        (ulong total, ulong free) = Emu.IsSystemProgram ? DeviceCapacity.ForTheSystem(d, host) : DeviceCapacity.Of(host);
         maxSize.TrySet(total);
         freeSize.TrySet(free);
         return 0;
