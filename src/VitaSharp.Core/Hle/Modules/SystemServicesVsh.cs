@@ -1,5 +1,6 @@
 using VitaSharp.Core.Kernel;
 using VitaSharp.Core.Memory;
+using VitaSharp.Core.SaveState;
 using VitaSharp.Core.Util;
 
 namespace VitaSharp.Core.Hle.Modules;
@@ -196,12 +197,31 @@ public sealed partial class SystemServicesVsh : HleModule
         return devices;
     }
 
-    // SceWlan (bootimage SceWlanBt): the Wi-Fi configuration word; no Wi-Fi chip, the word is kept.
+    // SceWlan (bootimage SceWlanBt): this process's last request, the answer of a unit without a network. With the host's
+    // network the state is the system's (Kernel/WlanState.cs).
     int _wlanConfig;
-    [Hle] int sceWlanGetConfiguration() => _wlanConfig;
+
+    /// <summary>The driver's state word (SceWlanBt 3.74 0x8100981C). libmtp only pairs with a PC, and only connects to
+    /// one, with bit 0 or 2 set. Without the host's network the last request is kept.</summary>
+    [Hle]
+    int sceWlanGetConfiguration() => WlanStateWord();
+
+    private int WlanStateWord() => NetConfig.Current.Real ? Emu.Vita.Wlan.Word(Emu.Options.FsRoot) : _wlanConfig;
+
+    /// <summary>context.txt's line of what the Content Manager connects with: the Wi-Fi state and its origin, why a search
+    /// found nobody and a port this computer refused.</summary>
+    internal string ContentManagerConsoleLine()
+    {
+        if (!NetConfig.Current.Real)
+        {
+            return "content manager console: no network (--net=real turns it on)";
+        }
+
+        return $"content manager console: {Emu.Vita.Wlan.Describe(Emu.Options.FsRoot)}{ContentManagerLink.Problems()}";
+    }
 
     /// <summary>
-    /// (int mode): turns the Wi-Fi chip off (2) or on (3), among other modes. The driver applies it and reports the new
+    /// (int mode): Wi-Fi off (0) or on (1), airplane mode off (2) or on (3). The driver applies it and reports the new
     /// state to the registered callbacks (<see cref="sceWlanRegisterCallback"/>). Airplane mode in Settings and in the
     /// shell's quick menu (shell.self 3.74 0x8115A488) sets the mode and waits up to 20 s for that report; without it
     /// Settings showed "Please wait..." for 20 s and then failed (0x80108F01).
@@ -210,7 +230,12 @@ public sealed partial class SystemServicesVsh : HleModule
     int sceWlanSetConfiguration(int config)
     {
         _wlanConfig = config;
-        NotifyWlanCallbacks(_wlanConfig);
+        if (NetConfig.Current.Real)
+        {
+            Emu.Vita.Wlan.Apply(Emu.Options.FsRoot, config, ProcessScope.CurrentPid);
+        }
+
+        Emu.Vita.Wlan.Notify(Emu.Vita.Objects, WlanStateWord());
         return 0;
     }
 

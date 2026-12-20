@@ -1,7 +1,7 @@
 # Import stubs for firmware libraries VitaSDK has no stubs for (vita-libs-gen database, built by the Makefile into
 # build/stubs). Names are the NIDs where the function has no public name. Library NIDs from the FW 3.74 modules'
 # export tables (os0:kd/mgvideo.skprx, os0:kd/marlin_hci.skprx, os0:us/libkernel.suprx for SceKernelForMono,
-# vs0:sys/external/libg729.suprx for SceG729).
+# vs0:sys/external/libg729.suprx for SceG729, vs0:sys/external/libnet.suprx for SceNetInternal).
 version: 2
 firmware: 3.60
 modules:
@@ -27,6 +27,17 @@ modules:
           SceMarlinHci_E8A352C2: 0xE8A352C2
           SceMarlinHci_C3E201D5: 0xC3E201D5
           SceMarlinHci_A626EBBC: 0xA626EBBC
+  # vs0:sys/external/np_manager.suprx; the two unnamed functions are the system software's
+  SceNpManager:
+    nid: 0x00000000
+    libraries:
+      SceNpManager:
+        kernel: false
+        nid: 0xD8835093
+        functions:
+          sceNpManagerGetNpId: 0x3C94B4B4
+          SceNpManager_B24FC028: 0xB24FC028
+          SceNpManager_DDF30B0E: 0xDDF30B0E
   SceKernelForMono:
     nid: 0x00000000
     libraries:
@@ -38,6 +49,14 @@ modules:
           sceKernelGetThreadContextForMono: 0xAD210F16
           sceKernelSetThreadContextForMono: 0x92A0964D
           sceKernelResumeThreadForMono: 0x9A6D085B
+  SceNetInternal:
+    nid: 0x00000000
+    libraries:
+      SceNetInternal:
+        kernel: false
+        nid: 0x9E8A69FD
+        functions:
+          SceNetInternal_235DE96C: 0x235DE96C
   SceLibG729:
     nid: 0x00000000
     libraries:

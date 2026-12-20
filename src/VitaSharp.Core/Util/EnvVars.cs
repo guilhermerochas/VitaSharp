@@ -547,6 +547,9 @@ public static class EnvVars
     /// tests of real installed modules take them from (LleLibrariesTests, the Piglet compiler tests). Unset: those
     /// tests are skipped. The suite itself always runs on a temporary data folder of its own (TestDataIsolation).</summary>
     public const string TestInstalledData = "VITASHARP_TEST_INSTALLED_DATA";
+    /// <summary>Tests: a new folder for the output of the firmware's Content Manager run against the scripted PC
+    /// (ContentManagerRealRun; build/content-manager-run.sh / .ps1 set it). Unset: that run is skipped.</summary>
+    public const string TestContentManagerRun = "VITASHARP_TEST_CONTENT_MANAGER_RUN";
     /// <summary>Tests: "i/n" (0 &lt;= i &lt; n) makes the test assembly discover and run only shard i of n, the test
     /// classes whose FNV-1a hash of the full name modulo n is i; every class is in exactly one shard. build/test-shards
     /// runs the n shards as n processes (each with its own static state, so the serial "guest" collection becomes n

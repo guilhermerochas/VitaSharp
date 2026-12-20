@@ -23,6 +23,30 @@ public static class DesktopProcess
     public static Result Run(string data, IEnumerable<string> args, int timeoutMs = 120_000, IDictionary<string, string>? env = null, bool softwareVulkan = true, bool systemLoader = false,
         bool withStandardError = true)
     {
+        ProcessStartInfo psi = StartInfo(data, args);
+        if (softwareVulkan)
+        {
+            foreach ((string? name, string? value) in SoftwareVulkan.ChildEnvironment(systemLoader))
+            {
+                psi.Environment[name] = value;
+            }
+        }
+
+        if (env != null)
+        {
+            foreach ((string? k, string? v) in env)
+            {
+                psi.Environment[k] = v;
+            }
+        }
+
+        using Process p = Process.Start(psi)!;
+        return Collect(p, "VitaSharp.Desktop " + string.Join(' ', args), timeoutMs, withStandardError, s_outputDrainLimit);
+    }
+
+    /// <summary>How the front-end starts in every test: no window, on <paramref name="data"/>, with its output read.</summary>
+    internal static ProcessStartInfo StartInfo(string data, IEnumerable<string> args)
+    {
         var psi = new ProcessStartInfo(Exe)
         {
             RedirectStandardOutput = true,
@@ -45,24 +69,7 @@ public static class DesktopProcess
         // pipes open and the crash showed as a hang. The DOTNET_ name wins over COMPlus_, here and in the processes the
         // child starts, so a crash ends the child at once with its signal's exit code
         psi.Environment["DOTNET_DbgEnableMiniDump"] = "0";
-        if (softwareVulkan)
-        {
-            foreach ((string? name, string? value) in SoftwareVulkan.ChildEnvironment(systemLoader))
-            {
-                psi.Environment[name] = value;
-            }
-        }
-
-        if (env != null)
-        {
-            foreach ((string? k, string? v) in env)
-            {
-                psi.Environment[k] = v;
-            }
-        }
-
-        using Process p = Process.Start(psi)!;
-        return Collect(p, "VitaSharp.Desktop " + string.Join(' ', args), timeoutMs, withStandardError, s_outputDrainLimit);
+        return psi;
     }
 
     /// <summary>The longest the output of a process that ended (or was killed) is still waited for. A process it started

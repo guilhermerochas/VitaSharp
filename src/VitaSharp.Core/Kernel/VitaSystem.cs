@@ -128,6 +128,10 @@ public sealed partial class VitaSystem
     /// kernel (<see cref="SysconChip"/>).</summary>
     public SysconChip Syscon { get; } = new();
 
+    /// <summary>The Wi-Fi driver's state and callback slots (SceWlanBt), for every process (<see cref="WlanState"/>).
+    /// </summary>
+    public WlanState Wlan { get; } = new();
+
     /// <summary>What ScePower keeps for the system (clocks, modes, brightness, idle timers), for every process and
     /// the kernel (<see cref="ScePowerState"/>).</summary>
     public ScePowerState PowerState => Power.Modes;

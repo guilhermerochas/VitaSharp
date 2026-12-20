@@ -37,6 +37,8 @@
 #define DEFAULT_ARM_CLOCK_MHZ 333
 #define NET_ERROR_BUSY 0x80410110
 #define NETCTL_ERROR_NOT_TERMINATED 0x80412102
+#define NETCTL_ERROR_NOT_CONNECTED 0x80412108
+#define INTERFACE_RECORD_SIZE 0x140
 
 /* VitaSDK ships the stubs of these two (libSceAppMgr_stub) but no declarations. */
 int sceAppMgrSuspendUntilActivated(void);
@@ -45,6 +47,9 @@ int sceAppMgrAppDataMountById(int id, const char *titleid, const char *mount_poi
 int sceAppMgrAppDataMount(int id, const char *mount_point);
 int sceAppMgrUmount(const char *mount_point);
 int _sceAppMgrTrophyMount(int id, SceUID pid, char *mount_point);
+
+/* libnet's interface lookup (stubs/firmware_stubs.yml): index, 0x140-byte record, 1. */
+int SceNetInternal_235DE96C(int index, void *entry, int count);
 
 static uint8_t g_netMemory[NET_MEMORY_SIZE];
 static SceWChar16 g_imeBuffer[SCE_IME_DIALOG_MAX_TEXT_LENGTH + 1];
@@ -388,6 +393,28 @@ static void check_adhoc_ptp_no_medium(void)
                  (unsigned int)sendResult, (unsigned int)closeResult);
 }
 
+/*
+ * The console's address is known with or without a connection; the IP configuration only with one. libnet's interface
+ * lookup always has lo0 and never eth0 on a handheld. wlan0 is reported: a console always has it, VitaSharp only with
+ * the host's network (--net=real), so a run with the network off must keep saying 0.
+ */
+static void check_network_interfaces(int state)
+{
+    static uint8_t entry[INTERFACE_RECORD_SIZE];
+    SceNetCtlInfo info;
+    memset(&info, 0, sizeof(info));
+    int addressResult = sceNetCtlInetGetInfo(SCE_NETCTL_INFO_GET_IP_ADDRESS, &info);
+    bool addressOk = state == 0 ? addressResult == (int)NETCTL_ERROR_NOT_CONNECTED : true;
+    result_check(AREA, "netctl_ip_only_when_connected", addressOk, "state %d, 0x%08X", state,
+                 (unsigned int)addressResult);
+    int loopback = SceNetInternal_235DE96C(0, entry, 1);
+    bool isLoopback = loopback == 1 && strcmp((const char *)entry, "lo0") == 0;
+    int ethernet = SceNetInternal_235DE96C(1, entry, 1);
+    int wireless = SceNetInternal_235DE96C(4, entry, 1);
+    result_check(AREA, "net_interfaces", isLoopback && ethernet == 0 && (wireless == 0 || wireless == 1),
+                 "lo0 %d, eth0 %d, wlan0 %d", loopback, ethernet, wireless);
+}
+
 static void check_network(void)
 {
     int loadResult = sceSysmoduleLoadModule(SCE_SYSMODULE_NET);
@@ -411,6 +438,7 @@ static void check_network(void)
     int stateResult = sceNetCtlInetGetState(&state);
     /* Any state is fine (no network is needed); the call must answer with a known one. */
     result_check(AREA, "netctl_inet_state", stateResult >= 0 && state >= 0 && state <= 3, "state %d", state);
+    check_network_interfaces(state);
     check_adhoc_ptp_no_medium();
     sceNetCtlTerm();
     sceNetTerm();
@@ -1001,6 +1029,43 @@ static void check_commerce2_empty_store(void)
                  (unsigned int)isEmpty);
 }
 
+/* np_manager's account requests (stubs/firmware_stubs.yml). The system software makes the first two: whether the console
+ * has an account, and its sign-in id (0x44 bytes), password (0x24) and account id. The third is a game's. */
+int SceNpManager_B24FC028(int *isBound);
+int SceNpManager_DDF30B0E(char *signInId, char *password, uint64_t *accountId);
+int sceNpManagerGetNpId(void *npId);
+
+#define NP_SIGN_IN_ID_SIZE 0x44
+#define NP_PASSWORD_SIZE 0x24
+
+/*
+ * This run is signed out (the default PSN setting): no account, so the account's records are empty with no error (an
+ * error makes the shell delete its trophy data), and the neighbour, the NpId a game asks for, is refused as always. The
+ * signed-in answers are covered by PsnAccountTests.
+ */
+static void check_np_account_signed_out(void)
+{
+    static const char empty[NP_SIGN_IN_ID_SIZE];
+    char signInId[NP_SIGN_IN_ID_SIZE];
+    char password[NP_PASSWORD_SIZE];
+    uint8_t npId[NP_ID_SIZE];
+    int isBound = 0x55;
+    uint64_t accountId = 0x55;
+    memset(signInId, 0x55, sizeof(signInId));
+    memset(password, 0x55, sizeof(password));
+    memset(npId, 0, sizeof(npId));
+    int loaded = sceSysmoduleLoadModule(SCE_SYSMODULE_NP_BASIC); /* np_manager comes with it */
+    int bound = SceNpManager_B24FC028(&isBound);
+    int record = SceNpManager_DDF30B0E(signInId, password, &accountId);
+    bool isEmpty = memcmp(signInId, empty, sizeof(signInId)) == 0 && memcmp(password, empty, sizeof(password)) == 0;
+    int npIdResult = sceNpManagerGetNpId(npId);
+    result_check(AREA, "np_account_signed_out",
+                 bound == 0 && isBound == 0 && record == 0 && isEmpty && accountId == 0 &&
+                     npIdResult == (int)NP_ERROR_SIGNED_OUT,
+                 "load 0x%08X bound 0x%08X (%d) record 0x%08X %s NpId 0x%08X", (unsigned int)loaded, (unsigned int)bound,
+                 isBound, (unsigned int)record, isEmpty && accountId == 0 ? "empty" : "not empty", (unsigned int)npIdResult);
+}
+
 /* SceNpMessage (sysmodule 0x26, libSceNpMessage_stub): no public header; Init and Term take nothing. */
 int sceNpMessageInit(void);
 int sceNpMessageTerm(void);
@@ -1128,6 +1193,7 @@ void test_system_run(bool withDialogs)
         check_gamecard_slot_without_image();
         check_np_basic_friend_list();
         check_commerce2_empty_store();
+        check_np_account_signed_out();
         check_np_message();
         check_udcd_state_for_game();
         check_pvf_system_fonts();

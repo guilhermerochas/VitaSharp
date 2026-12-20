@@ -252,6 +252,9 @@ public static class CaptureContext
         {
             sb.AppendLine(npBasic);
         }
+        // what the system software is told about the account (Hle/Modules/Np.cs); never whose account, nor its id
+        string accountState = Hle.PsnAccount.Current.SignedIn ? "yes" : "no (--psn=on turns it on)";
+        sb.AppendLine($"PSN account: {accountState}; account id kept: {(Hle.Np.KeptAccountId.IsKept(emu.LocalPsn.Root) ? "yes" : "no")}");
         // the PSM license each PSM process looks for: unit account none/set, the name the console opens, the files there
         foreach (Emulator program in vitaSystem.Processes)
         {
@@ -413,6 +416,19 @@ public static class CaptureContext
 
         // the ad hoc medium and the game's ad hoc sockets (Hle/Modules/NetAdhoc.Lan.cs): instances heard, port, frames
         sb.AppendLine(Hle.Modules.NetAdhoc.ContextLine(emu));
+
+        // the Content Manager's Wi-Fi connection to a PC (Hle/ContentManagerLink.cs): state, last operation and code
+        sb.AppendLine(Hle.ContentManagerLink.ContextLine(Hle.NetConfig.Current.Real));
+
+        // and the Wi-Fi state, as the shell (where libmtp runs) sees it
+        Emulator mtpProcess = vitaSystem.Processes.FirstOrDefault(p => p.IsShell) ?? emu;
+        if (mtpProcess.Hle.Modules.OfType<Hle.Modules.SystemServicesVsh>().FirstOrDefault() is { } wireless)
+        {
+            sb.AppendLine(wireless.ContentManagerConsoleLine());
+        }
+
+        // the Wi-Fi driver's callback slots: Settings and the shell wait for them when airplane mode changes
+        sb.AppendLine(vitaSystem.Wlan.CallbackLine());
 
         // the syscon chip model (Kernel/SysconChip.cs): its state and the commands answered by the model and by the default
         sb.AppendLine(vitaSystem.Syscon.CaptureLine());

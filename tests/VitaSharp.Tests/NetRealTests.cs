@@ -241,6 +241,45 @@ public sealed class NetRealTests(GuestMemoryFixture fx) : IDisposable
         Assert.Equal(0, Call(net, "sceNetSocketClose", s));
     }
 
+    /// <summary>libmtp 3.74 asks libnet for the record of wlan0 (then eth0) and gives up without one; the real libnet
+    /// looks the name up in the kernel's interface list. With the host's network wlan0 exists, with the address every
+    /// other call gives the console; without it (the default) only lo0 does.</summary>
+    [Fact]
+    public void TheWirelessInterfaceHasTheConsolesAddress()
+    {
+        const int EntrySize = 0x140, Loopback = 0, Ethernet = 1, Wireless = 4;
+        Net real = NewNet();
+        var off = new Net { ConfigOverride = NetConfig.Off };
+        uint parameters = Alloc(12), list = Alloc(EntrySize * 10), mac = Alloc(8);
+        GuestMemory.W32(parameters, Alloc(0x4000));
+        GuestMemory.W32(parameters + 4, 0x4000);
+        foreach (Net net in new[] { off, real })
+        {
+            Assert.Equal(0, Call(net, "sceNetInit", parameters));
+            Assert.Equal(1, Call(net, "sceNetInternalGetIfEntry", Loopback, list, 1));
+            Assert.Equal("lo0", GuestMemory.ReadCString(list));
+            Assert.Equal(0, Call(net, "sceNetInternalGetIfEntry", Ethernet, list, 1));
+        }
+
+        Assert.Equal(0, Call(off, "sceNetInternalGetIfEntry", Wireless, list, 1));
+        Assert.Equal(1, Call(off, "sceNetSyscallGetIfList", list, 10));
+        Assert.Equal(1, Call(off, "sceNetInternalGetIfEntry", -1, list, 10));
+
+        Assert.Equal(1, Call(real, "sceNetInternalGetIfEntry", Wireless, list, 1));
+        Assert.Equal("wlan0", GuestMemory.ReadCString(list));
+        Assert.Equal(0, Call(real, "sceNetGetMacAddress", mac, 0));
+        Assert.Equal(GuestMemory.Span(mac, 6).ToArray(), GuestMemory.Span(list + 0x50, 6).ToArray());
+        Assert.Equal(2, Call(real, "sceNetSyscallGetIfList", list, 10));
+        Assert.Equal("lo0", GuestMemory.ReadCString(list));
+        Assert.Equal("wlan0", GuestMemory.ReadCString(list + EntrySize));
+        Assert.Equal(GuestMemory.Span(mac, 6).ToArray(), GuestMemory.Span(list + EntrySize + 0x50, 6).ToArray());
+
+        // a caller with room for one record gets one, and nothing past it
+        GuestMemory.Fill(list, 0xAA, EntrySize * 2);
+        Assert.Equal(1, Call(real, "sceNetSyscallGetIfList", list, 1));
+        Assert.Equal(0xAAAAAAAAu, GuestMemory.R32(list + EntrySize));
+    }
+
     [Fact]
     public async Task BlockingRecvIsAbortable()
     {

@@ -360,6 +360,29 @@ Found in this round (not fixed):
   starts, `IsConnected` is 0, `WaitConnect(port, 1 s)` times out with 0x80028005 as the device loop expects, transfers fail,
   and SceUdcd reports the cable unplugged. Content Manager shows its menu; nothing can be copied (no PC/PS3 is ever there).
   Seen, not looked at: the MTP service logs `isCurrentActiveApp: sceAppMgrGetStatusByAppId failed 0x80802012`.
+- Content Manager over Wi-Fi (Copy Content > PC > Wi-Fi, `--net=real`; seen on 3 December 2026 with a prototype, headless
+  shell and a scripted PC, not repeated since): the app lists the PC that answers on port 9309, pairs with its 8-digit code
+  and connects; the PC then opens both connections to port 999 before it sends anything, and the app leaves
+  "Connecting..." when the PC sends SendHostStatus (0x952A). It then asks to sign up for PSN (the account was off).
+  It asks np_manager NID_B24FC028 whether the console has an account and NID_DDF30B0E for its sign-in id and account id,
+  which it gives to the PC; with `--psn=on` both now answer with the emulated account (not repeated with the app yet).
+  Copying a file was not reached.
+- QCMA 0.4.1 and VitaMTP against this (read in their public code and in libmtp 3.74, not run): the search answer has the
+  six fields libmtp asks for (0x81012F8E), wireless version 1000000 (the only one it accepts, 0x810098AE) and protocol
+  1900010. QCMA holds port 9309 (UDP and TCP); the console only sends to it, so both fit in one PC. QCMA connects to
+  port 999 of the address the requests came from, not of one the console tells. It refuses a wrong code with 610
+  (what libmtp reads as "invalid pin") and accepts CONNECT with 210; the tests' PC does the same. The search also goes to 127.0.0.1, so it does not depend on a
+  broadcast coming back to the same PC.
+- The PC's MTP side is `Host/Mtp/MtpInitiator.cs`, over a transport (PTP/IP in the tests; USB still to come). A copy ends
+  three ways besides the normal one: the PC cancels (PTP/IP packet 0x0B with the transaction), the console cancels (event
+  0xC108, then response 0x201F) or the connection falls. The F8 line `content manager:` tells which, and the operation,
+  and ends with the kind of what is copied and its way ("copying application save to the console", "last copy: photo from
+  the console"); the kind comes from the folder the console works in and the file's format (`Hle/ContentManagerCopy.cs`).
+- The tests' PC answers every request of the console as QCMA 0.4.1 does (`ContentManagerAttendant`, on a temporary
+  folder): lists, whole applications with their save both ways, no room, cancels. Against a scripted console only; the
+  firmware's app against it is `build/content-manager-run.sh` / `.ps1` (not run yet).
+- The Wi-Fi state (`Kernel/WlanState.cs`) is one for the system and starts from /CONFIG/NET/wifi_flag and
+  /CONFIG/SYSTEM/flight_mode (only with `--net=real`): airplane mode turned on in Settings holds in the Content Manager.
 - (Fixed) Email (NPXS10072) "database from another PS Vita" (C2-14818-2) was not an ID mismatch: the app writes
   ux0:email/app/email_param.ini first (on a Vita that fails while ux0:email does not exist), then checks ux0:email and
   ux0:email/app/email_id.dat. `sceIoOpen` with O_CREAT made the missing folders, so the app found ux0:email without its

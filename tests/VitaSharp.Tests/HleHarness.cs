@@ -17,6 +17,11 @@ public sealed class HleHarness : IDisposable
     private readonly List<GuestThread> _threads = [];
     private readonly GuestMemoryScope _memoryScope;
     public string Root { get; }
+
+    /// <summary>The local PSN services' folder of this console (<see cref="EmulatorOptions.NpRoot"/>): the default one is
+    /// next to <see cref="Root"/>, so every test of the machine would share it.</summary>
+    public string NpRoot { get; }
+
     public Emulator Emu { get; }
 
     public HleHarness(GuestMemoryFixture fixture, string tag, bool? kernelPlugins = null, string cpuBackend = "interp", Core.Hle.ConsoleModel model = Core.Hle.ConsoleModel.Handheld, string? codeCacheDir = null)
@@ -26,7 +31,8 @@ public sealed class HleHarness : IDisposable
         _memoryScope = new GuestMemoryScope(fixture.Memory);
         Root = Path.Combine(Path.GetTempPath(), $"vitasharp-{tag}-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(Root);
-        Emu = new Emulator(new EmulatorOptions { FsRoot = Root, Memory = fixture.Memory, EnableJit = cpuBackend != "interp", CpuBackend = cpuBackend, KernelPlugins = kernelPlugins, KernelPluginsDir = Path.Combine(Root, "kernel_plugins"), Model = model, CodeCacheDir = codeCacheDir });
+        NpRoot = Root + "-np";
+        Emu = new Emulator(new EmulatorOptions { FsRoot = Root, NpRoot = NpRoot, Memory = fixture.Memory, EnableJit = cpuBackend != "interp", CpuBackend = cpuBackend, KernelPlugins = kernelPlugins, KernelPluginsDir = Path.Combine(Root, "kernel_plugins"), Model = model, CodeCacheDir = codeCacheDir });
     }
 
     /// <summary>
@@ -68,6 +74,10 @@ public sealed class HleHarness : IDisposable
         }
 
         TempFolder.DeleteQuietly(Root);
+        if (Directory.Exists(NpRoot))
+        {
+            TempFolder.DeleteQuietly(NpRoot);
+        }
     }
 
     public T Module<T>() => Emu.Hle.Modules.OfType<T>().Single();

@@ -1114,6 +1114,7 @@ public sealed partial class Emulator : IDisposable
         TellProcessEnd(_exiting ? ProcessEvents.Exit : ProcessEvents.Kill);
         Running = false;
         Vita.Power.Callbacks.RemoveProcess(this);
+        Vita.Wlan.Unregister(Pid);
         // the screen goes back to the parent (the shell) at once, not after the threads are gone (that can take seconds)
         _endedInFront = ReferenceEquals(Vita.Foreground, this);
         if (Parent is { } parent && _endedInFront)

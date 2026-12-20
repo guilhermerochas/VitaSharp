@@ -631,6 +631,11 @@ public static partial class SaveStates
         emu.Vita.SaveAppMgr(appMgr);
         list.Add((AppMgrSection, appMgr.Data.ToArray()));
 
+        // the Wi-Fi driver's callback slots, one pair for the system
+        var wlan = new SnapshotWriter();
+        emu.Vita.Wlan.SaveSlots(wlan);
+        list.Add((WlanSection, wlan.Data.ToArray()));
+
         // first in the file: a slot list checks it without reading the rest
         var lw = new SnapshotWriter();
         SnapshotLayouts.Write(lw, layouts);
@@ -1685,6 +1690,8 @@ public static partial class SaveStates
         {
             emu.Vita.LoadAppMgr(appMgrData);
         }
+
+        LoadWlanSlots(emu, processes.Count, sections, layouts, positional);
 
         for (int index = 0; index < processes.Count; index++)
         {

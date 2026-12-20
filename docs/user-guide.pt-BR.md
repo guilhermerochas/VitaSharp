@@ -1,4 +1,4 @@
-<!-- pair: user-guide.md sha256=869e4a93c4ec3561bc1250fbbf32c4a639168072f55ef07a9e8d39ab8532fa88 -->
+<!-- pair: user-guide.md sha256=5899caad5485e8e19eb1fafde4eefae98668f1972efa0eedf86538538b5fd647 -->
 # Guia do usuário
 
 [English](user-guide.md) | **Português**
@@ -228,6 +228,26 @@ servidor. O firewall precisa liberar a entrada da porta UDP 30860 na rede local 
 Onde o multicast não passa (VPN, alguns roteadores), `--adhoc-peer=host[:porta],...` alcança os outros PCs pelo
 endereço. Desligado por padrão. Hoje: os grupos ad hoc do PSP (`pspnet_adhoc`: criar/entrar pelo diálogo de checagem
 de rede, lista de pares, datagramas PDP); PTP, Matching e o modo ad hoc do próprio Vita vêm depois.
+
+## Copiar conteúdo com o QCMA (Wi-Fi)
+
+O Gerenciador de Conteúdo do Vita procura na rede um programa de PC, como o
+[QCMA](https://github.com/codestation/qcma) (0.4.1), no mesmo PC do VitaSharp ou em outro. Os passos seguem o código
+dos dois programas; falta confirmar uma cópia inteira com o QCMA real.
+
+1. Abra o QCMA e deixe ligada a conexão sem fio dele.
+2. No VitaSharp, **Configurações > Geral > Rede e PSN**: ligue **Internet real** e **Simular conta PSN conectada** (ou
+   `--net=real --psn=on`). Com o QCMA no mesmo PC, `--net-allow=localhost` mantém tudo dentro dele (nenhum jogo alcança
+   a internet também).
+3. Abra o sistema do Vita, entre no **Gerenciador de Conteúdo** e escolha Copiar conteúdo > PC > Wi-Fi. O modo avião
+   precisa estar desligado.
+4. Escolha o PC na lista e digite o código de 8 dígitos que o QCMA mostra (só na primeira vez).
+5. Fique no Gerenciador de Conteúdo até a cópia acabar: a conexão fecha quando você sai dele.
+
+Com o QCMA em outro PC, o firewall dele precisa liberar a entrada na porta 9309 (UDP e TCP) e o deste PC, a entrada na
+porta 999 (TCP). No Linux, abrir a porta 999 exige uma permissão: o log dá o comando. Se o PC não aparecer, aperte F8
+nessa tela: a linha `content manager console:` do `context.txt` diz o estado do Wi-Fi, se algum programa deste PC escuta
+na porta 9309 e se uma porta foi recusada.
 
 ## Plugins do kernel
 
