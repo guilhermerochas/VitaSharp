@@ -129,11 +129,46 @@ public sealed class DeviceInfoReportTests(GuestMemoryFixture fixture) : IDisposa
 
         _harness.Emu.IsSystemProgram = true;
         Assert.Equal(0, Call(_harness.Module<AppMgr>(), "sceAppMgrGetDevInfo", dev, new Ptr<ulong>(sizes), new Ptr<ulong>(sizes + 8)));
-        Assert.Equal((s_drive.Free + used, s_drive.Free), (GuestMemory.Read<ulong>(sizes), GuestMemory.Read<ulong>(sizes + 8)));
+        Assert.Equal((s_drive.Free + used + CardReserve, s_drive.Free), (GuestMemory.Read<ulong>(sizes), GuestMemory.Read<ulong>(sizes + 8)));
 
         uint info = FilledBlock();
         Assert.Equal(0, Call(_harness.Module<IoFileMgr>(), "sceIoDevctl", "ux0:", 0x3001, 0u, 0u, info, 0x18u));
-        AssertBlock(info, (s_drive.Free + used, s_drive.Free));
+        AssertBlock(info, (s_drive.Free + used + CardReserve, s_drive.Free));
+    }
+
+    /// <summary>What a memory card keeps for itself: in its capacity, and not in its free space. backup_restore 3.74 takes
+    /// ux0:'s used space as capacity - (free + 32 MiB), and nothing more for ur0:.</summary>
+    private const ulong CardReserve = 32UL << 20;
+
+    /// <summary>The backup's own sum, with a few kilobytes on the card: without the reserve it went below zero, and the
+    /// Content Manager told "There is not enough free space on the PC".</summary>
+    [Theory]
+    [InlineData("ux0:", 8UL << 30)]
+    [InlineData("ux0:", CardReserve + 1)]
+    [InlineData("ux0:", CardReserve)]
+    [InlineData("ux0:", 0UL)]
+    [InlineData("ur0:", 8UL << 30)]
+    public void TheBackupsSumIsWhatTheFilesTake(string device, ulong free)
+    {
+        DeviceCapacity.HostDriveSource = _ => (s_drive.Total, free);
+        string folder = _harness.Emu.Vfs.Resolve(device)!;
+        Directory.CreateDirectory(folder);
+        File.WriteAllBytes(Path.Combine(folder, "a.bin"), new byte[1]);
+        ulong used = DeviceUsage.Measure(folder).Bytes;
+        _harness.Emu.IsSystemProgram = true;
+
+        uint info = FilledBlock();
+        Assert.Equal(0, Call(_harness.Module<IoFileMgr>(), "sceIoDevctl", device, 0x3001, 0u, 0u, info, 0x18u));
+
+        ulong capacity = GuestMemory.Read<ulong>(info);
+        ulong taken = GuestMemory.Read<ulong>(info + 8);
+        Assert.Equal(free, taken);
+        if (device == "ux0:" && taken > CardReserve)
+        {
+            taken += CardReserve;
+        }
+
+        Assert.Equal(used, capacity - taken);
     }
 
     /// <summary>A device without a folder yet is empty.</summary>
