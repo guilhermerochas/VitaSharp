@@ -111,6 +111,20 @@ public sealed class ContentManagerScreensTests
         Assert.Single(other.Next([enter, Line("1", 0.4, 0.6), Line("5", 0.5, 0.7), Line("9", 0.9, 0.8)], ContentManagerGoal.Connect, true).Commands);
     }
 
+    /// <summary>A slow computer lost the touch on a key: "Register" stays off, and the code is typed again.</summary>
+    [Fact]
+    public void ACodeWithoutOneOfItsKeysIsTypedAgain()
+    {
+        (string, double, double) top = ("Enter the number that is displayed on the device you are", 0.444, 0.143);
+        Assert.Equal(Code.Length, Next(ContentManagerGoal.Connect, true, top).Commands.Count);
+        Assert.Equal("tap 0.908 0.934", Move(ContentManagerGoal.Connect, top, (Code + "1", 0.5, 0.351))); // its cursor was read as a digit
+
+        Assert.Equal("the box of the code", Next(ContentManagerGoal.Connect, true, s_enter, ("1234678", 0.5, 0.806)).Screen);
+        Assert.Equal(Code.Length * 2, Next(ContentManagerGoal.Connect, true, top, ("1234678", 0.5, 0.351)).Commands.Count);
+        Assert.Equal("tap 0.908 0.934", Move(ContentManagerGoal.Connect, top, (Code, 0.5, 0.351)));
+        AssertTap(0.912, 0.941, Move(ContentManagerGoal.Connect, s_enter, (Code, 0.5, 0.806), ("Register", 0.912, 0.941)));
+    }
+
     /// <summary>The open keyboard of the shell, as the reader of the screen gives it: the text at the top and no key.</summary>
     [Fact]
     public void TheCodeIsTypedOnTheShellsKeyboardWithNoKeyRead()

@@ -223,6 +223,7 @@ internal sealed partial class ContentManagerScreens(string pcName, string gameTi
             _afterTheCode = 0;
         }
 
+        _typed = _typed && !_lines.Any(line => IsAnotherCode(line.Text)); // a key was lost: the box and the keyboard again
         if (_typed)
         {
             _typed = ++_afterTheCode < 6; // the code did not go in: again
@@ -247,6 +248,14 @@ internal sealed partial class ContentManagerScreens(string pcName, string gameTi
         bool written = keyboard && _lines.Any(line => line.Text.Length > 0 && line.Text.All(letter => char.IsAsciiDigit(letter) || letter == ' '));
         IEnumerable<string> erase = Enumerable.Repeat(Tap(s_erase), written ? pairingCode.Length : 0);
         return new ContentManagerMove("the code", [.. erase, .. pairingCode.Select(digit => Tap(keys(digit - '0')))]);
+    }
+
+    /// <summary>A number in the box that is not the code. The reader may take the box's cursor for one more digit.</summary>
+    private bool IsAnotherCode(string text)
+    {
+        string number = text.Replace(" ", "", StringComparison.Ordinal);
+        return number.Length > pairingCode.Length / 2 && number.All(char.IsAsciiDigit)
+            && number != pairingCode && number[..^1] != pairingCode;
     }
 
     /// <summary>The Backup Utility: its three rows are the last ones of the connected device's page, under the screen until

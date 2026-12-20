@@ -305,12 +305,12 @@ public sealed partial class ContentManagerRealRun
     private IReadOnlyList<ScreenTextLine> _screen = [];
     private int _shots;
 
-    /// <summary>Goes through the screens until the step is reached, at most 100 s (180 s for the start and for a whole
-    /// backup). It ends before that when the
+    /// <summary>Goes through the screens until the step is reached, at most 100 s (180 s for the start, for a code
+    /// typed twice and for a whole backup). It ends before that when the
     /// application says that it cannot go on.</summary>
     private bool Walk(string name, Func<bool> reached, ContentManagerGoal goal, Func<bool> searched, Process console, string navigation, string shots)
     {
-        TimeSpan end = _clock.Elapsed + TimeSpan.FromSeconds(name is "open" or "back up" or "restore" ? 180 : 100);
+        TimeSpan end = _clock.Elapsed + TimeSpan.FromSeconds(name is "open" or "search" or "back up" or "restore" ? 180 : 100);
         ContentManagerMove move = new("no screen", []);
         bool done = false;
         while (!(done = reached()) && _clock.Elapsed < end && _clock.Elapsed < s_limit && !console.HasExited && !move.Failure)
