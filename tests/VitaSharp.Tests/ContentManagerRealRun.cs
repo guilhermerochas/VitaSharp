@@ -36,6 +36,12 @@ public sealed partial class ContentManagerRealRun
         "sceAppMgrInstallDirMount", "sceAppMgrAcidDirSet", "_vshAppMgrLocalBackupVerifyOfflineHeader", "_vshSblSsGenerateAppKey",
     ];
 
+    /// <summary>The calls that end an application, also in the log: a backup begins by ending the other ones.</summary>
+    private static readonly string[] s_endingCalls =
+    [
+        "sceAppMgrDestroyOtherApp", "sceAppMgrDestroyOtherAppByPidForShell", "sceAppMgrDestroyOtherAppByAppIdForShell", "sceAppMgrDestroyAppByName", "sceAppMgrQuitApp",
+    ];
+
     private readonly List<string> _log = [];
     private readonly HashSet<ushort> _answered = [];
     private readonly StringBuilder _report = new();
@@ -217,7 +223,7 @@ public sealed partial class ContentManagerRealRun
         [
             "run", ContentManager, "--headless", "--vulkan", $"--seconds={(int)Math.Max(60, (s_limit - _clock.Elapsed).TotalSeconds)}", "--net=real", "--net-allow=localhost",
             "--psn=on", $"--nav={navigation}", "--nav-live", $"--nav-out={shots}", $"--log={logFile}", $"--ime-text={ScriptedContentManagerPc.PairingCode}",
-            $"--trace-hle-only={string.Join('+', s_fixedAnswers)}",
+            $"--trace-hle-only={string.Join('+', [.. s_fixedAnswers, .. s_endingCalls])}",
         ];
         Process process = new() { StartInfo = DesktopProcess.StartInfo(data, arguments) };
         process.OutputDataReceived += (_, line) => Note(line.Data);
