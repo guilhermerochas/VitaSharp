@@ -61,14 +61,14 @@ public sealed class ContentManagerScreensTests
             File.WriteAllText(description, "sfo");
             File.WriteAllText(Path.Combine(root, "outside"), "x");
             var library = new ContentManagerLibrary(root);
-            const uint applications = ContentManagerLibrary.Applications;
+            const uint Kind = ContentManagerLibrary.Applications;
 
-            Assert.Equal(description, library.Find(applications, "TEST00001/sce_sys/param.sfo"));
-            Assert.Equal(Path.Combine(root, "APP", "TEST00001"), library.Find(applications, "TEST00001"));
-            Assert.Null(library.Find(applications, "TEST00001/sce_sys/icon0.png"));
+            Assert.Equal(description, library.Find(Kind, "TEST00001/sce_sys/param.sfo"));
+            Assert.Equal(Path.Combine(root, "APP", "TEST00001"), library.Find(Kind, "TEST00001"));
+            Assert.Null(library.Find(Kind, "TEST00001/sce_sys/icon0.png"));
             Assert.Null(library.Find(0x7FFF, "TEST00001"));
             Assert.All(["", "../outside", "TEST00001/../../outside", "/outside", "..\\outside", "C:/outside"],
-                name => Assert.Null(library.Find(applications, name)));
+                name => Assert.Null(library.Find(Kind, name)));
         }
         finally
         {

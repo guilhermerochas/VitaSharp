@@ -137,7 +137,7 @@ public sealed class BackupCryptoTests(GuestMemoryFixture fixture) : IDisposable
         RunAs(systemProgram: true);
         byte[] givenKey = SHA256.HashData("a key of this test"u8);
         uint text = Bytes(new byte[0x20]), key = Bytes(givenKey), other = Bytes(SHA256.HashData("another key"u8));
-        using Aes aes = Aes.Create();
+        using var aes = Aes.Create();
         aes.Key = givenKey;
         string asGiven = Convert.ToHexString(aes.EncryptCbc(new byte[0x20], new byte[0x10], PaddingMode.None));
         Assert.Equal(asGiven, Coded(key, 0));
