@@ -33,12 +33,15 @@ public sealed class ContentManagerScreensTests
         AssertTap(0.73, 0.72, Move(ContentManagerGoal.CopyToTheConsole, [.. question, ("Overwrite", 0.73, 0.72)]));
     }
 
-    /// <summary>The list of the run of 19/12/2026 23:18: the row has the backup's name and its date, and no size.</summary>
-    [Fact]
-    public void TheListToRestoreHasNoSizes()
+    /// <summary>The list of the run of 19/12/2026 23:18: the row has the backup's name and its date, and no size. In the run
+    /// of 20/12/2026 0:06 the name was read with a space.</summary>
+    [Theory]
+    [InlineData("202612192317-01")]
+    [InlineData("20261 2200004-01")]
+    public void TheListToRestoreHasNoSizes(string name)
     {
         (string, double, double)[] list = [("11:18", 0.872, 0.029), ("Restore", 0.5, 0.117), ("Choose the backup file to restore.", 0.32, 0.248), ("2026/1 2/1 9", 0.766, 0.355),
-            ("202612192317-01", 0.303, 0.378), ("11:18 PM", 0.778, 0.402), ("Cancel", 0.116, 0.941)];
+            (name, 0.303, 0.378), ("11:18 PM", 0.778, 0.402), ("Cancel", 0.116, 0.941)];
         AssertTap(0.4, 0.378, Move(ContentManagerGoal.RestoreBackup, list));
         Assert.True(_way.BackupListed);
         Assert.Equal("tap 0.884 0.941", Move(ContentManagerGoal.RestoreBackup, list));

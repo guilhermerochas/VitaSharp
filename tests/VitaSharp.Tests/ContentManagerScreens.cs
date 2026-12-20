@@ -84,8 +84,8 @@ internal sealed partial class ContentManagerScreens(string pcName, string gameTi
     [GeneratedRegex(@"^[\d.,]+ ?[KMG]B$")]
     private static partial Regex FileSize();
 
-    /// <summary>A backup's row: its name ("202612192317-01": the list to restore has only that and the date), or its size.</summary>
-    [GeneratedRegex(@"^\d{12}-\d|\d ?[KMG]B\b")]
+    /// <summary>A backup's row: its name ("202612192317-01": the list to restore has only that and the date), or its size. The reader of the screen may put a space between the digits.</summary>
+    [GeneratedRegex(@"^(\d ?){12}-\d|\d ?[KMG]B\b")]
     private static partial Regex BackupRow();
 
     /// <summary>The next move on the screen with this text. <paramref name="searched"/>: the console already looked for a
