@@ -24,6 +24,34 @@ public sealed class ContentManagerScreensTests
     private static ScreenTextLine Line(string text, double x, double y) =>
         new(text, (int)Math.Round(x * 960) - 10, (int)Math.Round(y * 544) - 10, 20, 20) { FrameWidth = 960, FrameHeight = 544 };
 
+    /// <summary>The Content Manager asks the PC for a copied application's name with a path: without an answer the list says
+    /// "Corrupt File" and the application cannot be marked.</summary>
+    [Fact]
+    public void ThePcFindsAnObjectByItsPathAndNothingOutsideTheFolder()
+    {
+        string root = Path.Combine(Path.GetTempPath(), "vitasharp-library-" + Guid.NewGuid().ToString("N"));
+        string description = Path.Combine(root, "APP", "TEST00001", "sce_sys", "param.sfo");
+        Directory.CreateDirectory(Path.GetDirectoryName(description)!);
+        try
+        {
+            File.WriteAllText(description, "sfo");
+            File.WriteAllText(Path.Combine(root, "outside"), "x");
+            var library = new ContentManagerLibrary(root);
+            const uint applications = ContentManagerLibrary.Applications;
+
+            Assert.Equal(description, library.Find(applications, "TEST00001/sce_sys/param.sfo"));
+            Assert.Equal(Path.Combine(root, "APP", "TEST00001"), library.Find(applications, "TEST00001"));
+            Assert.Null(library.Find(applications, "TEST00001/sce_sys/icon0.png"));
+            Assert.Null(library.Find(0x7FFF, "TEST00001"));
+            Assert.All(["", "../outside", "TEST00001/../../outside", "/outside", "..\\outside", "C:/outside"],
+                name => Assert.Null(library.Find(applications, name)));
+        }
+        finally
+        {
+            Directory.Delete(root, true);
+        }
+    }
+
     [Fact]
     public void TheWayToTheFirstPageWaitsAndOpensTheLock()
     {

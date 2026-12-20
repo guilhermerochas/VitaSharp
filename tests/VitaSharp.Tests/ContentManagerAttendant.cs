@@ -162,9 +162,7 @@ internal sealed class ContentManagerAttendant(MtpInitiator initiator, ContentMan
     private async Task DescribeNamedAsync(uint id)
     {
         byte[] asked = await initiator.AskAsync(MtpInitiator.SendObjectStatus, id);
-        string? folder = library.PathOf(Word(asked, 0));
-        string? path = folder == null ? null : ChildOf(folder, Text(asked, 8, (int)Word(asked, 4)));
-        if (path != null && Path.Exists(path))
+        if (library.Find(Word(asked, 0), Text(asked, 8, (int)Word(asked, 4))) is { } path)
         {
             await initiator.TellAsync(MtpInitiator.SendObjectMetadata, id, library.Describe([path]));
         }
