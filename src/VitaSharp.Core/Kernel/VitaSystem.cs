@@ -75,6 +75,9 @@ public static class ShellEvents
     /// <summary>An application asked for another one to start (sceAppMgrLaunchAppByName): +4 and +8 its application
     /// id (kernel appmgr 0x8101410C); the shell answers with sceAppMgrLaunchAppByName2ndStage or LaunchAppCancel.</summary>
     public const int LaunchRequest = 6;
+    /// <summary>Every application but one was ended: +4 the process id and +8 the application id of the one that stays
+    /// (kernel appmgr 0x810141F8); the shell closes the LiveAreas of the others (shell.self 0x8127D974).</summary>
+    public const int OtherAppsEnded = 8;
     /// <summary>Bring up the LiveArea of the running application +4 (the PS button while it is in front).</summary>
     public const int ShowLiveArea = 0x10;
 }
