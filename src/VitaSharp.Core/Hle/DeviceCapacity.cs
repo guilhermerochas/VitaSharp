@@ -37,6 +37,15 @@ public static class DeviceCapacity
         return (total, free);
     }
 
+    /// <summary><see cref="Of(string)"/> as the system software gets it: the same free space, and a capacity that leaves
+    /// as used what the device's own files take (<see cref="DeviceUsage"/>) and not what else is on the host's drive. The
+    /// backup of the Content Manager takes the difference as its size.</summary>
+    public static (ulong Total, ulong Free) ForTheSystem(string hostFolder)
+    {
+        (ulong total, ulong free) = Of(hostFolder);
+        return DeviceUsage.Of(hostFolder) is { } used ? (free + used, free) : (total, free);
+    }
+
     /// <summary>The file system that holds the folder (<see cref="Util.HostDisk"/>), not the root of its path.</summary>
     private static (ulong Total, ulong Free) RealDrive(string hostFolder) => Util.HostDisk.Of(hostFolder);
 
@@ -49,10 +58,11 @@ public static class DeviceCapacity
     public const uint ClusterSize = 0x1000;
 
     /// <summary>Fills the first <paramref name="length"/> bytes (at most <see cref="DevInfoSize"/>) of the SceIoDevInfo
-    /// at <paramref name="info"/> for the device served at <paramref name="hostFolder"/> (null: no readable drive).</summary>
-    public static void WriteDevInfo(uint info, uint length, string? hostFolder)
+    /// at <paramref name="info"/> for the device served at <paramref name="hostFolder"/> (null: no readable drive).
+    /// <paramref name="system"/>: the caller is the system software (<see cref="ForTheSystem"/>).</summary>
+    public static void WriteDevInfo(uint info, uint length, string? hostFolder, bool system = false)
     {
-        (ulong total, ulong free) = hostFolder == null ? (MaxBytes, MaxBytes / 2) : Of(hostFolder);
+        (ulong total, ulong free) = hostFolder == null ? (MaxBytes, MaxBytes / 2) : system ? ForTheSystem(hostFolder) : Of(hostFolder);
         Span<byte> block = stackalloc byte[(int)DevInfoSize];
         block.Clear();
         BinaryPrimitives.WriteUInt64LittleEndian(block, total);

@@ -956,7 +956,8 @@ public sealed partial class AppMgr : HleModule
         return 0;
     }
 
-    /// <summary>Capacity and free space of the host drive behind a device, capped at 64 GiB like a memory card.</summary>
+    /// <summary>Capacity and free space of the host drive behind a device, capped at 64 GiB like a memory card; for the
+    /// system software the difference is what the device's files take.</summary>
     [Hle]
     int sceAppMgrGetDevInfo(uint dev, Ptr<ulong> maxSize, Ptr<ulong> freeSize)
     {
@@ -965,7 +966,7 @@ public sealed partial class AppMgr : HleModule
         if (!d.Contains(':')) d += ":";
         var host = Emu.Vfs.Resolve(d);
         if (host == null) return ERRNO_ENOENT;
-        (ulong total, ulong free) = DeviceCapacity.Of(host);
+        (ulong total, ulong free) = Emu.IsSystemProgram ? DeviceCapacity.ForTheSystem(host) : DeviceCapacity.Of(host);
         maxSize.TrySet(total);
         freeSize.TrySet(free);
         return 0;

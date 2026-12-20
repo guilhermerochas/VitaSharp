@@ -1004,7 +1004,7 @@ int fd, long offset, int whence)
         // served device's drive, from the one source sceAppMgrGetDevInfo also answers from.
         if (cmd == 0x3001 && buf != 0 && bufLen >= 16)
         {
-            DeviceCapacity.WriteDevInfo(buf, bufLen, DeviceRoot(dev));
+            DeviceCapacity.WriteDevInfo(buf, bufLen, DeviceRoot(dev), Emu.IsSystemProgram);
         }
         return 0;
     }

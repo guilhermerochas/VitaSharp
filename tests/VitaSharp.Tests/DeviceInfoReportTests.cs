@@ -136,6 +136,14 @@ public sealed class DeviceInfoReportTests(GuestMemoryFixture fixture) : IDisposa
         AssertBlock(info, (s_drive.Free + used, s_drive.Free));
     }
 
+    /// <summary>A device without a folder yet is empty.</summary>
+    [Fact]
+    public void AMissingFolderTakesNothing()
+    {
+        string missing = Path.Combine(_harness.Emu.Vfs.Resolve("ux0:")!, "missing");
+        Assert.Equal((0ul, 0), DeviceUsage.Measure(missing));
+    }
+
     [Fact]
     public void AShortBufferGetsOnlyItsBytes()
     {
