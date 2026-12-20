@@ -102,9 +102,9 @@ public sealed class MotionFusion
     }
 
     /// <summary>sceMotionReset: the current attitude becomes the origin: tilt from gravity, heading zero.</summary>
-    public void Reset()
+    public void Reset(bool hasSensor = true)
     {
-        Orientation = Acceleration.Length() > 0.5f ? FromGravity(Acceleration) : Quaternion.Identity;
+        Orientation = hasSensor && Acceleration.Length() > 0.5f ? FromGravity(Acceleration) : Quaternion.Identity;
         _integral = Vector3.Zero;
         _error = Vector3.Zero;
     }

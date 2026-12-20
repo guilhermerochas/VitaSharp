@@ -1,4 +1,4 @@
-<!-- pair: hardware-coverage.pt-BR.md sha256=969e21daf7c5db9d4c01b7c6a475241fc46d4bbf09d0fdeb0fe4a715d46ac1f3 -->
+<!-- pair: hardware-coverage.pt-BR.md sha256=dcbc0ef0163faadc055bdd0c91209232fced7e7a1c590426bfae1eadc026d1b9 -->
 # Hardware coverage (PS Vita SoC and console)
 
 *Português: [hardware-coverage.pt-BR.md](hardware-coverage.pt-BR.md).*
@@ -51,10 +51,10 @@ recorded, not to be emulated); **ok** covered.
 | VIP image units | `SceCodecEngineWrapper` ("SceVipDriverPu0/1") loads `vipimg.skprx` | not emulated; the camera and JPEG work is done by the HLE libraries | ok (high level); what it serves is to confirm |
 | DMA controllers, DMAC5 crypto DMA | `dmacmgr.skprx`, `ss_mgr` (DMAC5) | copies in HLE; DMAC5 AES/DES/HMAC with a key in memory implemented; key slots filled by the secure processor refuse | ok; key slots (c) |
 | Display: IFTU planes, DSI heads, OLED / LCD panel | `display.skprx`, `lowio` (IFTU, DSI), `oled.skprx`, `lcd.skprx` | SceDisplay HLE composes the planes; head 0 = OLED panel (DDB id 0); LCD answers "no panel" (PCH-1000) | ok (PCH-1000) |
-| HDMI transmitter + CEC (PS TV) | `hdmi.skprx`, DSI head 1, `SceAVConfig` HDMI | handheld: "no transmitter, no monitor", AVConfig HDMI calls `0x803A0109` after the NULL check; PS TV model: a monitor that accepts every video/audio mode of the table, resolution, RGB range, output scaling (head 1 planes), master volume, auto dimming | **(b)**: monitor information (EDID), CEC bus |
-| Cameras (front/back), MIPI CSI-2, ISP | `SceCamera`, `lowio` (CSI) | host webcam / still picture / grey per camera (`Host/Camera.cs`, `CameraSetup.cs`); sensor registers kept | ok |
+| HDMI transmitter + CEC (PS TV) | `hdmi.skprx`, DSI head 1, `SceAVConfig` HDMI | handheld: "no transmitter, no monitor", AVConfig HDMI calls `0x803A0109` after the NULL check; PS TV model: a monitor that accepts every video/audio mode of the table, resolution, RGB range, output scaling (head 1 planes), master volume, auto dimming; the monitor information (`sceAVConfigHdmiGetMonitorInfo`) and the automatic resolution chosen by the monitor's mode bits (720p, else 480p), as in 3.74; CEC turns on and off and queues the one-touch play, with no device on the bus | ok; a real TV on the CEC bus (c) |
+| Cameras (front/back), MIPI CSI-2, ISP | `SceCamera`, `lowio` (CSI) | host webcam / still picture / grey per camera (`Host/Camera.cs`, `CameraSetup.cs`); sensor registers kept; PS TV model: no cameras (`0x802E0010`, as `SceCameraDummy`) | ok |
 | Front touch screen, rear touchpad | `SceTouch` | host mouse/touch for both panels | ok |
-| Motion: accelerometer, gyroscope | `SceMotionDev`, `SceMotion` | host gyro/accelerometer (SDL controller, phone sensors) | ok |
+| Motion: accelerometer, gyroscope | `SceMotionDev`, `SceMotion` | host gyro/accelerometer (SDL controller, phone sensors); PS TV model: no sensor (every value 0, as `SceMotionDevDummy`) | ok |
 | Motion: magnetometer | `SceMotionDev`, `SceMotion` | host field (phone magnetometer on Android, scripted `heading@` on the PC): NED matrix and stable field while the magnetometer is on | done (was **(b)**); the stored calibration as 3.74; the driver record ring |
 | GPS / location | `SceGps` (driver from the modem), `liblocation`, `location_provider` | off by default ("this application not allowed"); a fixed position (PC) or the phone's location (Android) when the setting gives one | **(b)** |
 | 3G modem (PCH-1100) | `SceBbmc`, USB modem | absent, as on the Wi-Fi model the unit is (`0x80330003`) | (c) (faithful to the model; the 3G service is gone) |
@@ -62,15 +62,15 @@ recorded, not to be emulated); **ok** covered.
 | Wi-Fi ad hoc | `SceNetPs` ad hoc, `pspnet_adhoc`, `sceNetAdhocctl*`, Matching | off by default; with `--adhoc-lan=on` PSP ad hoc groups, PDP and PTP between instances on the LAN | **(b)**, PDP and PTP done |
 | Bluetooth | `SceBt`, `SceHid` | keyboard and mouse: the host's, as paired devices (`--bt-keyboard-mouse=on`); no headset, no controllers (`NoHardware.KernelServices.cs`) | **(b)** (headset; controllers under PS TV); keyboard/mouse done |
 | USB device port (multi connector) | `SceUdcd`, `usbstor*`, `SceUsbMtp`, `usbpspcm`, `usbdev_serial` | cable disconnected (`0x10`); `VITASHARP_USB_HOST=mtp`: an emulated PC opens an MTP session | **(b)** (Content Manager, USB storage) |
-| USB host ports (PS TV) | `SceUsbd`, `SceUsbMass`, `SceUsbAudio`, `SceUsbEtherRtl/Smsc`, `SceUsbServ` | nothing attached | **(b)**, part of the PS TV model |
+| USB host ports (PS TV) | `SceUsbd`, `SceUsbMass`, `SceUsbAudio`, `SceUsbEtherRtl/Smsc`, `SceUsbServ` | nothing attached by default; the port takes a USB microphone (`SceUsbAudioIn`, `Host/UsbHostPort.cs`), only by a test: the host's microphone is not offered there. In the normal system 3.74 also takes a DualShock 3/4 by cable (here ports 1-4) and Ethernet adapters; USB storage is for safe mode only (`SceUsbMass`), and no driver takes a USB keyboard | ok; the network answers as a PS TV on Wi-Fi (section below) |
 | Game card slot | `sdif` host 1, `gcauthmgr` | card dump served at the file level (`gro0:`/`grw0:`); authentication refuses | ok; authentication (c) |
 | Memory card, internal eMMC | `msif.skprx`, `sdif` host 0, `sdstor.skprx` | partitions served at the file level; raw sector access logged per caller; image files can back the eMMC and the memory card (sectors and `sdstor0:` partitions); without them raw access fails (`0x803D0000`, `0x8032001A`) | **(b)** |
 | Syscon, power, battery, RTC, buttons | `syscon.skprx`, `ScePower`, `rtc.skprx` | HLE with battery, AC, events, idle timers, power button, alarms | ok |
 | Audio out, codec chip, headset jack | `SceAudio`, `SceCodec` (I2C 0x34), `SceHpremote` | host audio device; codec settings accepted; nothing in the jack | ok |
 | Microphone | `SceAudioin`, `SceCodec` | host capture (OpenAL Soft on the desktop, `AudioRecord` on Android) resampled to the port's rate at the guest's grain pace; silent without a device | done (was **(b)**) |
-| Controllers beyond the built-in pad, vibration, light bar | `SceCtrl`, `SceDs3`, `SceHid`, `SceBt` | only port 0 (the built-in pad); `sceCtrlSetActuator`/`SetLightBar` ignored; `sceCtrlIsMultiControllerSupported` = 0 | **(b)**, part of the PS TV model |
+| Controllers beyond the built-in pad, vibration, light bar | `SceCtrl`, `SceDs3`, `SceHid`, `SceBt` | only port 0 (the built-in pad); `sceCtrlSetActuator`/`SetLightBar` ignored (0; the console answers `0x80340021` to the light bar); PS TV model: ports 1-4 are the host's controllers, with vibration and the light bar's colour (`Host/ControllerLightBars.cs`, on controllers whose light SDL can set); `sceCtrlIsMultiControllerSupported` = 0 | **(b)**, part of the PS TV model |
 | Interrupts, timers, GPIO, I2C, clock generator, pervasive registers | `intrmgr`, `systimer`, `lowio`, `SceClockgen` | HLE models; system timers raise interrupts in guest time; GPIO/I2C have no devices behind them | ok |
-| Console model (PCH-1000 / PCH-1100 / PCH-2000 / VTE-1000 PS TV) | SceSblAIMgr, syscon hardware info, per-model `vs0` | PCH-1000 CEX or the PS TV model (`ConsoleModel`; sub code 0x201, board 0x70 in the hardware info); the F8 capture's `model:` line | **(b)** (PS TV `vs0` and devices; PCH-2000's internal card) |
+| Console model (PCH-1000 / PCH-1100 / PCH-2000 / VTE-1000 PS TV) | SceSblAIMgr, syscon hardware info, per-model `vs0` | PCH-1000 CEX or the PS TV model (`ConsoleModel`; sub code 0x201, board 0x70 in the hardware info); the F8 capture's `model:` line | ok; PCH-1100 and PCH-2000 are not models here (section below) |
 
 ## Device features and system software (survey of 2026-12-03)
 
@@ -166,9 +166,22 @@ Impact: every PSP and PSone title, PSP homebrew, PSP compat layer. The largest p
   mode of the table (`ksceHdmiSetVideoMode`/`SetAudioMode` 0; SceAVConfig's resolution, RGB range, output scaling on
   head 1, master volume in `/CONFIG/SOUND/master_volume`, auto dimming as ScePower idle timer 1). The handheld's
   `sceAVConfigSetDisplayColorSpaceMode` sets the panel's colour space (it was answering the PS TV refusal). The F8
-  capture's context names the model and what changes on it. Missing: the PS TV `vs0`, the PS TV devices
-  (camera/touch/motion dummies), the monitor information (EDID) and the CEC bus, USB host and Ethernet, light bar,
-  Android controllers.
+  capture's context names the model and what changes on it. The PS TV's own `vs0`
+  files (target 2) are installed next to the common one, only those that differ (`vs0_pstv`, `ModelSystemFiles`); the
+  PS TV model reads them over `vs0`, the handheld never does, and a firmware installed before that needs installing
+  again (the `model:` line says it). Files only the handheld's archives add stay visible to the PS TV model. Missing:
+  a check with a real package (the PS TV's shell and Settings), the PS TV devices
+  (touch dummy: the mouse stays; the camera and motion ones are done), Android controllers.
+- **Light bar:** as SceDs3, each process has a colour per port, shown while it is in front; without one a DualShock 4
+  has the port's colour (blue, red, green, pink). `sceCtrlSetLightBar` reaches the host's DualShock 4 or DualSense
+  through SDL; a reset, a pause or the end of the game gives back SDL's colour for that player, the same four hues.
+  On Linux SDL needs access to the controller's hidraw device; without it the controller has no light here.
+- **Network:** a PS TV also has Wi-Fi, so the model answers as one on Wi-Fi. On a cable the console's shell answers
+  `sceNetCtlInetGetInfo` with device 1 (Wi-Fi is 0), the configuration name "Ethernet" and `0x80412109` for BSSID,
+  SSID, security, RSSI and channel (codes 6 to 11).
+- **Other models:** a PCH-1100 differs by its 3G modem, whose service is gone ("no modem" is what is left of it). A
+  PCH-2000 differs by its LCD and its internal card, and its identity codes are not known from a real unit. Neither
+  changes what a game does.
 - **Impact:** local multiplayer with several controllers (titles that check `sceCtrlIsMultiControllerSupported` and
   read ports 1-4; which titles is to confirm), rumble on host gamepads, the PS TV's own system software and its
   settings (HDMI resolution, controllers, Ethernet).

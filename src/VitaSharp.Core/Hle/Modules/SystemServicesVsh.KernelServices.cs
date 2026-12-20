@@ -370,7 +370,8 @@ public sealed partial class Sensors
         GuestMemory.Fill(bias, 0, 0x10);
         return 0;
     }
-    /// <summary>(void *calib 0x60): the accelerometer calibration record; empty without factory data.</summary>
+    /// <summary>(void *calib 0x60): the accelerometer calibration record; empty without factory data. A PS TV's
+    /// SceMotionDevDummy has 1.0 at +4, +0x18 and +0x2C.</summary>
     [Hle]
     int sceMotionDevGetAccCalibData(uint calib)
     {
@@ -379,6 +380,13 @@ public sealed partial class Sensors
             return ERR_DEV_NULL;
         }
         GuestMemory.Fill(calib, 0, 0x60);
+        if (NoMotionSensor)
+        {
+            GuestMemory.Write(calib + 0x4, 1f);
+            GuestMemory.Write(calib + 0x18, 1f);
+            GuestMemory.Write(calib + 0x2C, 1f);
+        }
+
         return 0;
     }
     /// <summary>(int port, uint8_t *type): the controller the motion data comes from: 0, the built-in sensors.</summary>
@@ -400,9 +408,16 @@ public sealed partial class Sensors
     /// <summary>The reader id FUN_81004420 gets from sceMotionDevReadForMagnCalib.</summary>
     private const int MagnCalibReader = 0x10005;
 
-    /// <summary>Copies the reader's unread driver records (MotionDevice.WriteDriverRecords).</summary>
+    /// <summary>Copies the reader's unread driver records (MotionDevice.WriteDriverRecords). A PS TV's SceMotionDevDummy
+    /// clears every record asked for and returns their number.</summary>
     private int ReadDriverRecords(uint records, int count, int reader)
     {
+        if (NoMotionSensor)
+        {
+            GuestMemory.Fill(records, 0, (uint)count * Motion.MotionDevice.DriverRecordSize);
+            return count;
+        }
+
         SetDriverSampling(true);
         lock (_driverReaders)
         {
@@ -418,7 +433,8 @@ public sealed partial class Sensors
     /// (void *records, int count, uint *updated): the raw sensor records of the caller's ring, as FW 3.74 (SceMotionDev
     /// 0xC0095F0F, FUN_81004420): a NULL buffer or a count outside 1..64 is 0x80360001; *updated (optional) says
     /// whether the driver is sampling, then the records the process has not read yet (0xF0 each, oldest first) are
-    /// copied and their number returned.
+    /// copied and their number returned. On a PS TV (SceMotionDevDummy) <paramref name="updated"/> is required (NULL
+    /// 0x80360001) and 0: the records are there, without a sample.
     /// </summary>
     [Hle]
     int sceMotionDevRead(uint records, int count, uint updated)
@@ -428,9 +444,14 @@ public sealed partial class Sensors
             return ERR_DEV_NULL;
         }
 
+        if (NoMotionSensor && updated == 0)
+        {
+            return ERR_DEV_NULL;
+        }
+
         if (updated != 0)
         {
-            GuestMemory.W32(updated, 1);
+            GuestMemory.W32(updated, NoMotionSensor ? 0u : 1u);
         }
 
         return ReadDriverRecords(records, count, ProcessScope.CurrentPid);

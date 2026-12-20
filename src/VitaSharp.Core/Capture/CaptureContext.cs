@@ -168,8 +168,13 @@ public static class CaptureContext
     internal const string ModelPrefix = "model: ";
 
     /// <summary>context.txt's console model line: the model the unit is (handheld or PS TV, the option "Modelo") and
-    /// what changes on it (identity codes, controller ports, HDMI).</summary>
-    internal static string ModelLine(Emulator emu) => ModelPrefix + Hle.ConsoleIdentity.DescribeModel(emu.Options.Model);
+    /// what changes on it (identity codes, controller ports, HDMI; on the PS TV, whether its own system files are
+    /// installed).</summary>
+    internal static string ModelLine(Emulator emu)
+    {
+        string model = ModelPrefix + Hle.ConsoleIdentity.DescribeModel(emu.Options.Model);
+        return emu.Options.Model == Hle.ConsoleModel.PsTv ? $"{model}; {Firmware.ModelSystemFiles.Describe(emu.Options.FsRoot)}" : model;
+    }
 
     /// <summary>context.txt's HDMI line (PS TV): the monitor, the resolution applied and what the system's
     /// sceAVConfigHdmiGetMonitorInfo answered (Hle/Modules/AvConfigBbmc.cs).</summary>
@@ -327,10 +332,14 @@ public static class CaptureContext
         }
         // the USB port (Host/UsbMtpHost.cs): cable, host on the other end, MTP session (Content Manager over USB)
         sb.AppendLine(Host.UsbMtpHost.CaptureLine(emu.Host.UsbHost));
+        // the PS TV's USB host port (Host/UsbHostPort.cs): how many devices of each kind
+        sb.AppendLine(Host.UsbHostPort.CaptureLine(emu.Host.UsbHostPort, emu.Options.Model));
+        // the colour the program asked for each port's light bar, and whether the controller there has one
+        sb.AppendLine(Host.ControllerLightBars.CaptureLine(emu));
         // the Vita's time zone and summer time against the host's (a clock an hour off is read from here)
         sb.AppendLine(Firmware.SystemTimeZone.ClockLine(Hle.Modules.AppUtil.SystemRegistry(emu)));
         // the firmware's modules this session knows, and whether they are the installed firmware's
-        sb.AppendLine(Firmware.FirmwareLibraries.CaptureLine(emu.Options.FsRoot));
+        sb.AppendLine(Firmware.FirmwareLibraries.CaptureLine(emu.Options.FsRoot, emu.Options.Model));
         // the home screen's applied theme, then every installed one, official or custom (guest paths only)
         sb.AppendLine(Firmware.SystemTheme.CaptureLine(Hle.Modules.AppUtil.SystemRegistry(emu), emu.Options.FsRoot));
         foreach (string line in Firmware.SystemTheme.InstalledLines(emu.Options.FsRoot))

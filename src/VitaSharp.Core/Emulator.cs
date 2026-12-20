@@ -252,7 +252,7 @@ public sealed partial class Emulator : IDisposable
         Vita.Power.DisplayChanged += _ => Vita.Foreground?.OnForeground();
         Pid = Vita.Register(this);
         AppId = Vita.RegisterApp(this);
-        Vfs = new Vfs(options.FsRoot, options.SaveData);
+        Vfs = new Vfs(options.FsRoot, options.SaveData, options.Model);
         InsertGameCard();
         InitProcess();
         // the syscon chip's RTC counter runs on the system's guest time (Kernel/SysconChip.cs)
@@ -312,7 +312,7 @@ public sealed partial class Emulator : IDisposable
             AppId = reservedApp != null ? Vita.ClaimApp(reservedApp, this) : Vita.RegisterApp(this);
         }
 
-        Vfs = new Vfs(Options.FsRoot, Options.SaveData);
+        Vfs = new Vfs(Options.FsRoot, Options.SaveData, Options.Model);
         InsertGameCard();
         InitProcess();
     }
@@ -341,7 +341,7 @@ public sealed partial class Emulator : IDisposable
         BacktraceHle = root.BacktraceHle;
         Pid = KernelSpace.KernelPid;
         Vita.RegisterKernelProcess(this);
-        Vfs = new Vfs(Options.FsRoot, Options.SaveData);
+        Vfs = new Vfs(Options.FsRoot, Options.SaveData, Options.Model);
         InsertGameCard();
         Running = true;
         InitProcess();
@@ -1463,6 +1463,13 @@ public sealed partial class Emulator : IDisposable
             Title = ParamSfo.Title;
         }
 
+        // a system program of the PS TV model shows the files that model has of its own for it
+        if (Vfs.OverlayApp0ModelFiles(AppPath) is { } modelSfo)
+        {
+            ParamSfo = modelSfo;
+            Title = ParamSfo.Title;
+        }
+
         Vfs.MountOwnSaveData(TitleId);
         Vfs.Mount("addcont0", Io.FirmwareLayout.AddCont.OfApplication(Options.FsRoot, AppPath, TitleId));
 
@@ -1472,8 +1479,7 @@ public sealed partial class Emulator : IDisposable
         CreateProcessThroughProcessmgr(self);
         Klicensee = FindKlicensee();
         OpenApp0Image();
-        string vs0 = Path.GetFullPath(Path.Combine(Options.FsRoot, "vs0")) + Path.DirectorySeparatorChar;
-        IsSystemProgram = AppPath.StartsWith(vs0, StringComparison.OrdinalIgnoreCase);
+        IsSystemProgram = ModelSystemFiles.Holds(Options.FsRoot, AppPath);
         _startFirst.Clear();
         RunsOnSystemCore = IsSystemProgram && string.Equals(self, ShellSelf, StringComparison.OrdinalIgnoreCase)
             && Path.GetFileName(Path.TrimEndingDirectorySeparator(AppPath)).Equals("shell", StringComparison.OrdinalIgnoreCase);
@@ -1489,7 +1495,7 @@ public sealed partial class Emulator : IDisposable
         Log.Info($"Loading {TitleId} \"{Title}\" from {AppPath}");
         Boot.BootProgress.Report(Boot.BootStep.Game);
         // the module manager's preloads below need it: checked meanwhile (the hosts start it with their first step)
-        FirmwareLibraries.Prepare(Options.FsRoot);
+        FirmwareLibraries.Prepare(Options.FsRoot, Options.Model);
         // per-title shader/pipeline caches start warming up while the executable loads
         try
         {
@@ -1586,7 +1592,7 @@ public sealed partial class Emulator : IDisposable
         LoadPluginsIfEnabled();
         // a system program's variable imports from firmware modules it loads itself later through sysmodule (ScePaf*
         // from libpaf, SceCommonGuiDialog's class tables...) are bound when that module loads; only the others are missing
-        FirmwareLibraries? firmware = IsSystemProgram ? Firmware.FirmwareLibraries.For(Options.FsRoot) : null;
+        FirmwareLibraries? firmware = IsSystemProgram ? Firmware.FirmwareLibraries.For(Options.FsRoot, Options.Model) : null;
         int later = 0;
         lock (_pendingVariables)
         {
@@ -1850,7 +1856,7 @@ public sealed partial class Emulator : IDisposable
     /// </summary>
     private void PreloadFirmwareModulesForGame(uint preloadDisabled)
     {
-        var firmware = Firmware.FirmwareLibraries.For(Options.FsRoot);
+        var firmware = Firmware.FirmwareLibraries.For(Options.FsRoot, Options.Model);
         if (MainModule == null)
         {
             return;
@@ -1972,7 +1978,7 @@ public sealed partial class Emulator : IDisposable
     /// </summary>
     public List<LoadedModule> LoadFirmwareDependencies(LoadedModule root, bool withoutOnRequest = false)
     {
-        var index = Firmware.FirmwareLibraries.For(Options.FsRoot);
+        var index = Firmware.FirmwareLibraries.For(Options.FsRoot, Options.Model);
         var order = new List<LoadedModule>();
         var visiting = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var needsOnRequest = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);

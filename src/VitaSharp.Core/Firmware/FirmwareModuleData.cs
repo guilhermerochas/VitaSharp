@@ -19,16 +19,16 @@ public static class FirmwareModuleData
     /// The title IDs written as string literals in the firmware module (installed under <paramref name="fsRoot"/>)
     /// that exports <paramref name="library"/>: every NUL-terminated string of four capital letters and five digits in
     /// the decrypted module, in file order. Empty without a firmware, without a module for the library, or when it
-    /// cannot be read.
+    /// cannot be read. <paramref name="model"/>: the console model whose system files are read.
     /// </summary>
-    public static IReadOnlyList<string> TitleIds(string fsRoot, string library)
+    public static IReadOnlyList<string> TitleIds(string fsRoot, string library, Hle.ConsoleModel model = Hle.ConsoleModel.Handheld)
     {
-        if (FirmwareLibraries.For(fsRoot).Provider(library) is not { } provider)
+        if (FirmwareLibraries.For(fsRoot, model).Provider(library) is not { } provider)
         {
             return [];
         }
 
-        string host = Path.Combine(fsRoot, "vs0", provider.VitaPath["vs0:".Length..].Replace('/', Path.DirectorySeparatorChar));
+        string host = provider.HostPath;
         try
         {
             var info = new FileInfo(host);

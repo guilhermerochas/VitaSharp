@@ -11,7 +11,7 @@ namespace VitaSharp.Desktop.Input;
 /// accelerometer of the first controller that has them, else the tilt keys and mouse look (<see cref="VirtualMotion"/>),
 /// as the keyboard profile's <see cref="ControllerProfile.MotionSource"/> chooses.
 /// </summary>
-public sealed class HostInput : IMotionSource, IMultiControllerInput, IControllerVibration, IDisposable
+public sealed class HostInput : IMotionSource, IMultiControllerInput, IControllerVibration, IControllerLightBar, IDisposable
 {
     readonly object _lock = new();
     readonly InputProfileStore _store;
@@ -378,6 +378,17 @@ public sealed class HostInput : IMotionSource, IMultiControllerInput, IControlle
             _pads.Rumble(devices[port - 1].InstanceId, (ushort)(large * 257), (ushort)(small * 257));
         }
     }
+
+    /// <summary>The port-th connected controller, when it has a light (a DualShock 4's light bar, a DualSense's).</summary>
+    public int ControllerWithLight(int port)
+    {
+        IReadOnlyList<PadInfo> devices = _pads?.Devices ?? [];
+        return port >= 1 && port <= devices.Count && devices[port - 1].HasLight ? devices[port - 1].InstanceId : -1;
+    }
+
+    public void SetLightBar(int controller, byte red, byte green, byte blue) => _pads?.SetLight(controller, red, green, blue);
+
+    public void RestoreLightBar(int controller) => _pads?.RestoreLight(controller);
 
     // ------------------------------------------------------------------ emulator hotkeys
 

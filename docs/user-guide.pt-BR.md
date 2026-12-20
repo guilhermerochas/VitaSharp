@@ -1,4 +1,4 @@
-<!-- pair: user-guide.md sha256=5899caad5485e8e19eb1fafde4eefae98668f1972efa0eedf86538538b5fd647 -->
+<!-- pair: user-guide.md sha256=6f9d6e22df184b091f65508d95897f00b1aa5a87efabd5a091c20f7ab4ef5199 -->
 # Guia do usuário
 
 [English](user-guide.md) | **Português**
@@ -65,7 +65,7 @@ Os jogos rodam sem firmware. Instale-o para ter as fontes e bibliotecas do siste
 o **Sistema do Vita**: na página **Sistema do Vita**, **Instalar firmware (.PUP)…**, ou **Usar firmware do Vita3K**
 (copia o `os0`/`vs0`/`sa0`/`pd0` de uma instalação do Vita3K). Pela linha de comando: `install-firmware <PSVUPDAT.PUP>`.
 **Desinstalar firmware** (na mesma página; `uninstall-firmware [--yes]`) remove só o que a instalação criou
-(`os0`/`vs0`/`sa0`/`pd0` e os arquivos de índice `firmware.json`, `firmware-libraries.txt`): os jogos, os saves e o
+(`os0`/`vs0`/`sa0`/`pd0` e os arquivos de índice `firmware.json`, `firmware-libraries.txt`, e os arquivos do PS TV em `vs0_pstv`): os jogos, os saves e o
 `ux0`/`ur0` ficam, e uma partição ligada a outra pasta perde só o link.
 
 **Fontes do sistema (pacote de fontes).** A atualização do sistema (`PSVUPDAT.PUP`) não traz o `sa0`: no console as
@@ -176,7 +176,11 @@ pipeline): [`docs/development.pt-BR.md`](development.pt-BR.md#opções-de-desenv
 **Configurações > Emulação > Modelo** (ou `--model=pstv`, `VITASHARP_MODEL=pstv`) faz o aparelho emulado ser um
 PlayStation TV em vez do PS Vita portátil (PCH-1000, o padrão): os jogos veem um PS TV (vários controles suportados),
 cada controle conectado é um jogador nas portas 1-4 (o teclado joga junto com o primeiro controle) e a vibração chega
-aos controles. O software de sistema próprio do PS TV, os ajustes de HDMI e o USB host ainda não são emulados.
+aos controles. Um DualShock 4 ou DualSense mostra a cor de luz que o jogo pede, e volta à cor dele quando o jogo é
+pausado ou fechado. Um PS TV não tem câmeras nem sensor de movimento: os jogos não veem nenhum, e o giroscópio do controle
+não chega a eles. Os arquivos de sistema próprios do PS TV vêm no pacote do firmware: se ele foi instalado por
+uma versão antiga do VitaSharp, instale de novo para tê-los (o modelo portátil não os usa). A rede responde
+como um PS TV no Wi-Fi.
 
 ## Microfone
 

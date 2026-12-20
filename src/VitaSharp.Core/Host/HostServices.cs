@@ -261,12 +261,19 @@ public sealed class HostServices : IDisposable
     /// <summary>The PC on the USB cable for the system's MTP service (<see cref="Util.EnvVars.UsbHost"/>); null = none (the
     /// default: cable unplugged, as a PS Vita alone).</summary>
     public UsbMtpHost? UsbHost { get; set; } = UsbMtpHost.FromEnvironment(Util.EnvVars.UsbHost);
+
+    /// <summary>The devices on the PS TV's USB host port; null = none (the default).</summary>
+    public UsbHostPort? UsbHostPort { get; set; }
+
     /// <summary>The Wi-Fi's ad hoc mode between emulator instances (the LAN medium, <see cref="UdpAdhocMedium"/>); null =
     /// off (the default: ad hoc finds no one, as a Vita alone).</summary>
     public AdhocMedium? Adhoc { get; set; }
 
     /// <summary>Where the controllers' vibration goes (the host's gamepads); null = dropped.</summary>
     public IControllerVibration? Vibration { get; set; }
+
+    /// <summary>The lights of the host's controllers; null = the host has none.</summary>
+    public IControllerLightBar? LightBar { get; set; }
 
     /// <summary>The host keyboard as a paired Bluetooth keyboard of the Vita (SceHid; the emulator option, off by
     /// default); null = no keyboard paired. Setting it connects or disconnects the device

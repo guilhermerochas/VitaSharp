@@ -359,6 +359,7 @@ pending ones it lists.
 | Touch with the controller's touchpad | works | DualShock 4 and DualSense, read by the core itself (The controller's touchpad, below); core option `vitasharp_touchpad`, on by default |
 | Motion | works | sensor interface, turned on when the game first reads motion, or for the AR cards. Without sensors: the keypad and the middle mouse button (Tilting, below) |
 | Vibration (PS TV) | works | rumble interface |
+| Light bar (PS TV) | pending | libretro has no interface for the colour of a controller's light (its LED interface only turns numbered lights on and off): the core would write to the controller itself. `sceCtrlSetLightBar` answers the program as on the console |
 | Cameras, AR cards | works | the PC's webcam (`VitaSharp.HostDevices`, shared with the desktop), opened by the game. The AR cards have the desktop's controls and panel (AR cards, below) |
 | Microphone | works | microphone interface, on while the game's port is open. Where the frontend gives none: the computer's, if the core option says `computer` (below) |
 | Text typed in a game (SceIme) | works | keys over the bottom of the game's picture (Dialogs, below): pad, pointer or keyboard |

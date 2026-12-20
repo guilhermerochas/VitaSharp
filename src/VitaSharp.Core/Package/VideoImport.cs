@@ -169,7 +169,7 @@ public static class VideoImport
             return true;
         }
 
-        if (FirmwareLibraries.For(shell.Options.FsRoot).Provider(LibraryName) is not { } provider)
+        if (FirmwareLibraries.For(shell.Options.FsRoot, shell.Options.Model).Provider(LibraryName) is not { } provider)
         {
             return false;
         }

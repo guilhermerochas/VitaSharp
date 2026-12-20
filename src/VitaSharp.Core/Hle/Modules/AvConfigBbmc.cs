@@ -47,9 +47,15 @@ public sealed partial class VshBridge
     /// and the master volume test.</summary>
     bool AvcDolce => Emu.Options.Model == ConsoleModel.PsTv;
 
-    /// <summary>The HDMI resolution code last asked for (-1 none), as sceAVConfigHdmiSetResolution keeps it.</summary>
+    /// <summary>The HDMI resolution code in use (-1 none), as sceAVConfigHdmiSetResolution keeps it: one the monitor has
+    /// (<see cref="ResolveHdmiResolution"/>).</summary>
     [SnapshotMissing(-1)] // states of builds before the PS TV model: no resolution asked yet, as the module starts
     int _hdmiResolution = -1;
+
+    /// <summary>The code sceAVConfigHdmiSetResolution was asked for when <see cref="_hdmiResolution"/> was kept, for the F8
+    /// capture.</summary>
+    [SnapshotMissing(-1)] // states of builds before it: the code kept is the code asked for
+    int _hdmiResolutionAsked = -1;
 
     /// <summary>The HDMI RGB range mode last asked for (sceAVConfigHdmiSetRgbRangeMode, 0..2).</summary>
     [SnapshotMissing(0)] // states of builds before the PS TV model: the mode the module starts with
@@ -63,7 +69,48 @@ public sealed partial class VshBridge
     internal (int Resolution, int RgbRange, int MasterVolume) AvcHdmiValues => (_hdmiResolution, _hdmiRgbRange, _masterVolume);
 
     /// <summary>The resolution codes SceAVConfig accepts (480p .. 1080i and the automatic choice 0x10000000).</summary>
-    static ReadOnlySpan<int> AvcHdmiResolutions => [0x8300, 0x8480, 0x8500, 0x8580, 0x8600, 0x8680, 0x8710, 0x8730, 0x10000000];
+    static ReadOnlySpan<int> AvcHdmiResolutions => [AvcHdmi480p, 0x8480, 0x8500, 0x8580, AvcHdmi720p, 0x8680, 0x8710, 0x8730, AvcHdmiAutomatic];
+
+    /// <summary>Resolution codes the module chooses itself, and the automatic choice.</summary>
+    const int AvcHdmi480p = 0x8300, AvcHdmi720p = 0x8600, AvcHdmiAutomatic = 0x10000000;
+
+    /// <summary>Where the monitor information block has its mode bits: 60 Hz, 50 Hz, 1080p.</summary>
+    const int AvcMonitorModes60 = 0x1C, AvcMonitorModes50 = 0x24, AvcMonitorModes1080p = 0x2C;
+
+    /// <summary>The mode bit of each resolution in the monitor information block, in the order SceAVConfig 3.74 tests
+    /// them: from the resolution asked for to the end.</summary>
+    static readonly (int Resolution, int Offset, int Bit)[] s_hdmiModeTests =
+    [
+        (AvcHdmi480p, AvcMonitorModes60, 1 << 0),
+        (0x8500, AvcMonitorModes60, 1 << 3),
+        (AvcHdmi720p, AvcMonitorModes60, 1 << 2),
+        (0x8480, AvcMonitorModes50, 1 << 1),
+        (0x8580, AvcMonitorModes50, 1 << 3),
+        (0x8680, AvcMonitorModes50, 1 << 2),
+        (0x8710, AvcMonitorModes1080p, 1 << 1),
+        (0x8730, AvcMonitorModes1080p, 1 << 0),
+    ];
+
+    /// <summary>The resolution SceAVConfig 3.74 uses for the one asked for, by the monitor's mode bits: the one asked for
+    /// when the monitor has it or one tested after it; else, and for the automatic choice, 720p when the monitor has any
+    /// of 720p 60, 576p, 720p 50, 1080i 50, 1080p 24 and 1080p 60 (1080i 60 is not looked at), 480p otherwise.</summary>
+    static int ResolveHdmiResolution(int asked, ReadOnlySpan<byte> monitorInfo)
+    {
+        bool reached = false;
+        foreach ((int resolution, int offset, int bit) in s_hdmiModeTests)
+        {
+            reached |= resolution == asked;
+            if (reached && (monitorInfo[offset] & bit) != 0)
+            {
+                return asked;
+            }
+        }
+
+        bool above480p = (monitorInfo[AvcMonitorModes60] & 0x04) != 0
+            || (monitorInfo[AvcMonitorModes50] & 0x0E) != 0
+            || (monitorInfo[AvcMonitorModes1080p] & 0x03) != 0;
+        return above480p ? AvcHdmi720p : AvcHdmi480p;
+    }
 
     SystemServicesVsh HdmiKernel => Emu.Hle.Modules.OfType<SystemServicesVsh>().First();
 
@@ -161,7 +208,9 @@ public sealed partial class VshBridge
 
     /// <summary>(int resolution, int mode): a resolution of the module's list (else 0x803A0101), kept and sent to the
     /// transmitter, which the monitor accepts; 0. Applying it reads the transmitter's monitor information
-    /// (ksceHdmiGetMonitorInfo) and, when one answers, keeps its first 0x38 bytes for sceAVConfigHdmiGetMonitorInfo.</summary>
+    /// (ksceHdmiGetMonitorInfo) and, when one answers, keeps its first 0x38 bytes for sceAVConfigHdmiGetMonitorInfo and the
+    /// resolution the monitor has (<see cref="ResolveHdmiResolution"/>); mode 1 keeps the one asked for without that test.
+    /// Without a monitor the one asked for is kept.</summary>
     [Hle]
     int sceAVConfigHdmiSetResolution(int resolution, int mode)
     {
@@ -180,19 +229,24 @@ public sealed partial class VshBridge
             return AVC_ERR_INVALID;
         }
 
+        _hdmiResolutionAsked = resolution;
         _hdmiResolution = resolution;
         Span<byte> monitorInfo = stackalloc byte[SystemServicesVsh.HdmiMonitorInfoBytes];
         if (HdmiKernel.ReadHdmiMonitorInfo(monitorInfo) == 0)
         {
             monitorInfo[..AvcMonitorInfoKept].CopyTo(_hdmiMonitorInfo);
             _hdmiMonitorInfoKept = true;
+            if (mode != 1)
+            {
+                _hdmiResolution = ResolveHdmiResolution(resolution, monitorInfo);
+            }
         }
 
         return 0;
     }
 
-    /// <summary>The F8 capture's HDMI line: the monitor, the resolution asked for, whether the monitor information is
-    /// kept and what sceAVConfigHdmiGetMonitorInfo last answered.</summary>
+    /// <summary>The F8 capture's HDMI line: the monitor, the resolution in use and the one asked for, whether the
+    /// monitor information is kept and what sceAVConfigHdmiGetMonitorInfo last answered.</summary>
     internal string AvcHdmiCaptureLine()
     {
         if (!AvcDolce)
@@ -200,12 +254,29 @@ public sealed partial class VshBridge
             return "hdmi: none (handheld, no HDMI port)";
         }
 
-        string resolution = _hdmiResolution < 0 ? "none asked" : $"0x{_hdmiResolution:X} ({DescribeHdmiResolution(_hdmiResolution)})";
+        bool monitor = HdmiKernel.HdmiMonitorPresent;
+        string resolution = _hdmiResolution < 0 ? "none asked" : $"0x{_hdmiResolution:X} ({DescribeKeptHdmiResolution(monitor)})";
         string last = _hdmiLastMonitorInfoResult is { } result ? $"0x{result:X8}" : "never called";
         string kept = _hdmiMonitorInfoKept
             ? $"yes (modes +0x1C 0x{_hdmiMonitorInfo[0x1C]:X2}, +0x24 0x{_hdmiMonitorInfo[0x24]:X2}, +0x2C 0x{_hdmiMonitorInfo[0x2C]:X2})"
             : "no";
-        return $"hdmi: monitor yes, resolution {resolution}, monitor info kept {kept}, last sceAVConfigHdmiGetMonitorInfo {last}";
+        return $"hdmi: monitor {(monitor ? "yes" : "no")}, resolution {resolution}, monitor info kept {kept}, last sceAVConfigHdmiGetMonitorInfo {last}{HdmiKernel.HdmiCecCaptureText}";
+    }
+
+    /// <summary>The picture of the resolution in use and, when it is not the one asked for, what was asked: "automatic ->
+    /// 720p ...". The automatic choice still kept (mode 1) is shown as 720p by the module.</summary>
+    string DescribeKeptHdmiResolution(bool monitor)
+    {
+        int asked = _hdmiResolutionAsked < 0 ? _hdmiResolution : _hdmiResolutionAsked;
+        if (asked == AvcHdmiAutomatic)
+        {
+            return monitor
+                ? $"automatic -> {DescribeHdmiResolution(_hdmiResolution == AvcHdmiAutomatic ? AvcHdmi720p : _hdmiResolution)}"
+                : "automatic, no monitor to choose by";
+        }
+
+        string picture = DescribeHdmiResolution(_hdmiResolution);
+        return asked == _hdmiResolution ? picture : $"0x{asked:X} asked -> {picture}";
     }
 
     /// <summary>The picture of an SceAVConfig resolution code (the HDMI timings of the display module's table).</summary>

@@ -3505,7 +3505,7 @@
     <value>Modelo</value>
   </data>
   <data name="ConsoleModelDetail" xml:space="preserve">
-    <value>Qual console o emulador é. Um PlayStation TV aceita até quatro controles (portas 1-4: o teclado com o primeiro controle, depois cada outro controle conectado) e a vibração deles, para jogos com multijogador local. Vale ao iniciar um jogo</value>
+    <value>Qual console o emulador é. Um PlayStation TV aceita até quatro controles (portas 1-4: o teclado com o primeiro controle, depois cada outro controle conectado) e a vibração deles, para jogos com multijogador local. Os arquivos de sistema próprios do PS TV vêm com o firmware: se ele foi instalado por uma versão antiga do VitaSharp, instale de novo para tê-los. Vale ao iniciar um jogo</value>
   </data>
   <data name="ConsoleModelVita" xml:space="preserve">
     <value>PS Vita (PCH-1000)</value>

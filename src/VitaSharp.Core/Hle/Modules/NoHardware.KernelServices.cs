@@ -154,9 +154,9 @@ public sealed partial class SystemServicesVsh
     [Hle(Default = true)] int sceUsbdGetDeviceSpeed(int dev, uint speed) => USBD_ERR_INVALID;
     [Hle(Default = true)] int sceUsbdResetDevice(int dev) => USBD_ERR_INVALID;
 
-    // ------------------------------------------------------------------ SceUsbAudioIn: no USB microphone
+    // ------------------------------------------------------------------ SceUsbAudioIn: see SystemServicesVsh.UsbAudioIn.cs
     const int USBAUDIO_ERR_NO_DEVICE = unchecked((int)0x803E0004), USBAUDIO_ERR_NULL = unchecked((int)0x803E0001);
-    /// <summary>(int *ids, int *count, int max): the USB audio input devices: none (count 0). A NULL list or count, or
+    /// <summary>(int *ids, int *count, int max): the USB audio input devices (none on the handheld). A NULL list or count, or
     /// max below 1, is 0x803E0001.</summary>
     [Hle(Default = true)]
     int sceUsbAudioInGetDeviceIdList(uint ids, uint count, int max)
@@ -166,12 +166,12 @@ public sealed partial class SystemServicesVsh
             return USBAUDIO_ERR_NULL;
         }
 
-        GuestMemory.W32(count, 0);
+        GuestMemory.W32(count, UsbAudioInCopyIds(ids, max));
         return 0;
     }
 
     /// <summary>(int id, int bits, int rate): only 16-bit 48 kHz input exists (else 0x803E0001); then the device is
-    /// looked up: none is attached (0x803E0004).</summary>
+    /// looked up (0x803E0004).</summary>
     [Hle(Default = true)]
     int sceUsbAudioInOpenDevice(int id, int bits, int rate)
     {
@@ -180,26 +180,26 @@ public sealed partial class SystemServicesVsh
             return USBAUDIO_ERR_NULL;
         }
 
-        return USBAUDIO_ERR_NO_DEVICE;
+        return UsbAudioInOpen(id);
     }
 
-    [Hle(Default = true)] int sceUsbAudioInCloseDevice(int id) => USBAUDIO_ERR_NO_DEVICE;
-    [Hle(Default = true)] int sceUsbAudioInInput(int id, uint buf) => USBAUDIO_ERR_NO_DEVICE;
-    [Hle(Default = true)] int sceUsbAudioInGetDeviceInformation(int id, uint info) => info == 0 ? USBAUDIO_ERR_NULL : USBAUDIO_ERR_NO_DEVICE;
-    [Hle(Default = true)] int sceUsbAudioInSetCurrentValueOfVolume(int id, int value) => USBAUDIO_ERR_NO_DEVICE;
+    [Hle(Default = true)] int sceUsbAudioInCloseDevice(int id) => UsbAudioInClose(id);
+    [Hle(Default = true)] int sceUsbAudioInInput(int id, uint buf) => UsbAudioInRead(id, buf);
+    [Hle(Default = true)] int sceUsbAudioInGetDeviceInformation(int id, uint info) => UsbAudioInInformation(id, info);
+    [Hle(Default = true)] int sceUsbAudioInSetCurrentValueOfVolume(int id, int value) => UsbAudioInSetVolume(id, value);
 
-    /// <summary>(int id, int *value): the device is looked up before the NULL check: none is attached (0x803E0004).</summary>
+    /// <summary>(int id, int *value): the device is looked up before the NULL check (0x803E0004).</summary>
     [Hle(Default = true)]
     int sceUsbAudioInGetMaxValueOfVolume(int id, uint value)
     {
-        return USBAUDIO_ERR_NO_DEVICE;
+        return UsbAudioInGetVolume(id, value, static volume => volume.Maximum);
     }
 
     /// <summary>(int id, int *value): as sceUsbAudioInGetMaxValueOfVolume.</summary>
     [Hle(Default = true)]
     int sceUsbAudioInGetMinValueOfVolume(int id, uint value)
     {
-        return USBAUDIO_ERR_NO_DEVICE;
+        return UsbAudioInGetVolume(id, value, static volume => volume.Minimum);
     }
 
     // ------------------------------------------------------------------ SceUsbSerial: the serial function, no USB host
