@@ -28,6 +28,7 @@ public sealed class BackupCryptoTests(GuestMemoryFixture fixture) : IDisposable
         byte[] capability = new byte[ProgramAccess.CapabilitySize];
         capability[0] = (byte)(systemProgram ? 0x40 : 0);
         _harness.Emu.Access = new ProgramAccess(systemProgram ? 0x2800000000000025UL : 0x210000101CC404D8UL, capability, false);
+        _harness.Emu.IsSystemProgram = systemProgram;
         Assert.Equal(systemProgram, _harness.Emu.Access.IsSystemProgram);
     }
 
