@@ -24,6 +24,18 @@ public sealed class ContentManagerScreensTests
     private static ScreenTextLine Line(string text, double x, double y) =>
         new(text, (int)Math.Round(x * 960) - 10, (int)Math.Round(y * 544) - 10, 20, 20) { FrameWidth = 960, FrameHeight = 544 };
 
+    /// <summary>The list of the run of 19/12/2026 23:18: the row has the backup's name and its date, and no size.</summary>
+    [Fact]
+    public void TheListToRestoreHasNoSizes()
+    {
+        (string, double, double)[] list = [("11:18", 0.872, 0.029), ("Restore", 0.5, 0.117), ("Choose the backup file to restore.", 0.32, 0.248), ("2026/1 2/1 9", 0.766, 0.355),
+            ("202612192317-01", 0.303, 0.378), ("11:18 PM", 0.778, 0.402), ("Cancel", 0.116, 0.941)];
+        AssertTap(0.4, 0.378, Move(ContentManagerGoal.RestoreBackup, list));
+        Assert.True(_way.BackupListed);
+        Assert.Equal("tap 0.884 0.941", Move(ContentManagerGoal.RestoreBackup, list));
+        Assert.Equal("press circle", Move(ContentManagerGoal.DeleteBackup, list));
+    }
+
     /// <summary>The Content Manager asks the PC for a copied application's name with a path: without an answer the list says
     /// "Corrupt File" and the application cannot be marked.</summary>
     [Fact]
@@ -279,6 +291,7 @@ public sealed class ContentManagerScreensTests
         Assert.Empty(Move(ContentManagerGoal.RestoreBackup, list[0]));
         Assert.False(_way.BackupListed);
         AssertTap(0.4, 0.35, Move(ContentManagerGoal.RestoreBackup, list));
+        Assert.Equal("tap 0.884 0.941", Move(ContentManagerGoal.RestoreBackup, list));
         Assert.True(_way.BackupListed);
         Assert.Equal("tap 0.660 0.817", Move(ContentManagerGoal.RestoreBackup, ("Do you want to restore the backup file?", 0.5, 0.2), ("go back. Do not power off this system or remove the memory card", 0.5, 0.5)));
         Assert.Empty(Move(ContentManagerGoal.RestoreBackup, ("Restoring...", 0.5, 0.3), ("Do not power off the system, or remove the memory card", 0.5, 0.4)));

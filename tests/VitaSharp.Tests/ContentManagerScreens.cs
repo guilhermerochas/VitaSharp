@@ -84,8 +84,9 @@ internal sealed partial class ContentManagerScreens(string pcName, string gameTi
     [GeneratedRegex(@"^[\d.,]+ ?[KMG]B$")]
     private static partial Regex FileSize();
 
-    [GeneratedRegex(@"\d ?[KMG]B\b")]
-    private static partial Regex BackupSize();
+    /// <summary>A backup's row: its name ("202612192317-01": the list to restore has only that and the date), or its size.</summary>
+    [GeneratedRegex(@"^\d{12}-\d|\d ?[KMG]B\b")]
+    private static partial Regex BackupRow();
 
     /// <summary>The next move on the screen with this text. <paramref name="searched"/>: the console already looked for a
     /// PC.</summary>
@@ -95,7 +96,7 @@ internal sealed partial class ContentManagerScreens(string pcName, string gameTi
         bool pcPage = Has("device is registered") || Has("Content Manager Assistant") || Has("The PC and this system") || Has("Connect to a PC");
         PcChosen |= pcPage;
         IsOpen = Has("Manage Content on Memory");
-        BackupListed = Has("Choose the backup file") && lines.Any(line => BackupSize().IsMatch(line.Text));
+        BackupListed = Has("Choose the backup file") && lines.Any(line => BackupRow().IsMatch(line.Text));
         Restored |= Has("Restoration complete") || Has("system was restored from the backup") || Has("This system will restart");
         if (Has("number you entered is not correct"))
         {
@@ -283,7 +284,7 @@ internal sealed partial class ContentManagerScreens(string pcName, string gameTi
             return Press("no backups", "circle");
         }
 
-        ScreenTextLine? size = _lines.FirstOrDefault(line => BackupSize().IsMatch(line.Text));
+        ScreenTextLine? row = _lines.FirstOrDefault(line => BackupRow().IsMatch(line.Text));
         if (Has("Choose the backup file"))
         {
             if (goal != ContentManagerGoal.RestoreBackup)
@@ -291,7 +292,13 @@ internal sealed partial class ContentManagerScreens(string pcName, string gameTi
                 return Press("the backups to restore, not wanted now", "circle");
             }
 
-            return size == null ? Wait("the backups to restore") : Touch("the backup to restore", (0.4, size.CenterY));
+            // the touch marks the row, and only then the button at the bottom goes on
+            if (row != null && _backupTouches++ % 3 == 0)
+            {
+                return Touch("the backup to restore", (0.4, row.CenterY));
+            }
+
+            return row == null ? Wait("the backups to restore") : Press("restore the backup", "Next", s_copy);
         }
 
         // the row of this name and not the title of its page
@@ -314,7 +321,7 @@ internal sealed partial class ContentManagerScreens(string pcName, string gameTi
             return Touch("the Backup Utility", (0.5, last - (rowsAbove * 70 / Height)));
         }
 
-        if (size != null || Has("Delete Backup Files"))
+        if (row != null || Has("Delete Backup Files"))
         {
             if (goal != ContentManagerGoal.DeleteBackup)
             {
@@ -322,12 +329,12 @@ internal sealed partial class ContentManagerScreens(string pcName, string gameTi
             }
 
             // as with the games: the box is marked once, as another touch unmarks it
-            if (size != null && _backupTouches++ % 3 == 0)
+            if (row != null && _backupTouches++ % 3 == 0)
             {
-                return Touch("the backup to delete", (0.065, size.CenterY));
+                return Touch("the backup to delete", (0.065, row.CenterY));
             }
 
-            return size == null ? Wait("the backups to delete") : Press("delete the backup", "Delete", s_copy);
+            return row == null ? Wait("the backups to delete") : Press("delete the backup", "Delete", s_copy);
         }
 
         return Has("Video") && (Has("Music") || Has("Photo")) ? Press("kinds of content, not wanted now", "circle") : null;
