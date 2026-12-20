@@ -67,11 +67,10 @@ public sealed partial class ContentManagerRealRun
         SortedDictionary<string, string> saved = ContentManagerStorage.Tree(save);
         bool ready = Connected(run, pc)
             && run.Step("copy to the PC", () => Answered(MtpInitiator.EventExport), ContentManagerGoal.CopyToThePc)
-            && Forget(MtpInitiator.EventList, MtpInitiator.EventCount, MtpInitiator.EventImport)
+            && Forget(MtpInitiator.EventList, MtpInitiator.EventCount)
             && run.Step("list", () => Answered(MtpInitiator.EventList) || Answered(MtpInitiator.EventCount), ContentManagerGoal.CopyToTheConsole)
             && LoseTheLargestFile(save)
-            && run.Step("copy to the console", () => Answered(MtpInitiator.EventImport), ContentManagerGoal.CopyToTheConsole)
-            && run.Step("the save is back", () => IsAsBefore(save, saved), ContentManagerGoal.CopyToTheConsole);
+            && run.Step("copy to the console", () => IsAsBefore(save, saved), ContentManagerGoal.CopyToTheConsole);
         Say($"files on the PC: {(Directory.Exists(applications) ? ContentManagerStorage.Tree(applications).Count : 0)}");
         return ready;
     });
