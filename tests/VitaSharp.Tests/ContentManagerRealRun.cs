@@ -4,6 +4,7 @@ using System.Net;
 using System.Net.NetworkInformation;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Threading.Channels;
 using VitaSharp.Core.Capture;
 using VitaSharp.Core.Host.Mtp;
 using VitaSharp.Core.Util;
@@ -141,6 +142,7 @@ public sealed partial class ContentManagerRealRun
         }
         finally
         {
+            Say($"the console connected {_connections} time(s)"); // more than one: it left the PC on its own and came back
             pc.Vanish();
             await File.AppendAllTextAsync(navigation, "quit\n");
             if (!console.WaitForExit(15_000))
@@ -237,10 +239,29 @@ public sealed partial class ContentManagerRealRun
         }
     }
 
-    /// <summary>The PC's side: the pairing's connection back, the session and then the console's requests.</summary>
+    private int _connections;
+
+    /// <summary>The PC's side: as QCMA, it serves one connection after the other, until the run ends.</summary>
     private async Task ServeAsync(ScriptedContentManagerPc pc, string folder)
     {
-        await pc.ConnectBackAsync(s_limit);
+        while (true)
+        {
+            await pc.ConnectBackAsync(s_limit);
+            Interlocked.Increment(ref _connections);
+            try
+            {
+                await ServeConnectionAsync(pc, folder);
+            }
+            catch (Exception e) when (e is IOException or ChannelClosedException)
+            {
+                // the console closed the connection: it may choose the PC again
+            }
+        }
+    }
+
+    /// <summary>One connection: the session and then the console's requests.</summary>
+    private async Task ServeConnectionAsync(ScriptedContentManagerPc pc, string folder)
+    {
         string computer = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<initiatorInfo platformType=\"PC\" platformSubtype=\"Unknown\" osVersion=\"0.0\" version=\"1.0\" "
             + $"protocolVersion=\"01900010\" name=\"{ScriptedContentManagerPc.PcName}\" applicationType=\"5\" />\n";
         await pc.Initiator.StartSessionAsync(WithLength(computer), WithLength("<?xml version=\"1.0\" encoding=\"UTF-8\"?><capabilityInfo version=\"1.0\"></capabilityInfo>"));
