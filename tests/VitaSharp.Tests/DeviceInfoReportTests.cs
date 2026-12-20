@@ -105,6 +105,37 @@ public sealed class DeviceInfoReportTests(GuestMemoryFixture fixture) : IDisposa
         Assert.Equal((DeviceCapacity.MaxBytes, DeviceCapacity.MaxBytes), DeviceCapacity.Of("x"));
     }
 
+    /// <summary>The Content Manager's backup is as big as the capacity minus the free space of each device: with the host
+    /// drive's numbers it asked the PC for 95 GB to back up 330 MB. A game goes on reading the drive's numbers.</summary>
+    [Fact]
+    public void TheSystemSoftwareSeesAsUsedWhatTheDevicesFilesTake()
+    {
+        string folder = Path.Combine(_harness.Emu.Vfs.Resolve("ux0:")!, "user", "00");
+        Directory.CreateDirectory(folder);
+        File.WriteAllBytes(Path.Combine(folder, "a.bin"), new byte[(int)DeviceCapacity.ClusterSize + 1]);
+        File.WriteAllBytes(Path.Combine(folder, "b.bin"), new byte[1]);
+        ulong used = 0; // each file in whole clusters
+        foreach (string file in Directory.GetFiles(_harness.Emu.Vfs.Resolve("ux0:")!, "*", SearchOption.AllDirectories))
+        {
+            used += ((ulong)new FileInfo(file).Length + DeviceCapacity.ClusterSize - 1) / DeviceCapacity.ClusterSize * DeviceCapacity.ClusterSize;
+        }
+
+        Assert.InRange(used, 3 * DeviceCapacity.ClusterSize, s_drive.Free);
+        uint sizes = _harness.Alloc(16);
+        uint dev = _harness.Str("ux0:");
+
+        Assert.Equal(0, Call(_harness.Module<AppMgr>(), "sceAppMgrGetDevInfo", dev, new Ptr<ulong>(sizes), new Ptr<ulong>(sizes + 8)));
+        Assert.Equal(s_drive, (GuestMemory.Read<ulong>(sizes), GuestMemory.Read<ulong>(sizes + 8)));
+
+        _harness.Emu.IsSystemProgram = true;
+        Assert.Equal(0, Call(_harness.Module<AppMgr>(), "sceAppMgrGetDevInfo", dev, new Ptr<ulong>(sizes), new Ptr<ulong>(sizes + 8)));
+        Assert.Equal((s_drive.Free + used, s_drive.Free), (GuestMemory.Read<ulong>(sizes), GuestMemory.Read<ulong>(sizes + 8)));
+
+        uint info = FilledBlock();
+        Assert.Equal(0, Call(_harness.Module<IoFileMgr>(), "sceIoDevctl", "ux0:", 0x3001, 0u, 0u, info, 0x18u));
+        AssertBlock(info, (s_drive.Free + used, s_drive.Free));
+    }
+
     [Fact]
     public void AShortBufferGetsOnlyItsBytes()
     {
