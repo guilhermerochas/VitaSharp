@@ -108,7 +108,7 @@ public sealed unsafe partial class NativeJitTests
         s->AbortGuard = 1;
     }
 
-    private void CheckAbortMatrix(string backend, BlockRunner run, bool thumb, string words, AbortBase r0, int r0Offset, AbortBase sp, int spOffset, int abortAt, bool guards = false)
+    private void CheckAbortMatrix(string backend, BlockRunner run, bool thumb, string words, AbortBase r0, int r0Offset, AbortBase sp, int spOffset, int abortAt, bool guards = false, uint statusBits = ~0u)
     {
         EnsureGuestPages();
         Assert.Equal(0, GuestMemory.MappedTable(GuestMemory.Base)[AbortTestAddress >> 12]);
@@ -148,7 +148,7 @@ public sealed unsafe partial class NativeJitTests
             }
 
             string diff = Diff(interp, other);
-            if (abortAt >= 0 && interpFault != (s->AbortAddr, s->AbortStatus))
+            if (abortAt >= 0 && (interpFault.Addr != s->AbortAddr || ((interpFault.Status ^ s->AbortStatus) & statusBits) != 0))
             {
                 diff += $" fault: {interpFault.Addr:X8}/{interpFault.Status:X} vs {s->AbortAddr:X8}/{s->AbortStatus:X}";
             }
@@ -211,7 +211,7 @@ public sealed unsafe partial class NativeJitTests
     public void NativeArm64DataAbortsMatchTheInterpreter(bool thumb, string words, AbortBase r0, int r0Offset, AbortBase sp, int spOffset, int abortAt)
     {
         using IArm64Runner sb = Arm64Runner.Create();
-        CheckAbortMatrix("arm64", (s, b) => RunArm64(sb, s, NativeArm64Compiler.Instance.Compile(b, sb.Stubs)!.NativeEntry), thumb, words, r0, r0Offset, sp, spOffset, abortAt);
+        CheckAbortMatrix("arm64", (s, b) => RunArm64(sb, s, NativeArm64Compiler.Instance.Compile(b, sb.Stubs)!.NativeEntry), thumb, words, r0, r0Offset, sp, spOffset, abortAt, statusBits: ComparedStatusBits);
     }
 
     /// <summary>

@@ -167,9 +167,8 @@ public sealed unsafe partial class NativeJitTests
         }
 
         const uint Hole = DataBase + DataSize;
-        // qemu-user's signal frame does not say whether the access was a write (WnR, the ESR record of a device's), and an
-        // unaligned doubleword faults at the 16 bytes around it there
-        uint statusBits = Arm64Runner.Native ? ~0x800u : ~0u, addressBits = Arm64Runner.Native ? ~15u : ~0u;
+        // under qemu-user an unaligned doubleword faults at the 16 bytes around it
+        uint statusBits = ComparedStatusBits, addressBits = Arm64Runner.Native ? ~15u : ~0u;
         var rng = new Random(seed);
         using var modes = new Arm64Modes(phoneModes || Arm64Emitter.NativeFlags, phoneModes || Arm64Emitter.StaticRegs);
         using var scope = new FaultMarkScope();

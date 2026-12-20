@@ -385,8 +385,15 @@ public sealed unsafe partial class NativeJitTests(GuestMemoryFixture fx, ITestOu
         public ulong[] D = new ulong[32];
         public byte[] Data = new byte[DataSize];
 
+        private static int s_states;
+
         public RandomState(Random rng)
         {
+            if (++s_states % 2048 == 0)
+            {
+                ProtectStrayPagesAgain();
+            }
+
             for (int r = 0; r < 15; r++)
             {
                 Regs[r] = rng.Next(6) == 0 ? (uint)rng.NextInt64() : rng.Next(5) == 0 ? (uint)rng.Next(-64, 64) : DataBase + 0x4000 + (uint)rng.Next(0x4000) * (rng.Next(2) == 0 ? 4u : 1u) % 0x7000;
@@ -400,6 +407,22 @@ public sealed unsafe partial class NativeJitTests(GuestMemoryFixture fx, ITestOu
             }
 
             rng.NextBytes(Data);
+        }
+
+        /// <summary>
+        /// Linux: once a test armed the guest window for host faults (<see cref="GuestMemory.ArmHostFaults"/>), each
+        /// unmapped page a random address touches is made read/write alone, two more host mappings in the inaccessible
+        /// rest. At the kernel's limit (vm.max_map_count, 65530) the fault handler's mprotect fails and the fault goes to
+        /// the runtime, which ends the process: Arm64BlocksMatchInterpreter (30,000 blocks, about five mappings each)
+        /// after the data abort tests. Protecting the pages again joins the mappings. Done when a state is made: before
+        /// any of the runs that are compared, since the pages read zeros afterwards.
+        /// </summary>
+        private static void ProtectStrayPagesAgain()
+        {
+            if (!OperatingSystem.IsWindows() && GuestMemory.Instance is { Primary._hostFaults: true } memory)
+            {
+                memory.ArmHostFaults(memory.Primary);
+            }
         }
 
         public void Apply(CpuState* s, bool thumb)
