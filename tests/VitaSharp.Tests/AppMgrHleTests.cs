@@ -72,7 +72,7 @@ public sealed class AppMgrHleTests(GuestMemoryFixture fixture) : IDisposable
     /// <summary>A retail game and a safe homebrew: the game class, neither a PSM nor a system program.</summary>
     private const ulong GameAuthorityId = 0x2100000000000001UL, SafeHomebrewAuthorityId = 0x2F00000000000002UL;
 
-    private const int ERR_NOT_ALLOWED = unchecked((int)0x80800009);
+    private const int ERR_NOT_ALLOWED = unchecked((int)0x80800009), ERR_INVALID_ARGUMENT = unchecked((int)0x80800001);
 
     /// <summary>
     /// FW 3.74 appmgr (the PSM case of its mount permission check, used by the syscall and by ksceAppMgrAppDataMountById):
@@ -186,6 +186,27 @@ public sealed class AppMgrHleTests(GuestMemoryFixture fixture) : IDisposable
         uint secondMeta = Alloc(16);
         Assert.Equal(0, Call<int>(second, "sceAppMgrAppDataMountById", 110, Str("PCSA00001"), secondMeta));
         Assert.Equal(ERR_NOT_ALLOWED, Call<int>(second, "sceAppMgrTrophyMount", 302, 0, Alloc(16)));
+    }
+
+    /// <summary>The shell's installer writes the metadata of the application it is installing (a copy from the PC, a
+    /// package) through mount 110 of "new", a folder it has just deleted: SceAppMgr 3.74 (0x81020600) takes any name and
+    /// makes the folder. A name that leaves the folder is still refused, and a path of 0x40 characters is too long.</summary>
+    [Fact]
+    public void TheInstallerMountsTheMetadataFolderOfTheApplicationItInstalls()
+    {
+        (AppMgr mgr, Emulator emu) = MakeAs(ShellAuthorityId);
+        string folder = FirmwareLayout.ApplicationMetadata.Host(_root, "new");
+        uint mp = Alloc(16);
+        Assert.False(Directory.Exists(folder));
+        Assert.Equal(0, Call<int>(mgr, "sceAppMgrAppDataMountById", 110, Str("new"), mp));
+        Assert.Equal("am110:", GuestMemory.ReadCString(mp, 16));
+        Assert.True(Directory.Exists(folder));
+        Assert.Equal(Path.Combine(folder, "param.sfo"), emu.Vfs.Resolve("am110:param.sfo"));
+        Assert.Equal(0, Call<int>(mgr, "sceAppMgrUmount", mp));
+
+        Assert.True(Call<int>(mgr, "sceAppMgrAppDataMountById", 110, Str("../app"), mp) < 0);
+        Assert.Equal(ERR_INVALID_ARGUMENT, Call<int>(mgr, "sceAppMgrAppDataMountById", 110, Str(new string('A', 52)), mp));
+        Assert.Equal(0, Call<int>(mgr, "sceAppMgrAppDataMountById", 110, Str(new string('A', 51)), mp));
     }
 
     /// <summary>The mounts a game uses are not touched by the check: FW 3.74 lets anyone mount 300 (an application's
