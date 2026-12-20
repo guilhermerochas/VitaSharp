@@ -205,6 +205,19 @@ public sealed class ContentManagerScreensTests
         Assert.Equal("press circle", Move(ContentManagerGoal.DeleteBackup, page));
     }
 
+    /// <summary>The page of a real run: it asks "Do you want to back up the data saved ..." and has a name to type where a
+    /// question has its button. The touch there opened the keyboard, over and over.</summary>
+    [Fact]
+    public void TheBackupsPageIsNotAQuestion()
+    {
+        (string, double, double)[] page = [("Back Up", 0.5, 0.117), ("Do you want to back up the data saved on the memory card", 0.494, 0.25), ("and in the system storage of this system to the connected", 0.48, 0.32),
+            ("File Size", 0.15, 0.607), ("95 GB", 0.556, 0.607), ("Free Space on Device", 0.24, 0.707), ("64 GB", 0.556, 0.707), ("Name", 0.13, 0.805), ("202612192139-01", 0.65, 0.805)];
+        (string, double, double)[] typing = [("Back Up", 0.5, 0.117), ("64 GB", 0.556, 0.288), ("Free Space on Device", 0.24, 0.288), ("Name", 0.13, 0.386), ("202612192139-011", 0.65, 0.386), ("Space", 0.5, 0.934)];
+        AssertTap(0.884, 0.941, Move(ContentManagerGoal.BackUp, page));
+        Assert.Equal("press circle", Move(ContentManagerGoal.BackUp, typing));
+        Assert.Equal("press circle", Move(ContentManagerGoal.DeleteBackup, page));
+    }
+
     [Fact]
     public void ABackupIsMarkedOnceAndDeleted()
     {

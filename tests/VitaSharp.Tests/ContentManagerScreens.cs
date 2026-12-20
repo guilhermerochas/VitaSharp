@@ -127,6 +127,11 @@ internal sealed partial class ContentManagerScreens(string pcName, string gameTi
             return Press("cancel?", "No", (0.34, 0.817));
         }
 
+        if (Has("back up the data saved"))
+        {
+            return null; // a page with a name to type and not a question: its button is at the bottom (Backup)
+        }
+
         if (Has("Do you want to") || (Has("already") && Has("overwrit")))
         {
             return Press("question", "Yes", (0.66, 0.817));
@@ -253,9 +258,15 @@ internal sealed partial class ContentManagerScreens(string pcName, string gameTi
             return null;
         }
 
-        if (Has("Backs up the data saved"))
+        // the keyboard of the page's name covers its button
+        if (Has("Free Space on Device") && !Has("back up the data saved"))
         {
-            return goal == ContentManagerGoal.BackUp ? Press("back up", "Back Up", s_copy) : Press("back up, not wanted now", "circle");
+            return Press("the keyboard over the backup's page", "circle");
+        }
+
+        if (Has("Backs up the data saved") || Has("back up the data saved"))
+        {
+            return goal == ContentManagerGoal.BackUp ? Touch("back up", s_copy) : Press("back up, not wanted now", "circle");
         }
 
         if (Has("There are no backup files"))
