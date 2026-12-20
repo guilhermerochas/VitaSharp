@@ -173,7 +173,9 @@ public sealed class LibretroFFmpegTests : IDisposable
             done
 
             """);
-        (int exitCode, string output) = Run(PrepushCheckTests.Bash()!, tools, Path.Combine(Build, "build-ffmpeg.sh"));
+        // Git for Windows' bash puts its own folders, with a real curl, before the ones it was given: the script's shell sets it
+        (int exitCode, string output) = Run(PrepushCheckTests.Bash()!, null,
+            "-c", "PATH=\"$PWD/tools:$PATH\" exec bash \"$0\"", Path.Combine(Build, "build-ffmpeg.sh"));
         Assert.NotEqual(0, exitCode);
         Assert.Contains("has SHA-256", output, StringComparison.Ordinal);
         Assert.False(Directory.Exists(Path.Combine(_root, "third_party", "ffmpeg-static", Version)));
