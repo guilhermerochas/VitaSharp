@@ -54,10 +54,13 @@ internal sealed class ShaderPathTimes(double stalledFrameMs)
     /// <summary>Frames a new shader stalled for the limit or more.</summary>
     public int StalledFrames => _stalledFrames;
 
-    /// <summary>A shader was translated (any thread).</summary>
-    public void CountShader(GeneratedShader shader)
+    /// <summary>A shader was translated (any thread) in <paramref name="translateTicks"/>; <paramref name="gpuThread"/>: the GPU
+    /// thread translated it itself, during the game, instead of a shader worker.</summary>
+    public void CountShader(GeneratedShader shader, long translateTicks = 0, bool gpuThread = false)
     {
         Interlocked.Increment(ref _shaders);
+        _ = translateTicks;
+        _ = gpuThread;
         if (shader.Spirv != null)
         {
             Interlocked.Increment(ref _direct);

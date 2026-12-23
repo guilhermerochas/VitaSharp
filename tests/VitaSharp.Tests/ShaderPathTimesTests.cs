@@ -79,4 +79,26 @@ public sealed class ShaderPathTimesTests
 
         Assert.StartsWith("shader path: direct (1 direct, 3 not translated: instruction VLDST + texture read 2, texture read 1), ", times.Describe());
     }
+
+    /// <summary>The F8 description says how many shaders the GPU thread translated itself during the game (the frame waited
+    /// for each one) and how long the slowest translation took, wherever it ran: an Android stutter from translating during
+    /// play shows up here.</summary>
+    [Fact]
+    public void TheSlowestTranslationAndTheOnesOnTheGpuThreadAreDescribed()
+    {
+        var times = new ShaderPathTimes(16.7);
+        times.CountShader(new GeneratedShader { IsVertex = false, Spirv = [] }, Ticks(2), gpuThread: false);
+        times.CountShader(new GeneratedShader { IsVertex = true, Spirv = [] }, Ticks(7.5), gpuThread: true);
+        times.CountShader(new GeneratedShader { IsVertex = false, Spirv = [] }, Ticks(1), gpuThread: true);
+
+        Assert.Contains("; worst translation 7.50 ms, 2 translated on the GPU thread;", times.Describe());
+    }
+
+    [Fact]
+    public void ASessionWithoutTranslationsHasNoWorstOne()
+    {
+        var times = new ShaderPathTimes(16.7);
+
+        Assert.Contains("; worst translation 0.00 ms, 0 translated on the GPU thread;", times.Describe());
+    }
 }

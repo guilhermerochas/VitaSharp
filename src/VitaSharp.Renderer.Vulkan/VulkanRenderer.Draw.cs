@@ -421,7 +421,7 @@ public sealed unsafe partial class VulkanRenderer
             FrameLedger.Add(background ? FrameLedger.Cat.BgShaderTranslate : FrameLedger.Cat.ShaderTranslate, tc - tg);
             built = new ShaderBuildTimes(tg, tc);
             byte[]? spv = _referenceSpirv?.Invoke(program, hints, gen) ?? gen.Spirv;
-            _shaderPath.CountShader(gen);
+            _shaderPath.CountShader(gen, tc - tg, gpuThread: !background);
             if (gen.Spirv != null)
             {
                 TranslatedShaders.Add();
