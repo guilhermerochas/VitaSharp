@@ -91,7 +91,7 @@ public sealed class ShaderPathTimesTests
         times.CountShader(new GeneratedShader { IsVertex = true, Spirv = [] }, Ticks(7.5), gpuThread: true);
         times.CountShader(new GeneratedShader { IsVertex = false, Spirv = [] }, Ticks(1), gpuThread: true);
 
-        Assert.Contains("; worst translation 7.50 ms, 2 translated on the GPU thread;", times.Describe());
+        Assert.Contains("; translator per shader p50 2.00 ms, p90 7.50 ms, worst 7.50 ms; 2 translated on the GPU thread, 1 by the shader workers;", times.Describe());
     }
 
     [Fact]
@@ -99,6 +99,6 @@ public sealed class ShaderPathTimesTests
     {
         var times = new ShaderPathTimes(16.7);
 
-        Assert.Contains("; worst translation 0.00 ms, 0 translated on the GPU thread;", times.Describe());
+        Assert.Contains("; translator per shader p50 0.00 ms, p90 0.00 ms, worst 0.00 ms; 0 translated on the GPU thread, 0 by the shader workers;", times.Describe());
     }
 }
