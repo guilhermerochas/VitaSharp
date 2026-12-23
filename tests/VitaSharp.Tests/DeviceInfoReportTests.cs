@@ -167,6 +167,26 @@ public sealed class DeviceInfoReportTests(GuestMemoryFixture fixture) : IDisposa
         Assert.Equal((ulong?)DeviceCapacity.ClusterSize, DeviceUsage.Of(folder));
     }
 
+    /// <summary>What the system software was told and the counts of the devices' files end with the session: the next
+    /// one (Android and the test host run them one after another in a process) counts its own devices again, and its
+    /// F8 capture does not tell the used space an ended session was given.</summary>
+    [Fact]
+    public void TheCountsAndWhatTheSystemWasToldEndWithTheSession()
+    {
+        string folder = _harness.Emu.Vfs.Resolve("ur0:")!;
+        Directory.CreateDirectory(folder);
+        File.WriteAllBytes(Path.Combine(folder, "a.bin"), new byte[1]);
+        _harness.Emu.IsSystemProgram = true;
+        Assert.Equal(0, Call(_harness.Module<IoFileMgr>(), "sceIoDevctl", "ur0:", 0x3001, 0u, 0u, FilledBlock(), 0x18u));
+        Assert.True(DeviceUsage.Keeps(folder));
+        Assert.Contains("ur0: ", DeviceCapacity.SystemLine(), StringComparison.Ordinal);
+
+        _harness.Emu.Dispose();
+
+        Assert.False(DeviceUsage.Keeps(folder));
+        Assert.Equal("storage for the system software: not asked", DeviceCapacity.SystemLine());
+    }
+
     /// <summary>What a memory card keeps for itself: in its capacity, and not in its free space. backup_restore 3.74 takes
     /// ux0:'s used space as capacity - (free + 32 MiB), and nothing more for ur0:.</summary>
     private const ulong CardReserve = 32UL << 20;
