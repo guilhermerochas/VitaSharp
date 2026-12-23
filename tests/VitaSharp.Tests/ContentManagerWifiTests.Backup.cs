@@ -155,6 +155,28 @@ public sealed partial class ContentManagerWifiTests
         Assert.EndsWith("; last copy: system backup to the console", lineOfTheRestore);
     });
 
+    /// <summary>The capture tells which file of a backup went last and which part of it, each way: a backup or a restore
+    /// that stops in the middle says where (the object's number, never its name).</summary>
+    [Fact]
+    public Task TheCaptureTellsTheLastPartOfABackupFile() => WithPcFolderAsync(async folder =>
+    {
+        byte[] content = RandomNumberGenerator.GetBytes((BackupBlock * 2) + 0x10);
+        string written = "", read = "";
+        uint number = 0;
+        await WithBackupConsoleAsync(folder, console =>
+        {
+            Assert.True(BinaryPrimitives.ReadUInt64LittleEndian(console.Request(MtpInitiator.EventStorageSize, null, ContentManagerLibrary.SystemBackups).Sent.AsSpan(8)) > 0);
+            uint temporary = console.Operate(CreateFolder, ContentManagerLibrary.SystemBackups, "tmp");
+            number = console.Operate(CreateFile, temporary, BackupName + ".psvmd");
+            console.Write(number, content);
+            written = Line;
+            Assert.Equal(content, console.Read(number, content.Length));
+            read = Line;
+        });
+        Assert.EndsWith($"; last part: object 0x{number:X}, 0x10 bytes at 0x10000; last copy: system backup from the console", written);
+        Assert.EndsWith($"; last part: object 0x{number:X}, 0x8000 bytes at 0x10000; last copy: system backup to the console", read);
+    });
+
     /// <summary>A backup is deleted file by file and then its folder; another one stays.</summary>
     [Fact]
     public Task ADeletedBackupIsGoneAndTheOtherStays() => WithPcFolderAsync(async folder =>
