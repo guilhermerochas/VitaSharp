@@ -13,6 +13,10 @@ public sealed class ThemeLinkQuestions
     /// <summary>Whether to replace the installed theme with this title.</summary>
     public required Func<string, Task<bool>> Replace { get; init; }
 
+    /// <summary>Told that the link's theme is installed already, the same version with the same files, before anything
+    /// is downloaded; true downloads and installs it again. Null: no check before the download.</summary>
+    public Func<string, Task<bool>>? AlreadyInstalled { get; init; }
+
     /// <summary>Told what the Vita System will not show of the theme just installed.</summary>
     public Action<string>? Warn { get; init; }
 
