@@ -34,6 +34,10 @@ internal sealed class ShaderPathTimes(double stalledFrameMs)
     private readonly long _driverBefore = DriverTicks();
     private int _shaders;
 
+    // the slowest single translation, and the translations the GPU thread ran itself while the frame waited
+    private long _worstTranslateTicks;
+    private int _gpuThreadShaders;
+
     // the shaders with a module, and why the others have none
     private int _direct;
     private long _directTicks;
@@ -59,8 +63,23 @@ internal sealed class ShaderPathTimes(double stalledFrameMs)
     public void CountShader(GeneratedShader shader, long translateTicks = 0, bool gpuThread = false)
     {
         Interlocked.Increment(ref _shaders);
-        _ = translateTicks;
-        _ = gpuThread;
+        if (gpuThread)
+        {
+            Interlocked.Increment(ref _gpuThreadShaders);
+        }
+
+        long worst = Interlocked.Read(ref _worstTranslateTicks);
+        while (translateTicks > worst)
+        {
+            long seen = Interlocked.CompareExchange(ref _worstTranslateTicks, translateTicks, worst);
+            if (seen == worst)
+            {
+                break;
+            }
+
+            worst = seen;
+        }
+
         if (shader.Spirv != null)
         {
             Interlocked.Increment(ref _direct);
@@ -124,7 +143,8 @@ internal sealed class ShaderPathTimes(double stalledFrameMs)
         double driver = Ms(DriverTicks() - _driverBefore);
         int each = Math.Max(1, shaders);
         string session = string.Create(CultureInfo.InvariantCulture,
-            $"shader path: {DescribePath()}; translate {translate:F2} ms ({translate / each:F2}/shader), {shaders} shaders, driver pipelines {driver:F1} ms (all threads)");
+            $"shader path: {DescribePath()}; translate {translate:F2} ms ({translate / each:F2}/shader), {shaders} shaders, driver pipelines {driver:F1} ms (all threads)"
+            + $"; worst translation {Ms(Interlocked.Read(ref _worstTranslateTicks)):F2} ms, {Volatile.Read(ref _gpuThreadShaders)} translated on the GPU thread");
         string stalls = string.Create(CultureInfo.InvariantCulture, $"; frames stalled >= {stalledFrameMs} ms by a new shader: {_stalledFrames}");
         return _stalledFrames == 0 ? session + stalls : session + stalls + string.Create(CultureInfo.InvariantCulture, $", {Ms(_stalled.Total):F0} ms: ") + _stalled.Describe();
     }
