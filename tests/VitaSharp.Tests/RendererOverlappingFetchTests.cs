@@ -122,6 +122,15 @@ public sealed class RendererOverlappingFetchTests(GuestMemoryFixture fx)
         Assert.False(large.Path?.StartsWith("undefined", StringComparison.Ordinal) == true, $"{c.Name}: reported {large.Path}");
     }
 
+    /// <summary>The F8 draws.txt line of a draw drawn piece by piece names its pieces, and says when it is a large one.</summary>
+    [Fact]
+    public void TheFetchLineNamesThePiecesOfASplitDraw()
+    {
+        Assert.Equal("[fetch] id=7 pieces=4", VulkanRenderer.FetchPiecesLine(7, 4));
+        Assert.Equal("[fetch] id=7 pieces=256", VulkanRenderer.FetchPiecesLine(7, 256));
+        Assert.Equal("[fetch] id=9 pieces=300 (large: past 256, a barrier between every two)", VulkanRenderer.FetchPiecesLine(9, 300));
+    }
+
     /// <summary>The device features that order a draw's reads of its own colour, all masked.</summary>
     private const string NoOrderedReadFeatures = "-RasterizationOrderColor,-FragmentShaderPixelInterlock,-FragmentShaderSampleInterlock";
 
