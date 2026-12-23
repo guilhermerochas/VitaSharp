@@ -1,5 +1,7 @@
+using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Input;
+using Avalonia.Interactivity;
 using Avalonia.Threading;
 using VitaSharp.Core.Boot;
 using VitaSharp.Core.Localization;
@@ -181,18 +183,35 @@ public sealed class LauncherLiveAreaCloseTests : IDisposable
     public void EscWithTheOverlayOpenClosesTheLiveAreaAndTheOverlay()
     {
         // the launcher's window sees Esc first (a tunnelling handler) and takes its overlay down with the LiveArea
-        (MainWindow main, ShellView shell, _) = OpenLiveArea();
+        // (the shell is not asked: no LiveAreaClosed, no sound, as before); the log says it closed and how
+        (MainWindow main, ShellView shell, Func<int> closed) = OpenLiveArea();
         LiveAreaView liveArea = shell.LiveArea!;
-        liveArea.RaiseEvent(new KeyEventArgs
+        List<string> lines = InfoLinesOnce(() => liveArea.RaiseEvent(new KeyEventArgs
         {
             RoutedEvent = InputElement.KeyDownEvent,
             Source = liveArea,
             Key = Key.Escape,
-        });
+        }));
         Pump();
 
         Assert.Null(shell.LiveArea);
         Assert.False(main.LiveAreaOverlayVisibleForTests);
+        Assert.Equal(0, closed());
+        Assert.Single(lines, l => l == $"shell: LiveArea closed via=overlay-esc app={TitleId} overlay=True");
+    }
+
+    [Fact]
+    public void TheOverlayCloseButtonClosesTheLiveAreaAndSaysSo()
+    {
+        (MainWindow main, ShellView shell, Func<int> closed) = OpenLiveArea();
+        Button button = main.LiveAreaOverlayCloseButtonForTests!;
+        List<string> lines = InfoLinesOnce(() => button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)));
+        Pump();
+
+        Assert.Null(shell.LiveArea);
+        Assert.False(main.LiveAreaOverlayVisibleForTests);
+        Assert.Equal(0, closed());
+        Assert.Single(lines, l => l == $"shell: LiveArea closed via=overlay-x app={TitleId} overlay=True");
     }
 
     [Fact]

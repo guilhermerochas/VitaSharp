@@ -81,6 +81,7 @@ public sealed partial class MainWindow : Window
     internal Process? RunningProcessForTests => _running;
     internal void OpenLiveAreaForTests(GameEntry g) => OpenLiveArea(g);
     internal bool LiveAreaOverlayVisibleForTests => _overlay.IsVisible;
+    internal Button? LiveAreaOverlayCloseButtonForTests => _overlay.Children.OfType<Button>().FirstOrDefault();
     /// <summary>Opens the game page's "Pastas" menu (ui-render).</summary>
     internal void ShowGameFoldersForTests()
     {
