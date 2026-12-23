@@ -34,8 +34,8 @@ internal sealed class ShaderPathTimes(double stalledFrameMs)
     private readonly long _driverBefore = DriverTicks();
     private int _shaders;
 
-    // the slowest single translation, and the translations the GPU thread ran itself while the frame waited
-    private long _worstTranslateTicks;
+    // each translation's time (p50, p90, worst), and the translations the GPU thread ran itself while the frame waited
+    private readonly List<long> _translateTicks = [];
     private int _gpuThreadShaders;
 
     // the shaders with a module, and why the others have none
@@ -68,16 +68,10 @@ internal sealed class ShaderPathTimes(double stalledFrameMs)
             Interlocked.Increment(ref _gpuThreadShaders);
         }
 
-        long worst = Interlocked.Read(ref _worstTranslateTicks);
-        while (translateTicks > worst)
+        // once per new shader, never per draw: the lock costs nothing next to the translation
+        lock (_translateTicks)
         {
-            long seen = Interlocked.CompareExchange(ref _worstTranslateTicks, translateTicks, worst);
-            if (seen == worst)
-            {
-                break;
-            }
-
-            worst = seen;
+            _translateTicks.Add(translateTicks);
         }
 
         if (shader.Spirv != null)
@@ -144,10 +138,28 @@ internal sealed class ShaderPathTimes(double stalledFrameMs)
         int each = Math.Max(1, shaders);
         string session = string.Create(CultureInfo.InvariantCulture,
             $"shader path: {DescribePath()}; translate {translate:F2} ms ({translate / each:F2}/shader), {shaders} shaders, driver pipelines {driver:F1} ms (all threads)"
-            + $"; worst translation {Ms(Interlocked.Read(ref _worstTranslateTicks)):F2} ms, {Volatile.Read(ref _gpuThreadShaders)} translated on the GPU thread");
+            + $"; {DescribeEachTranslation()}");
         string stalls = string.Create(CultureInfo.InvariantCulture, $"; frames stalled >= {stalledFrameMs} ms by a new shader: {_stalledFrames}");
         return _stalledFrames == 0 ? session + stalls : session + stalls + string.Create(CultureInfo.InvariantCulture, $", {Ms(_stalled.Total):F0} ms: ") + _stalled.Describe();
     }
+
+    /// <summary>The translator's time per shader (nearest-rank p50 and p90, and the worst) and where the translations ran:
+    /// one translated on the GPU thread held its frame (the stutter of translating during play).</summary>
+    private string DescribeEachTranslation()
+    {
+        long[] sorted;
+        lock (_translateTicks)
+        {
+            sorted = [.. _translateTicks];
+        }
+
+        Array.Sort(sorted);
+        int gpuThread = Volatile.Read(ref _gpuThreadShaders);
+        return string.Create(CultureInfo.InvariantCulture,
+            $"translator per shader p50 {Ms(Rank(sorted, 50)):F2} ms, p90 {Ms(Rank(sorted, 90)):F2} ms, worst {Ms(Rank(sorted, 100)):F2} ms; {gpuThread} translated on the GPU thread, {sorted.Length - gpuThread} by the shader workers");
+    }
+
+    private static long Rank(long[] sorted, int percent) => sorted.Length == 0 ? 0 : sorted[Math.Max(0, ((sorted.Length * percent) + 99) / 100 - 1)];
 
     private static long Overlap(long start, long end, long waitStart, long waitEnd) => Math.Max(0, Math.Min(end, waitEnd) - Math.Max(start, waitStart));
 
