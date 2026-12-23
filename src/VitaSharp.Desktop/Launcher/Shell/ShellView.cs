@@ -112,10 +112,28 @@ public sealed class ShellView : Panel, IDisposable
     /// says which, for the log and the F8 capture). Sound, removal, then <see cref="LiveAreaClosed"/>, once.</summary>
     void NotifyLiveAreaClosed(string via)
     {
-        string titleId = _liveArea?.App.TitleId ?? "";
-        Log.Info($"shell: LiveArea closed via={via} app={titleId} overlay={InOverlay}");
+        LogLiveAreaClosed(via);
         CloseLiveArea(sound: true);
         LiveAreaClosed?.Invoke();
+    }
+
+    /// <summary>The launcher takes its overlay down (its Esc, its X button, another page, a launch): the open LiveArea
+    /// closes without sound and without <see cref="LiveAreaClosed"/>, as before; only the log line is new.</summary>
+    internal void CloseLiveAreaFromLauncher(string via)
+    {
+        if (_liveArea == null)
+        {
+            return;
+        }
+
+        LogLiveAreaClosed(via);
+        CloseLiveArea(sound: false);
+    }
+
+    void LogLiveAreaClosed(string via)
+    {
+        string titleId = _liveArea?.App.TitleId ?? "";
+        Log.Info($"shell: LiveArea closed via={via} app={titleId} overlay={InOverlay}");
     }
 
     /// <summary>A game started or stopped: BGM and controller polling pause while it runs.</summary>
