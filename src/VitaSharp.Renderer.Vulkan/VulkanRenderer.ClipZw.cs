@@ -305,7 +305,5 @@ public sealed unsafe partial class VulkanRenderer
         }
 
         _clipZwModules.Clear();
-        _clipZwCompiler?.Dispose();
-        _clipZwCompiler = null;
     }
 }

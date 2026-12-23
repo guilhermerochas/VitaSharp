@@ -46,7 +46,13 @@ internal sealed unsafe class GlslCompiler(OptimizationLevel level = Optimization
         catch (Exception e) when (e is FileNotFoundException or DllNotFoundException or BadImageFormatException)
         {
             string[] system = ["libshaderc.so.1", "libshaderc.so", "libshaderc_shared.so.1", "/opt/homebrew/lib/libshaderc_shared.dylib", "/usr/local/lib/libshaderc_shared.dylib"];
-            return LoadFirst(system) ?? throw e;
+            Shaderc? installed = LoadFirst(system);
+            if (installed == null)
+            {
+                throw;
+            }
+
+            return installed;
         }
     }
 

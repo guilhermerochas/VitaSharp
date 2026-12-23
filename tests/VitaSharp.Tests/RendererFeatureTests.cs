@@ -65,11 +65,8 @@ public sealed class RendererFeatureTests(GuestMemoryFixture fx)
             }
             // the shaders went to the disk cache, which the later renderers read back
             Assert.NotEmpty(Directory.EnumerateFiles(cache, "*", SearchOption.AllDirectories));
-            if (direct)
-            {
-                Assert.True(new FileInfo(Path.Combine(cache, "titles", Title, "shaders.pack")) is { Exists: true, Length: > 0 });
-                Assert.Empty(Directory.EnumerateFiles(cache, "*.spv"));
-            }
+            Assert.True(new FileInfo(Path.Combine(cache, "titles", Title, "shaders.pack")) is { Exists: true, Length: > 0 });
+            Assert.Empty(Directory.EnumerateFiles(cache, "*.spv"));
         }
         finally
         {

@@ -1,4 +1,5 @@
 using VitaSharp.Core.Gxm.Shader;
+using static VitaSharp.Tests.TextureReadPrograms;
 
 namespace VitaSharp.Tests;
 
