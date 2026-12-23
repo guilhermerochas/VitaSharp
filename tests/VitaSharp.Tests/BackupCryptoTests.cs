@@ -99,6 +99,25 @@ public sealed class BackupCryptoTests(GuestMemoryFixture fixture) : IDisposable
         Assert.Equal(Invalid, Hash(input, 0, 0x40, 0, 0)); // neither a digest nor a state to write
     }
 
+    /// <summary>A part that is not whole blocks leaves its last bytes out of the state, which has no room for them: the
+    /// module's last block does so and never goes on from it. A hash that would go on from such a state is refused and
+    /// says why, instead of a digest without those bytes; one that goes on from whole blocks gives the digest of all.</summary>
+    [Fact]
+    public void AHashDoesNotGoOnFromAPartOfABlock()
+    {
+        byte[] message = RandomNumberGenerator.GetBytes(100);
+        uint input = Bytes(message), digest = _harness.Alloc(DigestSize), state = _harness.Alloc(StateSize), whole = _harness.Alloc(StateSize);
+        Assert.Equal(0, Hash(input, 0, 100, state, KeepState));
+        AssertWarned("sceSblDmac5HashTransform: SHA-256 in parts refused (flags 0x800, size 0x40, input set, digest set, state set): its state was saved with 0x24 bytes of a block not hashed",
+            () => Hash(input, digest, 0x40, state, FromState));
+        AssertWarned("sceSblDmac5HashTransform: SHA-256 in parts refused (flags 0xC00, size 0x40, input set, digest NULL, state set): its state was saved with 0x24 bytes of a block not hashed",
+            () => Hash(input, 0, 0x40, state, FromState | KeepState));
+
+        Assert.Equal(0, Hash(input, 0, 0x40, whole, KeepState));
+        Assert.Equal(0, Hash(input + 0x40, digest, 100 - 0x40, whole, FromState));
+        Assert.Equal(SHA256.HashData(message), GuestMemory.ReadSpan(digest, (int)DigestSize).ToArray());
+    }
+
     /// <summary>The first 16 bytes of a backup are its random vector, ciphered too; the blocks after it go on from the
     /// last one, and the same key gives the file back.</summary>
     [Fact]
