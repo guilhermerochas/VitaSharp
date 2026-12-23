@@ -655,6 +655,8 @@ public sealed partial class Ctrl : HleModule
             }
 
             _psDown = ps;
+            // POWER reaches the shell as ScePower's events (Kernel.SystemPower), not as a controller bit
+            s.Buttons &= ~VitaButtons.PowerButton;
             delivered = Emu.IsForeground || Emu.Vita.ButtonsClaimedByShell() ? s : ShellInBackgroundState(s);
         }
         else

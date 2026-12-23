@@ -900,9 +900,11 @@ public sealed partial class VitaSystem
         121, 71, 67, 63, 59, 56, 53, 50, 47, 45, 43, 41, 39, 37, 35, 33, 31, 29, 27, 25, 23, 21, 19, 17, 15, 13, 11, 9, 7, 5, 3,
     ];
 
-    /// <summary>The output gain of system volume <paramref name="volume"/> (0..30), relative to volume 30 (the full level
-    /// here): the codec's table (<see cref="s_codecAttenuation"/>) taking one register step as 1 dB (approximate: the
-    /// step size of the codec is not read from the firmware), 0 silent. 20 = -20 dB, 10 = -40 dB.</summary>
+    /// <summary>The output gain of system volume <paramref name="volume"/> (0..30), relative to
+    /// <paramref name="startVolume"/> (the volume the shell started with: the level heard before, gain 1): below it the
+    /// codec's table (<see cref="s_codecAttenuation"/>), one register step taken as 1 dB; at or above it 1 (never louder
+    /// than before); 0 silent. The codec's step size is not in the firmware read here (the chip is not named), so the
+    /// start is not attenuated: the level is relative to the start, the codec step unknown.</summary>
     public static float GainOfSystemVolume(int volume, int startVolume)
     {
         if (volume <= 0)
@@ -910,8 +912,26 @@ public sealed partial class VitaSystem
             return 0f;
         }
 
-        int steps = s_codecAttenuation[Math.Min(volume, 30)] - s_codecAttenuation[30];
+        if (startVolume < 0)
+        {
+            return 1f;
+        }
+
+        int steps = s_codecAttenuation[Math.Min(volume, 30)] - s_codecAttenuation[Math.Clamp(startVolume, 0, 30)];
+        if (steps <= 0)
+        {
+            return 1f;
+        }
+
         return MathF.Pow(10f, -steps / 20f);
+    }
+
+    /// <summary>Puts back the system volume of a save state (-1: none, the full level).</summary>
+    internal void RestoreSystemVolume(int volume, int startVolume)
+    {
+        SystemVolume = volume;
+        StartVolume = startVolume;
+        SystemVolumeGain = volume < 0 ? 1f : GainOfSystemVolume(volume, startVolume);
     }
 
     /// <summary>SceAVConfig sets the system volume (0..30) the output follows.</summary>
@@ -930,7 +950,7 @@ public sealed partial class VitaSystem
         SystemVolume = volume;
         SystemVolumeGain = GainOfSystemVolume(volume, StartVolume);
         Log.Info(string.Create(System.Globalization.CultureInfo.InvariantCulture,
-            $"[avconfig] system volume {volume}/30 (output gain {SystemVolumeGain:0.####}, codec table with 1 dB steps: approximate) by {by}"));
+            $"[avconfig] system volume {volume}/30 (output gain {SystemVolumeGain:0.####} relative to the start {StartVolume}, codec step unknown) by {by}"));
     }
     /// <summary>The process holding the audio output alone (sceAppMgrAcquireSoundOutExclusive2/3), -1 none.</summary>
     public int SoundOutExclusiveOwner = -1;

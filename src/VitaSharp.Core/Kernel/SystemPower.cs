@@ -130,9 +130,16 @@ public sealed partial class SystemPower : IDisposable
     /// <summary>Whether the firmware's shell runs (the system sets it when it starts the poller; a test sets it).</summary>
     public Func<bool>? ShellRunning { get; set; }
 
-    /// <summary>One sample of the host's buttons (the poller's, or a test's with its own clock).</summary>
+    /// <summary>One sample of the host's buttons (the poller's, or a test's with its own clock). The host's POWER key
+    /// reaches the button thread only while the firmware's shell runs (its display off, power menu and power off); a
+    /// game booted on its own keeps the key without effect, so a press never suspends it nor a hold ends it.</summary>
     public void OnHostButtons(VitaButtons buttons, long nowUs)
     {
+        if ((buttons & VitaButtons.PowerButton) != 0 && ShellRunning?.Invoke() != true)
+        {
+            buttons &= ~VitaButtons.PowerButton;
+        }
+
         OnButtons(buttons, nowUs);
     }
 
