@@ -12,7 +12,7 @@ namespace VitaSharp.Tests;
 [Collection("guest")]
 public sealed partial class ShaderPathReportTests(GuestMemoryFixture fx)
 {
-    [GeneratedRegex(@"shader path: direct \(2 direct, 0 not translated\), direct emit ([\d.]+) ms \([\d.]+/shader, in translate\); translate ([\d.]+) ms \(([\d.]+)/shader\), (\d+) shaders, driver pipelines ([\d.]+) ms \(all threads\); frames stalled >= 16\.7 ms by a new shader: \d+")]
+    [GeneratedRegex(@"shader path: direct \(2 direct, 0 not translated\), direct emit ([\d.]+) ms \([\d.]+/shader, in translate\); translate ([\d.]+) ms \(([\d.]+)/shader\), (\d+) shaders, driver pipelines ([\d.]+) ms \(all threads\); translator per shader p50 [\d.]+ ms, p90 [\d.]+ ms, worst ([\d.]+) ms; (\d+) translated on the GPU thread, (\d+) by the shader workers; frames stalled >= 16\.7 ms by a new shader: \d+")]
     private static partial Regex ShaderPathText();
 
     [SoftwareVulkanFact]
@@ -102,7 +102,9 @@ public sealed partial class ShaderPathReportTests(GuestMemoryFixture fx)
         Match match = ShaderPathText().Match(text);
         Assert.True(match.Success, "no shader path split in: " + text);
         Assert.Equal("2", match.Groups[4].Value);
-        foreach (int group in new[] { 2, 3, 5 })
+        // the two shaders are counted once, on the GPU thread or by a worker
+        Assert.Equal(2, int.Parse(match.Groups[7].Value, CultureInfo.InvariantCulture) + int.Parse(match.Groups[8].Value, CultureInfo.InvariantCulture));
+        foreach (int group in new[] { 2, 3, 5, 6 })
         {
             Assert.True(double.Parse(match.Groups[group].Value, CultureInfo.InvariantCulture) > 0, match.Value);
         }
