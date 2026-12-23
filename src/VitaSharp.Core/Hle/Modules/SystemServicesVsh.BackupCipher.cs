@@ -1,6 +1,7 @@
 using System.Buffers.Binary;
 using System.Security.Cryptography;
 using VitaSharp.Core.Memory;
+using VitaSharp.Core.Util;
 
 namespace VitaSharp.Core.Hle.Modules;
 
@@ -23,16 +24,19 @@ public sealed partial class SystemServicesVsh
     {
         if (!Sbl)
         {
+            Log.Warn("sceSblDmac5EncDecKeyGen: refused, the caller is not a program of the system");
             return SBL_ERR_PERM;
         }
 
         if (param == 0)
         {
+            Log.Warn("sceSblDmac5EncDecKeyGen: refused, no parameters (NULL)");
             return Security.SCE_SBL_ERROR_INVALID_ARGUMENT;
         }
 
         if (command is not (Dmac5CommandEncryptCbc or Dmac5CommandDecryptCbc))
         {
+            Log.Warn($"sceSblDmac5EncDecKeyGen: command 0x{command:X} is not one of the backups' (9 encrypt, 0xA decrypt)");
             return KERNEL_ERR_UNSUP;
         }
 
@@ -42,6 +46,9 @@ public sealed partial class SystemServicesVsh
         bool knownSize = keyBits is 0x80 or 0xC0 or 0x100;
         if (source == 0 || destination == 0 || key == 0 || vector == 0 || !knownKeyId || !knownSize || (size & 0xF) != 0 || size > int.MaxValue)
         {
+            // a backup the Content Manager says it could not make or restore: what the module asked for
+            Log.Warn($"sceSblDmac5EncDecKeyGen: refused (key id 0x{keyId:X}, key of {keyBits} bits, size 0x{size:X}, input {SetOrNull(source)}, "
+                     + $"output {SetOrNull(destination)}, key {SetOrNull(key)}, IV {SetOrNull(vector)})");
             return Security.SCE_SBL_ERROR_INVALID_ARGUMENT;
         }
 
@@ -49,6 +56,9 @@ public sealed partial class SystemServicesVsh
         Dmac5Cipher(source, destination, size, keyId == 0 ? given : DeriveKey(given, keyId), vector, Dmac5Mode.Cbc, command == Dmac5CommandEncryptCbc);
         return 0;
     }
+
+    /// <summary>Whether an address of the log's line is given; never the address itself.</summary>
+    internal static string SetOrNull(uint address) => address == 0 ? "NULL" : "set";
 
     /// <summary>The emulator's own derivation: the same size as the key given, and different for each key id.</summary>
     private static byte[] DeriveKey(byte[] given, uint keyId)

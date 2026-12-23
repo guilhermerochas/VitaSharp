@@ -190,6 +190,16 @@ public sealed class DeviceInfoReportTests(GuestMemoryFixture fixture) : IDisposa
         Assert.Contains($"ur0: {used} bytes used (its files counted)", line, StringComparison.Ordinal);
     }
 
+    /// <summary>While a big library is still being counted, the system software gets the host drive's numbers: the capture
+    /// says so, and the used space that gave (a backup then asks the PC for that much).</summary>
+    [Fact]
+    public void TheCaptureTellsWhenTheFilesWereNotCountedYet()
+    {
+        Assert.Equal("ux0: its files not counted yet: the host drive's numbers were given (7516188672 bytes used)",
+            DeviceCapacity.Told("ux0:", null, s_drive.Total, s_drive.Free));
+        Assert.Equal("ux0: 12288 bytes used (its files counted)", DeviceCapacity.Told("ux0:", 12288, s_drive.Total, s_drive.Free));
+    }
+
     /// <summary>A device without a folder yet is empty.</summary>
     [Fact]
     public void AMissingFolderTakesNothing()

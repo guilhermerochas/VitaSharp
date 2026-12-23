@@ -44,13 +44,33 @@ public static class DeviceCapacity
     public static (ulong Total, ulong Free) ForTheSystem(string device, string hostFolder)
     {
         (ulong total, ulong free) = Of(hostFolder);
-        if (DeviceUsage.Of(hostFolder) is not { } used)
+        ulong? counted = DeviceUsage.Of(hostFolder);
+        s_toTheSystem[device] = Told(device, counted, total, free);
+        if (counted is not { } used)
         {
             return (total, free);
         }
 
         bool reserved = device.StartsWith("ux0:", StringComparison.Ordinal) && free > CardReserve;
         return (free + used + (reserved ? CardReserve : 0), free);
+    }
+
+    /// <summary>The last used space each device gave the system software (<see cref="ForTheSystem"/>), for the F8 capture.</summary>
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> s_toTheSystem = new(StringComparer.Ordinal);
+
+    /// <summary>What the system software was told of a device: the bytes its files take, or, while they are not counted,
+    /// what the host drive's numbers leave as used.</summary>
+    internal static string Told(string device, ulong? counted, ulong total, ulong free) => counted is { } used
+        ? $"{device} {used} bytes used (its files counted)"
+        : $"{device} its files not counted yet: the host drive's numbers were given ({total - free} bytes used)";
+
+    /// <summary>context.txt's line: the used space the system software was last given for each device it asked about (a
+    /// backup's size is that space), and whether the device's files were counted or the host drive's numbers were given.
+    /// </summary>
+    public static string SystemLine()
+    {
+        string[] devices = [.. s_toTheSystem.OrderBy(entry => entry.Key, StringComparer.Ordinal).Select(entry => entry.Value)];
+        return "storage for the system software: " + (devices.Length == 0 ? "not asked" : string.Join("; ", devices));
     }
 
     /// <summary>What the memory card's capacity has and its free space leaves out: backup_restore 3.74 adds 32 MiB to

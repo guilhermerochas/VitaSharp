@@ -444,6 +444,9 @@ public static class CaptureContext
         // the Wi-Fi driver's callback slots: Settings and the shell wait for them when airplane mode changes
         sb.AppendLine(vitaSystem.Wlan.CallbackLine());
 
+        // the used space the system software was given (Hle/DeviceCapacity.cs): a backup's size is that space
+        sb.AppendLine(Hle.DeviceCapacity.SystemLine());
+
         // the syscon chip model (Kernel/SysconChip.cs): its state and the commands answered by the model and by the default
         sb.AppendLine(vitaSystem.Syscon.CaptureLine());
 

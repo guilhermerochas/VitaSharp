@@ -387,7 +387,10 @@ Found in this round (not fixed):
   (`sceSblDmac5EncDecKeyGen`): the derivation here is VitaSharp's own, so a backup is restored only where VitaSharp made it,
   never on a PS Vita nor from one. Differences after a restore: the memory card is not formatted first (files that are not in
   the backup stay) and the console does not restart by itself. Tested against the scripted PC; the app's own backup has not
-  been run yet (the script above with `backup`).
+  been run yet (the script above with `backup`; it also checks that two files made after the backup stay as they were).
+  A refused cipher or hash logs its arguments (key id, key size, size, command, which pointers are NULL), and the F8 line
+  `storage for the system software:` tells the used space each device gave the system (a backup's size), counted from its
+  files or, while they are not counted yet, taken from the host drive's numbers.
 - The Wi-Fi state (`Kernel/WlanState.cs`) is one for the system and starts from /CONFIG/NET/wifi_flag and
   /CONFIG/SYSTEM/flight_mode (only with `--net=real`): airplane mode turned on in Settings holds in the Content Manager.
 - (Fixed) Email (NPXS10072) "database from another PS Vita" (C2-14818-2) was not an ID mismatch: the app writes

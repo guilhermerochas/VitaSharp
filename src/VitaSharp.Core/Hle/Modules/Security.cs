@@ -55,6 +55,9 @@ public sealed partial class Security : HleModule
         bool keep = (flags & HashKeepsState) != 0;
         if (state == 0 || (!keep && digest == 0) || (source == 0 && length != 0) || length > MaxHashSize)
         {
+            // a backup the Content Manager says it could not make or restore: what the module asked for
+            Log.Warn($"sceSblDmac5HashTransform: SHA-256 in parts refused (flags 0x{flags:X}, size 0x{length:X}, input {SystemServicesVsh.SetOrNull(source)}, "
+                     + $"digest {SystemServicesVsh.SetOrNull(digest)}, state {SystemServicesVsh.SetOrNull(state)})");
             return SCE_SBL_ERROR_INVALID_ARGUMENT;
         }
 
