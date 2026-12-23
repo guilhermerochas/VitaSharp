@@ -878,6 +878,51 @@ public sealed partial class VitaSystem
     /// (<see cref="BgmHolder"/>). On the Vita the system music stops while an application runs and comes back on the
     /// home screen; the shell's music player itself makes no audio call when an application opens.</summary>
     public bool BgmMuted(Emulator emulator) => !ReferenceEquals(BgmHolder(out _), emulator);
+
+    /// <summary>The system volume 0..30 SceAVConfig applies to the audio output (the shell's volume bar:
+    /// sceAVConfigSetSystemVol, and the registry's /CONFIG/SOUND/main_volume when the shell starts); -1 while no system
+    /// software set one (a game booted without the shell): the output then keeps its full level, as before.</summary>
+    public int SystemVolume { get; private set; } = -1;
+
+    /// <summary>The gain every audio output port applies for <see cref="SystemVolume"/> (1 while none is set).</summary>
+    public float SystemVolumeGain { get; private set; } = 1f;
+
+    /// <summary>The codec's attenuation of each system volume 0..30, in register steps below 0x79: SceCodec 3.74
+    /// (os0:kd/bootimage.skprx, FUN_810001f8) writes 0x79 - table[volume] to the output volume registers, 0 (volume 0)
+    /// being mute. The first of the module's three tables (at 0x8100229a; the two others differ by up to 13 steps at the
+    /// low end and are picked by the output in use).</summary>
+    private static readonly byte[] s_codecAttenuation =
+    [
+        121, 71, 67, 63, 59, 56, 53, 50, 47, 45, 43, 41, 39, 37, 35, 33, 31, 29, 27, 25, 23, 21, 19, 17, 15, 13, 11, 9, 7, 5, 3,
+    ];
+
+    /// <summary>The output gain of system volume <paramref name="volume"/> (0..30), relative to volume 30 (the full level
+    /// here): the codec's table (<see cref="s_codecAttenuation"/>) taking one register step as 1 dB (approximate: the
+    /// step size of the codec is not read from the firmware), 0 silent. 20 = -20 dB, 10 = -40 dB.</summary>
+    public static float GainOfSystemVolume(int volume)
+    {
+        if (volume <= 0)
+        {
+            return 0f;
+        }
+
+        int steps = s_codecAttenuation[Math.Min(volume, 30)] - s_codecAttenuation[30];
+        return MathF.Pow(10f, -steps / 20f);
+    }
+
+    /// <summary>SceAVConfig sets the system volume (0..30) the output follows.</summary>
+    public void SetSystemVolume(int volume, string by)
+    {
+        if (volume == SystemVolume)
+        {
+            return;
+        }
+
+        SystemVolume = volume;
+        SystemVolumeGain = GainOfSystemVolume(volume);
+        Log.Info(string.Create(System.Globalization.CultureInfo.InvariantCulture,
+            $"[avconfig] system volume {volume}/30 (output gain {SystemVolumeGain:0.####}, codec table with 1 dB steps: approximate) by {by}"));
+    }
     /// <summary>The process holding the audio output alone (sceAppMgrAcquireSoundOutExclusive2/3), -1 none.</summary>
     public int SoundOutExclusiveOwner = -1;
     /// <summary>The process holding the input devices (sceAppMgrAcquireBtrm), -1 none.</summary>
