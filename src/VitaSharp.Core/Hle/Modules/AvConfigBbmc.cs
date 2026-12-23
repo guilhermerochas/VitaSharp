@@ -478,6 +478,7 @@ public sealed partial class VshBridge
         }
 
         _systemVolume = volume;
+        Emu.Vita.SetSystemVolume(volume, Emu.Describe());
         return 0;
     }
     int _systemVolume = -1;
@@ -515,6 +516,11 @@ public sealed partial class VshBridge
         if ((key & 2) != 0 && v > 0)
         {
             _systemVolume = v - 1;
+        }
+
+        if (_systemVolume >= 0)
+        {
+            Emu.Vita.SetSystemVolume(_systemVolume, Emu.Describe());
         }
 
         return 0;
@@ -568,6 +574,11 @@ public sealed partial class VshBridge
         if (_systemVolume >= 0)
         {
             return _systemVolume;
+        }
+
+        if (Emu.Vita.SystemVolume >= 0)
+        {
+            return Emu.Vita.SystemVolume;
         }
 
         return Firmware.Registry.For(Emu.Options.FsRoot).TryGetInt("/CONFIG/SOUND", "main_volume", out int v) && (uint)v <= 30 ? v : 20;

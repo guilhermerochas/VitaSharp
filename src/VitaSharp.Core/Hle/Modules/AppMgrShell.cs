@@ -132,6 +132,13 @@ public sealed partial class AppMgrShell : HleModule
     {
         Emu.IsShell = true;
         Log.Info($"{Emu.Describe()} is the shell ({GuestMemory.ReadCString(name, 0x20)})");
+        // SceAVConfig applies the registry's volume at boot: the output follows the system volume from here on
+        if (Emu.Vita.SystemVolume < 0)
+        {
+            bool stored = Firmware.Registry.For(Emu.Options.FsRoot).TryGetInt("/CONFIG/SOUND", "main_volume", out int volume) && (uint)volume <= 30;
+            Emu.Vita.SetSystemVolume(stored ? volume : 20, "the registry when the shell started");
+        }
+
         // its home screen music is pd0:data/systembgm/home.at9 (factory data, in no system update)
         if (!Firmware.FirmwareInstaller.HasFactoryData(Emu.Options.FsRoot))
             Log.Warn("No pd0 (factory data): the home screen has no music. install-firmware --pd0 copies Vita3K's.");

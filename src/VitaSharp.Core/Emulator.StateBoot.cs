@@ -160,7 +160,7 @@ public sealed partial class Emulator
         Running = true;
         if (Parent == null)
         {
-            Vita.Power.Start(() => Host.Input);
+            Vita.Power.Start(() => Host.Input, () => Vita.Shell != null);
         }
     }
 }

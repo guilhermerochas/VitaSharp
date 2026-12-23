@@ -21,7 +21,7 @@ public static partial class SaveStates
     private const string SysSection = "system", FunctionsSection = "hle.functions", ObjectsSection = "kernel.objects",
         BlocksSection = "memory.blocks", MirrorsSection = "memory.mirrors", MemPrefix = "mem:", WordPagesMemPrefix = "memw:", ModulePrefix = "hle:", LayoutsSection = "layouts",
         KernelModulePrefix = "kernel.hle:", ProcessesSection = "processes", SpacesSection = "memory.spaces",
-        SysconSection = "syscon", AppMgrSection = "appmgr";
+        SysconSection = "syscon", AppMgrSection = "appmgr", AvConfigSection = "avconfig";
 
     /// <summary>The prefix of the sections of the system's process number <paramref name="index"/> (0, the first
     /// process, has none: a state of one process has the layout of the builds before several processes were saved).</summary>
@@ -630,6 +630,11 @@ public static partial class SaveStates
         var appMgr = new SnapshotWriter();
         emu.Vita.SaveAppMgr(appMgr);
         list.Add((AppMgrSection, appMgr.Data.ToArray()));
+
+        // the system volume the audio output follows (SceAVConfig)
+        var avConfig = new SnapshotWriter();
+        emu.Vita.SaveSystemVolume(avConfig);
+        list.Add((AvConfigSection, avConfig.Data.ToArray()));
 
         // the Wi-Fi driver's callback slots, one pair for the system
         var wlan = new SnapshotWriter();
@@ -1690,6 +1695,8 @@ public static partial class SaveStates
         {
             emu.Vita.LoadAppMgr(appMgrData);
         }
+
+        emu.Vita.LoadSystemVolume(sections.GetValueOrDefault(AvConfigSection));
 
         LoadWlanSlots(emu, processes.Count, sections, layouts, positional);
 

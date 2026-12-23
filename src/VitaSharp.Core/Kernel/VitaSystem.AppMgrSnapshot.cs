@@ -63,6 +63,31 @@ public sealed partial class VitaSystem
         writer.Write(VoiceOwner);
     }
 
+    /// <summary>Writes the system volume SceAVConfig applies to the output and the volume it started from (section
+    /// <c>avconfig</c>): a state saved with the volume lowered plays at that level after the load.</summary>
+    internal void SaveSystemVolume(SnapshotWriter writer)
+    {
+        writer.Write(SystemVolume);
+        writer.Write(StartVolume);
+    }
+
+    /// <summary>Puts back the system volume of a save state; a state of a build before the section has none (-1: the
+    /// output at its full level, as it played then).</summary>
+    internal void LoadSystemVolume(byte[]? section)
+    {
+        if (section == null)
+        {
+            RestoreSystemVolume(-1, -1);
+            return;
+        }
+
+        var reader = new SnapshotReader(section);
+        int volume = reader.ReadInt32();
+        int startVolume = reader.ReadInt32();
+        RestoreSystemVolume(volume, startVolume);
+        Log.Info($"Load state: system volume {volume} (start {startVolume}), output gain {SystemVolumeGain:0.####}");
+    }
+
     /// <summary>The application ids of the launches pending in a saved appmgr section: their application records have
     /// no process, and a load makes them when the running session does not have them.</summary>
     internal static HashSet<int> PendingLaunchIds(byte[]? section)

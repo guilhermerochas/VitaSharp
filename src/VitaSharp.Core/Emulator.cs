@@ -2909,7 +2909,7 @@ public sealed partial class Emulator : IDisposable
         if (Parent == null)
         {
             // the system's POWER button is read from the host's controller from now on, also during standby
-            Vita.Power.Start(() => Host.Input);
+            Vita.Power.Start(() => Host.Input, () => Vita.Shell != null);
         }
 
         int priority = (int)(ProcessParamPtrValue(0x14) ?? 0x10000100);

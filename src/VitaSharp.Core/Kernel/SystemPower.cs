@@ -81,7 +81,7 @@ public sealed partial class SystemPower : IDisposable
 
     /// <summary>Starts reading the POWER button from <paramref name="input"/> (the host's controller, port 0) on a host
     /// thread, which keeps running while the emulation is in standby.</summary>
-    public void Start(Func<IInputBackend?> input)
+    public void Start(Func<IInputBackend?> input, Func<bool>? shellRunning = null)
     {
         lock (_lock)
         {
@@ -91,6 +91,7 @@ public sealed partial class SystemPower : IDisposable
             }
 
             _input = input;
+            ShellRunning ??= shellRunning;
             _stop = false;
             _poller = new Thread(Poll)
             {
@@ -111,7 +112,7 @@ public sealed partial class SystemPower : IDisposable
                 if (_input?.Invoke() is { } input)
                 {
                     long nowUs = Stopwatch.GetTimestamp() * 1_000_000 / frequency;
-                    OnButtons(input.GetController(0).Buttons, nowUs);
+                    OnHostButtons(input.GetController(0).Buttons, nowUs);
                     OnInput(input);
                 }
 
@@ -124,6 +125,22 @@ public sealed partial class SystemPower : IDisposable
 
             Thread.Sleep(PollMs);
         }
+    }
+
+    /// <summary>Whether the firmware's shell runs (the system sets it when it starts the poller; a test sets it).</summary>
+    public Func<bool>? ShellRunning { get; set; }
+
+    /// <summary>One sample of the host's buttons (the poller's, or a test's with its own clock). The host's POWER key
+    /// reaches the button thread only while the firmware's shell runs (its display off, power menu and power off); a
+    /// game booted on its own keeps the key without effect, so a press never suspends it nor a hold ends it.</summary>
+    public void OnHostButtons(VitaButtons buttons, long nowUs)
+    {
+        if ((buttons & VitaButtons.PowerButton) != 0 && ShellRunning?.Invoke() != true)
+        {
+            buttons &= ~VitaButtons.PowerButton;
+        }
+
+        OnButtons(buttons, nowUs);
     }
 
     /// <summary>One sample of the buttons (the poller's, or a test's with its own clock).</summary>

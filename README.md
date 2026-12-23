@@ -1,4 +1,4 @@
-<!-- pair: README.pt-BR.md sha256=24ac59178c019d69836a5f139e237169a36ae17fe84e30a817da4ecbb5b47762 -->
+<!-- pair: README.pt-BR.md sha256=5e1a1c9d3e9269038a6fd3cc3d2ca3f482095c63ba9affe735a2795f79acbb96 -->
 <div align="center">
 
 **English** | [Português](README.pt-BR.md)
@@ -294,6 +294,7 @@ bottom button is always Cross) and the gyroscope. Everything can be remapped in 
 | `Q` / `E`, `Enter` / `Backspace` | L / R, Start / Select |
 | `Home` | PS button |
 | `End` | POWER button: a press puts the system in standby (the picture stays, with a notice; the next press wakes it and the game gets the power callbacks of a resume), held 2 s opens the system's power menu (with the Vita OS running), held 4 s turns the system off (the session ends) |
+| `Numpad +` / `Numpad -` | Volume + / volume - buttons: with the Vita OS running, the system volume bar changes the volume of the whole audio output (the game never reads these buttons, as on the console) |
 | Left / right mouse button | Touch on the front screen / the rear touchpad |
 | `F1` / `Shift+F1` | Next / previous internal resolution while the game runs (1x, 2x, 3x, 4x; this session only, with an on-screen notice) |
 | `F2` / `Shift+F2` | Next / previous frame rate while the game runs (native, locked to 30, locked to 60, unlimited) |
