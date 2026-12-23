@@ -55,18 +55,22 @@ public sealed partial class Security : HleModule
         bool keep = (flags & HashKeepsState) != 0;
         if (state == 0 || (!keep && digest == 0) || (source == 0 && length != 0) || length > MaxHashSize)
         {
-            // a backup the Content Manager says it could not make or restore: what the module asked for
-            Log.Warn($"sceSblDmac5HashTransform: SHA-256 in parts refused (flags 0x{flags:X}, size 0x{length:X}, input {SystemServicesVsh.SetOrNull(source)}, "
-                     + $"digest {SystemServicesVsh.SetOrNull(digest)}, state {SystemServicesVsh.SetOrNull(state)})");
-            return SCE_SBL_ERROR_INVALID_ARGUMENT;
+            return Refused("");
+        }
+
+        var hash = (flags & HashFromState) != 0 ? new Sha256State(GuestMemory.ReadSpan(state, Sha256State.Size)) : new Sha256State();
+        ulong notHashed = hash.Length % Sha256State.BlockSize;
+        if (notHashed != 0)
+        {
+            // the state of a part that was not whole blocks: going on from it would leave those bytes out of the digest
+            return Refused($": its state was saved with 0x{notHashed:X} bytes of a block not hashed");
         }
 
         ReadOnlySpan<byte> data = length == 0 ? [] : GuestMemory.ReadSpan(source, (int)length);
-        var hash = (flags & HashFromState) != 0 ? new Sha256State(GuestMemory.ReadSpan(state, Sha256State.Size)) : new Sha256State();
         if (keep)
         {
             hash.Update(data);
-            hash.Save(GuestMemory.Span(state, Sha256State.Size));
+            hash.Save(GuestMemory.Span(state, Sha256State.Size), (int)(length % Sha256State.BlockSize));
         }
         else
         {
@@ -74,6 +78,14 @@ public sealed partial class Security : HleModule
         }
 
         return 0;
+
+        int Refused(string why)
+        {
+            // a backup the Content Manager says it could not make or restore: what the module asked for
+            Log.Warn($"sceSblDmac5HashTransform: SHA-256 in parts refused (flags 0x{flags:X}, size 0x{length:X}, input {SystemServicesVsh.SetOrNull(source)}, "
+                     + $"digest {SystemServicesVsh.SetOrNull(digest)}, state {SystemServicesVsh.SetOrNull(state)}){why}");
+            return SCE_SBL_ERROR_INVALID_ARGUMENT;
+        }
     }
 
     /// <summary>SCE_RNG_ERROR_INVALID_ARGUMENT (value used by Vita3K; unconfirmed on hardware).</summary>

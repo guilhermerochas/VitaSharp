@@ -51,14 +51,20 @@ internal sealed class Sha256State
         _length = BinaryPrimitives.ReadUInt64LittleEndian(saved[DigestSize..]);
     }
 
-    public void Save(Span<byte> saved)
+    /// <summary>The bytes the state counts: those hashed, and those of a last part <see cref="Save"/> was told were not.</summary>
+    public ulong Length => _length;
+
+    /// <param name="saved">Where the state goes (<see cref="Size"/> bytes).</param>
+    /// <param name="notHashed">The bytes of a last part <see cref="Update"/> left out: they are counted, so a hash that
+    /// goes on from this state sees that its <see cref="Length"/> is not whole blocks.</param>
+    public void Save(Span<byte> saved, int notHashed = 0)
     {
         for (int i = 0; i < _words.Length; i++)
         {
             BinaryPrimitives.WriteUInt32LittleEndian(saved[(i * 4)..], _words[i]);
         }
 
-        BinaryPrimitives.WriteUInt64LittleEndian(saved[DigestSize..], _length);
+        BinaryPrimitives.WriteUInt64LittleEndian(saved[DigestSize..], _length + (ulong)notHashed);
     }
 
     /// <summary>Hashes the whole blocks of <paramref name="data"/>; what is left of a last block is not hashed.</summary>
