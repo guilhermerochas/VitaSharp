@@ -5,6 +5,7 @@ using System.Xml.Linq;
 using VitaSharp.Core.Io;
 using VitaSharp.Core.Localization;
 using VitaSharp.Core.Package.Pfs;
+using VitaSharp.Core.Util;
 
 namespace VitaSharp.Core.Package;
 
@@ -181,19 +182,22 @@ public sealed record CustomTheme(string Title, string Provider, int ContentVersi
         return name.Length > 0 ? name.ToString() : "theme";
     }
 
-    /// <summary>Copies the theme in <paramref name="source"/> to ux0:customtheme, over an older copy of it. The shell lists
-    /// it from its next start (<see cref="Sync"/>).</summary>
+    /// <summary>Copies the theme in <paramref name="source"/> to ux0:customtheme, over an older copy of it, and
+    /// lists it (<see cref="Register"/>).</summary>
     public static CustomTheme Install(string source, string fsRoot, CancellationToken cancellationToken = default, string origin = ThemeOrigin.Folder)
     {
         CustomTheme theme = Read(source);
         if (OfficialThemeId(source) is { } id)
         {
-            return InstallOfficial(source, fsRoot, id, cancellationToken, origin);
+            CustomTheme installed = InstallOfficial(source, fsRoot, id, cancellationToken, origin);
+            Register(fsRoot, Destination(source, fsRoot), null);
+            return installed;
         }
 
         string destination = Destination(source, fsRoot);
         if (Path.GetFullPath(source).TrimEnd('\\', '/').Equals(Path.GetFullPath(destination), StringComparison.OrdinalIgnoreCase))
         {
+            Register(fsRoot, destination, null);
             return theme;
         }
 
@@ -212,14 +216,68 @@ public sealed record CustomTheme(string Title, string Provider, int ContentVersi
             DeleteFolder(staging);
         }
 
+        Register(fsRoot, destination, null);
         return theme;
+    }
+
+    /// <summary>
+    /// The end of an installation: the theme's row goes to tbl_theme at once, as FW 3.74 shell.self writes it when it
+    /// installs one. Only while no Vita System runs on this data folder, in this process or another
+    /// (<see cref="ShellDatabaseClaim"/>), and once the shell made its database; otherwise the list gets it when that
+    /// system ends or when the shell next starts. The theme is installed either way.
+    /// </summary>
+    internal static void Register(string fsRoot, string directory, Action<string>? log)
+    {
+        log ??= Log.Info;
+        if (!File.Exists(DatabasePath(fsRoot)))
+        {
+            log("theme: installed, not listed yet (no app.db: the Vita System did not run)");
+            return;
+        }
+
+        using var claim = ShellDatabaseClaim.TryTake(fsRoot);
+        if (claim == null)
+        {
+            log("theme: installed, not listed yet (the Vita System is running)");
+            return;
+        }
+
+        try
+        {
+            Sync(fsRoot, log, GuestId(fsRoot, directory));
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException)
+        {
+            log($"theme: installed, not listed yet ({e.GetType().Name})");
+        }
+    }
+
+    /// <summary>Whether the Settings list has the theme installed in <paramref name="directory"/>; if not, it shows up
+    /// after the Vita System is started again.</summary>
+    public static bool IsListed(string fsRoot, string directory) =>
+        GuestId(fsRoot, directory) is { } id && RegisteredIds(fsRoot)?.Contains(id) == true;
+
+    /// <summary>The id of tbl_theme for an installed theme's folder, null for another folder.</summary>
+    private static string? GuestId(string fsRoot, string directory)
+    {
+        string full = Path.GetFullPath(Path.TrimEndingDirectorySeparator(directory));
+        string name = Path.GetFileName(full);
+        foreach (FirmwareFolder themes in new[] { FirmwareLayout.Themes, FirmwareLayout.CustomThemes })
+        {
+            if (Path.GetFullPath(themes.Host(fsRoot, name)).Equals(full, StringComparison.OrdinalIgnoreCase))
+            {
+                return themes.Guest(name);
+            }
+        }
+
+        return null;
     }
 
     /// <summary>
     /// Copies the folder of an official theme where its .pkg puts it (<see cref="PkgInstaller"/>): the files in
     /// ux0:theme/&lt;id&gt;, decrypted with the licence when they are a PFS image, and its work.bin as the licence in
     /// ux0:license/theme/&lt;id&gt;/ under the name SceNpDrm opens. An encrypted folder with no licence (in it or
-    /// installed) cannot be decrypted and is refused. The shell lists it from its next start (<see cref="Sync"/>).
+    /// installed) cannot be decrypted and is refused.
     /// </summary>
     private static CustomTheme InstallOfficial(string source, string fsRoot, string id, CancellationToken cancellationToken, string origin)
     {
@@ -269,14 +327,16 @@ public sealed record CustomTheme(string Title, string Provider, int ContentVersi
     /// <summary>
     /// Brings tbl_theme in line with ux0:customtheme, as the Vita's theme homebrews do, and with the official themes of
     /// ux0:theme, whose row FW 3.74 shell.self writes when it installs one: a row for each theme that has none, and no row
-    /// for a folder that is gone. Called when the shell starts, before it opens the database (two writers at once would
-    /// damage it). Before the shell's first run there is no database: the next start registers.
+    /// for a folder that is gone. The caller holds the <see cref="ShellDatabaseClaim"/> (two writers at once would damage
+    /// the file). Before the shell's first run there is no database: the next start registers.
+    /// <paramref name="renewed"/>: the id of a theme just installed, whose row is written again if it has one.
     /// </summary>
-    public static int Sync(string fsRoot, Action<string>? log = null)
+    public static int Sync(string fsRoot, Action<string>? log = null, string? renewed = null)
     {
         OfficialThemeMigration.Run(fsRoot, log);
         if (RegisteredIds(fsRoot) is not { } registered)
         {
+            log?.Invoke("theme: no app.db with a list of themes yet, nothing listed");
             return 0;
         }
 
@@ -289,7 +349,7 @@ public sealed record CustomTheme(string Title, string Provider, int ContentVersi
             {
                 string name = Path.GetFileName(directory);
                 string id = themes.Guest(name);
-                if (registered.Contains(id) || name == Staging)
+                if ((registered.Contains(id) && id != renewed) || name == Staging)
                 {
                     continue;
                 }
@@ -377,6 +437,44 @@ public sealed record CustomTheme(string Title, string Provider, int ContentVersi
             }
         }
     }
+
+    /// <summary>The rows of tbl_theme as the F8 capture shows them, null without the shell's database (or its table).</summary>
+    public static List<string>? RegisteredRows(string fsRoot)
+    {
+        const string Query = "SELECT id,titleDefault,type,contentVer,size,packageImageFilePath,homePreviewFilePath,startPreviewFilePath FROM tbl_theme ORDER BY id";
+        string path = DatabasePath(fsRoot);
+        if (!File.Exists(path))
+        {
+            return null;
+        }
+
+        Batteries_V2.Init();
+        int result = raw.sqlite3_open_v2(new Uri(Path.GetFullPath(path)).AbsoluteUri + "?immutable=1", out sqlite3? database,
+            raw.SQLITE_OPEN_READONLY | raw.SQLITE_OPEN_URI, null);
+        using (database)
+        {
+            if (result != raw.SQLITE_OK || raw.sqlite3_prepare_v2(database, Query, out sqlite3_stmt? statement) != raw.SQLITE_OK)
+            {
+                return null;
+            }
+
+            using (statement)
+            {
+                var rows = new List<string>();
+                while (raw.sqlite3_step(statement) == raw.SQLITE_ROW)
+                {
+                    string title = Encoding.Unicode.GetString(raw.sqlite3_column_blob(statement, 1)).TrimEnd('\0');
+                    rows.Add($"{Column(statement, 0)}, title \"{title}\", type {Column(statement, 2)}, version {Column(statement, 3)}, size {Column(statement, 4)}, "
+                        + $"package image {Column(statement, 5)}, home preview {Column(statement, 6)}, start preview {Column(statement, 7)}");
+                }
+
+                return rows;
+            }
+        }
+    }
+
+    private static string Column(sqlite3_stmt statement, int index) =>
+        raw.sqlite3_column_type(statement, index) == raw.SQLITE_NULL ? "none" : raw.sqlite3_column_text(statement, index).utf8_to_string();
 
     private static string DatabasePath(string fsRoot) => FirmwareLayout.ShellDatabase.Host(fsRoot, FirmwareLayout.ShellAppDatabase);
 

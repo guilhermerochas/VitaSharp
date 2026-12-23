@@ -109,6 +109,25 @@ public sealed class ThemeLinkTests : IDisposable
         Assert.Empty(CustomTheme.RegisteredIds(_root)!);
     }
 
+    [Fact]
+    public async Task AThemeFromALinkIsListedAtOnce()
+    {
+        CustomThemeTests.MakeShellDatabase(_root);
+        await Install(Zip(("theme.xml", ThemeXml, 0), ("home.png", "image", 0)));
+        Assert.Equal(["ux0:customtheme/My_Theme"], CustomTheme.RegisteredIds(_root)!);
+    }
+
+    /// <summary>The .pkg the user installs from a file, with its licence.</summary>
+    [Fact]
+    public void AThemePackageIsListedAtOnce()
+    {
+        CustomThemeTests.MakeShellDatabase(_root);
+        string package = Path.Combine(_root, "theme.pkg");
+        File.WriteAllBytes(package, PkgFixture.BuildTheme(ContentId, ("theme.xml", Encoding.UTF8.GetBytes(ThemeXml))));
+        PkgInstaller.Install(package, License, Path.Combine(_root, "ux0"));
+        Assert.Equal(["ux0:theme/" + ThemeId], CustomTheme.RegisteredIds(_root)!);
+    }
+
     [Theory]
     [InlineData("../evil.png")]
     [InlineData("home/..\\..\\evil.png")]

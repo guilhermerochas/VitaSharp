@@ -328,6 +328,7 @@ public static class Strings
     public static string PkgUnreadable(string error) => F(T(), error);
     public static string InstalledPspEmu(string title, VitaSharp.Core.Package.PkgKind kind) => F(T(), title, PkgKindName(kind), VitaSharp.Core.Io.FirmwareLayout.PspEmulator.Guest());
     public static string InstalledTheme(string title) => F(T(), title);
+    public static string InstalledThemeRestart(string title) => F(T(), title);
     public static string ReplaceTheme(string title) => F(T(), title);
     public static string LicenseText => T();
     public static string ConfirmUninstall(string title, string id) => F(T(), title, id);

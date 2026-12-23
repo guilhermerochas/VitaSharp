@@ -108,6 +108,9 @@
   <data name="InstalledTheme" xml:space="preserve">
     <value>Tema {0} instalado. Aplique no Sistema do Vita: Configurações, Tema e fundo.</value>
   </data>
+  <data name="InstalledThemeRestart" xml:space="preserve">
+    <value>Tema {0} instalado. Ele aparece depois que você fechar o Sistema do Vita e abrir de novo: Configurações, Tema e fundo.</value>
+  </data>
   <data name="MCameras" xml:space="preserve">
     <value>Câmeras</value>
   </data>

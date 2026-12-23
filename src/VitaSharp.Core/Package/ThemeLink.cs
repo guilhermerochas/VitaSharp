@@ -15,6 +15,9 @@ public sealed class ThemeLinkQuestions
 
     /// <summary>Told what the Vita System will not show of the theme just installed.</summary>
     public Action<string>? Warn { get; init; }
+
+    /// <summary>Told the folder the theme was installed in (<see cref="CustomTheme.IsListed"/>).</summary>
+    public Action<string>? Installed { get; init; }
 }
 
 /// <summary>
@@ -81,6 +84,7 @@ public static class ThemeLink
             }
 
             CustomTheme.Install(folder, fsRoot, cancellationToken, ThemeOrigin.LinkedArchive);
+            questions.Installed?.Invoke(CustomTheme.Destination(folder, fsRoot));
             if (ThemeImage.InstallWarning(folder) is { } warning)
             {
                 questions.Warn?.Invoke(warning);
@@ -107,6 +111,7 @@ public static class ThemeLink
         string ux0 = FirmwareLayout.Themes.DeviceRoot(fsRoot);
         InstalledTitle installed = PkgInstaller.Install(file, license, ux0, log, progress, cancellationToken);
         ThemeOrigin.Write(installed.Path, ThemeOrigin.LinkedPackage);
+        questions.Installed?.Invoke(installed.Path);
         return installed.Title;
     }
 

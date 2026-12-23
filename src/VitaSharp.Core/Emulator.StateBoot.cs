@@ -46,6 +46,11 @@ public sealed partial class Emulator
         IsSystemProgram = image.IsSystemProgram;
         RunsOnSystemCore = image.RunsOnSystemCore;
         IsShell = image.IsShell;
+        if (IsSystemProgram)
+        {
+            Vita.UseShellDatabase(Options.FsRoot); // as when the program starts; the state's shell has read its list already
+        }
+
         LaunchedTitleId = image.LaunchedTitleId.Length > 0 ? image.LaunchedTitleId : null;
         ProgramAuthorityId = image.AuthorityId;
         Access = ProgramAccess.Of(image.AuthorityId, image.IsSystemProgram, image.RetailApplication);

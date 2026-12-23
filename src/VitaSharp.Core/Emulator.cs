@@ -1485,11 +1485,13 @@ public sealed partial class Emulator : IDisposable
             && Path.GetFileName(Path.TrimEndingDirectorySeparator(AppPath)).Equals("shell", StringComparison.OrdinalIgnoreCase);
         // the shell starting = the system software coming up with the memory card inserted: titles VitaSharp installed
         // (or that were copied into ux0:app) get the appmeta the Vita's installer leaves, for the shell's database
+        // the shell's database is this system's from its first system program on: no installation writes it meanwhile
+        Package.ShellDatabaseSession? shellDatabase = IsSystemProgram ? Vita.UseShellDatabase(Options.FsRoot) : null;
         if (RunsOnSystemCore)
         {
             Package.AppMeta.Sync(Path.Combine(Options.FsRoot, "ux0"), Log.Info);
-            // custom themes installed before the shell's database existed (or copied by hand) are registered now
-            Package.CustomTheme.Sync(Options.FsRoot, Log.Info);
+            // themes installed before the shell's database existed (or copied by hand) are registered now
+            shellDatabase?.ShellStarts();
         }
 
         Log.Info($"Loading {TitleId} \"{Title}\" from {AppPath}");
@@ -3079,12 +3081,25 @@ public sealed partial class Emulator : IDisposable
         // what those tasks started before the end began stops too, and no guest thread of the system outlives it:
         // one left running went on storing into memory its process no longer held
         Stop();
+        bool idle = true;
         foreach (Emulator process in Vita.Processes)
         {
             if (!process.Kernel.WaitAllThreadsExit(5_000))
             {
+                idle = false;
                 Log.Warn($"system end: some threads of {process.Describe()} did not stop in time");
             }
+        }
+
+        if (Vita.ShellDatabase != null)
+        {
+            // what the programs wrote is in the files before the list of themes is updated
+            foreach (Emulator process in Vita.Processes)
+            {
+                process.Hle.Modules.OfType<Hle.Modules.IoFileMgr>().FirstOrDefault()?.CloseHostFiles();
+            }
+
+            Vita.EndShellDatabase(idle);
         }
 
         Vita.EndKernelProcess();

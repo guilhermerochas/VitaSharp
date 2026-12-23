@@ -15,6 +15,13 @@ public static class ThemeOrigin
 
     public static void Write(string themeDirectory, string origin) => File.WriteAllText(Path.Combine(themeDirectory, FileName), origin);
 
+    /// <summary>When VitaSharp installed the theme (the host's clock), null for a theme it did not install.</summary>
+    public static DateTime? InstalledAt(string themeDirectory)
+    {
+        string path = Path.Combine(themeDirectory, FileName);
+        return File.Exists(path) ? File.GetLastWriteTime(path) : null;
+    }
+
     /// <summary>", from &lt;origin&gt;" for the capture's lines; empty for a theme VitaSharp did not install.</summary>
     public static string Describe(string themeDirectory)
     {

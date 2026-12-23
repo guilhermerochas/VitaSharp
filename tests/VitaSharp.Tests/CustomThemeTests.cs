@@ -144,6 +144,55 @@ public sealed class CustomThemeTests : IDisposable
         Assert.Empty(CustomTheme.RegisteredIds(FsRoot)!);
     }
 
+    /// <summary>FW 3.74 shell.self writes the theme's row when it installs one: so does an installation here, with no
+    /// shell start in between.</summary>
+    [Fact]
+    public void AnInstalledThemeIsListedAtOnce()
+    {
+        MakeShellDatabase(FsRoot);
+        CustomTheme.Install(MakeTheme(), FsRoot);
+        Assert.Equal(["ux0:customtheme/My_Theme"], CustomTheme.RegisteredIds(FsRoot)!);
+    }
+
+    /// <summary>The Vita System runs on the data folder, in another process of the emulator: it holds the file
+    /// .vitasharp-shell.lock open. The theme is installed; its row waits for the next start.</summary>
+    [Fact]
+    public void AnInstallationDoesNotWriteTheDatabaseOfARunningVitaSystem()
+    {
+        MakeShellDatabase(FsRoot);
+        string database = FirmwareLayout.ShellDatabase.Host(FsRoot, FirmwareLayout.ShellAppDatabase);
+        byte[] before = File.ReadAllBytes(database);
+        using (new FileStream(Path.Combine(FsRoot, ".vitasharp-shell.lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None))
+        {
+            CustomTheme.Install(MakeTheme(), FsRoot);
+            Assert.True(File.Exists(FirmwareLayout.CustomThemes.Host(FsRoot, "My_Theme", "theme.xml")));
+            Assert.Equal(before, File.ReadAllBytes(database));
+        }
+
+        Assert.Equal(1, CustomTheme.Sync(FsRoot));
+    }
+
+    [Fact]
+    public void WithoutTheShellsDatabaseTheLogSaysNothingWasListed()
+    {
+        CustomTheme.Install(MakeTheme(), FsRoot);
+        var log = new List<string>();
+        Assert.Equal(0, CustomTheme.Sync(FsRoot, log.Add));
+        Assert.Contains(log, line => line.Contains("no app.db", StringComparison.Ordinal));
+        Assert.False(File.Exists(FirmwareLayout.ShellDatabase.Host(FsRoot, FirmwareLayout.ShellAppDatabase)), "the shell makes its database");
+    }
+
+    [Theory]
+    [InlineData("en", "close the Vita System")]
+    [InlineData("pt-BR", "fechar o Sistema do Vita")]
+    public void AThemeNotListedYetAsksForTheVitaSystemToBeOpenedAgain(string language, string text)
+    {
+        Loc.SetLanguage(language);
+        string message = Loc.Format("InstalledThemeRestart", "Blue");
+        Assert.Contains(text, message);
+        Assert.Contains("Blue", message);
+    }
+
     [Fact]
     public void TheCaptureListsInstalledThemesAndTheActiveOne()
     {

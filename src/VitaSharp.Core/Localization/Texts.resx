@@ -108,6 +108,9 @@
   <data name="InstalledTheme" xml:space="preserve">
     <value>Theme {0} installed. Apply it in the Vita System: Settings, Theme &amp; Background.</value>
   </data>
+  <data name="InstalledThemeRestart" xml:space="preserve">
+    <value>Theme {0} installed. It appears after you close the Vita System and open it again: Settings, Theme &amp; Background.</value>
+  </data>
   <data name="MCameras" xml:space="preserve">
     <value>Cameras</value>
   </data>

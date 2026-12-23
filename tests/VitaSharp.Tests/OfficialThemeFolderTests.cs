@@ -139,6 +139,34 @@ public sealed class OfficialThemeFolderTests : IDisposable
         Assert.Contains(FirmwareLayout.Themes.Guest(ThemeId), CustomTheme.RegisteredIds(FsRoot) ?? []);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AnInstalledOfficialThemeIsListedAtOnce(bool pfs)
+    {
+        CustomThemeTests.MakeShellDatabase(FsRoot);
+        CustomTheme.Install(Dump(pfs), FsRoot);
+        Assert.Equal([FirmwareLayout.Themes.Guest(ThemeId)], CustomTheme.RegisteredIds(FsRoot)!);
+    }
+
+    /// <summary>The licence came after the shell had started without it: the next time the list is updated has the theme,
+    /// with no new installation.</summary>
+    [Fact]
+    public void AThemeWhoseLicenceComesLaterIsListedTheNextTime()
+    {
+        CustomThemeTests.MakeShellDatabase(FsRoot);
+        CustomTheme.Install(Dump(pfs: false, withWorkBin: false), FsRoot);
+        Assert.Equal(0, CustomTheme.Sync(FsRoot));
+        Assert.Empty(CustomTheme.RegisteredIds(FsRoot)!);
+
+        string licence = FirmwareLayout.ThemeLicenses.Host(FsRoot, ThemeId, PkgInstaller.AccountRifName);
+        Directory.CreateDirectory(Path.GetDirectoryName(licence)!);
+        File.WriteAllBytes(licence, License());
+
+        Assert.Equal(1, CustomTheme.Sync(FsRoot));
+        Assert.Equal([FirmwareLayout.Themes.Guest(ThemeId)], CustomTheme.RegisteredIds(FsRoot)!);
+    }
+
     /// <summary>Installing it again (a newer dump of the same theme) replaces the copy and keeps one.</summary>
     [Fact]
     public void InstallingItAgainReplacesTheCopy()

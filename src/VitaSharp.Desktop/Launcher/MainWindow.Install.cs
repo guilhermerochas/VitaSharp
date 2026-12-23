@@ -469,7 +469,7 @@ public sealed partial class MainWindow
             AppendLog($"Installed {t.TitleId} \"{t.Title}\"");
             if (t.Kind == PkgKind.VitaTheme)
             {
-                job.Detail = S.InstalledTheme(t.Title); // not an application: the Vita System applies it
+                job.Detail = ThemeInstalledText(t.Title, t.Path); // not an application: the Vita System applies it
                 return t.TitleId;
             }
 
@@ -592,12 +592,17 @@ public sealed partial class MainWindow
             {
                 job.Detail = S.Copying;
                 await Task.Run(() => CustomTheme.Install(dir, Program.FsRoot, ct), ct);
-                job.Detail = S.InstalledTheme(theme.Title);
+                job.Detail = ThemeInstalledText(theme.Title, CustomTheme.Destination(dir, Program.FsRoot));
                 Warn(job, ThemeImage.InstallWarning(dir));
                 return null;
             },
         });
     }
+
+    /// <summary>What the user reads after a theme's installation: apply it, or first start the Vita System again when its
+    /// list does not have the theme yet.</summary>
+    static string ThemeInstalledText(string title, string folder) =>
+        CustomTheme.IsListed(Program.FsRoot, folder) ? S.InstalledTheme(title) : S.InstalledThemeRestart(title);
 
     /// <summary>A theme's link: downloaded to a temporary folder and installed as a .pkg or a theme's folder is.</summary>
     internal void EnqueueThemeLink(Uri link) => Enqueue(new InstallJob
@@ -607,16 +612,18 @@ public sealed partial class MainWindow
         {
             job.Detail = S.ThemeLinkDownloading;
             string? warning = null;
+            string folder = "";
             var questions = new ThemeLinkQuestions
             {
                 License = (_, info) => Dispatcher.UIThread.InvokeAsync(() => AskPkgLicense(info.ContentId + ".pkg", info)),
                 Replace = title => Dispatcher.UIThread.InvokeAsync(() => Confirm(S.ReplaceTheme(title))),
                 Warn = text => warning = text,
+                Installed = path => folder = path,
             };
             using HttpClient http = ThemeLink.CreateClient();
             string installed = await Task.Run(() => ThemeLink.InstallAsync(http, link, Program.FsRoot, questions,
                 msg => Dispatcher.UIThread.Post(() => AppendLog(msg)), p => Report(job, p), ct), ct);
-            job.Detail = S.InstalledTheme(installed);
+            job.Detail = ThemeInstalledText(installed, folder);
             Warn(job, warning);
             return null;
         },
