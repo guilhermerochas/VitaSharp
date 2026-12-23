@@ -94,6 +94,15 @@ public sealed class ShellView : Panel, IDisposable
         _home.Focus();
     }
 
+    /// <summary>Circle (East): closes the open LiveArea, back to the home screen.</summary>
+    internal void PressCircle()
+    {
+        if (_liveArea != null)
+        {
+            CloseLiveArea(sound: true);
+        }
+    }
+
     /// <summary>A game started or stopped: BGM and controller polling pause while it runs.</summary>
     public void SetRunning(ShellApp? app)
     {
@@ -224,9 +233,9 @@ public sealed class ShellView : Panel, IDisposable
                 _home.Activate();
             }
         }
-        if (Pressed(PadButton.East) && _liveArea != null)
+        if (Pressed(PadButton.East))
         {
-            CloseLiveArea(sound: true);
+            PressCircle();
         }
 
         if (_liveArea == null)

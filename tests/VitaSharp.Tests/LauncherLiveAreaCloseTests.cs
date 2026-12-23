@@ -1,0 +1,137 @@
+using Avalonia.Headless;
+using Avalonia.Input;
+using Avalonia.Threading;
+using VitaSharp.Core.Boot;
+using VitaSharp.Core.Localization;
+using VitaSharp.Core.Util;
+using VitaSharp.Desktop.Launcher;
+using VitaSharp.Desktop.Launcher.Shell;
+
+namespace VitaSharp.Tests;
+
+/// <summary>
+/// Closing a LiveArea from the launcher's shell (Avalonia's headless platform, a scratch data folder with one game):
+/// the controller's Circle, the LiveArea's own Back and the Esc key all end in the same place. The shell tells the
+/// launcher once (<see cref="ShellView.LiveAreaClosed"/>), so the launcher takes its overlay off the screen, and the log
+/// says how it was closed. The Circle used to close the LiveArea without telling the launcher, which left the empty
+/// overlay on the screen until Esc or the X button.
+/// </summary>
+[Collection("launcher")]
+public sealed class LauncherLiveAreaCloseTests : IDisposable
+{
+    private const string TitleId = "PCSB00888";
+    private readonly string _root = Path.Combine(Path.GetTempPath(), "vitasharp-livearea-close-" + Guid.NewGuid().ToString("N"));
+    private readonly string? _savedData = Environment.GetEnvironmentVariable(EnvVars.Data);
+    private readonly LanguageScope _language = new();
+    private MainWindow? _main;
+
+    public LauncherLiveAreaCloseTests()
+    {
+        string data = Path.Combine(_root, "data");
+        string game = Path.Combine(data, "fs", "ux0", "app", TitleId);
+        Directory.CreateDirectory(Path.Combine(game, "sce_sys"));
+        File.WriteAllBytes(Path.Combine(game, "eboot.bin"), new byte[64]);
+        DesktopLogicTests.WriteSfo(Path.Combine(game, "sce_sys", "param.sfo"), ("APP_VER", "01.00"), ("CATEGORY", "gd"),
+            ("TITLE", "A Close Game"), ("TITLE_ID", TitleId));
+        File.WriteAllText(Path.Combine(data, "launcher.json"), "{ \"CheckUpdates\": false }");
+        Environment.SetEnvironmentVariable(EnvVars.Data, data);
+        LauncherApp.SetupHeadless();
+    }
+
+    public void Dispose()
+    {
+        _main?.Close();
+        Environment.SetEnvironmentVariable(EnvVars.Data, _savedData);
+        _language.Dispose();
+        TempFolder.DeleteQuietly(_root);
+    }
+
+    private static void Pump()
+    {
+        for (int i = 0; i < 4; i++)
+        {
+            Dispatcher.UIThread.RunJobs();
+            AvaloniaHeadlessPlatform.ForceRenderTimerTick();
+        }
+    }
+
+    /// <summary>The launcher with the game's LiveArea open in its overlay, and a counter of what the shell tells the
+    /// launcher.</summary>
+    private (MainWindow Main, ShellView Shell, Func<int> Closed) OpenLiveArea()
+    {
+        var settings = LauncherSettings.Load();
+        settings.RecreatedHome = true;
+        MainWindow main = _main = new MainWindow(settings) { Width = 1280, Height = 760 };
+        main.Show();
+        Pump();
+        GameEntry game = main.Games.First(g => g.TitleId == TitleId);
+        main.OpenLiveAreaForTests(game);
+        Pump();
+        ShellView shell = main.ShellView!;
+        int closed = 0;
+        shell.LiveAreaClosed += () => closed++;
+        Assert.NotNull(shell.LiveArea);
+        Assert.True(main.LiveAreaOverlayVisibleForTests);
+        return (main, shell, () => closed);
+    }
+
+    [Fact]
+    public void CircleClosesTheLiveAreaAndTellsTheLauncherOnce()
+    {
+        (MainWindow main, ShellView shell, Func<int> closed) = OpenLiveArea();
+        List<string> lines = LogCapture.Lines(LogLevel.Info, () => shell.PressCircle());
+        Pump();
+
+        Assert.Null(shell.LiveArea);
+        Assert.Equal(1, closed());
+        Assert.False(main.LiveAreaOverlayVisibleForTests);
+        Assert.Single(lines, l => l == $"shell: LiveArea closed via=pad-circle app={TitleId} overlay=True");
+    }
+
+    [Fact]
+    public void BackClosesTheLiveAreaAndTellsTheLauncherOnce()
+    {
+        (MainWindow main, ShellView shell, Func<int> closed) = OpenLiveArea();
+        List<string> lines = LogCapture.Lines(LogLevel.Info, () => shell.LiveArea!.Back());
+        Pump();
+
+        Assert.Null(shell.LiveArea);
+        Assert.Equal(1, closed());
+        Assert.False(main.LiveAreaOverlayVisibleForTests);
+        Assert.Single(lines, l => l == $"shell: LiveArea closed via=back app={TitleId} overlay=True");
+    }
+
+    [Fact]
+    public void EscWithTheOverlayOpenClosesTheLiveAreaAndTheOverlay()
+    {
+        // the launcher's window sees Esc first (a tunnelling handler) and takes its overlay down with the LiveArea
+        (MainWindow main, ShellView shell, _) = OpenLiveArea();
+        LiveAreaView liveArea = shell.LiveArea!;
+        liveArea.RaiseEvent(new KeyEventArgs
+        {
+            RoutedEvent = InputElement.KeyDownEvent,
+            Source = liveArea,
+            Key = Key.Escape,
+        });
+        Pump();
+
+        Assert.Null(shell.LiveArea);
+        Assert.False(main.LiveAreaOverlayVisibleForTests);
+    }
+
+    [Fact]
+    public void CircleWithoutALiveAreaTellsNobody()
+    {
+        (MainWindow main, ShellView shell, Func<int> closed) = OpenLiveArea();
+        shell.LiveArea!.Back();
+        Pump();
+        Assert.Equal(1, closed());
+
+        List<string> lines = LogCapture.Lines(LogLevel.Info, () => shell.PressCircle());
+        Pump();
+
+        Assert.Equal(1, closed());
+        Assert.DoesNotContain(lines, l => l.StartsWith("shell: LiveArea closed", StringComparison.Ordinal));
+        Assert.False(main.LiveAreaOverlayVisibleForTests);
+    }
+}
