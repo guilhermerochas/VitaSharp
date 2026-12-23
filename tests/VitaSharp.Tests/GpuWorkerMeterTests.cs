@@ -95,28 +95,85 @@ public sealed class GpuWorkerMeterTests
     }
 
     /// <summary>A command run inside another one (a flip run ahead from a sync object wait inside a callback) is not
-    /// charged twice: the outer one is charged without the inner one's time.</summary>
+    /// charged twice: the outer one is charged without the inner one's time. The inner command takes 100 us, far more
+    /// than the few ticks between the outer region's start and the inner one's, so an outer charge that kept the inner
+    /// time would make the thread's total pass the wall time on every host (1 GHz and 10 MHz Stopwatch alike).</summary>
     [Fact]
     public void ANestedCommandIsChargedOnce()
     {
-        long chargedBefore = GpuWorkerMeter.ChargedOnThisThread;
+        long innerTicks = Math.Max(2, Stopwatch.Frequency / 10_000);
+        Charges charges = MeasureWithoutOtherWaits(() =>
+        {
+            long chargedBefore = GpuWorkerMeter.ChargedOnThisThread;
+            long start = Stopwatch.GetTimestamp();
+            GpuWorkerMeter.Region outer = GpuWorkerMeter.Begin();
+            GpuWorkerMeter.Region inner = GpuWorkerMeter.Begin();
+            Spin(innerTicks);
+            GpuWorkerMeter.Charge(GpuWorkerMeter.Kind.Present, inner);
+            long innerCharged = GpuWorkerMeter.ChargedOnThisThread - chargedBefore;
+            GpuWorkerMeter.Charge(GpuWorkerMeter.Kind.Callback, outer);
+            long wall = Stopwatch.GetTimestamp() - start;
+            return new Charges(innerCharged, GpuWorkerMeter.ChargedOnThisThread - chargedBefore - innerCharged, wall);
+        });
+
+        Assert.True(charges.First >= innerTicks, $"inner charged {charges.First} ticks for a {innerTicks}-tick command");
+        Assert.True(charges.First + charges.Second <= charges.Wall,
+            $"charged {charges.First + charges.Second} ticks (inner {charges.First}, outer {charges.Second}) in a wall time of {charges.Wall}");
+    }
+
+    /// <summary>The neighbour of the nested case: two commands one after the other are each charged their whole time,
+    /// none of the first is taken from the second.</summary>
+    [Fact]
+    public void CommandsOneAfterTheOtherAreEachChargedTheirOwnTime()
+    {
+        long commandTicks = Math.Max(2, Stopwatch.Frequency / 10_000);
+        Charges charges = MeasureWithoutOtherWaits(() =>
+        {
+            long chargedBefore = GpuWorkerMeter.ChargedOnThisThread;
+            long start = Stopwatch.GetTimestamp();
+            GpuWorkerMeter.Region first = GpuWorkerMeter.Begin();
+            Spin(commandTicks);
+            GpuWorkerMeter.Charge(GpuWorkerMeter.Kind.Draw, first);
+            long firstCharged = GpuWorkerMeter.ChargedOnThisThread - chargedBefore;
+            GpuWorkerMeter.Region second = GpuWorkerMeter.Begin();
+            Spin(commandTicks);
+            GpuWorkerMeter.Charge(GpuWorkerMeter.Kind.Draw, second);
+            long wall = Stopwatch.GetTimestamp() - start;
+            return new Charges(firstCharged, GpuWorkerMeter.ChargedOnThisThread - chargedBefore - firstCharged, wall);
+        });
+
+        Assert.True(charges.First >= commandTicks, $"first charged {charges.First} ticks for a {commandTicks}-tick command");
+        Assert.True(charges.Second >= commandTicks, $"second charged {charges.Second} ticks for a {commandTicks}-tick command");
+        Assert.True(charges.First + charges.Second <= charges.Wall, $"charged {charges.First + charges.Second} ticks in a wall time of {charges.Wall}");
+    }
+
+    /// <summary>Two charges on this thread and the wall time around them.</summary>
+    private readonly record struct Charges(long First, long Second, long Wall);
+
+    /// <summary>Runs <paramref name="measure"/> until no wait counted elsewhere (another test's GPU worker waiting for
+    /// a fence or the display at the same time) grew during it: such a wait is taken from the charges.</summary>
+    private static Charges MeasureWithoutOtherWaits(Func<Charges> measure)
+    {
+        for (int attempt = 0; attempt < 50; attempt++)
+        {
+            long waitsBefore = GpuWorkerMeter.WaitsCountedElsewhere();
+            Charges charges = measure();
+            if (GpuWorkerMeter.WaitsCountedElsewhere() == waitsBefore)
+            {
+                return charges;
+            }
+        }
+
+        Assert.Fail("other GPU workers counted waits during each of 50 measurements");
+        return default;
+    }
+
+    private static void Spin(long ticks)
+    {
         long start = Stopwatch.GetTimestamp();
-        GpuWorkerMeter.Region outer = GpuWorkerMeter.Begin();
-        GpuWorkerMeter.Region inner = GpuWorkerMeter.Begin();
-        // the inner command takes at least one tick: charged twice, the thread's total would pass the wall time
-        long innerStart = Stopwatch.GetTimestamp();
-        while (Stopwatch.GetTimestamp() - innerStart < 2)
+        while (Stopwatch.GetTimestamp() - start < ticks)
         {
             Thread.SpinWait(10);
         }
-
-        GpuWorkerMeter.Charge(GpuWorkerMeter.Kind.Present, inner);
-        long innerCharged = GpuWorkerMeter.ChargedOnThisThread - chargedBefore;
-        GpuWorkerMeter.Charge(GpuWorkerMeter.Kind.Callback, outer);
-        long wall = Stopwatch.GetTimestamp() - start;
-        long charged = GpuWorkerMeter.ChargedOnThisThread - chargedBefore;
-        // (waits other tests' GPU workers count at the same time only lower the charges)
-        Assert.True(charged <= wall, $"charged {charged} ticks in a wall time of {wall} (inner {innerCharged})");
-        Assert.True(charged >= innerCharged);
     }
 }
