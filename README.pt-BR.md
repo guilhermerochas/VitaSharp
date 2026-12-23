@@ -1,4 +1,4 @@
-<!-- pair: README.md sha256=b54875529740a4d264c38b4617abb23d834f818658e5d3f1f0ef075d50f23c23 -->
+<!-- pair: README.md sha256=ef0f3514ef05962968372a4f835622b98c087698924c3adb66c8c7e01803cfa0 -->
 <div align="center">
 
 [English](README.md) | **Português**
@@ -272,6 +272,7 @@ parte faz): [guia do usuário](docs/user-guide.pt-BR.md#firmware).
    | Pasta descriptografada | a pasta do jogo |
    | Tema personalizado (uma pasta com `theme.xml`) | a pasta do tema, ou o link do `.zip` dele em **Tema por link**; depois aplique no Sistema do Vita: **Configurações > Tema e fundo > Tema** (os fundos têm de ser PNG de 256 cores) |
    | Tema oficial (`.pkg`, ou a pasta do dump dele) | o `.pkg` ou o link dele em **Tema por link**, e a licença da sua conta; ou a pasta do tema com o `sce_sys/package/work.bin`, instalada como o `.pkg`; depois aplique do mesmo jeito |
+   | Tema de desenvolvedor (um `.pkg` feito com as ferramentas do SDK, como muitos temas da comunidade) | o `.pkg` ou o link dele em **Tema por link**; nenhuma licença é pedida (ele traz a própria), mas o firmware do Vita tem de estar instalado, porque o pacote abre com a chave do sistema dele; depois aplique do mesmo jeito |
 
 4. Selecione o jogo e aperte **Jogar**. A primeira abertura de um jogo é mais lenta: os shaders e o código dele são
    preparados e guardados para a próxima vez.

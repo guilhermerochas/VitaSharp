@@ -111,9 +111,12 @@ public static class ThemeLink
             throw new InvalidDataException(Loc.Get("ThemeLinkOtherPackage"));
         }
 
-        string license = await questions.License(file, info).ConfigureAwait(false) ?? throw new InvalidDataException(Loc.Get("ThemeLinkNoLicense"));
+        // a developer package carries its licence: none is asked
+        byte[] license = info.IsDeveloperPackage
+            ? []
+            : PkgInstaller.ReadLicense(await questions.License(file, info).ConfigureAwait(false) ?? throw new InvalidDataException(Loc.Get("ThemeLinkNoLicense")));
         string ux0 = FirmwareLayout.Themes.DeviceRoot(fsRoot);
-        InstalledTitle installed = PkgInstaller.Install(file, PkgInstaller.ReadLicense(license), ux0, log, progress, cancellationToken, developerKey);
+        InstalledTitle installed = PkgInstaller.Install(file, license, ux0, log, progress, cancellationToken, developerKey);
         ThemeOrigin.Write(installed.Path, ThemeOrigin.LinkedPackage);
         questions.Installed?.Invoke(installed.Path);
         return installed.Title;

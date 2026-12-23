@@ -150,6 +150,14 @@ public static class PkgInstaller
         {
             return PsmPkgInstaller.Install(reader, license, ux0Root, log, progress, cancellationToken);
         }
+        if (reader.IsDeveloperPackage)
+        {
+            log?.Invoke($"pkg: debug package, key from SceNpDrm (entry 0xF @0x{reader.DeveloperKeyOffset:X})");
+            if (license.Length == 0)
+            {
+                license = DeveloperLicense(reader);
+            }
+        }
         if (license.Length < 0x60)
         {
             reader.Dispose();
@@ -242,6 +250,11 @@ public static class PkgInstaller
         return new InstalledTitle(titleId, sfo.Title, dest, type) { Kind = kind };
     }
 
+    /// <summary>The licence a developer package carries (sce_sys/package/temp.bin, zeroed as the SDK's tools write it;
+    /// the console installs it as the package's work.bin), or a zeroed one when it has none.</summary>
+    private static byte[] DeveloperLicense(PkgReader pkg) =>
+        FindEntry(pkg, "sce_sys/package/temp.bin") is { DataSize: >= 0x60 and <= 0x1000 } temp ? ReadEntry(pkg, temp) : new byte[0x200];
+
     private static PkgEntry? FindEntry(PkgReader pkg, string name) =>
         pkg.Entries.FirstOrDefault(e => !e.IsDirectory && e.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
 
@@ -256,15 +269,21 @@ public static class PkgInstaller
                         Action<InstallProgress>? progress, CancellationToken ct)
     {
         // The PFS image (sce_pfs/files.db + unicv.db) is read first, so the files can be decrypted as they are written.
+        // A developer package keeps its files in the clear (the SDK's tools; the PFS description beside them is the one
+        // the console opens with its developer key): they are installed as stored, without the description.
         PfsPlan? pfsPlan = null;
-        if (FindEntry(pkg, "sce_pfs/files.db") is { } filesDb)
+        if (pkg.IsDeveloperPackage)
+        {
+            log?.Invoke("pkg: debug package, files installed as stored (sce_pfs left out)");
+        }
+        else if (FindEntry(pkg, "sce_pfs/files.db") is { } filesDb)
         {
             PkgEntry unicv = FindEntry(pkg, "sce_pfs/unicv.db")
                 ?? throw new InvalidDataException("PFS: the package has sce_pfs/files.db but no sce_pfs/unicv.db");
             pfsPlan = new PfsDecryptor(klicensee).Plan(ReadEntry(pkg, filesDb), ReadEntry(pkg, unicv));
         }
 
-        bool Skipped(PkgEntry e) => pfsPlan != null && (e.Name.StartsWith("sce_pfs/", StringComparison.OrdinalIgnoreCase)
+        bool Skipped(PkgEntry e) => (pfsPlan != null || pkg.IsDeveloperPackage) && (e.Name.StartsWith("sce_pfs/", StringComparison.OrdinalIgnoreCase)
                                                    || e.Name.Equals("sce_pfs", StringComparison.OrdinalIgnoreCase));
         var files = pkg.Entries.Where(e => !e.IsDirectory && !Skipped(e)).ToList();
         long total = files.Sum(e => (long)e.DataSize);
