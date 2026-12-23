@@ -330,6 +330,8 @@ public static class Strings
     public static string InstalledTheme(string title) => F(T(), title);
     public static string InstalledThemeRestart(string title) => F(T(), title);
     public static string ReplaceTheme(string title) => F(T(), title);
+    public static string ThemeLinkAlreadyInstalled(string title) => F(T(), title);
+    public static string ThemeLinkKept(string title) => F(T(), title);
     public static string LicenseText => T();
     public static string ConfirmUninstall(string title, string id) => F(T(), title, id);
     public static string Uninstalled(string title) => F(T(), title);

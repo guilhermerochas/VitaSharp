@@ -626,17 +626,25 @@ public sealed partial class MainWindow
             job.Detail = S.ThemeLinkDownloading;
             string? warning = null;
             string folder = "";
+            bool kept = false;
             var questions = new ThemeLinkQuestions
             {
                 License = (_, info) => Dispatcher.UIThread.InvokeAsync(() => AskPkgLicense(info.ContentId + ".pkg", info)),
                 Replace = title => Dispatcher.UIThread.InvokeAsync(() => Confirm(S.ReplaceTheme(title))),
+                // the same version is installed: asked before anything is downloaded
+                AlreadyInstalled = async title =>
+                {
+                    bool again = await Dispatcher.UIThread.InvokeAsync(() => Confirm(S.ThemeLinkAlreadyInstalled(title)));
+                    kept = !again;
+                    return again;
+                },
                 Warn = text => warning = text,
                 Installed = path => folder = path,
             };
             using HttpClient http = ThemeLink.CreateClient();
             string installed = await Task.Run(() => ThemeLink.InstallAsync(http, link, Program.FsRoot, questions,
                 msg => Dispatcher.UIThread.Post(() => AppendLog(msg)), p => Report(job, p), ct), ct);
-            job.Detail = ThemeInstalledText(installed, folder);
+            job.Detail = kept ? S.ThemeLinkKept(installed) : ThemeInstalledText(installed, folder);
             Warn(job, warning);
             return null;
         },
