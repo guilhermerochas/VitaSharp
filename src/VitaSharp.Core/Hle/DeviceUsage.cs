@@ -75,7 +75,17 @@ internal static class DeviceUsage
                 }
             }
 
-            first?.Wait(s_firstWait);
+            if (first != null)
+            {
+                if (FirstCountWait is { } wait)
+                {
+                    wait(first);
+                }
+                else
+                {
+                    first.Wait(s_firstWait);
+                }
+            }
             lock (_lock)
             {
                 return _bytes;
