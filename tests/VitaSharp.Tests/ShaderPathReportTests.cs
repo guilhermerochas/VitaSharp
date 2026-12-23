@@ -32,7 +32,8 @@ public sealed partial class ShaderPathReportTests(GuestMemoryFixture fx)
         try
         {
             string description = "";
-            List<string> lines = LogCapture.Lines(LogLevel.Info, () => description = DrawWithTwoShaders(async: false));
+            // the renderer warns about a switch that changes nothing (VulkanRenderer.cs, RetiredShaderSwitches)
+            List<string> lines = LogCapture.Lines(LogLevel.Warn, () => description = DrawWithTwoShaders(async: false));
             AssertSplit(description);
             Assert.Contains(lines, line => line.Contains("VITASHARP_SHADER_SPIRV_DIRECT=0 has no effect", StringComparison.Ordinal));
         }
