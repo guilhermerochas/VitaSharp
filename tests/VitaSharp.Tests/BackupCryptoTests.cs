@@ -150,6 +150,27 @@ public sealed class BackupCryptoTests(GuestMemoryFixture fixture) : IDisposable
         }
     }
 
+    /// <summary>A backup restored with the wrong key (one made on a real PS Vita, or under another key): the restore is the
+    /// firmware's own (backup_restore.suprx runs as it is), and the emulator's part, the cipher, writes only the output
+    /// buffer it is given, never a file of a device. What comes out is not the file, so its SHA-256 is not the one the
+    /// backup keeps, and the firmware refuses the file on that digest; nothing of the emulator wrote it on the way.</summary>
+    [Fact]
+    public void AWrongKeyGivesAnotherDigestAndWritesNoFile()
+    {
+        RunAs(systemProgram: true);
+        string card = _harness.Emu.Vfs.Resolve("ux0:")!;
+        string[] before = Directory.GetFileSystemEntries(card, "*", SearchOption.AllDirectories);
+        byte[] file = SHA256.HashData("a file of a backup"u8);
+        uint plain = Bytes(file), sealedFile = _harness.Alloc(0x20), opened = _harness.Alloc(0x20);
+        uint right = Bytes(SHA256.HashData("the backup's key"u8)), wrong = Bytes(SHA256.HashData("another key"u8));
+        Assert.Equal(0, Cipher(plain, sealedFile, 0x20, right, 0x100, _harness.Alloc(0x10), BackupKey, EncryptCbc));
+
+        Assert.Equal(0, Cipher(sealedFile, opened, 0x20, wrong, 0x100, _harness.Alloc(0x10), BackupKey, DecryptCbc));
+
+        Assert.NotEqual(SHA256.HashData(file), SHA256.HashData(GuestMemory.ReadSpan(opened, 0x20)));
+        Assert.Equal(before, Directory.GetFileSystemEntries(card, "*", SearchOption.AllDirectories));
+    }
+
     /// <summary>The key is never the one given, and another key or another key id does not open the file.</summary>
     [Fact]
     public void TheKeyIsDerivedFromTheKeyAndItsId()
