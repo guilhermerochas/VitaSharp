@@ -204,6 +204,24 @@ public sealed class DeveloperPkgTests : IDisposable
     }
 
     [Fact]
+    public void ADeveloperThemesFilesAreInstalledAsTheyAreInThePackage()
+    {
+        // the SDK's tools keep the files in the clear next to a PFS image description (sce_pfs) the console opens with
+        // its developer key; the files are installed as they are and the description is left out
+        Package package = BuildTheme(files:
+        [
+            ("theme.xml", Encoding.UTF8.GetBytes(ThemeXml)), ("sce_pfs", null), ("sce_pfs/files.db", new byte[0x400]),
+            ("sce_pfs/unicv.db", new byte[0x400]),
+        ]);
+        string ux0 = FirmwareLayout.Themes.DeviceRoot(_root);
+        var log = new List<string>();
+        InstalledTitle installed = PkgInstaller.Install(new MemoryStream(package.Bytes), [], ux0, log.Add, developerKey: () => package.Key);
+        Assert.Equal(ThemeXml, File.ReadAllText(Path.Combine(installed.Path, "theme.xml")));
+        Assert.False(Directory.Exists(Path.Combine(installed.Path, "sce_pfs")));
+        Assert.Contains("pkg: debug package, files installed as stored (sce_pfs left out)", log);
+    }
+
+    [Fact]
     public void ARetailPackageWithRevisionZeroStillOpensWithTheRetailKey()
     {
         // PkgFixture writes revision 0 with key type 2 and no developer flag: as before, the retail key, no key asked
