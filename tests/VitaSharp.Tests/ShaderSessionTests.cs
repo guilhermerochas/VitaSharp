@@ -1,0 +1,245 @@
+using System.Reflection;
+using System.Text.RegularExpressions;
+using VitaSharp.Core.Gpu;
+using VitaSharp.Core.Util;
+using VitaSharp.Renderer.Vulkan;
+
+namespace VitaSharp.Tests;
+
+/// <summary>
+/// The shaders of a title translate once: the first session fills the title's shader pack, and the next one (the same
+/// programs) translates nothing, on the GPU thread or on the shader workers. When the pack is incomplete (a pack the
+/// GLSL compiler wrote, whose modules are never taken for the translator's, or one that lost its pipelines list), the
+/// translator's code is compiled by the JIT before the first draw, and the shaders that are missing are translated by
+/// the boot rebuild before the game starts ("Carregar o cache de shaders antes de jogar") or queued to the workers
+/// ahead of the game's draws, never translated by the GPU thread in the middle of a frame.
+/// </summary>
+[Collection("guest")]
+public sealed partial class ShaderSessionTests(GuestMemoryFixture fx)
+{
+    private const string FirstDraw = "[shader-session-test] first draw";
+
+    [GeneratedRegex(@"\[shadercache\] session (\S+): shaders (\d+) from cache, (\d+) translated\+compiled, (\d+) prewarmed/shared")]
+    private static partial Regex SessionCounts();
+
+    [GeneratedRegex(@"translator per shader p50 [\d.]+ ms, p90 [\d.]+ ms, worst ([\d.]+) ms; (\d+) translated on the GPU thread, (\d+) by the shader workers")]
+    private static partial Regex SessionThreads();
+
+    /// <summary>What a session's line says: shaders from the cache, translated on the GPU thread's own path, prewarmed or
+    /// shared, the translations on the GPU thread and on the workers, and the worst translation.</summary>
+    private readonly record struct SessionLine(int FromCache, int Translated, int Prewarmed, int GpuThread, int Workers, double WorstMs, string Text);
+
+    private static SessionLine Parse(List<string> lines, string title)
+    {
+        string text = Assert.Single(lines, line => line.Contains($"[shadercache] session {title}:", StringComparison.Ordinal));
+        Match counts = SessionCounts().Match(text);
+        Match threads = SessionThreads().Match(text);
+        Assert.True(counts.Success && threads.Success, "no shader counts in: " + text);
+        return new SessionLine(Int(counts, 2), Int(counts, 3), Int(counts, 4), Int(threads, 2), Int(threads, 3),
+            double.Parse(threads.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture), text);
+    }
+
+    private static int Int(Match match, int group) => int.Parse(match.Groups[group].Value, System.Globalization.CultureInfo.InvariantCulture);
+
+    private static int Stat(VulkanRenderer r, string field) =>
+        (int)typeof(VulkanRenderer).GetField(field, BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(r)!;
+
+    /// <summary>One session of <paramref name="title"/> on <paramref name="cache"/>: begin the title, optionally load the
+    /// shader cache before the game (or wait until the boot rebuild has queued its work), then draw.</summary>
+    private void Session(string cache, string title, bool async, bool loadBeforeStart, bool waitForRebuild = false)
+    {
+        using var h = new HleHarness(fx, "shadersession");
+        var renderer = new VulkanRenderer(new VulkanRendererOptions
+        {
+            VSync = false,
+            AsyncShaders = async,
+            AsyncPipelines = async,
+            CompileOnProgramLoad = false,
+            ShaderCacheDir = cache,
+        });
+        try
+        {
+            h.Emu.Gpu.Backend = renderer;
+            renderer.BeginTitle(title);
+            if (loadBeforeStart)
+            {
+                ((IGpuBackend)renderer).LoadShaderCacheBeforeStart(null, CancellationToken.None);
+            }
+
+            if (waitForRebuild)
+            {
+                // the game starts at once; the draws below come after the workers rebuilt what the pack lacked (a draw
+                // that comes earlier takes its shader's queued job: ShaderJob.RunOrWait)
+                Assert.True(SpinWait.SpinUntil(() => !RebuildRunning(renderer), 120_000), "the rebuild never ended");
+            }
+
+            var workload = new RendererTextureTests.Workload(h);
+            Log.Info(FirstDraw);
+            workload.Run(16);
+            workload.RunFetch();
+            h.Emu.Gpu.WaitIdle();
+            Assert.True(renderer.WaitForBackgroundCompiles(CancellationToken.None));
+            workload.Terminate();
+        }
+        finally
+        {
+            h.Emu.Gpu.WaitIdle();
+            h.Emu.Gpu.Backend = null;
+            renderer.Dispose();
+        }
+    }
+
+    /// <summary>True while the boot rebuild runs (on the shader workers).</summary>
+    private static bool RebuildRunning(VulkanRenderer r) =>
+        (bool)typeof(VulkanRenderer).GetField("_rebuildActive", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(r)!;
+
+    /// <summary>Runs <paramref name="scenario"/> on a fresh cache folder and returns the info lines it logged (the
+    /// capture may run it again: each run starts from an empty cache).</summary>
+    private static List<string> Run(Action<string> scenario)
+    {
+        var folders = new List<string>();
+        try
+        {
+            return LogCapture.Lines(LogLevel.Info, () =>
+            {
+                string cache = Path.Combine(Path.GetTempPath(), "vitasharp-shadersession-" + Guid.NewGuid().ToString("N"));
+                folders.Add(cache);
+                scenario(cache);
+            });
+        }
+        finally
+        {
+            foreach (string folder in folders)
+            {
+                TempFolder.DeleteQuietly(folder);
+            }
+        }
+    }
+
+    private static string TitleDir(string cache, string title) => Path.Combine(cache, "titles", title);
+
+    /// <summary>Leaves only the option records of the title's shader pack: every shader is then known but its module is
+    /// stored under no key the translator reads, as in a pack the GLSL compiler wrote (bit 8 of the compiler key clear,
+    /// <see cref="VulkanRenderer.CompilerKey"/>).</summary>
+    private static void KeepOnlyOptionRecords(string cache, string title)
+    {
+        string path = Path.Combine(TitleDir(cache, title), "shaders.pack");
+        uint version = BlobPack.PeekVersion(path) ?? throw new InvalidOperationException("no shader pack");
+        var options = new List<(ulong Key, byte[] Data)>();
+        int shaders = 0;
+        using (BlobPack old = BlobPack.Open(path, version)!)
+        {
+            foreach (ulong key in old.Keys())
+            {
+                if ((key & (1ul << 63)) != 0)
+                {
+                    options.Add((key, old.TryRead(key)!));
+                }
+                else
+                {
+                    shaders++;
+                }
+            }
+        }
+
+        Assert.True(shaders >= 3 && options.Count >= 3, $"{shaders} shaders and {options.Count} option records in the first session's pack");
+        File.Delete(path);
+        using BlobPack fresh = BlobPack.Open(path, version)!;
+        foreach ((ulong key, byte[] data) in options)
+        {
+            fresh.Add(key, data);
+        }
+    }
+
+    /// <summary>Session 2 with the same programs translates nothing on either thread: every shader comes from the pack
+    /// (or the prewarm that loaded it from there), and the line says so, with the worst translation of the session.</summary>
+    [SoftwareVulkanTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void TheSecondSessionTranslatesNothing(bool async)
+    {
+        using IDisposable driver = SoftwareVulkan.Use();
+        const string Title = "PCSA00091";
+        List<string> lines = Run(cache =>
+        {
+            Session(cache, Title, async, loadBeforeStart: false);
+            Session(cache, Title, async, loadBeforeStart: false);
+        });
+        List<string> sessions = lines.Where(line => line.Contains($"[shadercache] session {Title}:", StringComparison.Ordinal)).ToList();
+        Assert.Equal(2, sessions.Count);
+        SessionLine first = Parse([sessions[0]], Title);
+        SessionLine second = Parse([sessions[1]], Title);
+        Assert.True(first.GpuThread + first.Workers >= 3, "first session: " + first.Text);
+        Assert.True(first.WorstMs > 0, "first session: " + first.Text);
+        Assert.True(second.Translated == 0 && second.GpuThread == 0 && second.Workers == 0, "second session: " + second.Text);
+        Assert.True(second.FromCache + second.Prewarmed >= first.GpuThread + first.Workers, "second session: " + second.Text);
+        Assert.Contains("worst 0.00 ms; 0 translated on the GPU thread, 0 by the shader workers", second.Text);
+    }
+
+    /// <summary>With an incomplete cache the translator is warmed up before the game's first draw, as with a complete
+    /// one: a pack whose modules the translator never takes (the boot rebuild path) and a pack with no pipelines list
+    /// (nothing to prewarm). The shader cache load waits for the boot work, so the line comes before the first draw.</summary>
+    [SoftwareVulkanTheory]
+    [InlineData("glsl-era pack")]
+    [InlineData("no pipelines list")]
+    public void AnIncompleteCacheWarmsTheTranslatorBeforeTheFirstDraw(string damage)
+    {
+        using IDisposable driver = SoftwareVulkan.Use();
+        const string Title = "PCSA00092";
+        List<string> lines = Run(cache =>
+        {
+            Session(cache, Title, async: true, loadBeforeStart: true);
+            if (damage == "glsl-era pack")
+            {
+                KeepOnlyOptionRecords(cache, Title);
+            }
+            else
+            {
+                File.Delete(Path.Combine(TitleDir(cache, Title), "pipelines.list"));
+            }
+
+            Session(cache, Title, async: true, loadBeforeStart: true);
+        });
+        int secondDraw = lines.FindLastIndex(line => line.Contains(FirstDraw, StringComparison.Ordinal));
+        int firstSessionEnd = lines.FindIndex(line => line.Contains($"[shadercache] session {Title}:", StringComparison.Ordinal));
+        Assert.True(secondDraw > firstSessionEnd && firstSessionEnd >= 0, "two sessions expected");
+        int warm = lines.FindIndex(firstSessionEnd, line => line.Contains("[shadercache] shader translator warmed up", StringComparison.Ordinal));
+        Assert.True(warm > firstSessionEnd && warm < secondDraw,
+            $"{damage}: the translator was not warmed up before the first draw: " + string.Join(" | ", lines.Skip(firstSessionEnd + 1).Where(line => line.Contains("[shadercache]", StringComparison.Ordinal))));
+    }
+
+    /// <summary>A pack the GLSL compiler wrote is not taken: its shaders are rebuilt from programs.pack. With the shader
+    /// cache load the rebuild ends before the game starts, so the first frame translates nothing on the GPU thread;
+    /// without it the rebuild queues the missing shaders to the workers first, and the game's draws take them from there.</summary>
+    [SoftwareVulkanTheory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void AGlslEraPackIsRebuiltBeforeTheGameOrByTheWorkers(bool loadBeforeStart)
+    {
+        using IDisposable driver = SoftwareVulkan.Use();
+        const string Title = "PCSA00093";
+        List<string> lines = Run(cache =>
+        {
+            Session(cache, Title, async: true, loadBeforeStart: false);
+            KeepOnlyOptionRecords(cache, Title);
+            Session(cache, Title, async: true, loadBeforeStart, waitForRebuild: !loadBeforeStart);
+        });
+        List<string> sessions = lines.Where(line => line.Contains($"[shadercache] session {Title}:", StringComparison.Ordinal)).ToList();
+        Assert.Equal(2, sessions.Count);
+        SessionLine first = Parse([sessions[0]], Title);
+        SessionLine second = Parse([sessions[1]], Title);
+        int secondDraw = lines.FindLastIndex(line => line.Contains(FirstDraw, StringComparison.Ordinal));
+        int firstEnd = lines.IndexOf(sessions[0]);
+        // the boot check sees the old modules as missing and rebuilds them from the recipes
+        int rebuilding = lines.FindIndex(firstEnd, line => line.Contains("shaders missing from the shader pack", StringComparison.Ordinal) && line.Contains("rebuilding", StringComparison.Ordinal));
+        Assert.True(rebuilding > firstEnd && rebuilding < secondDraw, "no rebuild at boot");
+        if (loadBeforeStart)
+        {
+            int rebuilt = lines.FindIndex(firstEnd, line => line.Contains("[shadercache] rebuilt ", StringComparison.Ordinal));
+            Assert.True(rebuilt > firstEnd && rebuilt < secondDraw, "the rebuild did not end before the game started");
+        }
+
+        Assert.True(second.Translated == 0 && second.GpuThread == 0, "second session translated on the GPU thread: " + second.Text);
+        Assert.True(second.Workers >= first.GpuThread + first.Workers, "second session: " + second.Text);
+    }
+}
