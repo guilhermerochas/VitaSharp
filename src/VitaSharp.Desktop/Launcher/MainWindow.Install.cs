@@ -658,6 +658,10 @@ public sealed partial class MainWindow
     /// the dialog was cancelled.</summary>
     internal Task<bool> AskLicenseAndQueue(string pkg) => QueuePkg(pkg, null);
 
+    /// <summary>Where the key of a developer package (a community theme made with the SDK's tools) comes from: the
+    /// installed firmware's SceNpDrm, as for "Theme by link"; tests give their own.</summary>
+    internal Func<byte[]?> DeveloperPackageKey { get; set; } = PkgDeveloperKey.FromFirmware(Program.FsRoot);
+
     internal IReadOnlyList<InstallJob> JobsForTests => _jobs;
 
     async Task Uninstall(GameEntry g)
