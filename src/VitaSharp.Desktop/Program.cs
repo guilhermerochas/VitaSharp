@@ -472,7 +472,7 @@ public static class Program
         PkgInfo info;
         try
         {
-            info = PkgInstaller.Inspect(pkg);
+            info = PkgInstaller.Inspect(pkg, developerKey);
         }
         catch (Exception e) when (e is InvalidDataException or NotSupportedException or IOException)
         {
@@ -504,7 +504,7 @@ public static class Program
                 };
                 t = PkgInstaller.InstallWithoutLicense(pkg, ux0, options, output.WriteLine);
             }
-            else if (license == null)
+            else if (info.AsksForLicense && license == null)
             {
                 error.WriteLine($"A {info.Description} package needs its license: install <game.pkg> <work.bin|.rif|zRIF>");
                 return 1;
@@ -516,9 +516,9 @@ public static class Program
                     output.WriteLine($"pkg: debug package {info.ContentId}: installed with the licence it carries, none asked");
                 }
 
-                byte[] licenseBytes = PkgInstaller.ReadLicense(license!);
+                byte[] licenseBytes = PkgInstaller.LicenseFor(info, license);
                 t = PkgInstaller.Install(pkg, licenseBytes, ux0, output.WriteLine, null, default,
-                    null);
+                    info.IsDeveloperPackage ? developerKey : null);
             }
 
             output.WriteLine($"Installed {t.TitleId} \"{t.Title}\" ({t.Kind?.Describe() ?? t.Type.ToString()}) -> {t.Path}");
