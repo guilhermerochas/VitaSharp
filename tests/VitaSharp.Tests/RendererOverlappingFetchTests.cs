@@ -105,6 +105,27 @@ public sealed class RendererOverlappingFetchTests(GuestMemoryFixture fx)
     }
 
     /// <summary>
+    /// A device without interlock and without rasterization-order access (SwiftShader, the CI's device): the large draw
+    /// (more pieces than a small draw has) is still exact, piece by piece with a barrier in between, and the renderer
+    /// reports an ordered read, not the copy from before the draw (TestGame gfx/fetch_overlap_large and _srgb read
+    /// FF00FFFF on the CI).
+    /// </summary>
+    [SoftwareVulkanTheory]
+    [MemberData(nameof(Cases))]
+    public void ALargeDrawIsExactWithoutInterlock(string caseName)
+    {
+        Case c = ByName(caseName);
+        Result large = WithWorkload(c, direct: false, (harness, gxm, workload, renderer, program) => Draw(harness, gxm, workload, renderer, c, program, LargeTriangles),
+            NoOrderedReadFeatures);
+        Assert.True(large.Mismatches(c.Background) == 0,
+            $"{c.Name}, {LargeTriangles} overlapping triangles in one draw without interlock: {large.Describe(c.Background)}; path {large.Path ?? "(not reported)"}");
+        Assert.False(large.Path?.StartsWith("undefined", StringComparison.Ordinal) == true, $"{c.Name}: reported {large.Path}");
+    }
+
+    /// <summary>The device features that order a draw's reads of its own colour, all masked.</summary>
+    private const string NoOrderedReadFeatures = "-RasterizationOrderColor,-FragmentShaderPixelInterlock,-FragmentShaderSampleInterlock";
+
+    /// <summary>
     /// The TestGame's rectangle: two triangles that share the diagonal and do not overlap, so one copy XORs every pixel
     /// once (the diagonal included) and two copies give the colour back. Both draws are small: exact on every device.
     /// </summary>
@@ -174,12 +195,12 @@ public sealed class RendererOverlappingFetchTests(GuestMemoryFixture fx)
         });
 
     /// <summary>Runs <paramref name="draws"/> on a new renderer with the workload and the XOR program of the case.</summary>
-    private T WithWorkload<T>(Case c, bool direct, Func<HleHarness, Gxm, RendererTextureTests.Workload, VulkanRenderer, uint, T> draws)
+    private T WithWorkload<T>(Case c, bool direct, Func<HleHarness, Gxm, RendererTextureTests.Workload, VulkanRenderer, uint, T> draws, string quirks = "-RasterizationOrderColor")
     {
         using IDisposable driver = SoftwareVulkan.Use();
         // rasterization-order access masked: a device with it and with interlock (Mesa's lavapipe) takes the interlock
         // path, as NVIDIA and Intel desktop do; SwiftShader has neither
-        VulkanRenderer renderer = new(new VulkanRendererOptions { VSync = false, AsyncShaders = false, AsyncPipelines = false, GpuQuirks = "-RasterizationOrderColor", SpirvDirect = direct });
+        VulkanRenderer renderer = new(new VulkanRendererOptions { VSync = false, AsyncShaders = false, AsyncPipelines = false, GpuQuirks = quirks, SpirvDirect = direct });
         using HleHarness harness = new(fx, "overlapfetch");
         try
         {
