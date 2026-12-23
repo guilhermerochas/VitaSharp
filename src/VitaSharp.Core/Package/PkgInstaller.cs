@@ -17,6 +17,11 @@ public sealed record PkgInfo(PkgKind Kind, string ContentId, string TitleId, str
     public bool IsDeveloperPackage { get; init; }
 
     public bool NeedsLicense => Kind.NeedsLicense();
+
+    /// <summary>The person is asked for the licence ("Theme by link", a .pkg picked from the disk): a PS Vita package
+    /// other than a developer one, which carries its own.</summary>
+    public bool AsksForLicense => NeedsLicense && !IsDeveloperPackage;
+
     public string Description => Kind.Describe();
 }
 
@@ -107,6 +112,20 @@ public static class PkgInstaller
         }
 
         throw new FileNotFoundException($"License not found (not a file nor a zRIF): {licenseOrZrif}");
+    }
+
+    /// <summary>The licence bytes a package described by <paramref name="info"/> is installed with ("Theme by link" and
+    /// a .pkg picked from the disk): none when none is asked (a developer package is installed with the one it
+    /// carries), else <paramref name="licenseOrZrif"/> as <see cref="ReadLicense"/> reads it.</summary>
+    public static byte[] LicenseFor(PkgInfo info, string? licenseOrZrif)
+    {
+        if (!info.AsksForLicense)
+        {
+            return [];
+        }
+
+        return ReadLicense(licenseOrZrif
+            ?? throw new LicenseRequiredException($"This is a {info.Description} package ({info.ContentId}): it needs its license (work.bin, .rif or zRIF)"));
     }
 
     public static InstalledTitle Install(string pkgPath, string licensePath, string ux0Root,

@@ -459,13 +459,17 @@ public sealed partial class MainWindow
         },
     });
 
-    internal void EnqueuePkg(string pkg, string lic) => Enqueue(new InstallJob
+    internal void EnqueuePkg(string pkg, string lic) => EnqueuePkg(pkg, () => PkgInstaller.ReadLicense(lic), null);
+
+    /// <summary>A PS Vita package: installed with the licence <paramref name="license"/> reads (on the queue's thread)
+    /// and, for a developer package, SceNpDrm's key from <paramref name="developerKey"/>.</summary>
+    void EnqueuePkg(string pkg, Func<byte[]> license, Func<byte[]?>? developerKey) => Enqueue(new InstallJob
     {
         Name = Path.GetFileName(pkg),
         Work = async (job, ct) =>
         {
-            var t = await Task.Run(() => PkgInstaller.Install(pkg, lic, Program.Ux0,
-                msg => Dispatcher.UIThread.Post(() => AppendLog(msg)), p => Report(job, p), ct), ct);
+            var t = await Task.Run(() => PkgInstaller.Install(pkg, license(), Program.Ux0,
+                msg => Dispatcher.UIThread.Post(() => AppendLog(msg)), p => Report(job, p), ct, developerKey), ct);
             AppendLog($"Installed {t.TitleId} \"{t.Title}\"");
             if (t.Kind == PkgKind.VitaTheme)
             {
@@ -501,7 +505,9 @@ public sealed partial class MainWindow
         PkgInfo info;
         try
         {
-            info = await Task.Run(() => PkgInstaller.Inspect(pkg));
+            // a developer package (a community theme made with the SDK's tools) opens with SceNpDrm's key, as by link
+            Func<byte[]?> developerKey = DeveloperPackageKey;
+            info = await Task.Run(() => PkgInstaller.Inspect(pkg, developerKey));
         }
         catch (Exception e) when (e is InvalidDataException or NotSupportedException or IOException or UnauthorizedAccessException)
         {
@@ -516,13 +522,20 @@ public sealed partial class MainWindow
             EnqueuePspPkg(pkg, info, lic, act); // the user's own license and act.dat, when dropped with the package
             return true;
         }
-        lic ??= await AskPkgLicense(pkg, info);
-        if (lic == null)
+        if (info.AsksForLicense)
         {
-            return false;
+            lic ??= await AskPkgLicense(pkg, info);
+            if (lic == null)
+            {
+                return false;
+            }
+        }
+        else
+        {
+            AppendLog($"pkg: debug package {info.ContentId}: installed with the licence it carries, none asked");
         }
 
-        EnqueuePkg(pkg, lic);
+        EnqueuePkg(pkg, () => PkgInstaller.LicenseFor(info, lic), info.IsDeveloperPackage ? DeveloperPackageKey : null);
         return true;
     }
 

@@ -60,6 +60,7 @@ public sealed class LauncherDeveloperPkgTests : IDisposable
         Assert.Equal(DeveloperPkgTests.ThemeXml, File.ReadAllText(FirmwareLayout.Themes.Host(FsRoot, themeId, "theme.xml")));
         Assert.Equal(new byte[0x200], File.ReadAllBytes(FirmwareLayout.ThemeLicenses.Host(FsRoot, themeId, PkgInstaller.AccountRifName)));
         Assert.Contains("pkg: debug package, key from SceNpDrm (entry 0xF @0x5D0)", main.LogLines);
+        Assert.Contains($"pkg: debug package {DeveloperPkgTests.ContentId}: installed with the licence it carries, none asked", main.LogLines);
     }
 
     [Fact]
