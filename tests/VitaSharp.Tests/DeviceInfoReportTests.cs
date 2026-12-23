@@ -171,6 +171,25 @@ public sealed class DeviceInfoReportTests(GuestMemoryFixture fixture) : IDisposa
         Assert.Equal(used, capacity - taken);
     }
 
+    /// <summary>The F8 capture tells the used space the system software was given for each device it asked about, and that
+    /// it comes from the device's files: a backup's size is that space, and a wrong one is the PC's "not enough free
+    /// space".</summary>
+    [Fact]
+    public void TheCaptureTellsTheUsedSpaceTheSystemWasGiven()
+    {
+        string folder = _harness.Emu.Vfs.Resolve("ur0:")!;
+        Directory.CreateDirectory(folder);
+        File.WriteAllBytes(Path.Combine(folder, "a.bin"), new byte[5000]);
+        ulong used = DeviceUsage.Measure(folder).Bytes;
+        _harness.Emu.IsSystemProgram = true;
+        Assert.Equal(0, Call(_harness.Module<IoFileMgr>(), "sceIoDevctl", "ur0:", 0x3001, 0u, 0u, FilledBlock(), 0x18u));
+
+        string line = Assert.Single(
+            Core.Capture.CaptureContext.Describe(_harness.Emu, "start").Split('\n').Select(text => text.TrimEnd('\r')),
+            text => text.StartsWith("storage for the system software:", StringComparison.Ordinal));
+        Assert.Contains($"ur0: {used} bytes used (its files counted)", line, StringComparison.Ordinal);
+    }
+
     /// <summary>A device without a folder yet is empty.</summary>
     [Fact]
     public void AMissingFolderTakesNothing()

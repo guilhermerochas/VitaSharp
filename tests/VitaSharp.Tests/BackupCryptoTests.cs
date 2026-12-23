@@ -169,4 +169,34 @@ public sealed class BackupCryptoTests(GuestMemoryFixture fixture) : IDisposable
         Assert.Equal(Invalid, Cipher(text, text, 0x20, key, 0x101, vector, BackupKey, EncryptCbc));
         Assert.Equal(Invalid, Call(_harness.Module<SystemServicesVsh>(), "sceSblDmac5EncDecKeyGen", 0u, BackupKey, EncryptCbc));
     }
+
+    /// <summary>A refused call says why in the log (the F8 capture has it): the Content Manager only shows that the backup
+    /// could not be made or restored.</summary>
+    [Fact]
+    public void ARefusedCallSaysWhyInTheLog()
+    {
+        uint text = _harness.Alloc(0x20), key = _harness.Alloc(0x20), vector = _harness.Alloc(0x10);
+        RunAs(systemProgram: false);
+        AssertWarned("sceSblDmac5EncDecKeyGen: refused, the caller is not a program of the system", () => Cipher(text, text, 0x20, key, 0x100, vector, BackupKey, EncryptCbc));
+        RunAs(systemProgram: true);
+        AssertWarned("sceSblDmac5EncDecKeyGen: command 0x41 is not one of the backups' (9 encrypt, 0xA decrypt)", () => Cipher(text, text, 0x20, key, 0x100, vector, BackupKey, 0x41));
+        AssertWarned("sceSblDmac5EncDecKeyGen: refused (key id 0x5, key of 256 bits, size 0x20, input set, output set, key set, IV set)",
+            () => Cipher(text, text, 0x20, key, 0x100, vector, 5, EncryptCbc));
+        AssertWarned("sceSblDmac5EncDecKeyGen: refused (key id 0x10000, key of 256 bits, size 0x18, input set, output set, key set, IV set)",
+            () => Cipher(text, text, 0x18, key, 0x100, vector, BackupKey, EncryptCbc));
+        AssertWarned("sceSblDmac5EncDecKeyGen: refused (key id 0x10000, key of 257 bits, size 0x20, input set, output set, key NULL, IV NULL)",
+            () => Cipher(text, text, 0x20, 0, 0x101, 0, BackupKey, EncryptCbc));
+        AssertWarned("sceSblDmac5HashTransform: SHA-256 in parts refused (flags 0x400, size 0x40, input set, digest NULL, state NULL)",
+            () => Hash(text, 0, 0x40, 0, KeepState));
+        AssertWarned("sceSblDmac5HashTransform: SHA-256 in parts refused (flags 0x800, size 0x40, input set, digest NULL, state set)",
+            () => Hash(text, 0, 0x40, _harness.Alloc(StateSize), FromState));
+    }
+
+    private static void AssertWarned(string expected, Func<int> call)
+    {
+        int result = 0;
+        List<string> warnings = LogCapture.Warnings(() => result = call());
+        Assert.True(result < 0, $"0x{result:X8}");
+        Assert.Contains(warnings, line => line.Contains(expected, StringComparison.Ordinal));
+    }
 }
