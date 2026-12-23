@@ -24,16 +24,24 @@ public sealed class DeviceInfoReportTests(GuestMemoryFixture fixture) : IDisposa
 
     private readonly bool _driveSet = SetDrive();
 
+    /// <summary>Lets a count a test held go on, at the end of the test.</summary>
+    private readonly ManualResetEventSlim _countGoesOn = new();
+
     private static bool SetDrive()
     {
         DeviceCapacity.HostDriveSource = _ => s_drive;
+        DeviceUsage.FirstCountWait = first => first.Wait(); // the count, not the host's speed, decides
         return true;
     }
 
     public void Dispose()
     {
+        _countGoesOn.Set();
         DeviceCapacity.HostDriveSource = null;
+        DeviceUsage.Measurer = null;
+        DeviceUsage.FirstCountWait = null;
         _harness.Dispose();
+        _countGoesOn.Dispose();
     }
 
     private (ulong Total, ulong Free) Served(string device)
@@ -134,6 +142,29 @@ public sealed class DeviceInfoReportTests(GuestMemoryFixture fixture) : IDisposa
         uint info = FilledBlock();
         Assert.Equal(0, Call(_harness.Module<IoFileMgr>(), "sceIoDevctl", "ux0:", 0x3001, 0u, 0u, info, 0x18u));
         AssertBlock(info, (s_drive.Free + used + CardReserve, s_drive.Free));
+    }
+
+    /// <summary>A first count slower than the 3 s the system software is given (a slow CI runner, or a big library) is
+    /// waited for whole when the wait is set: the report above then never depends on how fast the host counts. The count
+    /// here goes on only once the wait has begun, so a fixed 3 s wait ends with nothing counted.</summary>
+    [Fact]
+    public void ASlowFirstCountIsWaitedForWhole()
+    {
+        string folder = Path.Combine(_harness.Emu.Vfs.Resolve("ur0:")!, "slow");
+        Directory.CreateDirectory(folder);
+        File.WriteAllBytes(Path.Combine(folder, "a.bin"), new byte[1]);
+        DeviceUsage.Measurer = path =>
+        {
+            _countGoesOn.Wait();
+            return DeviceUsage.Measure(path);
+        };
+        DeviceUsage.FirstCountWait = first =>
+        {
+            _countGoesOn.Set();
+            first.Wait();
+        };
+
+        Assert.Equal((ulong?)DeviceCapacity.ClusterSize, DeviceUsage.Of(folder));
     }
 
     /// <summary>What a memory card keeps for itself: in its capacity, and not in its free space. backup_restore 3.74 takes
