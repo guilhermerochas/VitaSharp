@@ -120,6 +120,29 @@ public sealed class LauncherLiveAreaCloseTests : IDisposable
     }
 
     [Fact]
+    public void TheLiveAreaViewSaysHowItWasClosed()
+    {
+        (_, ShellView shell, _) = OpenLiveArea();
+        var app = new ShellApp(TitleId, "A Close Game", "01.00", "", null, false, null);
+        var liveArea = new LiveAreaView(shell.Visuals, app);
+        int closed = 0;
+        liveArea.Closed += () => closed++;
+
+        liveArea.RaiseEvent(new KeyEventArgs
+        {
+            RoutedEvent = InputElement.KeyDownEvent,
+            Source = liveArea,
+            Key = Key.Escape,
+        });
+        Assert.Equal(1, closed);
+        Assert.Equal("esc", liveArea.CloseVia);
+
+        liveArea.Back();
+        Assert.Equal(2, closed);
+        Assert.Equal("back", liveArea.CloseVia);
+    }
+
+    [Fact]
     public void CircleWithoutALiveAreaTellsNobody()
     {
         (MainWindow main, ShellView shell, Func<int> closed) = OpenLiveArea();

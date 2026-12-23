@@ -321,7 +321,16 @@ public sealed class LiveAreaView : ShellCanvas
         });
     }
 
-    public void Back() => Closed?.Invoke();
+    /// <summary>How the LiveArea was last closed ("back" or "esc"), for the shell's log line.</summary>
+    internal string CloseVia { get; private set; } = "back";
+
+    public void Back() => Close("back");
+
+    void Close(string via)
+    {
+        CloseVia = via;
+        Closed?.Invoke();
+    }
 
     protected override void OnPointerMoved(PointerEventArgs e)
     {
@@ -403,7 +412,10 @@ public sealed class LiveAreaView : ShellCanvas
             case Key.Enter or Key.Space:
                 Start();
                 break;
-            case Key.Escape or Key.Back or Key.BrowserBack:
+            case Key.Escape:
+                Close("esc");
+                break;
+            case Key.Back or Key.BrowserBack:
                 Back();
                 break;
             default:

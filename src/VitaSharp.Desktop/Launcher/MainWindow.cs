@@ -1045,6 +1045,7 @@ public sealed partial class MainWindow : Window
         _overlay.Children.Add(close);
         _overlay.IsVisible = true;
         shell.IsVisible = true;
+        shell.InOverlay = true;
         shell.OpenLiveArea(ShellAppOf(g));
     }
 
@@ -1056,6 +1057,11 @@ public sealed partial class MainWindow : Window
         }
 
         _overlay.IsVisible = false;
+        if (_shell != null)
+        {
+            _shell.InOverlay = false;
+        }
+
         if (_shell != null && _shell.Parent is Control parent && parent.Parent == _overlay)
         {
             _shell.CloseLiveArea(sound: false);
