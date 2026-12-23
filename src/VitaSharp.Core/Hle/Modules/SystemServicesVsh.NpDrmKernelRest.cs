@@ -83,6 +83,22 @@ public sealed partial class SystemServicesVsh
 
     byte[]? RifNameKey() => RifNameKeyFor(Emu.Options.FsRoot);
 
+    /// <summary>Where FW 3.74's SceNpDrm keeps the key it opens developer packages with (its first segment; the private
+    /// RSA-2048 key in CRT form: p, q, dp, dq and qinv, 0x80 little-endian bytes each).</summary>
+    const uint DeveloperPackageKeyOffset = 0x10D78;
+
+    /// <summary>The developer package key of the SceNpDrm installed under <paramref name="fsRoot"/>
+    /// (<see cref="Package.PkgDeveloperKey"/>), or null.</summary>
+    internal static byte[]? DeveloperPackageKeyFor(string fsRoot)
+    {
+        if (Firmware.FirmwareKernelImage.For(fsRoot).Named("SceNpDrm") is not { } module)
+        {
+            return null;
+        }
+
+        return NpDrmModuleBytes(module.Elf, module.Image.ModuleNid, DeveloperPackageKeyOffset, Package.PkgDeveloperKey.Size);
+    }
+
     /// <summary>The license name key of the SceNpDrm installed under <paramref name="fsRoot"/>, or null.</summary>
     internal static byte[]? RifNameKeyFor(string fsRoot)
     {

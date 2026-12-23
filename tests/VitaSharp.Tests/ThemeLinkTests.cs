@@ -56,7 +56,7 @@ public sealed class ThemeLinkTests : IDisposable
 
     /// <summary>Serves one answer on 127.0.0.1 and installs from it.</summary>
     private async Task<string> Install(byte[] body, string? license = License, string head = "200 OK", long maxBytes = ThemeLink.MaxBytes,
-        CancellationToken cancellationToken = default, int? declaredLength = null)
+        CancellationToken cancellationToken = default, int? declaredLength = null, Func<byte[]?>? developerKey = null)
     {
         using var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
@@ -70,7 +70,8 @@ public sealed class ThemeLinkTests : IDisposable
         }, CancellationToken.None);
         var link = new Uri($"http://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}/themes/My%20Theme.zip?user=secret");
         var questions = new ThemeLinkQuestions { License = (_, _) => Task.FromResult(license), Replace = _ => Task.FromResult(true) };
-        return await ThemeLink.InstallAsync(_http, link, _root, questions, cancellationToken: cancellationToken, maxBytes: maxBytes);
+        return await ThemeLink.InstallAsync(_http, link, _root, questions, cancellationToken: cancellationToken, maxBytes: maxBytes,
+            developerKey: developerKey);
     }
 
     private async Task<string> Refusal(byte[] body, string? license = License, string head = "200 OK", long maxBytes = ThemeLink.MaxBytes, int? declaredLength = null)
@@ -126,6 +127,17 @@ public sealed class ThemeLinkTests : IDisposable
         File.WriteAllBytes(package, PkgFixture.BuildTheme(ContentId, ("theme.xml", Encoding.UTF8.GetBytes(ThemeXml))));
         PkgInstaller.Install(package, License, Path.Combine(_root, "ux0"));
         Assert.Equal(["ux0:theme/" + ThemeId], CustomTheme.RegisteredIds(_root)!);
+    }
+
+    [Fact]
+    public async Task ADeveloperThemePackageInstallsWithoutAskingForALicence()
+    {
+        // a community theme made with the SDK's tools: SceNpDrm's key opens it, and it carries its licence
+        DeveloperPkgTests.Package package = DeveloperPkgTests.BuildTheme();
+        Assert.Equal("Dev", await Install(package.Bytes, license: null, developerKey: () => package.Key));
+        string themeId = FirmwareLayout.ThemeId(DeveloperPkgTests.ContentId);
+        Assert.Equal(DeveloperPkgTests.ThemeXml, File.ReadAllText(FirmwareLayout.Themes.Host(_root, themeId, "theme.xml")));
+        Assert.True(File.Exists(FirmwareLayout.ThemeLicenses.Host(_root, themeId, PkgInstaller.AccountRifName)));
     }
 
     [Theory]

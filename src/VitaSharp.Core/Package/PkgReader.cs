@@ -95,10 +95,21 @@ public sealed class PkgReader : IDisposable
     public string InstallDirectory { get; }
     public IReadOnlyList<PkgEntry> Entries { get; }
 
-    public PkgReader(string path) : this(new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 20)) { }
+    /// <summary>A developer package (non-finalized, revision bit 15 clear, made with the SDK's tools) whose data opens
+    /// with the key of SceNpDrm's developer packages; see <see cref="PkgDeveloperKey"/>.</summary>
+    public bool IsDeveloperPackage { get; }
 
-    /// <summary>Reads the package from a seekable stream (e.g. an Android document); the reader owns it.</summary>
-    public PkgReader(Stream stream)
+    /// <summary>Where the developer package's info block 0xF points in the header (its encrypted key at +0x100); 0 for
+    /// any other package.</summary>
+    public uint DeveloperKeyOffset { get; }
+
+    public PkgReader(string path, Func<byte[]?>? developerKey = null)
+        : this(new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 20), developerKey) { }
+
+    /// <summary>Reads the package from a seekable stream (e.g. an Android document); the reader owns it.
+    /// <paramref name="developerKey"/> gives the key of SceNpDrm's developer packages (<see cref="PkgDeveloperKey"/>),
+    /// asked only for a developer package; null or a null answer refuses one.</summary>
+    public PkgReader(Stream stream, Func<byte[]?>? developerKey = null)
     {
         _fs = stream;
         try
@@ -122,11 +133,21 @@ public sealed class PkgReader : IDisposable
             ContentId = CString(hdr.Slice(0x30, 0x30));
             hdr.Slice(0x70, 16).CopyTo(_iv);
 
+            // a developer package (SceNpDrm 3.74's header check, 0x8100444c: revision bit 15 clear, the extended header's
+            // key byte with bit 0x80) has its own key, derived below from its info block 0xF; its header type is 1, but
+            // it is not a PS3-format package
+            IsDeveloperPackage = (hdr[4] & 0x80) == 0 && U32BE(hdr, 0xC0) == 0x7F657874 && (hdr[0xE4] & 0x80) != 0;
+            byte developerKeyFlags = hdr[0xE4];
+            uint developerKeyLimit = U32BE(hdr, 0xE8);
+            byte[] qaDigest = hdr.Slice(0x60, 16).ToArray();
+
             // a PS3-format package (header type 1) has its metadata where the PSP/Vita extended header would be, and all
             // of it under the PS3 key (lusid1/pkg2zip)
-            KeyType = (U32BE(hdr, 4) & 0xFFFF) == 1 ? 0 : (int)(U32BE(hdr, 0xE4) & 7);
-            switch (KeyType)
+            KeyType = (U32BE(hdr, 4) & 0xFFFF) == 1 && !IsDeveloperPackage ? 0 : (int)(U32BE(hdr, 0xE4) & 7);
+            switch (IsDeveloperPackage ? -1 : KeyType)
             {
+                case -1:
+                    break; // the developer key, after the info blocks
                 case 0:
                     s_pkgPs3.CopyTo(_key, 0);
                     break;
@@ -146,7 +167,7 @@ public sealed class PkgReader : IDisposable
                     throw new NotSupportedException($"Unsupported PKG key type {KeyType} (a PS3 package?)");
             }
 
-            uint itemsOffset = 0, sfoOffset = 0, sfoSize = 0;
+            uint itemsOffset = 0, sfoOffset = 0, sfoSize = 0, developerKeySize = 0;
             string installDir = "";
             Span<byte> block = stackalloc byte[16];
             long off = infoOffset;
@@ -176,10 +197,22 @@ public sealed class PkgReader : IDisposable
                         sfoOffset = U32BE(block, 8);
                         sfoSize = U32BE(block, 12);
                         break;
+                    case 15:
+                        DeveloperKeyOffset = U32BE(block, 8);
+                        developerKeySize = U32BE(block, 12);
+                        break;
                 }
                 off += 8 + size;
             }
             InstallDirectory = installDir;
+            if (IsDeveloperPackage)
+            {
+                OpenDeveloperKey(developerKey, developerKeyFlags, developerKeyLimit, developerKeySize, qaDigest);
+            }
+            else
+            {
+                DeveloperKeyOffset = 0;
+            }
 
             var entries = new List<PkgEntry>((int)fileCount);
             byte[] raw = new byte[32];
@@ -224,6 +257,34 @@ public sealed class PkgReader : IDisposable
             _fs.Dispose();
             throw;
         }
+    }
+
+    /// <summary>
+    /// The data key of a developer package, as SceNpDrm 3.74 makes it (0x81001758): the extended header's key byte has
+    /// bit 0x40 and its word at 0xE8 bounds info block 0xF; 0x100 bytes at that block +0x100 are RSA-2048 under the
+    /// module's key, PKCS#1 v1.5 around 32 bytes, whose first 16 encrypt (AES-128) the QA digest at 0x60 into the
+    /// AES-128-CTR key of the data, which is also its counter (0x81000dac).
+    /// </summary>
+    private void OpenDeveloperKey(Func<byte[]?>? developerKey, byte keyFlags, uint limit, uint blockSize, byte[] qaDigest)
+    {
+        uint block = DeveloperKeyOffset;
+        if ((keyFlags & 0x40) == 0 || limit == 0 || block == 0 || blockSize < 0x200 || (ulong)block + blockSize > limit
+            || (ulong)block + 0x200 > _dataOffset)
+        {
+            // SceNpDrm answers 0x80871020 for these
+            throw new InvalidDataException($"This kind of developer package is not supported (extended key byte 0x{keyFlags:X2}, key block 0x{block:X})");
+        }
+
+        byte[] key = developerKey?.Invoke() ?? throw new InvalidDataException(
+            "This is a developer package (made with the SDK's tools): it opens with the key of the Vita System's SceNpDrm, "
+            + "and no firmware is installed (pkg: debug package, no firmware). Install the firmware and try again.");
+        byte[] encrypted = new byte[0x100];
+        _fs.Position = block + 0x100;
+        _fs.ReadExactly(encrypted);
+        byte[] message = PkgDeveloperKey.Decrypt(key, encrypted)
+            ?? throw new InvalidDataException("This developer package does not open with the installed firmware's key (SceNpDrm 3.74)");
+        AesUtil.EcbEncrypt(message.AsSpan(0, 16), qaDigest, _key);
+        _key.CopyTo(_iv, 0);
     }
 
     private byte[] KeyFor(byte pspType) => KeyType == 1 && pspType != 0x90 ? s_pkgPs3 : _key;

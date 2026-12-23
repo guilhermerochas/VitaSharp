@@ -12,6 +12,10 @@ public sealed record InstalledTitle(string TitleId, string Title, string Path, P
 /// <summary>What a .pkg is, read from its header before installing (the UIs ask for a license only when it needs one).</summary>
 public sealed record PkgInfo(PkgKind Kind, string ContentId, string TitleId, string Title)
 {
+    /// <summary>A developer package (<see cref="PkgReader.IsDeveloperPackage"/>): installed with the licence it carries,
+    /// none is asked.</summary>
+    public bool IsDeveloperPackage { get; init; }
+
     public bool NeedsLicense => Kind.NeedsLicense();
     public string Description => Kind.Describe();
 }
@@ -30,16 +34,21 @@ public static class PkgInstaller
     public const string AccountRifName = "6488b73b912a753a492e2714e9b38bc7.rif";
 
     /// <summary>Reads what <paramref name="pkgPath"/> is (kind, IDs, title) without installing it.</summary>
-    public static PkgInfo Inspect(string pkgPath) => Inspect(new FileStream(pkgPath, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 16));
+    public static PkgInfo Inspect(string pkgPath, Func<byte[]?>? developerKey = null) =>
+        Inspect(new FileStream(pkgPath, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 16), developerKey);
 
-    /// <summary>Reads what the package in <paramref name="pkgStream"/> is (seekable; disposed here).</summary>
-    public static PkgInfo Inspect(Stream pkgStream)
+    /// <summary>Reads what the package in <paramref name="pkgStream"/> is (seekable; disposed here);
+    /// <paramref name="developerKey"/> as <see cref="PkgReader"/>'s.</summary>
+    public static PkgInfo Inspect(Stream pkgStream, Func<byte[]?>? developerKey = null)
     {
-        using var pkg = new PkgReader(pkgStream);
+        using var pkg = new PkgReader(pkgStream, developerKey);
         PkgKind kind = pkg.Kind;
         Sfo? sfo = pkg.ParamSfo.Length > 0 ? new Sfo(pkg.ParamSfo) : kind.IsPspEmu() ? PspPkgInstaller.EbootSfo(pkg) : null;
         string titleId = sfo?.TitleId is { Length: > 0 } t ? t : pkg.TitleId;
-        return new PkgInfo(kind, pkg.ContentId, titleId, sfo?.Title is { Length: > 0 } title ? title : pkg.ContentId);
+        return new PkgInfo(kind, pkg.ContentId, titleId, sfo?.Title is { Length: > 0 } title ? title : pkg.ContentId)
+        {
+            IsDeveloperPackage = pkg.IsDeveloperPackage,
+        };
     }
 
     /// <summary>Installs a PSP/PSone package, which needs no license (a Vita package is refused with
@@ -108,8 +117,9 @@ public static class PkgInstaller
     /// <summary>Installs <paramref name="pkgPath"/> with the license bytes (.rif/work.bin contents or a decoded zRIF).</summary>
     public static InstalledTitle Install(string pkgPath, byte[] license, string ux0Root,
                                          Action<string>? log = null, Action<InstallProgress>? progress = null,
-                                         CancellationToken cancellationToken = default) =>
-        Install(new FileStream(pkgPath, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 20), license, ux0Root, log, progress, cancellationToken);
+                                         CancellationToken cancellationToken = default, Func<byte[]?>? developerKey = null) =>
+        Install(new FileStream(pkgPath, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 20), license, ux0Root, log, progress, cancellationToken,
+            developerKey);
 
     /// <summary>
     /// Installs the package read from <paramref name="pkgStream"/> (seekable; disposed here). Each file is read,
@@ -118,9 +128,9 @@ public static class PkgInstaller
     /// </summary>
     public static InstalledTitle Install(Stream pkgStream, byte[] license, string ux0Root,
                                          Action<string>? log = null, Action<InstallProgress>? progress = null,
-                                         CancellationToken cancellationToken = default)
+                                         CancellationToken cancellationToken = default, Func<byte[]?>? developerKey = null)
     {
-        var reader = new PkgReader(pkgStream);
+        var reader = new PkgReader(pkgStream, developerKey);
         PkgKind kind;
         try
         {
@@ -139,6 +149,14 @@ public static class PkgInstaller
         if (kind == PkgKind.VitaPsm)
         {
             return PsmPkgInstaller.Install(reader, license, ux0Root, log, progress, cancellationToken);
+        }
+        if (reader.IsDeveloperPackage)
+        {
+            log?.Invoke($"pkg: debug package, key from SceNpDrm (entry 0xF @0x{reader.DeveloperKeyOffset:X})");
+            if (license.Length == 0)
+            {
+                license = DeveloperLicense(reader);
+            }
         }
         if (license.Length < 0x60)
         {
@@ -232,6 +250,11 @@ public static class PkgInstaller
         return new InstalledTitle(titleId, sfo.Title, dest, type) { Kind = kind };
     }
 
+    /// <summary>The licence a developer package carries (sce_sys/package/temp.bin, zeroed as the SDK's tools write it;
+    /// the console installs it as the package's work.bin), or a zeroed one when it has none.</summary>
+    private static byte[] DeveloperLicense(PkgReader pkg) =>
+        FindEntry(pkg, "sce_sys/package/temp.bin") is { DataSize: >= 0x60 and <= 0x1000 } temp ? ReadEntry(pkg, temp) : new byte[0x200];
+
     private static PkgEntry? FindEntry(PkgReader pkg, string name) =>
         pkg.Entries.FirstOrDefault(e => !e.IsDirectory && e.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
 
@@ -246,15 +269,21 @@ public static class PkgInstaller
                         Action<InstallProgress>? progress, CancellationToken ct)
     {
         // The PFS image (sce_pfs/files.db + unicv.db) is read first, so the files can be decrypted as they are written.
+        // A developer package keeps its files in the clear (the SDK's tools; the PFS description beside them is the one
+        // the console opens with its developer key): they are installed as stored, without the description.
         PfsPlan? pfsPlan = null;
-        if (FindEntry(pkg, "sce_pfs/files.db") is { } filesDb)
+        if (pkg.IsDeveloperPackage)
+        {
+            log?.Invoke("pkg: debug package, files installed as stored (sce_pfs left out)");
+        }
+        else if (FindEntry(pkg, "sce_pfs/files.db") is { } filesDb)
         {
             PkgEntry unicv = FindEntry(pkg, "sce_pfs/unicv.db")
                 ?? throw new InvalidDataException("PFS: the package has sce_pfs/files.db but no sce_pfs/unicv.db");
             pfsPlan = new PfsDecryptor(klicensee).Plan(ReadEntry(pkg, filesDb), ReadEntry(pkg, unicv));
         }
 
-        bool Skipped(PkgEntry e) => pfsPlan != null && (e.Name.StartsWith("sce_pfs/", StringComparison.OrdinalIgnoreCase)
+        bool Skipped(PkgEntry e) => (pfsPlan != null || pkg.IsDeveloperPackage) && (e.Name.StartsWith("sce_pfs/", StringComparison.OrdinalIgnoreCase)
                                                    || e.Name.Equals("sce_pfs", StringComparison.OrdinalIgnoreCase));
         var files = pkg.Entries.Where(e => !e.IsDirectory && !Skipped(e)).ToList();
         long total = files.Sum(e => (long)e.DataSize);
