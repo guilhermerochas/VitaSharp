@@ -3115,6 +3115,7 @@ public sealed partial class Emulator : IDisposable
         }
         EmulationPause.Changed -= OnPauseChanged;
         VitaSharp.Core.Gxm.GxmProgramInfo.Clear(); // the parsed programs of this system's guest memory
+        VitaSharp.Core.Hle.DeviceCapacity.Forget(); // the counts of the devices' files and what the system software was told of them
         Vita.Power.Dispose();
         Gpu.Shutdown(); // the worker first, then the backend once the worker left it
         if (Memory.Released == Gpu.Released)

@@ -58,6 +58,14 @@ public static class DeviceCapacity
     /// <summary>The last used space each device gave the system software (<see cref="ForTheSystem"/>), for the F8 capture.</summary>
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> s_toTheSystem = new(StringComparer.Ordinal);
 
+    /// <summary>The session ended (<see cref="Emulator.Dispose"/>): what its system software was told and the counts of
+    /// its devices' files go, so the next session in the process counts again and its capture tells only its own.</summary>
+    internal static void Forget()
+    {
+        s_toTheSystem.Clear();
+        DeviceUsage.Forget();
+    }
+
     /// <summary>What the system software was told of a device: the bytes its files take, or, while they are not counted,
     /// what the host drive's numbers leave as used.</summary>
     internal static string Told(string device, ulong? counted, ulong total, ulong free) => counted is { } used

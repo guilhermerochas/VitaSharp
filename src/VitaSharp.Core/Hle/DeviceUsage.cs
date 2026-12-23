@@ -28,6 +28,9 @@ internal static class DeviceUsage
     /// count is not done.</summary>
     public static ulong? Of(string hostFolder) => s_counts.GetOrAdd(Path.GetFullPath(hostFolder), folder => new Count(folder)).Latest();
 
+    /// <summary>The session ended: the next one counts its own devices (<see cref="Emulator.Dispose"/>).</summary>
+    internal static void Forget() => s_counts.Clear();
+
     /// <summary>Whether the files under <paramref name="hostFolder"/> have a count kept (for the tests).</summary>
     internal static bool Keeps(string hostFolder) => s_counts.ContainsKey(Path.GetFullPath(hostFolder));
 
