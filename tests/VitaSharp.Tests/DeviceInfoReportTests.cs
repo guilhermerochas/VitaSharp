@@ -30,7 +30,7 @@ public sealed class DeviceInfoReportTests(GuestMemoryFixture fixture) : IDisposa
     private static bool SetDrive()
     {
         DeviceCapacity.HostDriveSource = _ => s_drive;
-        DeviceUsage.FirstCountWait = first => first.Wait(); // the count, not the host's speed, decides
+        DeviceUsage.FirstCountWait = first => Assert.True(first.Wait(TimeSpan.FromMinutes(1))); // the count, not the host's speed, decides (a count that never ends fails, it does not hang the run)
         return true;
     }
 
@@ -215,6 +215,40 @@ public sealed class DeviceInfoReportTests(GuestMemoryFixture fixture) : IDisposa
         uint info = FilledBlock();
         Assert.Equal(0, Call(_harness.Module<IoFileMgr>(), "sceIoDevctl", "ux0:", 0x3001, 0u, 0u, info, 0x18u));
         AssertBlock(info, (capacity, free));
+    }
+
+    /// <summary>Files past 64 GiB on a big drive (a library of 70 GiB on 1 TB with 900 GB free): a real Vita shows a big
+    /// card (an SD card or a USB drive of 128-512 GB) at its size, and the card is not full. The 64 GiB cap holds only
+    /// while the files fit in it; past it the capacity is the files plus the drive's free space, and the free space is the
+    /// drive's, less the card's reserve on ux0: (none on ur0:). It was a full card (free 0): backups and installs were
+    /// refused with the PC's disk nearly empty. sceFiosDevctlSync gives the same block, and SceCompat a card with room.
+    /// </summary>
+    [Theory]
+    [InlineData("ux0:")]
+    [InlineData("ur0:")]
+    public void FilesPast64GiBOnABigDriveAreNotAFullCard(string device)
+    {
+        const ulong DriveFree = 900_000_000_000UL, Library = 70UL << 30;
+        DeviceCapacity.HostDriveSource = _ => (1_000_000_000_000UL, DriveFree);
+        DeviceUsage.Measurer = _ => (Library, 1000);
+        _harness.Emu.IsSystemProgram = true;
+        ulong reserve = device == "ux0:" ? CardReserve : 0;
+
+        uint info = FilledBlock();
+        Assert.Equal(0, Call(_harness.Module<IoFileMgr>(), "sceIoDevctl", device, 0x3001, 0u, 0u, info, 0x18u));
+
+        AssertBlock(info, (Library + DriveFree, DriveFree - reserve));
+        uint fios = FilledBlock();
+        Assert.Equal(0, Call(_harness.Module<Fios2>(), "sceFiosDevctlSync", 0u, device, 0x3001, 0u, 0u, fios, 0x18u));
+        AssertBlock(fios, (Library + DriveFree, DriveFree - reserve));
+        if (device == "ux0:")
+        {
+            Compat compat = _harness.Module<Compat>();
+            Assert.Equal(0, Call(compat, "sceCompatAllocCdramWithHole", _harness.Alloc(8)));
+            uint psp = FilledBlock();
+            Assert.Equal(0, Call(compat, "sceCompatGetDevInf", psp));
+            Assert.True(GuestMemory.Read<ulong>(psp + 8) > 0);
+        }
     }
 
     /// <summary>What a memory card keeps for itself: in its capacity, and not in its free space. backup_restore 3.74 takes
