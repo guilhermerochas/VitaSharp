@@ -342,7 +342,13 @@ public static class InputMapper
             }
         }
 
-        // the volume buttons are declared after the controls the loop above covers (the POWER button is not mapped here)
+        // the POWER and volume buttons are declared after the controls the loop above covers; ScePower's button thread
+        // reads POWER from this state (Kernel.SystemPower), the shell reads the volume ones, applications neither
+        if (Value(compiledProfile, VitaControl.Power, pad, keys, usedRear, usedBoth) >= threshold)
+        {
+            buttons |= VitaButtons.PowerButton;
+        }
+
         if (Value(compiledProfile, VitaControl.VolumeUp, pad, keys, usedRear, usedBoth) >= threshold)
         {
             buttons |= VitaButtons.VolumeUp;

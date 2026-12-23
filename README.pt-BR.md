@@ -1,4 +1,4 @@
-<!-- pair: README.md sha256=ef0f3514ef05962968372a4f835622b98c087698924c3adb66c8c7e01803cfa0 -->
+<!-- pair: README.md sha256=693de45056718e1cb925f62c7b16859ba1578595265897b2abb5dd0052442bd1 -->
 <div align="center">
 
 [English](README.md) | **Português**
@@ -294,6 +294,7 @@ giroscópio. Tudo pode ser remapeado em **Configurações > Controles**, por con
 | `Q` / `E`, `Enter` / `Backspace` | L / R, Start / Select |
 | `Home` | Botão PS |
 | `End` | Botão POWER: um toque põe o sistema em modo de espera (a imagem fica, com um aviso; o toque seguinte volta e o jogo recebe os callbacks de energia de uma retomada), segurar 2 s abre o menu de energia do sistema (com o Sistema do Vita rodando), segurar 4 s desliga (a sessão termina) |
+| `+` / `-` do teclado numérico | Botões de volume + / volume -: com o Sistema do Vita rodando, a barra de volume do sistema muda o volume de toda a saída de áudio (o jogo nunca lê esses botões, como no console) |
 | Botão esquerdo / direito do mouse | Toque na tela frontal / no touchpad traseiro |
 | `F1` / `Shift+F1` | Resolução interna seguinte / anterior com o jogo rodando (1x, 2x, 3x, 4x; só nesta sessão, com aviso na tela) |
 | `F2` / `Shift+F2` | Taxa de quadros seguinte / anterior com o jogo rodando (nativa, fixa em 30, fixa em 60, sem limite) |

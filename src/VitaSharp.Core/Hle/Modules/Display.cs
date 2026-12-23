@@ -655,7 +655,7 @@ public sealed partial class Ctrl : HleModule
             }
 
             _psDown = ps;
-            delivered = Emu.IsForeground || Emu.Vita.ButtonsClaimedByShell() ? s : ControllerState.Neutral;
+            delivered = Emu.IsForeground || Emu.Vita.ButtonsClaimedByShell() ? s : ShellInBackgroundState(s);
         }
         else
         {
@@ -664,6 +664,22 @@ public sealed partial class Ctrl : HleModule
 
         LogRoute(port, s.Buttons, delivered.Buttons);
         return delivered;
+    }
+
+    /// <summary>The volume + and - buttons: the shell reads them whatever process is in front (its volume bar).</summary>
+    private const VitaButtons VolumeButtons = VitaButtons.VolumeUp | VitaButtons.VolumeDown;
+
+    /// <summary>What the shell reads of the host state <paramref name="host"/> while another process is in front and the
+    /// shell claims no button: only the volume buttons. The FW 3.74 sampler (SceCtrl FUN_8100107c, the per-process
+    /// loop) writes a shell-privileged process's buffer with the buttons unmasked whatever process is in front (an
+    /// application in the background gets only SCE_CTRL_INTERCEPTED), and the shell's volume code
+    /// (shell.self FUN_8114547a) steps the system volume from them over any application. The other buttons stay
+    /// neutral as before: the shell's own pages are not driven from the background.</summary>
+    static ControllerState ShellInBackgroundState(ControllerState host)
+    {
+        ControllerState neutral = ControllerState.Neutral;
+        neutral.Buttons = host.Buttons & VolumeButtons;
+        return neutral;
     }
 
     /// <summary>What the application process reads of the host state <paramref name="host"/>. As the FW 3.74 driver
