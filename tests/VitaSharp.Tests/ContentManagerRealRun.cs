@@ -77,7 +77,8 @@ public sealed partial class ContentManagerRealRun
 
     /// <summary>The Backup Utility: a backup is made, deleted by the console, put back in the PC's folder by this test and
     /// restored. Before that, a file of the test game's save is deleted from the copied data: the restoration has to bring
-    /// it back as it was. A console restarts after it; the emulator only logs that request, so the request, or the text of
+    /// it back as it was. Two files made after the backup, which it does not have, stay as they are: the memory card is not
+    /// formatted first as on a PS Vita (docs/notes/system-apps.md). A console restarts after it; the emulator only logs that request, so the request, or the text of
     /// the end, ends the step and the session.</summary>
     [ContentManagerRunFact]
     [Trait("Category", "Slow")]
@@ -107,11 +108,42 @@ public sealed partial class ContentManagerRealRun
 
         CopyFolder(aside, backups);
         LoseTheLargestFile(save);
+        Dictionary<string, byte[]> notInTheBackup = WriteFilesTheBackupDoesNotHave(run.Data, save);
         bool restored = run.Step("restore", () => _way.Restored || LogContains("ColdReset"), ContentManagerGoal.RestoreBackup);
-        bool same = saved.SequenceEqual(ContentManagerStorage.Tree(save));
+        SortedDictionary<string, string> after = ContentManagerStorage.Tree(save);
+        after.Remove(KeptInTheSave);
+        bool same = saved.SequenceEqual(after);
         Say($"the save after the restoration: {(same ? "as it was" : "NOT as it was")}");
-        return restored && same;
+        bool kept = KeptAsTheyWere(notInTheBackup);
+        Say($"the files the backup does not have: {(kept ? "still there, as they were" : "NOT as they were")}");
+        return restored && same && kept;
     });
+
+    /// <summary>The name, in the test game's save, of a file made after the backup.</summary>
+    private const string KeptInTheSave = "made-after-the-backup.bin";
+
+    /// <summary>Files the user has and the backup does not, made after it: one in a folder the backup has (the test game's
+    /// save) and one in a folder it does not. A PS Vita formats its memory card before a restoration; VitaSharp never
+    /// deletes what the user has, so both have to stay as they are. Their paths and contents.</summary>
+    private static Dictionary<string, byte[]> WriteFilesTheBackupDoesNotHave(string data, string save)
+    {
+        var files = new Dictionary<string, byte[]>(StringComparer.Ordinal)
+        {
+            [Path.Combine(save, KeptInTheSave)] = Encoding.ASCII.GetBytes("a file made after the backup, in the save"),
+            [Path.Combine(data, "fs", "ux0", "data", "made-after-the-backup", "kept.bin")] = Encoding.ASCII.GetBytes("a file made after the backup, in a new folder"),
+        };
+        foreach ((string path, byte[] content) in files)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.WriteAllBytes(path, content);
+        }
+
+        return files;
+    }
+
+    /// <summary>Whether each file is still there with the same bytes.</summary>
+    private static bool KeptAsTheyWere(Dictionary<string, byte[]> files) =>
+        files.All(file => File.Exists(file.Key) && File.ReadAllBytes(file.Key).AsSpan().SequenceEqual(file.Value));
 
     private static bool LoseTheLargestFile(string folder)
     {
