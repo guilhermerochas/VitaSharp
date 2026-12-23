@@ -52,7 +52,15 @@ public static class DeviceCapacity
         }
 
         bool reserved = device.StartsWith("ux0:", StringComparison.Ordinal) && free > CardReserve;
-        return (free + used + (reserved ? CardReserve : 0), free);
+        ulong taken = used + (reserved ? CardReserve : 0);
+        if (free + taken <= MaxBytes)
+        {
+            return (free + taken, free);
+        }
+
+        // a big host drive: the card stays at 64 GiB and its free space is what the files and the reserve leave of it,
+        // or the capacity would be the drive's free space plus the files (a 1 TB disk gave a card of 123 GiB)
+        return (MaxBytes, MaxBytes - Math.Min(taken, MaxBytes));
     }
 
     /// <summary>The last used space each device gave the system software (<see cref="ForTheSystem"/>), for the F8 capture.</summary>
