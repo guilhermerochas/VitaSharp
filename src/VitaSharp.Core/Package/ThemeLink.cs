@@ -52,8 +52,11 @@ public static class ThemeLink
     public static HttpClient CreateClient() => new(new HttpClientHandler { AllowAutoRedirect = false });
 
     /// <summary>Downloads and installs the theme at <paramref name="link"/>; returns its title.</summary>
+    /// <remarks>A developer package opens with <paramref name="developerKey"/>, by default the installed firmware's
+    /// (<see cref="PkgDeveloperKey.FromFirmware"/>).</remarks>
     public static async Task<string> InstallAsync(HttpClient http, Uri link, string fsRoot, ThemeLinkQuestions questions, Action<string>? log = null,
-        Action<InstallProgress>? progress = null, CancellationToken cancellationToken = default, long maxBytes = MaxBytes)
+        Action<InstallProgress>? progress = null, CancellationToken cancellationToken = default, long maxBytes = MaxBytes,
+        Func<byte[]?>? developerKey = null)
     {
         string work = Directory.CreateTempSubdirectory("vitasharp-theme-link-").FullName;
         try
@@ -68,7 +71,8 @@ public static class ThemeLink
 
             if (head.AsSpan().SequenceEqual("\u007FPKG"u8))
             {
-                return await InstallPackageAsync(file, fsRoot, questions, log, progress, cancellationToken).ConfigureAwait(false);
+                return await InstallPackageAsync(file, fsRoot, questions, log, progress, cancellationToken,
+                    developerKey ?? PkgDeveloperKey.FromFirmware(fsRoot)).ConfigureAwait(false);
             }
 
             if (!head.AsSpan().SequenceEqual("PK\u0003\u0004"u8))
@@ -99,9 +103,9 @@ public static class ThemeLink
     }
 
     private static async Task<string> InstallPackageAsync(string file, string fsRoot, ThemeLinkQuestions questions, Action<string>? log,
-        Action<InstallProgress>? progress, CancellationToken cancellationToken)
+        Action<InstallProgress>? progress, CancellationToken cancellationToken, Func<byte[]?> developerKey)
     {
-        PkgInfo info = PkgInstaller.Inspect(file);
+        PkgInfo info = PkgInstaller.Inspect(file, developerKey);
         if (info.Kind != PkgKind.VitaTheme)
         {
             throw new InvalidDataException(Loc.Get("ThemeLinkOtherPackage"));
@@ -109,7 +113,7 @@ public static class ThemeLink
 
         string license = await questions.License(file, info).ConfigureAwait(false) ?? throw new InvalidDataException(Loc.Get("ThemeLinkNoLicense"));
         string ux0 = FirmwareLayout.Themes.DeviceRoot(fsRoot);
-        InstalledTitle installed = PkgInstaller.Install(file, license, ux0, log, progress, cancellationToken);
+        InstalledTitle installed = PkgInstaller.Install(file, PkgInstaller.ReadLicense(license), ux0, log, progress, cancellationToken, developerKey);
         ThemeOrigin.Write(installed.Path, ThemeOrigin.LinkedPackage);
         questions.Installed?.Invoke(installed.Path);
         return installed.Title;

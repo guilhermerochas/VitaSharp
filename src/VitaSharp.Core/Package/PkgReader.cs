@@ -95,10 +95,21 @@ public sealed class PkgReader : IDisposable
     public string InstallDirectory { get; }
     public IReadOnlyList<PkgEntry> Entries { get; }
 
-    public PkgReader(string path) : this(new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 20)) { }
+    /// <summary>A developer package (non-finalized, revision bit 15 clear, made with the SDK's tools) whose data opens
+    /// with the key of SceNpDrm's developer packages; see <see cref="PkgDeveloperKey"/>.</summary>
+    public bool IsDeveloperPackage { get; }
 
-    /// <summary>Reads the package from a seekable stream (e.g. an Android document); the reader owns it.</summary>
-    public PkgReader(Stream stream)
+    /// <summary>Where the developer package's info block 0xF points in the header (its encrypted key at +0x100); 0 for
+    /// any other package.</summary>
+    public uint DeveloperKeyOffset { get; }
+
+    public PkgReader(string path, Func<byte[]?>? developerKey = null)
+        : this(new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 20), developerKey) { }
+
+    /// <summary>Reads the package from a seekable stream (e.g. an Android document); the reader owns it.
+    /// <paramref name="developerKey"/> gives the key of SceNpDrm's developer packages (<see cref="PkgDeveloperKey"/>),
+    /// asked only for a developer package; null or a null answer refuses one.</summary>
+    public PkgReader(Stream stream, Func<byte[]?>? developerKey = null)
     {
         _fs = stream;
         try

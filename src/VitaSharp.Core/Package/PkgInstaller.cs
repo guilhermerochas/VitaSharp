@@ -12,6 +12,10 @@ public sealed record InstalledTitle(string TitleId, string Title, string Path, P
 /// <summary>What a .pkg is, read from its header before installing (the UIs ask for a license only when it needs one).</summary>
 public sealed record PkgInfo(PkgKind Kind, string ContentId, string TitleId, string Title)
 {
+    /// <summary>A developer package (<see cref="PkgReader.IsDeveloperPackage"/>): installed with the licence it carries,
+    /// none is asked.</summary>
+    public bool IsDeveloperPackage { get; init; }
+
     public bool NeedsLicense => Kind.NeedsLicense();
     public string Description => Kind.Describe();
 }
@@ -30,16 +34,21 @@ public static class PkgInstaller
     public const string AccountRifName = "6488b73b912a753a492e2714e9b38bc7.rif";
 
     /// <summary>Reads what <paramref name="pkgPath"/> is (kind, IDs, title) without installing it.</summary>
-    public static PkgInfo Inspect(string pkgPath) => Inspect(new FileStream(pkgPath, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 16));
+    public static PkgInfo Inspect(string pkgPath, Func<byte[]?>? developerKey = null) =>
+        Inspect(new FileStream(pkgPath, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 16), developerKey);
 
-    /// <summary>Reads what the package in <paramref name="pkgStream"/> is (seekable; disposed here).</summary>
-    public static PkgInfo Inspect(Stream pkgStream)
+    /// <summary>Reads what the package in <paramref name="pkgStream"/> is (seekable; disposed here);
+    /// <paramref name="developerKey"/> as <see cref="PkgReader"/>'s.</summary>
+    public static PkgInfo Inspect(Stream pkgStream, Func<byte[]?>? developerKey = null)
     {
-        using var pkg = new PkgReader(pkgStream);
+        using var pkg = new PkgReader(pkgStream, developerKey);
         PkgKind kind = pkg.Kind;
         Sfo? sfo = pkg.ParamSfo.Length > 0 ? new Sfo(pkg.ParamSfo) : kind.IsPspEmu() ? PspPkgInstaller.EbootSfo(pkg) : null;
         string titleId = sfo?.TitleId is { Length: > 0 } t ? t : pkg.TitleId;
-        return new PkgInfo(kind, pkg.ContentId, titleId, sfo?.Title is { Length: > 0 } title ? title : pkg.ContentId);
+        return new PkgInfo(kind, pkg.ContentId, titleId, sfo?.Title is { Length: > 0 } title ? title : pkg.ContentId)
+        {
+            IsDeveloperPackage = pkg.IsDeveloperPackage,
+        };
     }
 
     /// <summary>Installs a PSP/PSone package, which needs no license (a Vita package is refused with
@@ -108,8 +117,9 @@ public static class PkgInstaller
     /// <summary>Installs <paramref name="pkgPath"/> with the license bytes (.rif/work.bin contents or a decoded zRIF).</summary>
     public static InstalledTitle Install(string pkgPath, byte[] license, string ux0Root,
                                          Action<string>? log = null, Action<InstallProgress>? progress = null,
-                                         CancellationToken cancellationToken = default) =>
-        Install(new FileStream(pkgPath, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 20), license, ux0Root, log, progress, cancellationToken);
+                                         CancellationToken cancellationToken = default, Func<byte[]?>? developerKey = null) =>
+        Install(new FileStream(pkgPath, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 20), license, ux0Root, log, progress, cancellationToken,
+            developerKey);
 
     /// <summary>
     /// Installs the package read from <paramref name="pkgStream"/> (seekable; disposed here). Each file is read,
@@ -118,9 +128,9 @@ public static class PkgInstaller
     /// </summary>
     public static InstalledTitle Install(Stream pkgStream, byte[] license, string ux0Root,
                                          Action<string>? log = null, Action<InstallProgress>? progress = null,
-                                         CancellationToken cancellationToken = default)
+                                         CancellationToken cancellationToken = default, Func<byte[]?>? developerKey = null)
     {
-        var reader = new PkgReader(pkgStream);
+        var reader = new PkgReader(pkgStream, developerKey);
         PkgKind kind;
         try
         {
