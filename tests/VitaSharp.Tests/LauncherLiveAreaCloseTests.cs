@@ -79,7 +79,7 @@ public sealed class LauncherLiveAreaCloseTests : IDisposable
     public void CircleClosesTheLiveAreaAndTellsTheLauncherOnce()
     {
         (MainWindow main, ShellView shell, Func<int> closed) = OpenLiveArea();
-        List<string> lines = LogCapture.Lines(LogLevel.Info, () => shell.PressCircle());
+        List<string> lines = InfoLinesOnce(() => shell.PressCircle());
         Pump();
 
         Assert.Null(shell.LiveArea);
@@ -89,10 +89,86 @@ public sealed class LauncherLiveAreaCloseTests : IDisposable
     }
 
     [Fact]
+    public void TheCloseLineIsReadEvenWhenAnotherTestSwapsTheLogSinkMeanwhile()
+    {
+        // another test class may put its own sink in (forwarding to ours) while the LiveArea closes: closing a LiveArea
+        // happens once, so the capture must not run it again to be sure of its lines (the other test swaps only once)
+        (_, ShellView shell, Func<int> closed) = OpenLiveArea();
+        bool swapped = false;
+        List<string> lines = InfoLinesOnce(() =>
+        {
+            if (swapped)
+            {
+                shell.PressCircle();
+                return;
+            }
+
+            swapped = true;
+            ILogSink? ours = Log.Sink;
+            Log.Sink = new PassThroughSink(ours);
+            shell.PressCircle();
+            Log.Sink = ours;
+        });
+        Pump();
+
+        Assert.Equal(1, closed());
+        Assert.Single(lines, l => l == $"shell: LiveArea closed via=pad-circle app={TitleId} overlay=True");
+    }
+
+    /// <summary>The Info lines logged while <paramref name="action"/> runs, the action run exactly once (closing a
+    /// LiveArea can't be repeated, which <see cref="LogCapture.Lines"/> does when the sink was swapped meanwhile). The
+    /// capture takes its turn with the other captures; a sink put in meanwhile that forwards to ours loses nothing.</summary>
+    private static List<string> InfoLinesOnce(Action action)
+    {
+        var lines = new List<string>();
+        LogCapture.InTurn(() =>
+        {
+            ILogSink? saved = Log.Sink;
+            var sink = new InfoLineSink(saved, lines);
+            Log.Sink = sink;
+            try
+            {
+                action();
+            }
+            finally
+            {
+                if (ReferenceEquals(Log.Sink, sink))
+                {
+                    Log.Sink = saved;
+                }
+            }
+        });
+        lock (lines)
+        {
+            return [.. lines];
+        }
+    }
+
+    private sealed class InfoLineSink(ILogSink? next, List<string> lines) : ILogSink
+    {
+        public void Write(LogLevel level, string thread, string message)
+        {
+            next?.Write(level, thread, message);
+            if (level == LogLevel.Info)
+            {
+                lock (lines)
+                {
+                    lines.Add(message);
+                }
+            }
+        }
+    }
+
+    private sealed class PassThroughSink(ILogSink? next) : ILogSink
+    {
+        public void Write(LogLevel level, string thread, string message) => next?.Write(level, thread, message);
+    }
+
+    [Fact]
     public void BackClosesTheLiveAreaAndTellsTheLauncherOnce()
     {
         (MainWindow main, ShellView shell, Func<int> closed) = OpenLiveArea();
-        List<string> lines = LogCapture.Lines(LogLevel.Info, () => shell.LiveArea!.Back());
+        List<string> lines = InfoLinesOnce(() => shell.LiveArea!.Back());
         Pump();
 
         Assert.Null(shell.LiveArea);
@@ -150,7 +226,7 @@ public sealed class LauncherLiveAreaCloseTests : IDisposable
         Pump();
         Assert.Equal(1, closed());
 
-        List<string> lines = LogCapture.Lines(LogLevel.Info, () => shell.PressCircle());
+        List<string> lines = InfoLinesOnce(() => shell.PressCircle());
         Pump();
 
         Assert.Equal(1, closed());
