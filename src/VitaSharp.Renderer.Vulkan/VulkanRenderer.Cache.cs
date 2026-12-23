@@ -254,7 +254,17 @@ public sealed unsafe partial class VulkanRenderer
                 bool sync = !_asyncShaders;
                 Log.Info($"{head}; {missing} shaders missing from the shader pack ({_packCheckSummary}): rebuilding " + (sync ? "before the game starts (background compilation is off)" : "in the background"));
                 _rebuildActive = true;
-                _prewarmThread = new Thread(() => RebuildFromRecipes(recipes, missing, sync)) { Name = "Shader rebuild", IsBackground = true };
+                // the translator's JIT first, as with a complete pack: a shader the game needs before the rebuild reaches it
+                // is translated by the GPU thread (ShaderJob.RunOrWait), and the first translation of a process costs 42-55 ms
+                _prewarmThread = new Thread(() =>
+                {
+                    WarmTranslator(recipes);
+                    RebuildFromRecipes(recipes, missing, sync);
+                })
+                {
+                    Name = "Shader rebuild",
+                    IsBackground = true,
+                };
                 _prewarmThread.Start();
                 if (sync)
                 {
@@ -266,6 +276,23 @@ public sealed unsafe partial class VulkanRenderer
             if (pipelines + legacy == 0)
             {
                 Log.Info(head + " - first run, nothing to prewarm");
+                // recorded shaders but no pipeline to prewarm (a lost or reset pipelines.list): the game will still translate
+                // the shaders it meets that are not in the pack, so the translator is warmed up all the same
+                if (recipes.Count > 0)
+                {
+                    _prewarmThread = new Thread(() =>
+                    {
+                        HostThreads.LowerCurrent(ThreadPriority.BelowNormal);
+                        WarmTranslator(recipes);
+                    })
+                    {
+                        Name = "Shader prewarm",
+                        IsBackground = true,
+                        Priority = ThreadPriority.BelowNormal,
+                    };
+                    _prewarmThread.Start();
+                }
+
                 return;
             }
             _prewarmThread = new Thread(() =>
@@ -939,7 +966,7 @@ public sealed unsafe partial class VulkanRenderer
     }
 
     /// <summary>
-    /// Before the prewarm (every shader of the title is in the pack, so nothing will be translated): translates one recorded
+    /// Before the prewarm or the boot rebuild, or alone when only the pipelines list is missing: translates one recorded
     /// vertex and one fragment program and drops the result, so the translator's code is compiled by the JIT here and
     /// not when the game first meets a new shader (the first translation of a process took 42-55 ms, the next ones
     /// 0.3-10 ms).
