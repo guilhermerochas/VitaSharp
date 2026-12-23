@@ -330,4 +330,124 @@ public sealed class DeviceInfoReportTests(GuestMemoryFixture fixture) : IDisposa
             return info;
         }, AssertBlock);
     }
+
+    /// <summary>Counts the measures of the files under a folder, for the tests that check when the firmware counts.</summary>
+    private void CountMeasures()
+    {
+        DeviceUsage.Measurer = path =>
+        {
+            Interlocked.Increment(ref _measures);
+            return DeviceUsage.Measure(path);
+        };
+    }
+
+    private int _measures;
+
+    /// <summary>The firmware counts a device's files when it mounts it and again only once the device was changed: two
+    /// questions with no write between them make one count, whatever time passes.</summary>
+    [Fact]
+    public void TwoQuestionsWithoutAWriteMakeOneCount()
+    {
+        string folder = _harness.Emu.Vfs.Resolve("ur0:")!;
+        File.WriteAllBytes(Path.Combine(folder, "a.bin"), new byte[1]);
+        CountMeasures();
+        _harness.Emu.IsSystemProgram = true;
+
+        Assert.Equal(0, Call(_harness.Module<IoFileMgr>(), "sceIoDevctl", "ur0:", 0x3001, 0u, 0u, FilledBlock(), 0x18u));
+        Assert.Equal(0, Call(_harness.Module<IoFileMgr>(), "sceIoDevctl", "ur0:", 0x3001, 0u, 0u, FilledBlock(), 0x18u));
+
+        Assert.Equal(1, _measures);
+    }
+
+    /// <summary>A write through the file system marks the device changed: the next question counts its files again and
+    /// gives the new used space, where a count kept for 30 s gave the old one (a backup restored then asked the PC for the
+    /// space before the copy). The capture tells that the count was redone after a change.</summary>
+    [Fact]
+    public void AWriteMakesTheNextQuestionCountAgain()
+    {
+        string folder = _harness.Emu.Vfs.Resolve("ur0:")!;
+        File.WriteAllBytes(Path.Combine(folder, "a.bin"), new byte[1]);
+        CountMeasures();
+        _harness.Emu.IsSystemProgram = true;
+        IoFileMgr io = _harness.Module<IoFileMgr>();
+        uint info = FilledBlock();
+        Assert.Equal(0, Call(io, "sceIoDevctl", "ur0:", 0x3001, 0u, 0u, info, 0x18u));
+        ulong before = GuestMemory.Read<ulong>(info) - GuestMemory.Read<ulong>(info + 8);
+
+        int fd = Call(io, "sceIoOpen", "ur0:b.bin", 0x2 | 0x200, 0x1B6);
+        Assert.True(fd > 0);
+        Assert.Equal(0, Call(io, "sceIoClose", fd));
+        File.WriteAllBytes(Path.Combine(folder, "b.bin"), new byte[1]); // what the open file took when it was closed
+        Assert.Equal(0, Call(io, "sceIoDevctl", "ur0:", 0x3001, 0u, 0u, info, 0x18u));
+        ulong after = GuestMemory.Read<ulong>(info) - GuestMemory.Read<ulong>(info + 8);
+
+        Assert.Equal(2, _measures);
+        Assert.Equal(before + DeviceCapacity.ClusterSize, after);
+        Assert.Contains("ur0: counted 2 times, the last after a change", DeviceCapacity.SystemLine(), StringComparison.Ordinal);
+    }
+
+    /// <summary>A removal, a new folder and a rename change the device too.</summary>
+    [Theory]
+    [InlineData("sceIoMkdir")]
+    [InlineData("sceIoRemove")]
+    [InlineData("sceIoRename")]
+    public void ARemovalAFolderOrARenameChangeTheDevice(string call)
+    {
+        string folder = _harness.Emu.Vfs.Resolve("ur0:")!;
+        File.WriteAllBytes(Path.Combine(folder, "a.bin"), new byte[1]);
+        CountMeasures();
+        _harness.Emu.IsSystemProgram = true;
+        IoFileMgr io = _harness.Module<IoFileMgr>();
+        Assert.Equal(0, Call(io, "sceIoDevctl", "ur0:", 0x3001, 0u, 0u, FilledBlock(), 0x18u));
+
+        int result = call switch
+        {
+            "sceIoMkdir" => Call(io, call, "ur0:d", 0x1FF),
+            "sceIoRemove" => Call(io, call, "ur0:a.bin"),
+            _ => Call(io, call, "ur0:a.bin", "ur0:c.bin"),
+        };
+        Assert.Equal(0, result);
+        Assert.Equal(0, Call(io, "sceIoDevctl", "ur0:", 0x3001, 0u, 0u, FilledBlock(), 0x18u));
+
+        Assert.Equal(2, _measures);
+    }
+
+    /// <summary>A read changes nothing: the next question keeps the count.</summary>
+    [Fact]
+    public void AReadKeepsTheCount()
+    {
+        string folder = _harness.Emu.Vfs.Resolve("ur0:")!;
+        File.WriteAllBytes(Path.Combine(folder, "a.bin"), new byte[1]);
+        CountMeasures();
+        _harness.Emu.IsSystemProgram = true;
+        IoFileMgr io = _harness.Module<IoFileMgr>();
+        Assert.Equal(0, Call(io, "sceIoDevctl", "ur0:", 0x3001, 0u, 0u, FilledBlock(), 0x18u));
+
+        int fd = Call(io, "sceIoOpen", "ur0:a.bin", 0x1, 0);
+        Assert.True(fd > 0);
+        Assert.Equal(0, Call(io, "sceIoClose", fd));
+        Assert.Equal(0, Call(io, "sceIoDevctl", "ur0:", 0x3001, 0u, 0u, FilledBlock(), 0x18u));
+
+        Assert.Equal(1, _measures);
+        Assert.Contains("ur0: counted 1 time, the last at the first question", DeviceCapacity.SystemLine(), StringComparison.Ordinal);
+    }
+
+    /// <summary>The first count begins when the device is mounted for the system software, not at its first question: the
+    /// question then takes that count, without a second one.</summary>
+    [Fact]
+    public void TheFirstCountBeginsAtTheMount()
+    {
+        string folder = _harness.Emu.Vfs.Resolve("ur0:")!;
+        File.WriteAllBytes(Path.Combine(folder, "a.bin"), new byte[1]);
+        CountMeasures();
+
+        Task? count = DeviceUsage.Mounted(folder);
+
+        Assert.NotNull(count);
+        count.Wait();
+        Assert.Equal(1, _measures);
+        Assert.Equal((ulong?)DeviceCapacity.ClusterSize, DeviceUsage.Of(folder));
+        Assert.Equal(1, _measures);
+        Assert.Contains("ur0: counted 1 time, the last at the mount", DeviceCapacity.SystemLine(), StringComparison.Ordinal);
+    }
 }
