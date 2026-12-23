@@ -15,6 +15,8 @@ namespace VitaSharp.Tests;
 /// code (shell.self FUN_8114547a, paf buttons 0x4000 / 0x8000) steps the system volume and calls
 /// sceAVConfigSetSystemVol, and SceAVConfig sets the audio output's volume. Before this, the shell in the background
 /// read a neutral pad (no volume bar over a game or the initial setup) and the system volume changed nothing heard.
+/// The volume is relative to the one the shell starts with (the codec's step size is not known); the host's POWER key
+/// reaches ScePower only while the shell runs (a game alone keeps the key without effect, as before).
 /// </summary>
 [Collection("guest")]
 public sealed class ShellVolumeTests(GuestMemoryFixture fixture) : IDisposable
@@ -52,6 +54,7 @@ public sealed class ShellVolumeTests(GuestMemoryFixture fixture) : IDisposable
 
     public void Dispose()
     {
+        _harness.Emu.Vita.Power.Resume(); // never leave the (static) emulation paused for the next test
         _application?.Dispose();
         _harness.Dispose();
     }
@@ -112,25 +115,112 @@ public sealed class ShellVolumeTests(GuestMemoryFixture fixture) : IDisposable
     }
 
     [Fact]
-    public void TheSystemVolumeSetsTheOutputGainAndWithoutOneTheOutputKeepsItsLevel()
+    public void InFrontTheShellDoesNotSeeThePowerBit()
+    {
+        ShellAndApplication();
+        _harness.Emu.Vita.SetForeground(_harness.Emu);
+        // POWER reaches the shell as ScePower's events (SystemPower), never as a controller bit
+        Assert.Equal((uint)VitaButtons.Cross, ShellReads(VitaButtons.PowerButton | VitaButtons.Cross));
+        Assert.Equal(0u, ShellReads(VitaButtons.PowerButton));
+    }
+
+    [Fact]
+    public void TheStartVolumeKeepsTheLevelAndTheKeysChangeItFromThere()
     {
         VitaSystem vita = _harness.Emu.Vita;
         Assert.Equal(-1, vita.SystemVolume);
         Assert.Equal(1f, vita.SystemVolumeGain);
 
         ShellAndApplication();
-        Assert.Equal(0, Call(_harness.Module<VshBridge>(), "sceAVConfigSetSystemVol", 15, 0, 0));
-        Assert.Equal(15, vita.SystemVolume);
-        // SceCodec 3.74's table: volume 15 is 30 steps below volume 30 (-30 dB)
-        Assert.Equal(0.0316f, vita.SystemVolumeGain, 4);
+        VshBridge bridge = _harness.Module<VshBridge>();
+        // the volume the shell starts with (the registry's): the level heard before, gain 1
+        Assert.Equal(0, Call(bridge, "sceAVConfigSetSystemVol", 20, 0, 0));
+        Assert.Equal(20, vita.SystemVolume);
+        Assert.Equal(1f, vita.SystemVolumeGain);
+        // VOL- to 15: SceCodec 3.74's table is 10 steps lower than at 20
+        Assert.Equal(0, Call(bridge, "sceAVConfigSetSystemVol", 15, 0, 0));
+        Assert.Equal(0.3162f, vita.SystemVolumeGain, 4);
+        // above the start: no louder than before
+        Assert.Equal(0, Call(bridge, "sceAVConfigSetSystemVol", 25, 0, 0));
+        Assert.Equal(1f, vita.SystemVolumeGain);
+        Assert.Equal(0, Call(bridge, "sceAVConfigSetSystemVol", 0, 0, 0));
+        Assert.Equal(0f, vita.SystemVolumeGain);
+    }
 
-        Assert.Equal(1f, VitaSystem.GainOfSystemVolume(30));
-        Assert.Equal(0f, VitaSystem.GainOfSystemVolume(0));
-        Assert.Equal(0.1f, VitaSystem.GainOfSystemVolume(20), 4);
-        for (int volume = 1; volume < 30; volume++)
+    [Fact]
+    public void TheGainIsRelativeToTheStartVolume()
+    {
+        Assert.Equal(1f, VitaSystem.GainOfSystemVolume(20, 20));
+        Assert.Equal(1f, VitaSystem.GainOfSystemVolume(30, 20));
+        Assert.Equal(0f, VitaSystem.GainOfSystemVolume(0, 20));
+        Assert.Equal(0.1f, VitaSystem.GainOfSystemVolume(10, 20), 4);
+        Assert.Equal(1f, VitaSystem.GainOfSystemVolume(30, 30));
+        for (int volume = 1; volume < 20; volume++)
         {
-            Assert.True(VitaSystem.GainOfSystemVolume(volume + 1) > VitaSystem.GainOfSystemVolume(volume));
+            Assert.True(VitaSystem.GainOfSystemVolume(volume + 1, 20) > VitaSystem.GainOfSystemVolume(volume, 20));
         }
+    }
+
+    [Fact]
+    public void ASaveStateKeepsTheSystemVolume()
+    {
+        VitaSystem vita = _harness.Emu.Vita;
+        vita.SetSystemVolume(20, "the test");
+        vita.SetSystemVolume(10, "the test");
+        float gain = vita.SystemVolumeGain;
+        var writer = new VitaSharp.Core.SaveState.SnapshotWriter();
+        vita.SaveSystemVolume(writer);
+        byte[] section = writer.Data.ToArray();
+
+        // loaded in a new session (a system that never set a volume)
+        var loaded = new VitaSystem();
+        loaded.LoadSystemVolume(section);
+        Assert.Equal(10, loaded.SystemVolume);
+        Assert.Equal(gain, loaded.SystemVolumeGain);
+        Assert.True(gain < 1f);
+
+        // a state of a build before the section: no system volume, the full level
+        loaded.LoadSystemVolume(null);
+        Assert.Equal(-1, loaded.SystemVolume);
+        Assert.Equal(1f, loaded.SystemVolumeGain);
+    }
+
+    [Fact]
+    public void WithoutTheShellTheHostPowerKeyDoesNothing()
+    {
+        SystemPower power = _harness.Emu.Vita.Power;
+        bool poweredOff = false;
+        power.PoweredOff += () => poweredOff = true;
+        power.ShellRunning = () => false;
+        const long Second = 1_000_000;
+        // a press: no standby (the game is not paused)
+        power.OnHostButtons(VitaButtons.PowerButton, 0);
+        power.OnHostButtons(VitaButtons.None, Second / 4);
+        Assert.False(power.Suspended);
+        // a hold past the 4 s the kernel turns the system off at: the session goes on
+        for (long at = Second; at <= 7 * Second; at += Second / 2)
+        {
+            power.OnHostButtons(VitaButtons.PowerButton, at);
+        }
+
+        power.OnHostButtons(VitaButtons.None, 8 * Second);
+        Assert.False(power.Suspended);
+        Assert.True(power.DisplayOn);
+        Assert.False(poweredOff);
+    }
+
+    [Fact]
+    public void WithTheShellTheHostPowerKeyReachesTheSystem()
+    {
+        SystemPower power = _harness.Emu.Vita.Power;
+        power.ShellRunning = () => true;
+        power.Modes.PowerSwMode = 4; // the shell's mode: a press turns the display off
+        power.OnHostButtons(VitaButtons.PowerButton, 0);
+        power.OnHostButtons(VitaButtons.None, 250_000);
+        Assert.False(power.DisplayOn);
+        power.OnHostButtons(VitaButtons.PowerButton, 2_000_000);
+        power.OnHostButtons(VitaButtons.None, 2_100_000);
+        Assert.True(power.DisplayOn);
     }
 
     [Fact]
@@ -160,13 +250,16 @@ public sealed class ShellVolumeTests(GuestMemoryFixture fixture) : IDisposable
 
         // no system volume set (a game booted without the shell): the samples as the game wrote them
         _harness.OnGuest(_ => Assert.Equal(Grain, Call(audio, "sceAudioOutOutput", port, buffer)));
-        // the shell set the volume to 15 of 30: -30 dB
+        // the shell starts at 20: the same level
+        _harness.Emu.Vita.SetSystemVolume(20, "the test");
+        _harness.OnGuest(_ => Assert.Equal(Grain, Call(audio, "sceAudioOutOutput", port, buffer)));
+        // VOL- to 15: 10 codec steps lower
         _harness.Emu.Vita.SetSystemVolume(15, "the test");
         _harness.OnGuest(_ => Assert.Equal(Grain, Call(audio, "sceAudioOutOutput", port, buffer)));
         // volume 0: silence
         _harness.Emu.Vita.SetSystemVolume(0, "the test");
         _harness.OnGuest(_ => Assert.Equal(Grain, Call(audio, "sceAudioOutOutput", port, buffer)));
 
-        Assert.Equal([(short)10000, (short)316, (short)0], device.FirstSamples);
+        Assert.Equal([(short)10000, (short)10000, (short)3162, (short)0], device.FirstSamples);
     }
 }

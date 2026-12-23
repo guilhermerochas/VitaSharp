@@ -887,6 +887,10 @@ public sealed partial class VitaSystem
     /// <summary>The gain every audio output port applies for <see cref="SystemVolume"/> (1 while none is set).</summary>
     public float SystemVolumeGain { get; private set; } = 1f;
 
+    /// <summary>The system volume when the system software first set one (the shell starting, from the registry): the
+    /// level the output had before, so the gain is relative to it; -1 none yet.</summary>
+    public int StartVolume { get; private set; } = -1;
+
     /// <summary>The codec's attenuation of each system volume 0..30, in register steps below 0x79: SceCodec 3.74
     /// (os0:kd/bootimage.skprx, FUN_810001f8) writes 0x79 - table[volume] to the output volume registers, 0 (volume 0)
     /// being mute. The first of the module's three tables (at 0x8100229a; the two others differ by up to 13 steps at the
@@ -899,7 +903,7 @@ public sealed partial class VitaSystem
     /// <summary>The output gain of system volume <paramref name="volume"/> (0..30), relative to volume 30 (the full level
     /// here): the codec's table (<see cref="s_codecAttenuation"/>) taking one register step as 1 dB (approximate: the
     /// step size of the codec is not read from the firmware), 0 silent. 20 = -20 dB, 10 = -40 dB.</summary>
-    public static float GainOfSystemVolume(int volume)
+    public static float GainOfSystemVolume(int volume, int startVolume)
     {
         if (volume <= 0)
         {
@@ -918,8 +922,13 @@ public sealed partial class VitaSystem
             return;
         }
 
+        if (StartVolume < 0)
+        {
+            StartVolume = volume;
+        }
+
         SystemVolume = volume;
-        SystemVolumeGain = GainOfSystemVolume(volume);
+        SystemVolumeGain = GainOfSystemVolume(volume, StartVolume);
         Log.Info(string.Create(System.Globalization.CultureInfo.InvariantCulture,
             $"[avconfig] system volume {volume}/30 (output gain {SystemVolumeGain:0.####}, codec table with 1 dB steps: approximate) by {by}"));
     }

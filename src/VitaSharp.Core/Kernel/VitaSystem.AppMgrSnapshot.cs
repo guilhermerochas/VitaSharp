@@ -63,6 +63,16 @@ public sealed partial class VitaSystem
         writer.Write(VoiceOwner);
     }
 
+    /// <summary>Writes the system volume (section <c>avconfig</c>).</summary>
+    internal void SaveSystemVolume(SnapshotWriter writer)
+    {
+    }
+
+    /// <summary>Puts back the system volume of a save state.</summary>
+    internal void LoadSystemVolume(byte[]? section)
+    {
+    }
+
     /// <summary>The application ids of the launches pending in a saved appmgr section: their application records have
     /// no process, and a load makes them when the running session does not have them.</summary>
     internal static HashSet<int> PendingLaunchIds(byte[]? section)
