@@ -187,6 +187,36 @@ public sealed class DeviceInfoReportTests(GuestMemoryFixture fixture) : IDisposa
         Assert.Equal("storage for the system software: not asked", DeviceCapacity.SystemLine());
     }
 
+    /// <summary>A big host drive (1 TB with 900 GB free): the capacity the system software gets stays within the largest
+    /// memory card, and its free space is what the files and the reserve leave of it, so the used space a backup takes is
+    /// still the files'. It was the drive's capped free space plus the files: a 1 TB disk gave a card of 123 GiB. A game
+    /// goes on getting the drive's numbers, capped.</summary>
+    [Fact]
+    public void ABigDriveGivesTheSystemACardOfAtMost64GiB()
+    {
+        DeviceCapacity.HostDriveSource = _ => (1_000_000_000_000UL, 900_000_000_000UL);
+        string folder = _harness.Emu.Vfs.Resolve("ux0:")!;
+        Directory.CreateDirectory(folder);
+        File.WriteAllBytes(Path.Combine(folder, "a.bin"), new byte[5000]);
+        ulong used = DeviceUsage.Measure(folder).Bytes;
+        uint sizes = _harness.Alloc(16);
+        uint dev = _harness.Str("ux0:");
+
+        Assert.Equal(0, Call(_harness.Module<AppMgr>(), "sceAppMgrGetDevInfo", dev, new Ptr<ulong>(sizes), new Ptr<ulong>(sizes + 8)));
+        Assert.Equal((DeviceCapacity.MaxBytes, DeviceCapacity.MaxBytes), (GuestMemory.Read<ulong>(sizes), GuestMemory.Read<ulong>(sizes + 8)));
+
+        _harness.Emu.IsSystemProgram = true;
+        Assert.Equal(0, Call(_harness.Module<AppMgr>(), "sceAppMgrGetDevInfo", dev, new Ptr<ulong>(sizes), new Ptr<ulong>(sizes + 8)));
+        ulong capacity = GuestMemory.Read<ulong>(sizes);
+        ulong free = GuestMemory.Read<ulong>(sizes + 8);
+        Assert.Equal(DeviceCapacity.MaxBytes, capacity);
+        Assert.Equal(capacity - used - CardReserve, free);
+
+        uint info = FilledBlock();
+        Assert.Equal(0, Call(_harness.Module<IoFileMgr>(), "sceIoDevctl", "ux0:", 0x3001, 0u, 0u, info, 0x18u));
+        AssertBlock(info, (capacity, free));
+    }
+
     /// <summary>What a memory card keeps for itself: in its capacity, and not in its free space. backup_restore 3.74 takes
     /// ux0:'s used space as capacity - (free + 32 MiB), and nothing more for ur0:.</summary>
     private const ulong CardReserve = 32UL << 20;

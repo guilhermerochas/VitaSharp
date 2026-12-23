@@ -13,6 +13,7 @@
 #include <psp2/apputil.h>
 #include <psp2/common_dialog.h>
 #include <psp2/display.h>
+#include <psp2/io/devctl.h>
 #include <psp2/io/fcntl.h>
 #include <psp2/io/stat.h>
 #include <psp2/ime_dialog.h>
@@ -712,6 +713,25 @@ static void check_appmgr(void)
     int bookResult = sceAppMgrAppDataMount(112, bookMount);
     result_check(AREA, "appmgr_book_mount_refused_for_game", bookResult == (int)0x80800009 && bookMount[0] == 0,
                  "112 0x%08X mount '%s'", (unsigned int)bookResult, bookMount);
+
+    /*
+     * The memory card's space as a game gets it: the drive's numbers, at most the largest memory card (64 GiB), the same
+     * through sceAppMgrGetDevInfo and the file system's devctl 0x3001 (u64 capacity, u64 free). Only the system software
+     * is given a capacity that counts the card's own files as used; a game keeps these numbers on any drive size.
+     */
+    uint64_t cardCapacity = 0;
+    uint64_t cardFree = 0;
+    int devInfoResult = sceAppMgrGetDevInfo("ux0:", &cardCapacity, &cardFree);
+    uint64_t devctlInfo[3];
+    memset(devctlInfo, 0, sizeof(devctlInfo));
+    int devctlResult = sceIoDevctl("ux0:", 0x3001, NULL, 0, devctlInfo, sizeof(devctlInfo));
+    const uint64_t largestCard = 64ULL << 30;
+    result_check(AREA, "appmgr_dev_info_game_numbers",
+                 devInfoResult == 0 && devctlResult == 0 && cardCapacity > 0 && cardCapacity <= largestCard &&
+                     cardFree <= cardCapacity && devctlInfo[0] == cardCapacity && devctlInfo[1] == cardFree,
+                 "0x%08X 0x%08X capacity %llu free %llu devctl %llu %llu", (unsigned int)devInfoResult,
+                 (unsigned int)devctlResult, (unsigned long long)cardCapacity, (unsigned long long)cardFree,
+                 (unsigned long long)devctlInfo[0], (unsigned long long)devctlInfo[1]);
 }
 
 /*
