@@ -9,15 +9,25 @@ namespace VitaSharp.Core.Hle;
 /// The bytes the files of an emulated storage device take. The system software works out the used space as the capacity
 /// minus the free space: with the host drive's numbers, that is whatever the computer has on its disk, and the Content
 /// Manager then asks for tens of gigabytes on the PC to back up a few megabytes. Counting a big library takes a moment:
-/// the first answer waits for it a little, and the later ones use the last count while a new one runs. As the firmware's
-/// file system keeps a device's used space, the count begins when the device is mounted (<see cref="Mounted"/>) and is
-/// made again only once the device was changed (<see cref="Changed"/>: a write, a removal, a new folder, a rename), never
-/// because time passed.
+/// a question waits for it a little (at most 3 s), the first one and the first after a change alike, so a question right
+/// after a write gets the new used space (a backup asks for it as soon as it copied). As the firmware's file system keeps
+/// a device's used space, the count begins when the device is mounted (<see cref="Mounted"/>) and is made again only once
+/// the device was changed (<see cref="Changed"/>: a write, a removal, a new folder, a rename), never because time passed.
 /// </summary>
 internal static class DeviceUsage
 {
     private static readonly TimeSpan s_firstWait = TimeSpan.FromSeconds(3);
     private static readonly ConcurrentDictionary<string, Count> s_counts = new(StringComparer.Ordinal);
+
+    /// <summary>The counts kept, for <see cref="Changed"/>: read with no lock and no enumerator (it runs at every open for
+    /// writing and every close of a written file), replaced whole whenever a count is added or the session ends.</summary>
+    private static volatile Count[] s_counted = [];
+
+    /// <summary>Guards the replacement of <see cref="s_counted"/>.</summary>
+    private static readonly Lock s_countedLock = new();
+
+    /// <summary>The host's file names differ by case on Linux and macOS, as in <see cref="Io.Vfs"/>.</summary>
+    private static readonly bool s_caseSensitiveHost = !OperatingSystem.IsWindows();
 
     /// <summary>How a count measures a folder (null: <see cref="Measure"/>). Tests set one that waits for them, to stand
     /// for a big library on a slow drive.</summary>
@@ -29,39 +39,67 @@ internal static class DeviceUsage
 
     /// <summary>The bytes in use under <paramref name="hostFolder"/>, each file in whole clusters; null while the first
     /// count is not done.</summary>
-    public static ulong? Of(string hostFolder) => s_counts.GetOrAdd(Path.GetFullPath(hostFolder), folder => new Count(folder)).Latest(CountReason.FirstQuestion);
+    public static ulong? Of(string hostFolder) => Kept(hostFolder, out _).Latest(CountReason.FirstQuestion);
 
     /// <summary>The session ended: the next one counts its own devices (<see cref="Emulator.Dispose"/>).</summary>
-    internal static void Forget() => s_counts.Clear();
+    internal static void Forget()
+    {
+        lock (s_countedLock)
+        {
+            s_counts.Clear();
+            s_counted = [];
+        }
+    }
+
+    /// <summary>The key of a device's folder: the full path with no separator at its end, so "ux0/" and "ux0" are one
+    /// device.</summary>
+    private static string KeyOf(string hostFolder) => Path.TrimEndingDirectorySeparator(Path.GetFullPath(hostFolder));
+
+    /// <summary>The count kept for <paramref name="hostFolder"/>, made now when there was none.</summary>
+    private static Count Kept(string hostFolder, out bool added)
+    {
+        string key = KeyOf(hostFolder);
+        if (s_counts.TryGetValue(key, out Count? kept))
+        {
+            added = false;
+            return kept;
+        }
+
+        lock (s_countedLock)
+        {
+            if (s_counts.TryGetValue(key, out kept))
+            {
+                added = false;
+                return kept;
+            }
+
+            var count = new Count(key);
+            s_counts[key] = count;
+            s_counted = [.. s_counted, count];
+            added = true;
+            return count;
+        }
+    }
 
     /// <summary>The device served at <paramref name="hostFolder"/> was mounted for the system software: its first count
     /// begins now, and the first question takes it. Returns the count under way (null: one was already kept).</summary>
     internal static Task? Mounted(string hostFolder)
     {
-        bool added = false;
-        Count count = s_counts.GetOrAdd(Path.GetFullPath(hostFolder), folder =>
-        {
-            added = true;
-            return new Count(folder);
-        });
+        Count count = Kept(hostFolder, out bool added);
         return added ? count.Begin(CountReason.Mount) : null;
     }
 
     /// <summary>A file or folder at <paramref name="hostPath"/> was written, made, removed or renamed: the device that
     /// holds it is changed, and its next question counts its files again. Nothing to do while no device is counted (a
-    /// game: only the system software's questions count).</summary>
+    /// game: only the system software's questions count). Takes no lock and allocates nothing.</summary>
     internal static void Changed(string hostPath)
     {
-        if (s_counts.IsEmpty)
+        Count[] counted = s_counted;
+        for (int i = 0; i < counted.Length; i++)
         {
-            return;
-        }
-
-        foreach (KeyValuePair<string, Count> entry in s_counts)
-        {
-            if (IsUnder(hostPath, entry.Key))
+            if (IsUnder(hostPath, counted[i].Folder))
             {
-                entry.Value.MarkChanged();
+                counted[i].MarkChanged();
             }
         }
     }
@@ -74,15 +112,37 @@ internal static class DeviceUsage
         return string.Join("; ", states);
     }
 
-    /// <summary>Whether <paramref name="path"/> is <paramref name="folder"/> or inside it.</summary>
+    /// <summary>Whether <paramref name="path"/> is <paramref name="folder"/> (a key, <see cref="KeyOf"/>) or inside it. The
+    /// separators of the path count as one ('/' or '\\' alike, as the full path of the key would write them) and the case
+    /// is compared as <see cref="Io.Vfs"/> does; compared in place, with nothing allocated.</summary>
     private static bool IsUnder(string path, string folder)
     {
-        if (!path.StartsWith(folder, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
+        if (path.Length < folder.Length)
         {
             return false;
         }
 
-        return path.Length == folder.Length || path[folder.Length] is '/' or '\\' || Path.EndsInDirectorySeparator(folder);
+        for (int i = 0; i < folder.Length; i++)
+        {
+            if (!SameChar(path[i], folder[i]))
+            {
+                return false;
+            }
+        }
+
+        return path.Length == folder.Length || IsSeparator(path[folder.Length]) || IsSeparator(folder[^1]);
+    }
+
+    private static bool IsSeparator(char c) => c is '/' or '\\';
+
+    private static bool SameChar(char a, char b)
+    {
+        if (a == b || (IsSeparator(a) && IsSeparator(b)))
+        {
+            return true;
+        }
+
+        return !s_caseSensitiveHost && char.ToUpperInvariant(a) == char.ToUpperInvariant(b);
     }
 
     /// <summary>What made a count.</summary>
@@ -94,7 +154,7 @@ internal static class DeviceUsage
     }
 
     /// <summary>Whether the files under <paramref name="hostFolder"/> have a count kept (for the tests).</summary>
-    internal static bool Keeps(string hostFolder) => s_counts.ContainsKey(Path.GetFullPath(hostFolder));
+    internal static bool Keeps(string hostFolder) => s_counts.ContainsKey(KeyOf(hostFolder));
 
     /// <summary>Counts the files under <paramref name="folder"/> now. A folder that is a link is not entered.</summary>
     internal static (ulong Bytes, int Files) Measure(string folder)
@@ -122,6 +182,12 @@ internal static class DeviceUsage
 
     private sealed class Count(string folder)
     {
+        /// <summary>The device's folder, its key.</summary>
+        public string Folder => folder;
+
+        /// <summary>The name in the log and the capture: the folder's own name (the whole path for a drive's root).</summary>
+        private string Name => Path.GetFileName(folder) is { Length: > 0 } name ? name : folder;
+
         private readonly Lock _lock = new();
         private Task? _running;
         private ulong? _bytes;
@@ -151,13 +217,8 @@ internal static class DeviceUsage
             return _running;
         }
 
-        public void MarkChanged()
-        {
-            lock (_lock)
-            {
-                _changed = true;
-            }
-        }
+        /// <summary>No lock (the hot path): a count that begins after this write sees the change on the disk.</summary>
+        public void MarkChanged() => Volatile.Write(ref _changed, true);
 
         public string State()
         {
@@ -169,35 +230,44 @@ internal static class DeviceUsage
                     CountReason.FirstQuestion => "at the first question",
                     _ => "after a change",
                 };
-                return $"{Path.GetFileName(folder)}: counted {_times} time{(_times == 1 ? "" : "s")}, the last {reason}{(_running != null ? ", counting" : "")}, changed since: {(_changed ? "yes" : "no")}";
+                return $"{Name}: counted {_times} time{(_times == 1 ? "" : "s")}, the last {reason}{(_running != null ? ", counting" : "")}, changed since: {(_changed ? "yes" : "no")}";
             }
         }
 
+        /// <summary>The last count, once the one this question needs is done: the first, or the one a change began (a count
+        /// that ran from before the change is waited for, then one more is made). Each wait has the same limit.</summary>
         public ulong? Latest(CountReason firstReason)
         {
-            Task? first = null;
-            lock (_lock)
+            for (int round = 0; round < 2; round++)
             {
-                if (_running == null && (_bytes == null || _changed))
+                Task? needed;
+                lock (_lock)
                 {
-                    BeginLocked(_bytes == null && _times == 0 ? firstReason : CountReason.Change);
+                    if (_running == null && (_bytes == null || _changed))
+                    {
+                        BeginLocked(_bytes == null && _times == 0 ? firstReason : CountReason.Change);
+                    }
+
+                    needed = _running;
                 }
 
-                if (_bytes == null)
+                if (needed == null)
                 {
-                    first = _running;
+                    break;
                 }
-            }
 
-            if (first != null)
-            {
                 if (FirstCountWait is { } wait)
                 {
-                    wait(first);
+                    wait(needed);
                 }
-                else
+                else if (!needed.Wait(s_firstWait))
                 {
-                    first.Wait(s_firstWait);
+                    break; // still counting: the last count until it is done
+                }
+
+                if (!Volatile.Read(ref _changed))
+                {
+                    break;
                 }
             }
 
@@ -215,11 +285,11 @@ internal static class DeviceUsage
             {
                 (ulong counted, int files) = Measurer is { } measurer ? measurer(folder) : Measure(folder);
                 bytes = counted;
-                Log.Info($"storage: {Path.GetFileName(folder)}: has {counted >> 20} MB in {files} files (counted in {Stopwatch.GetElapsedTime(start).TotalMilliseconds:0} ms)");
+                Log.Info($"storage: {Name}: has {counted >> 20} MB in {files} files (counted in {Stopwatch.GetElapsedTime(start).TotalMilliseconds:0} ms)");
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException)
             {
-                Log.Warn($"storage: {Path.GetFileName(folder)}: could not be counted ({e.GetType().Name})");
+                Log.Warn($"storage: {Name}: could not be counted ({e.GetType().Name})");
             }
 
             lock (_lock)
