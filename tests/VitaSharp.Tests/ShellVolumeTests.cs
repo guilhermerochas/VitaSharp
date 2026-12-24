@@ -185,19 +185,26 @@ public sealed class ShellVolumeTests(GuestMemoryFixture fixture) : IDisposable
         Assert.Equal(1f, loaded.SystemVolumeGain);
     }
 
+    /// <summary>Reversed on 24/12 (the console's POWER button always does something; the shell always runs there):
+    /// without the shell the host's POWER key reaches the kernel's button thread, whose own power switch mode puts the
+    /// system in standby on a press and turns it off held to 4 s (SystemButtonsWithoutShellTests has the rest).</summary>
     [Fact]
-    public void WithoutTheShellTheHostPowerKeyDoesNothing()
+    public void WithoutTheShellTheHostPowerKeyReachesTheKernel()
     {
         SystemPower power = _harness.Emu.Vita.Power;
         bool poweredOff = false;
         power.PoweredOff += () => poweredOff = true;
         power.ShellRunning = () => false;
         const long Second = 1_000_000;
-        // a press: no standby (the game is not paused)
+        // a press: standby (the game is paused)
         power.OnHostButtons(VitaButtons.PowerButton, 0);
         power.OnHostButtons(VitaButtons.None, Second / 4);
+        Assert.True(power.Suspended);
+        // the next press wakes it
+        power.OnHostButtons(VitaButtons.PowerButton, Second / 2);
+        power.OnHostButtons(VitaButtons.None, 3 * Second / 4);
         Assert.False(power.Suspended);
-        // a hold past the 4 s the kernel turns the system off at: the session goes on
+        // a hold past the 4 s the kernel turns the system off at: the session ends
         for (long at = Second; at <= 7 * Second; at += Second / 2)
         {
             power.OnHostButtons(VitaButtons.PowerButton, at);
@@ -205,8 +212,7 @@ public sealed class ShellVolumeTests(GuestMemoryFixture fixture) : IDisposable
 
         power.OnHostButtons(VitaButtons.None, 8 * Second);
         Assert.False(power.Suspended);
-        Assert.True(power.DisplayOn);
-        Assert.False(poweredOff);
+        Assert.True(poweredOff);
     }
 
     [Fact]
