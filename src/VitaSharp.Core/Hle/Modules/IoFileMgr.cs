@@ -75,7 +75,16 @@ public sealed partial class IoFileMgr : HleModule
         _fios ??= Emu.Hle.Modules.OfType<Fios2User>().FirstOrDefault();
         if (_fios != null) path = _fios.Resolve(path);
         var r = Emu.Vfs.Resolve(path, write);
-        if (r == null) Log.Warn($"IO: unmapped path '{path}'");
+        if (r == null)
+        {
+            Log.Warn($"IO: unmapped path '{path}'");
+        }
+        else if (write)
+        {
+            // a write, a removal, a new folder or a rename: the device's used space is counted again at its next question
+            DeviceUsage.Changed(r);
+        }
+
         return r;
     }
 
@@ -199,7 +208,14 @@ public sealed partial class IoFileMgr : HleModule
             return GuestClose(f);
         }
 
+        string? written = f.Stream is { CanWrite: true } stream ? stream.Name : null;
         f.Stream?.Dispose();
+        if (written != null)
+        {
+            // what the file took once written (it was open for writing when the open marked the device changed)
+            DeviceUsage.Changed(written);
+        }
+
         return 0;
     }
 

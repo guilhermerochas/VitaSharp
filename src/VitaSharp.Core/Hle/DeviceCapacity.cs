@@ -104,7 +104,9 @@ public static class DeviceCapacity
     public static string SystemLine()
     {
         string[] devices = [.. s_toTheSystem.OrderBy(entry => entry.Key, StringComparer.Ordinal).Select(entry => entry.Value)];
-        return "storage for the system software: " + (devices.Length == 0 ? "not asked" : string.Join("; ", devices));
+        string counts = DeviceUsage.StateLine();
+        return "storage for the system software: " + (devices.Length == 0 ? "not asked" : string.Join("; ", devices))
+            + (counts.Length == 0 ? "" : $"; file counts: {counts}");
     }
 
     /// <summary>What the memory card's capacity has and its free space leaves out: backup_restore 3.74 adds 32 MiB to

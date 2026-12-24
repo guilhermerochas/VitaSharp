@@ -1480,6 +1480,18 @@ public sealed partial class Emulator : IDisposable
         Klicensee = FindKlicensee();
         OpenApp0Image();
         IsSystemProgram = ModelSystemFiles.Holds(Options.FsRoot, AppPath);
+        if (IsSystemProgram)
+        {
+            // the memory cards are mounted for the system software from its start: their files are counted from then on,
+            // and a question waits only for what is left of that count
+            foreach (string device in (string[])["ux0:", "ur0:", "uma0:", "imc0:"])
+            {
+                if (Vfs.Resolve(device) is { } host)
+                {
+                    DeviceUsage.Mounted(host);
+                }
+            }
+        }
         _startFirst.Clear();
         RunsOnSystemCore = IsSystemProgram && string.Equals(self, ShellSelf, StringComparison.OrdinalIgnoreCase)
             && Path.GetFileName(Path.TrimEndingDirectorySeparator(AppPath)).Equals("shell", StringComparison.OrdinalIgnoreCase);
