@@ -28,6 +28,9 @@ internal static class DeviceUsage
     /// count is not done.</summary>
     public static ulong? Of(string hostFolder) => s_counts.GetOrAdd(Path.GetFullPath(hostFolder), folder => new Count(folder)).Latest();
 
+    /// <summary>Whether the files under <paramref name="hostFolder"/> have a count kept (for the tests).</summary>
+    internal static bool Keeps(string hostFolder) => s_counts.ContainsKey(Path.GetFullPath(hostFolder));
+
     /// <summary>Counts the files under <paramref name="folder"/> now. A folder that is a link is not entered.</summary>
     internal static (ulong Bytes, int Files) Measure(string folder)
     {
