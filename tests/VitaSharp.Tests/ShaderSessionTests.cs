@@ -185,7 +185,12 @@ public sealed partial class ShaderSessionTests(GuestMemoryFixture fx)
         Assert.True(first.GpuThread + first.Workers >= 3, "first session: " + first.Text);
         Assert.True(first.WorstMs > 0, "first session: " + first.Text);
         Assert.True(second.Translated == 0 && second.GpuThread == 0 && second.Workers == 0, "second session: " + second.Text);
-        Assert.True(second.FromCache + second.Prewarmed >= first.GpuThread + first.Workers, "second session: " + second.Text);
+        // session 2 covers each shader the first session used (from the cache, translated, or shared with a worker); a
+        // translation for a key the prefetch predicted but no draw used counts among the first session's translations,
+        // never among its shaders
+        int used = first.FromCache + first.Translated + first.Prewarmed;
+        Assert.True(second.FromCache + second.Prewarmed >= used,
+            $"second session covers {second.FromCache + second.Prewarmed} of the {used} shaders the first used: " + second.Text + " | first session: " + first.Text);
         Assert.Contains("worst 0.00 ms; 0 translated on the GPU thread, 0 by the shader workers", second.Text);
     }
 
