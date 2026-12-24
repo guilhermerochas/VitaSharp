@@ -17,6 +17,9 @@ internal sealed class ScriptedContentManagerPc : IDisposable
 {
     public const string PcName = "Scripted PC", PairingCode = "12345678";
 
+    /// <summary>The capability the PC sends when the session opens (libmtp 3.74 reads it, FUN_81018bfa).</summary>
+    public const string Capability = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><capabilityInfo version=\"1.0\"></capabilityInfo>";
+
     public const ushort OpenSession = MtpInitiator.OpenSession, GetObjectInfo = MtpInitiator.GetObjectInfo, GetObject = MtpInitiator.GetObject,
         SendObjectInfo = MtpInitiator.SendObjectInfo, SendObject = MtpInitiator.SendObject, SendNumOfObject = MtpInitiator.SendNumOfObject,
         GetBrowseInfo = MtpInitiator.GetBrowseInfo, SendObjectMetadata = MtpInitiator.SendObjectMetadata, Done = MtpInitiator.Done;
