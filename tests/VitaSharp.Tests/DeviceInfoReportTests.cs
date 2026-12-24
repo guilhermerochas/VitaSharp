@@ -478,10 +478,155 @@ public sealed class DeviceInfoReportTests(GuestMemoryFixture fixture) : IDisposa
         Task? count = DeviceUsage.Mounted(folder);
 
         Assert.NotNull(count);
-        count.Wait();
+        Assert.True(SpinWait.SpinUntil(() => count.IsCompleted, TimeSpan.FromMinutes(1))); // a count that never ends fails, it does not hang the run
         Assert.Equal(1, _measures);
         Assert.Equal((ulong?)DeviceCapacity.ClusterSize, DeviceUsage.Of(folder));
         Assert.Equal(1, _measures);
         Assert.Contains("ur0: counted 1 time, the last at the mount", DeviceCapacity.SystemLine(), StringComparison.Ordinal);
+    }
+    /// <summary>A question right after a write gets the new used space: the count the change began is waited for like the
+    /// first one (the backup asks for the space as soon as it copied). It took the old count while the new one ran. The
+    /// second count goes on only once the question waits for it, so a question that does not wait gets the old bytes.</summary>
+    [Fact]
+    public void AQuestionRightAfterAWriteGetsTheNewUsedSpace()
+    {
+        string folder = _harness.Emu.Vfs.Resolve("ur0:")!;
+        File.WriteAllBytes(Path.Combine(folder, "a.bin"), new byte[1]);
+        int measures = 0;
+        DeviceUsage.Measurer = path =>
+        {
+            if (Interlocked.Increment(ref measures) > 1)
+            {
+                _countGoesOn.Wait();
+            }
+
+            return DeviceUsage.Measure(path);
+        };
+        Assert.Equal((ulong?)DeviceCapacity.ClusterSize, DeviceUsage.Of(folder));
+        DeviceUsage.FirstCountWait = count =>
+        {
+            _countGoesOn.Set();
+            Assert.True(count.Wait(TimeSpan.FromMinutes(1)));
+        };
+
+        string written = Path.Combine(folder, "b.bin");
+        File.WriteAllBytes(written, new byte[1]);
+        DeviceUsage.Changed(written);
+
+        Assert.Equal((ulong?)(2 * DeviceCapacity.ClusterSize), DeviceUsage.Of(folder));
+        Assert.Equal(2, measures);
+    }
+
+    /// <summary>The mark of a change runs at every open for writing and every close of a written file, games included: it
+    /// allocates nothing, with no device counted (a game) and with devices counted, inside one of them or not.</summary>
+    [Fact]
+    public void MarkingAChangeAllocatesNothing()
+    {
+        string folder = _harness.Emu.Vfs.Resolve("ur0:")!;
+        string inside = Path.Combine(folder, "b.bin");
+        string outside = Path.Combine(Path.GetTempPath(), "elsewhere", "b.bin");
+        DeviceUsage.Forget();
+        DeviceUsage.Changed(inside);
+
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        DeviceUsage.Changed(inside);
+        DeviceUsage.Changed(outside);
+        Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
+
+        Task? count = DeviceUsage.Mounted(folder);
+        Assert.NotNull(count);
+        Assert.True(SpinWait.SpinUntil(() => count.IsCompleted, TimeSpan.FromMinutes(1)));
+        DeviceUsage.Changed(inside);
+
+        before = GC.GetAllocatedBytesForCurrentThread();
+        DeviceUsage.Changed(inside);
+        DeviceUsage.Changed(outside);
+        Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
+        Assert.Contains("changed since: yes", DeviceUsage.StateLine(), StringComparison.Ordinal);
+    }
+
+    /// <summary>A changed path written with '/' marks the device whose folder the host writes with '\' (the key is the
+    /// full path): the separators count as one. It was compared character by character, and the change was missed.</summary>
+    [Fact]
+    public void AChangeWrittenWithSlashesMarksTheDevice()
+    {
+        string folder = _harness.Emu.Vfs.Resolve("ur0:")!;
+        Task? count = DeviceUsage.Mounted(folder.Replace('\\', '/'));
+        Assert.NotNull(count);
+        Assert.True(SpinWait.SpinUntil(() => count.IsCompleted, TimeSpan.FromMinutes(1)));
+
+        DeviceUsage.Changed(folder.Replace('\\', '/') + "/b.bin");
+
+        Assert.Contains("ur0: counted 1 time, the last at the mount, changed since: yes", DeviceUsage.StateLine(), StringComparison.Ordinal);
+    }
+
+    /// <summary>The case of a changed path is compared as the file system (Vfs) compares it: another case
+    /// is the same file on Windows, another file on Linux and macOS.</summary>
+    [Fact]
+    public void TheCaseOfAChangeIsComparedAsTheFileSystemDoes()
+    {
+        string folder = _harness.Emu.Vfs.Resolve("ur0:")!;
+        Task? count = DeviceUsage.Mounted(folder);
+        Assert.NotNull(count);
+        Assert.True(SpinWait.SpinUntil(() => count.IsCompleted, TimeSpan.FromMinutes(1)));
+
+        DeviceUsage.Changed(Path.Combine(folder.ToUpperInvariant(), "b.bin"));
+
+        string expected = OperatingSystem.IsWindows() ? "changed since: yes" : "changed since: no";
+        Assert.Contains(expected, DeviceUsage.StateLine(), StringComparison.Ordinal);
+    }
+
+    /// <summary>A device's folder given with a separator at its end is the same device, named by its folder in the log and
+    /// the capture. It was another key, named "" ("Path.GetFileName" of "ur0/").</summary>
+    [Fact]
+    public void AFolderWithASeparatorAtTheEndIsTheSameDeviceAndKeepsItsName()
+    {
+        string folder = _harness.Emu.Vfs.Resolve("ur0:")!;
+        Task? count = DeviceUsage.Mounted(folder + Path.DirectorySeparatorChar);
+        Assert.NotNull(count);
+        Assert.True(SpinWait.SpinUntil(() => count.IsCompleted, TimeSpan.FromMinutes(1)));
+
+        Assert.True(DeviceUsage.Keeps(folder));
+        Assert.StartsWith("ur0: counted 1 time", DeviceUsage.StateLine(), StringComparison.Ordinal);
+    }
+
+    /// <summary>A file the system software's services write straight to the device (sceAppMgrSetSystemDataFile keeps a
+    /// player's license state in ur0:) changes it as a write through sceIoOpen does.</summary>
+    [Fact]
+    public void AServiceWritingStraightToTheDeviceChangesIt()
+    {
+        string folder = _harness.Emu.Vfs.Resolve("ur0:")!;
+        Task? count = DeviceUsage.Mounted(folder);
+        Assert.NotNull(count);
+        Assert.True(SpinWait.SpinUntil(() => count.IsCompleted, TimeSpan.FromMinutes(1)));
+        uint data = _harness.Alloc(16);
+
+        Assert.Equal(0, Call(_harness.Module<AppMgr>(), "sceAppMgrSetSystemDataFile", 1, data, 16u));
+
+        Assert.Contains("ur0: counted 1 time, the last at the mount, changed since: yes", DeviceUsage.StateLine(), StringComparison.Ordinal);
+    }
+
+    /// <summary>A game (not the system software) never pays for a count: its writes keep no count of the card, and its
+    /// sceIoDevctl 0x3001 answers the drive's numbers before and after the write alike.</summary>
+    [Fact]
+    public void AGameWritingAFileKeepsNoCountAndGetsTheSameNumbers()
+    {
+        string folder = _harness.Emu.Vfs.Resolve("ux0:")!;
+        Directory.CreateDirectory(folder);
+        CountMeasures();
+        _harness.Emu.IsSystemProgram = false;
+        IoFileMgr io = _harness.Module<IoFileMgr>();
+        uint info = FilledBlock();
+        Assert.Equal(0, Call(io, "sceIoDevctl", "ux0:", 0x3001, 0u, 0u, info, 0x18u));
+        (ulong, ulong) before = (GuestMemory.Read<ulong>(info), GuestMemory.Read<ulong>(info + 8));
+
+        int fd = Call(io, "sceIoOpen", "ux0:game.bin", 0x2 | 0x200, 0x1B6);
+        Assert.True(fd > 0);
+        Assert.Equal(0, Call(io, "sceIoClose", fd));
+        Assert.Equal(0, Call(io, "sceIoDevctl", "ux0:", 0x3001, 0u, 0u, info, 0x18u));
+
+        Assert.Equal(before, (GuestMemory.Read<ulong>(info), GuestMemory.Read<ulong>(info + 8)));
+        Assert.False(DeviceUsage.Keeps(folder));
+        Assert.Equal(0, _measures);
     }
 }
