@@ -31,7 +31,7 @@ and `Shaderc.targets`, is gone).
 FFmpeg can be inside too, on every system: run `build/build-ffmpeg.sh` (Linux and macOS: make, a C compiler and, on x64, nasm) or
 `build/build-ffmpeg.ps1` (Windows: MSVC and MSYS2 with make, nasm and diffutils) once before the publish. It has every decoder,
 demuxer and parser of FFmpeg's own (`build/ffmpeg-options.txt`), but not those that need another library, such as PNG's and
-Flash Screen Video's (zlib). `build/FFmpegInside.targets` links the libraries and exports `FFmpegInside.Functions`, which the tests
+Flash Screen Video's (zlib). `build/FFmpegInside.targets` links the libraries and exports `FFmpegInside.s_functions`, which the tests
 compare with the code. GitHub's build does the step by itself. Without it, or when the core does not link with the libraries,
 `build/publish` makes the core with the folder `ffmpeg`, and the package's `FFmpeg-<system>.txt` says which of the two it is.
 

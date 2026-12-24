@@ -76,7 +76,7 @@ public sealed class PositionRangeTests
         Assert.Equal(s_plain.Key(), new ShaderHints([], [], 0x00000000, false, 0, PositionRange: false).Key());
         Assert.NotEqual(s_plain.Key(), s_measured.Key());
         // the measured variant is the plain shader and the fold
-        List<string> left = module.Lines().Select(WithoutLocalNumbers).ToList();
+        var left = module.Lines().Select(WithoutLocalNumbers).ToList();
         string[] added = [.. SpirvModules.Read(measured).Lines().Select(WithoutLocalNumbers).Where(line => !left.Remove(line))];
         Assert.Equal(6, added.Count(line => line is nameof(SpirvOp.AtomicUMin) or nameof(SpirvOp.AtomicUMax)));
         Assert.Empty(left);

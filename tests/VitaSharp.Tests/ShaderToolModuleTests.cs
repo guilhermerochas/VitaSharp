@@ -117,7 +117,7 @@ public sealed class ShaderToolModuleTests(GuestMemoryFixture fx)
     {
         var program = new GxpProgram(TextureReadPrograms.Vertex(), 0x81000000);
         ShaderHints hints = TextureReadPrograms.Hints(0x0C000000);
-        Dictionary<string, ToolShader> shaders = ShaderCorpusTable.DeviceProfiles.ToDictionary(profile => profile.Name,
+        var shaders = ShaderCorpusTable.DeviceProfiles.ToDictionary(profile => profile.Name,
             profile => ToolShader.Of(ShaderGenerator.Generate(program, hints, profile.Options, spirvDirect: true)));
         Assert.All(shaders.Values, shader => Assert.True(shader.Spirv != null, WrittenByTheTranslator));
         Assert.True(shaders["PC"].WritesClipDistance);

@@ -193,7 +193,7 @@ public static class FFmpegLoader
     {
         if (libraries.Missing is { } missing)
         {
-            if (missing != FFmpegInside.Functions[0])
+            if (missing != FFmpegInside.s_functions[0])
             {
                 Log.Warn($"FFmpeg inside VitaSharp is not used: it has no {missing}");
             }

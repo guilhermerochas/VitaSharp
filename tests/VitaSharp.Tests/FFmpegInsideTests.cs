@@ -1,10 +1,10 @@
+using FFmpeg.AutoGen;
 using System.Collections.Concurrent;
 using System.Reflection;
 using System.Reflection.Metadata;
 using System.Reflection.PortableExecutable;
 using System.Runtime.InteropServices;
 using System.Runtime.Loader;
-using FFmpeg.AutoGen;
 using VitaSharp.Core.Media;
 using VitaSharp.Core.Util;
 using VitaSharp.Libretro;
@@ -162,7 +162,7 @@ public sealed class FFmpegInsideTests
         Assembly[] core = [typeof(FFmpegLoader).Assembly, typeof(VulkanRenderer).Assembly, typeof(CoreLibraries).Assembly];
         IEnumerable<string> functions = typeof(vectors).GetFields().Select(field => field.Name);
         IEnumerable<string> called = core.SelectMany(assembly => ReferredMembers(assembly, nameof(ffmpeg))).Intersect(functions);
-        Assert.Equal(called.Order(StringComparer.Ordinal), FFmpegInside.Functions);
+        Assert.Equal(called.Order(StringComparer.Ordinal), FFmpegInside.s_functions);
     }
 
     /// <summary>The names of the members of another assembly's type that the assembly's code refers to.</summary>

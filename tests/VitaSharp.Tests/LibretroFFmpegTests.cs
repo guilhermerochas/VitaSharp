@@ -72,13 +72,13 @@ public sealed class LibretroFFmpegTests : IDisposable
         string libraries = string.Join(';', new[] { "avformat", "avcodec", "swresample", "avutil" }.Select(name => LibraryName(rid, name)));
         Assert.Contains($"linked=[{libraries}]", output, StringComparison.Ordinal);
         string exported = Regex.Match(output, @"compiler=\[(.*)\]").Groups[1].Value;
-        Assert.Equal(FFmpegInside.Functions, exported.Split(';').Select(argument => argument.Replace("--export-dynamic-symbol:", "", StringComparison.Ordinal)));
+        Assert.Equal(FFmpegInside.s_functions, exported.Split(';').Select(argument => argument.Replace("--export-dynamic-symbol:", "", StringComparison.Ordinal)));
         string[] linker = Regex.Match(output, @"linker=\[(.*)\]").Groups[1].Value.Split(';');
         Assert.Equal(rid.StartsWith("linux", StringComparison.Ordinal), linker.Contains("-Wl,-Bsymbolic"));
         if (!rid.StartsWith("win", StringComparison.Ordinal))
         {
             string prefix = rid.StartsWith("osx", StringComparison.Ordinal) ? "-Wl,-u,_" : "-Wl,-u,";
-            Assert.All(FFmpegInside.Functions, function => Assert.Contains(prefix + function, linker));
+            Assert.All(FFmpegInside.s_functions, function => Assert.Contains(prefix + function, linker));
         }
 
         string notice = File.ReadAllText(Path.Combine(_root, "published", "FFmpeg.txt"));

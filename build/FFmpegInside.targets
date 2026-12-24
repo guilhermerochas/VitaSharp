@@ -18,7 +18,7 @@
                                       and Exists('$(FFmpegInsideFolder)$(FFmpegInsidePrefix)avutil$(FFmpegInsideSuffix)')">true</VitaSharpFFmpegInside>
   </PropertyGroup>
 
-  <!-- every function of FFmpeg that the core calls: FFmpegInside.Functions (LibretroFFmpegTests compares them) -->
+  <!-- every function of FFmpeg that the core calls: FFmpegInside.s_functions (LibretroFFmpegTests compares them) -->
   <ItemGroup>
     <FFmpegInsideFunction Include="av_buffer_ref" />
     <FFmpegInsideFunction Include="av_buffer_unref" />

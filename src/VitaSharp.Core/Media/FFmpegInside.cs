@@ -8,7 +8,7 @@ internal sealed class FFmpegInside(Func<string, nint> find) : FunctionResolverBa
 {
     /// <summary>The functions that VitaSharp's code calls, but for <see cref="H264Encoder"/>'s: a build with FFmpeg inside
     /// exports each of these. (FFmpegInsideTests compares the list with the code.)</summary>
-    internal static readonly string[] Functions =
+    internal static readonly string[] s_functions =
     [
         "av_buffer_ref",
         "av_buffer_unref",
@@ -53,8 +53,8 @@ internal sealed class FFmpegInside(Func<string, nint> find) : FunctionResolverBa
         "avio_context_free",
     ];
 
-    /// <summary>The first of <see cref="Functions"/> that the build does not have; null when it has them all.</summary>
-    internal string? Missing => Array.Find(Functions, function => find(function) == 0);
+    /// <summary>The first of <see cref="s_functions"/> that the build does not have; null when it has them all.</summary>
+    internal string? Missing => Array.Find(s_functions, function => find(function) == 0);
 
     protected override string GetNativeLibraryName(string libraryName, int version) => libraryName;
 
