@@ -732,6 +732,28 @@ static void check_appmgr(void)
                  "0x%08X 0x%08X capacity %llu free %llu devctl %llu %llu", (unsigned int)devInfoResult,
                  (unsigned int)devctlResult, (unsigned long long)cardCapacity, (unsigned long long)cardFree,
                  (unsigned long long)devctlInfo[0], (unsigned long long)devctlInfo[1]);
+
+    /*
+     * A game that writes a file and asks again gets the same kind of numbers: the drive's capacity, unchanged, and a free
+     * space within it. Only the system software's questions count the card's files (after a change, again); a game never
+     * pays for a count, and its writes keep none.
+     */
+    int writtenBytes = -1;
+    SceUID probe = sceIoOpen(VSTEST_DATA_DIR "/devinfo_probe.bin", SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC, 0666);
+    if (probe >= 0)
+    {
+        writtenBytes = sceIoWrite(probe, "probe", 5);
+        sceIoClose(probe);
+    }
+
+    uint64_t afterInfo[3];
+    memset(afterInfo, 0, sizeof(afterInfo));
+    int afterResult = sceIoDevctl("ux0:", 0x3001, NULL, 0, afterInfo, sizeof(afterInfo));
+    sceIoRemove(VSTEST_DATA_DIR "/devinfo_probe.bin");
+    result_check(AREA, "appmgr_dev_info_game_after_write",
+                 writtenBytes == 5 && afterResult == 0 && afterInfo[0] == devctlInfo[0] && afterInfo[1] <= afterInfo[0],
+                 "write %d devctl 0x%08X capacity %llu free %llu (before %llu)", writtenBytes, (unsigned int)afterResult,
+                 (unsigned long long)afterInfo[0], (unsigned long long)afterInfo[1], (unsigned long long)devctlInfo[0]);
 }
 
 /*
