@@ -103,6 +103,18 @@ public sealed partial class VitaSystem
         }
     }
 
+    /// <summary>SceAVConfig's mute (sceAVConfigMuteOn sets it; the next sceAVConfigSetSystemVol clears it): the output is
+    /// silent while it is on.</summary>
+    public void SetSystemMute(bool muted, string by)
+    {
+        if (muted == SystemMuted)
+        {
+            return;
+        }
+
+        SetMuted(muted, by);
+    }
+
     private void SetMuted(bool muted, string by)
     {
         SystemMuted = muted;

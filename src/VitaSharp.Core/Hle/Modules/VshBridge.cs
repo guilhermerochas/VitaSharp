@@ -227,8 +227,15 @@ public sealed partial class VshBridge : HleModule
     // ---- audio/video configuration (SceAVConfig)
     [Hle] int sceAVConfigDisplayOn() => 0;
     [Hle] int sceAVConfigRegisterCallback(int cb) => 0;
-    /// <summary>(int *enable, ...): the volume buttons work.</summary>
-    [Hle] int sceAVConfigGetVolCtrlEnable(Ptr<int> enable, Ptr<int> unk) { enable.TrySet(1); unk.TrySet(0); return 0; }
+    /// <summary>(int *mode, int *muted): the volume control mode (1: the handheld's speaker/headphones) and SceAVConfig's
+    /// mute flag (FW 3.74 FUN_81001504: sceAVConfigMuteOn sets it), which the shell's volume bar shows.</summary>
+    [Hle]
+    int sceAVConfigGetVolCtrlEnable(Ptr<int> enable, Ptr<int> muted)
+    {
+        enable.TrySet(1);
+        muted.TrySet(Emu.Vita.SystemMuted ? 1 : 0);
+        return 0;
+    }
     /// <summary>(int *volume): the system volume, 0..30: the last sceAVConfigSetSystemVol, else the registry's
     /// /CONFIG/SOUND/main_volume, else the handheld's default 20.</summary>
     [Hle] int sceAVConfigGetSystemVol(Ptr<int> volume) { volume.TrySet(CurrentSystemVolume()); return 0; }

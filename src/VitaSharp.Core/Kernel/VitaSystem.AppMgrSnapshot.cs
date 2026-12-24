@@ -69,6 +69,7 @@ public sealed partial class VitaSystem
     {
         writer.Write(SystemVolume);
         writer.Write(StartVolume);
+        writer.Write(SystemMuted);
     }
 
     /// <summary>Puts back the system volume of a save state; a state of a build before the section has none (-1: the
@@ -84,7 +85,15 @@ public sealed partial class VitaSystem
         var reader = new SnapshotReader(section);
         int volume = reader.ReadInt32();
         int startVolume = reader.ReadInt32();
+        // the mute came after the first form of the section (volume and start only): such a state is not muted
+        bool muted = section.Length > 8 && reader.ReadBool();
+        SystemMuted = false;
         RestoreSystemVolume(volume, startVolume);
+        if (muted)
+        {
+            SetMuted(true, "the save state");
+        }
+
         Log.Info($"Load state: system volume {volume} (start {startVolume}), output gain {SystemVolumeGain:0.####}");
     }
 
