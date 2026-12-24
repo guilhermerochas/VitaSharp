@@ -69,19 +69,20 @@ public static class ThemeLink
         Func<byte[]?>? developerKey = null)
     {
         string work = Directory.CreateTempSubdirectory("vitasharp-theme-link-").FullName;
+        OpenedDownload? opened = null;
         try
         {
             string file = Path.Combine(work, "download");
-            HttpResponseMessage? opened = null;
             if (questions.AlreadyInstalled != null)
             {
                 Func<byte[]?> key = developerKey ?? PkgDeveloperKey.FromFirmware(fsRoot);
-                (InstalledPackage? same, opened) = await CheckInstalledAsync(http, link, fsRoot, key, log, cancellationToken).ConfigureAwait(false);
+                (InstalledPackage? same, opened, string checkPath) = await CheckInstalledAsync(http, link, fsRoot, key, log, cancellationToken).ConfigureAwait(false);
                 if (same != null)
                 {
                     if (!await questions.AlreadyInstalled(same.Title).ConfigureAwait(false))
                     {
-                        log?.Invoke($"theme-link: already installed title={same.Title} version={same.Version} skipped-download (range)");
+                        // a server that sent the whole file: closing its answer stops the download (finally)
+                        log?.Invoke($"theme-link: already installed title={same.Title} version={same.Version} skipped-download ({checkPath})");
                         return same.Title;
                     }
 
@@ -125,6 +126,7 @@ public static class ThemeLink
         }
         finally
         {
+            opened?.Dispose();
             Directory.Delete(work, true);
         }
     }
@@ -156,12 +158,14 @@ public static class ThemeLink
     /// <summary>
     /// Reads the first <see cref="HeadBytes"/> of the link with a byte range: when they are a theme package's header
     /// (content ID, param.sfo, the list of its files) and that theme is installed with the same version and files, the
-    /// installed one. A server that sends the whole file instead gives its answer back, to download from; any other
-    /// doubt (no range, not a package, an item list past the part read, a network error) is "not installed" and the
-    /// download runs as before.
+    /// installed one. A server that sends the whole file instead (200) is checked by its first <see cref="HeadBytes"/>
+    /// too, and its answer is given back with them, to download the rest from without a new request; without its length
+    /// it is downloaded as before. Any other doubt (a refused range, a range answer larger than asked, not a package,
+    /// an item list past the part read, a network error) is "not installed" and the download runs as before. Path says
+    /// which of them ran: range, 200 or fallback.
     /// </summary>
-    private static async Task<(InstalledPackage? Same, HttpResponseMessage? Whole)> CheckInstalledAsync(HttpClient http, Uri link, string fsRoot,
-        Func<byte[]?> developerKey, Action<string>? log, CancellationToken cancellationToken)
+    private static async Task<(InstalledPackage? Same, OpenedDownload? Whole, string Path)> CheckInstalledAsync(HttpClient http, Uri link,
+        string fsRoot, Func<byte[]?> developerKey, Action<string>? log, CancellationToken cancellationToken)
     {
         HttpResponseMessage response;
         try
@@ -170,45 +174,125 @@ public static class ThemeLink
         }
         catch (Exception e) when (e is HttpRequestException or IOException or InvalidDataException || (e is OperationCanceledException && !cancellationToken.IsCancellationRequested))
         {
-            log?.Invoke($"theme-link: head check failed ({e.Message}), full download");
-            return (null, null);
+            log?.Invoke($"theme-link: head check (fallback: failed {e.Message}), full download");
+            return (null, null, "fallback");
         }
 
         if (response.StatusCode == HttpStatusCode.OK)
         {
-            log?.Invoke("theme-link: the server sent the whole file (no range), full download");
-            return (null, response);
+            return await CheckWholeAnswerAsync(response, fsRoot, developerKey, log, cancellationToken).ConfigureAwait(false);
         }
 
         using (response)
         {
             if (response.StatusCode != HttpStatusCode.PartialContent || response.Content.Headers.ContentRange is not { From: 0, Length: { } total })
             {
-                log?.Invoke($"theme-link: head check answered {(int)response.StatusCode}, full download");
-                return (null, null);
+                log?.Invoke($"theme-link: head check (fallback: answered {(int)response.StatusCode}), full download");
+                return (null, null, "fallback");
             }
 
-            byte[] head;
+            // one byte past the part asked tells an answer larger than it, without reading the rest
+            byte[] buffer = new byte[HeadBytes + 1];
+            int read;
             try
             {
-                head = await response.Content.ReadAsByteArrayAsync(cancellationToken).ConfigureAwait(false);
+                await using Stream body = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+                read = await body.ReadAtLeastAsync(buffer, buffer.Length, throwOnEndOfStream: false, cancellationToken).ConfigureAwait(false);
             }
             catch (Exception e) when (e is HttpRequestException or IOException)
             {
-                log?.Invoke($"theme-link: head check failed ({e.Message}), full download");
-                return (null, null);
+                log?.Invoke($"theme-link: head check (fallback: failed {e.Message}), full download");
+                return (null, null, "fallback");
             }
 
-            if (head.Length > HeadBytes || head.Length > total || !head.AsSpan().StartsWith("\u007FPKG"u8))
+            if (read > HeadBytes || read > total || !buffer.AsSpan(0, read).StartsWith("\u007FPKG"u8))
             {
-                return (null, null);
+                log?.Invoke(read > HeadBytes
+                    ? "theme-link: head check (range): the answer is larger than the part asked, full download"
+                    : "theme-link: head check (range): not a package, full download");
+                return (null, null, "range");
             }
 
-            InstalledPackage? same = SameAsInstalled(head, total, fsRoot, developerKey);
+            InstalledPackage? same = SameAsInstalled(buffer[..read], total, fsRoot, developerKey);
             log?.Invoke(same == null
                 ? "theme-link: head check (range): not installed with the same version and files, full download"
                 : $"theme-link: head check (range): installed already, title={same.Title} version={same.Version}");
-            return (same, null);
+            return (same, null, "range");
+        }
+    }
+
+    /// <summary>
+    /// The check of <see cref="CheckInstalledAsync"/> on a server that sent the whole file for the byte range: its first
+    /// <see cref="HeadBytes"/> are read and the answer is kept open with them, so that the download goes on from there
+    /// and nothing is read twice; closing it (the theme is installed and the user does not want it again) stops the
+    /// download. Without the file's length the package cannot be checked: the answer is downloaded as before.
+    /// </summary>
+    private static async Task<(InstalledPackage? Same, OpenedDownload? Whole, string Path)> CheckWholeAnswerAsync(HttpResponseMessage response,
+        string fsRoot, Func<byte[]?> developerKey, Action<string>? log, CancellationToken cancellationToken)
+    {
+        const string WholePath = "200";
+        if (response.Content.Headers.ContentLength is not { } total)
+        {
+            log?.Invoke("theme-link: head check (200): the server sent the whole file without its length, full download");
+            return (null, new OpenedDownload(response), WholePath);
+        }
+
+        byte[] buffer = new byte[HeadBytes];
+        Stream? body = null;
+        int read;
+        bool kept = false;
+        try
+        {
+            body = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+            read = await body.ReadAtLeastAsync(buffer, buffer.Length, throwOnEndOfStream: false, cancellationToken).ConfigureAwait(false);
+            kept = true;
+        }
+        catch (Exception e) when (e is HttpRequestException or IOException)
+        {
+            log?.Invoke($"theme-link: head check (fallback: failed {e.Message}), full download");
+            return (null, null, "fallback");
+        }
+        finally
+        {
+            if (!kept)
+            {
+                body?.Dispose();
+                response.Dispose();
+            }
+        }
+
+        var opened = new OpenedDownload(response, body, buffer, read);
+        if (read > total || !buffer.AsSpan(0, read).StartsWith("\u007FPKG"u8))
+        {
+            log?.Invoke("theme-link: head check (200): not a package, full download");
+            return (null, opened, WholePath);
+        }
+
+        InstalledPackage? same = SameAsInstalled(read == buffer.Length ? buffer : buffer[..read], total, fsRoot, developerKey);
+        log?.Invoke(same == null
+            ? "theme-link: head check (200): not installed with the same version and files, full download"
+            : $"theme-link: head check (200): installed already, title={same.Title} version={same.Version}");
+        return (same, opened, WholePath);
+    }
+
+    /// <summary>An answer the check before the download opened: the bytes read of it already and the rest to read.</summary>
+    private sealed class OpenedDownload(HttpResponseMessage response, Stream? body = null, byte[]? prefix = null, int prefixLength = 0) : IDisposable
+    {
+        private Stream? _body = body;
+
+        public HttpResponseMessage Response => response;
+
+        /// <summary>The first bytes of the answer, read by the check.</summary>
+        public ReadOnlyMemory<byte> Prefix => prefix == null ? ReadOnlyMemory<byte>.Empty : prefix.AsMemory(0, prefixLength);
+
+        /// <summary>The rest of the answer, after <see cref="Prefix"/>.</summary>
+        public async Task<Stream> BodyAsync(CancellationToken cancellationToken) =>
+            _body ??= await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+
+        public void Dispose()
+        {
+            _body?.Dispose();
+            response.Dispose();
         }
     }
 
@@ -325,12 +409,15 @@ public static class ThemeLink
         public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
     }
 
+    /// <summary>Downloads <paramref name="link"/> to <paramref name="file"/>, or the rest of <paramref name="opened"/>
+    /// after the bytes the check read of it.</summary>
     private static async Task DownloadAsync(HttpClient http, Uri link, string file, Action<InstallProgress>? progress, long maxBytes, CancellationToken cancellationToken,
-        HttpResponseMessage? opened = null)
+        OpenedDownload? opened = null)
     {
         try
         {
-            using HttpResponseMessage response = opened ?? await GetAsync(http, link, cancellationToken).ConfigureAwait(false);
+            using OpenedDownload download = opened ?? new OpenedDownload(await GetAsync(http, link, cancellationToken).ConfigureAwait(false));
+            HttpResponseMessage response = download.Response;
             if (!response.IsSuccessStatusCode)
             {
                 throw new InvalidDataException(Loc.Format("ThemeLinkStatus", (int)response.StatusCode));
@@ -338,11 +425,20 @@ public static class ThemeLink
 
             long total = response.Content.Headers.ContentLength ?? 0;
             RejectSize(total, maxBytes);
-            await using Stream source = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+            Stream source = await download.BodyAsync(cancellationToken).ConfigureAwait(false);
             await using FileStream target = File.Create(file);
             var reporter = new InstallProgressReporter(progress, total);
             byte[] buffer = new byte[1 << 16];
             long done = 0;
+            ReadOnlyMemory<byte> prefix = download.Prefix;
+            if (!prefix.IsEmpty)
+            {
+                done = prefix.Length;
+                RejectSize(done, maxBytes);
+                await target.WriteAsync(prefix, cancellationToken).ConfigureAwait(false);
+                reporter.Add(prefix.Length);
+            }
+
             int count;
             while ((count = await source.ReadAsync(buffer, cancellationToken).ConfigureAwait(false)) > 0)
             {
