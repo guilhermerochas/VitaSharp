@@ -58,6 +58,8 @@ public static class DeviceCapacity
             return (total, free);
         }
 
+        // compared by name (exception of the rule against names: the name is fixed by the firmware): backup_restore 3.74
+        // keeps the reserve only for the memory card, which it asks for by its device name "ux0:"
         bool reserved = device.StartsWith("ux0:", StringComparison.Ordinal) && free > CardReserve;
         ulong taken = used + (reserved ? CardReserve : 0);
         if (free + taken <= MaxBytes)
