@@ -64,6 +64,31 @@ public sealed class FetchSplitTests
         Assert.Equal([(0u, 4u), (2u, 4u)], pieces);
     }
 
+    /// <summary>The renderer's cap of 1024 pieces: 1024 triangles are split; at the 1025th the scan stops (the pieces
+    /// found are the cap, not the 3000 of the draw) and the draw is not split.</summary>
+    [Fact]
+    public void List_AtTheCapSplit_PastItStopsScanning()
+    {
+        static byte[] Triangles(int count)
+        {
+            ushort[] v = new ushort[count * 3];
+            for (int i = 0; i < v.Length; i++)
+            {
+                v[i] = (ushort)(i % 3);
+            }
+
+            return U16(v);
+        }
+
+        var pieces = new List<(uint, uint)>();
+        Assert.True(FetchSplit.Pieces(Triangles(1024), false, false, pieces, 1024));
+        Assert.Equal(1024, pieces.Count);
+        Assert.False(FetchSplit.Pieces(Triangles(1025), false, false, pieces, 1024));
+        Assert.Equal(1024, pieces.Count);
+        Assert.False(FetchSplit.Pieces(Triangles(3000), false, false, pieces, 1024));
+        Assert.Equal(1024, pieces.Count);
+    }
+
     [Fact]
     public void SinglePieceOrTooManyPieces_DrawnWhole()
     {

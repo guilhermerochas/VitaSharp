@@ -4,6 +4,7 @@ using VitaSharp.Core.Gxm.Shader;
 using VitaSharp.Core.Hle.Modules;
 using VitaSharp.Core.Memory;
 using VitaSharp.Renderer.Vulkan;
+using Xunit.Abstractions;
 using static VitaSharp.Tests.HleHarness;
 
 namespace VitaSharp.Tests;
@@ -25,7 +26,7 @@ namespace VitaSharp.Tests;
 /// one-sample F16F16F16F16 (half4 program: raw words), 4X MSAA RGBA8.</para>
 /// </summary>
 [Collection("guest")]
-public sealed class RendererOverlappingFetchTests(GuestMemoryFixture fx)
+public sealed class RendererOverlappingFetchTests(GuestMemoryFixture fx, ITestOutputHelper output)
 {
     private const int W = 64, H = 64;
 
@@ -122,13 +123,173 @@ public sealed class RendererOverlappingFetchTests(GuestMemoryFixture fx)
         Assert.False(large.Path?.StartsWith("undefined", StringComparison.Ordinal) == true, $"{c.Name}: reported {large.Path}");
     }
 
-    /// <summary>The F8 draws.txt line of a draw drawn piece by piece names its pieces, and says when it is a large one.</summary>
+    /// <summary>The F8 draws.txt line of a draw drawn piece by piece names its pieces, and says when it is a large one;
+    /// past the split's cap of 1024 pieces it says the draw reads the copy from before it.</summary>
     [Fact]
     public void TheFetchLineNamesThePiecesOfASplitDraw()
     {
         Assert.Equal("[fetch] id=7 pieces=4", VulkanRenderer.FetchPiecesLine(7, 4));
         Assert.Equal("[fetch] id=7 pieces=256", VulkanRenderer.FetchPiecesLine(7, 256));
         Assert.Equal("[fetch] id=9 pieces=300 (large: past 256, a barrier between every two)", VulkanRenderer.FetchPiecesLine(9, 300));
+        Assert.Equal("[fetch] id=9 pieces=1024 (large: past 256, a barrier between every two)", VulkanRenderer.FetchPiecesLine(9, 1024));
+        Assert.Equal("[fetch] id=9 pieces=1025+ (large: past 1024, copy)", VulkanRenderer.FetchPiecesLine(9, 1025));
+    }
+
+    /// <summary>Triangles of the largest draw the input-attachment paths split (VulkanRenderer FETCH_SPLIT_LARGE_MAX):
+    /// the cap keeps a draw of thousands of triangles from becoming thousands of barriers (a tile flush each on a tiler).</summary>
+    private const int SplitCap = 1024;
+
+    /// <summary>
+    /// The cap of the split on a device without interlock or rasterization order: 1024 overlapping triangles in one draw
+    /// are split and exact (one sample: the fetch pass; 4X: the multisampled input attachment); 1025 leave the split
+    /// as every draw past 256 did before the cap was raised: one sample reads the copy from before the draw (every
+    /// pixel XORed once), 4X reads the attachment whole without order.
+    /// </summary>
+    [SoftwareVulkanTheory]
+    [MemberData(nameof(Cases))]
+    public void TheSplitGoesUpTo1024PiecesAndPastThemTheDrawTakesItsOldPath(string caseName)
+    {
+        Case c = ByName(caseName);
+        (Result atCap, Result pastCap) = WithWorkload(c, direct: false, (harness, gxm, workload, renderer, program) =>
+            (Draw(harness, gxm, workload, renderer, c, program, SplitCap), Draw(harness, gxm, workload, renderer, c, program, SplitCap + 1)),
+            NoOrderedReadFeatures);
+        output.WriteLine($"{c.Name}: {SplitCap} triangles -> {atCap.Path}, {atCap.Describe(c.Background)}; {SplitCap + 1} -> {pastCap.Path}, {pastCap.Describe(c.Background ^ c.Xor)}");
+        Assert.True(atCap.Mismatches(c.Background) == 0, $"{c.Name}, {SplitCap} triangles (split): {atCap.Describe(c.Background)}; path {atCap.Path ?? "(not reported)"}");
+        Assert.False(atCap.Path?.StartsWith("undefined", StringComparison.Ordinal) == true, $"{c.Name}, {SplitCap} triangles: reported {atCap.Path}");
+        if (c.Multisample != 0)
+        {
+            Assert.Equal("undefined (input attachment without order)", pastCap.Path);
+        }
+        else
+        {
+            Assert.Equal("undefined (copy before the draw)", pastCap.Path);
+            Assert.True(pastCap.Mismatches(c.Background ^ c.Xor) == 0, $"{c.Name}, {SplitCap + 1} triangles (copy): {pastCap.Describe(c.Background ^ c.Xor)}");
+        }
+    }
+
+    /// <summary>
+    /// VITASHARP_MSAA_FETCH=copy keeps its own cap of 256 pieces (a copy of the samples per piece): 256 overlapping
+    /// triangles are split and exact, 300 read the copy from before the draw (every pixel XORed once), whatever the
+    /// input-attachment paths' cap.
+    /// </summary>
+    [SoftwareVulkanFact]
+    public void TheMultisampledCopyPathKeepsItsCapOf256()
+    {
+        Case c = s_msaa;
+        (Result small, Result large) = WithWorkload(c, direct: false, (harness, gxm, workload, renderer, program) =>
+            (Draw(harness, gxm, workload, renderer, c, program, 256), Draw(harness, gxm, workload, renderer, c, program, LargeTriangles)),
+            NoOrderedReadFeatures, msaaFetch: "copy");
+        output.WriteLine($"copy path: 256 triangles -> {small.Path}, {small.Describe(c.Background)}; {LargeTriangles} -> {large.Path}, {large.Describe(c.Background ^ c.Xor)}");
+        Assert.True(small.Mismatches(c.Background) == 0, $"256 triangles (copy per piece): {small.Describe(c.Background)}; path {small.Path ?? "(not reported)"}");
+        Assert.Equal("undefined (copy before the draw)", large.Path);
+        Assert.True(large.Mismatches(c.Background ^ c.Xor) == 0, $"{LargeTriangles} triangles (one copy): {large.Describe(c.Background ^ c.Xor)}");
+    }
+
+    /// <summary>
+    /// A device with rasterization-order access and VITASHARP_FETCH_LARGE off (its default on desktop): a draw up to
+    /// the cap renders in the fetch pass, whole, ordered by the device; past the cap it reads the copy from before the
+    /// draw, as every draw past 256 did before (with VITASHARP_FETCH_LARGE on, every size renders in the fetch pass).
+    /// On a device without rasterization-order access (SwiftShader) the case does not apply and the test says so.
+    /// </summary>
+    [SoftwareVulkanFact]
+    public void ADeviceWithRasterizationOrderSplitsUpToTheCap()
+    {
+        Case c = s_rgba8;
+        (Result atCap, Result pastCap, bool order, bool fetchLarge) = WithWorkload(c, direct: false, (harness, gxm, workload, renderer, program) =>
+            (Draw(harness, gxm, workload, renderer, c, program, SplitCap), Draw(harness, gxm, workload, renderer, c, program, SplitCap + 1),
+             CoreFlag(renderer, "RasterizationOrderColor"), (bool)typeof(VulkanRenderer).GetProperty("FetchLarge", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(renderer)!),
+            "-FragmentShaderPixelInterlock,-FragmentShaderSampleInterlock");
+        output.WriteLine($"rasterization order {order}, fetch large {fetchLarge}: {SplitCap} triangles -> {atCap.Path}; {SplitCap + 1} -> {pastCap.Path}");
+        if (!order)
+        {
+            output.WriteLine("the device has no rasterization-order access: not applicable");
+            return;
+        }
+
+        Assert.Equal("order", atCap.Path);
+        Assert.True(atCap.Mismatches(c.Background) == 0, $"{SplitCap} triangles: {atCap.Describe(c.Background)}");
+        if (fetchLarge)
+        {
+            Assert.Equal("order", pastCap.Path);
+            Assert.True(pastCap.Mismatches(c.Background) == 0, $"{SplitCap + 1} triangles with fetch large: {pastCap.Describe(c.Background)}");
+        }
+        else
+        {
+            Assert.Equal("undefined (copy before the draw)", pastCap.Path);
+            Assert.True(pastCap.Mismatches(c.Background ^ c.Xor) == 0, $"{SplitCap + 1} triangles: {pastCap.Describe(c.Background ^ c.Xor)}");
+        }
+    }
+
+    /// <summary>
+    /// A draw interlock refuses (colour mask without alpha, 0xE) on any device, interlock or not: it is split up to the
+    /// cap and exact, and past the cap it reads the copy from before the draw (the path every such draw past 256 took).
+    /// </summary>
+    [SoftwareVulkanFact]
+    public void ADrawInterlockRefusesIsSplitUpToTheCap()
+    {
+        Case c = s_rgba8;
+        (Result large, Result atCap, Result pastCap, bool interlock) = WithWorkload(c, direct: false, (harness, gxm, workload, renderer, _) =>
+        {
+            uint masked = workload.CreateFragmentProgram(XorGxp(c.OutputType, c.Xor), c.OutputFormat, 0x0000000Eu); // R, G, B written
+            return (Draw(harness, gxm, workload, renderer, c, masked, LargeTriangles), Draw(harness, gxm, workload, renderer, c, masked, SplitCap),
+                Draw(harness, gxm, workload, renderer, c, masked, SplitCap + 1), CoreFlag(renderer, "PixelInterlock"));
+        });
+        output.WriteLine($"pixel interlock {interlock}, mask 0xE: {LargeTriangles} triangles -> {large.Path}; {SplitCap} -> {atCap.Path}; {SplitCap + 1} -> {pastCap.Path}");
+        Assert.True(large.Mismatches(c.Background) == 0, $"{LargeTriangles} triangles: {large.Describe(c.Background)}; path {large.Path ?? "(not reported)"}");
+        Assert.True(atCap.Mismatches(c.Background) == 0, $"{SplitCap} triangles: {atCap.Describe(c.Background)}; path {atCap.Path ?? "(not reported)"}");
+        Assert.Equal("undefined (copy before the draw)", pastCap.Path);
+        Assert.True(pastCap.Mismatches(c.Background ^ c.Xor) == 0, $"{SplitCap + 1} triangles: {pastCap.Describe(c.Background ^ c.Xor)}");
+    }
+
+    /// <summary>
+    /// Region clip INSIDE (the rectangle 16..47 is not drawn) with a split draw on a device without ordered reads: each
+    /// band around the rectangle is drawn once, piece by piece: 300 triangles (even) give the colour back outside, 301
+    /// (odd) XOR it once (a band drawn twice would give it back), and the rectangle keeps the background.
+    /// </summary>
+    [SoftwareVulkanFact]
+    public void ASplitDrawUnderAnInsideRegionClipIsExactInEveryBand()
+    {
+        Case c = s_rgba8;
+        (Result even, Result odd) = WithWorkload(c, direct: false, (harness, gxm, workload, renderer, program) =>
+            (Draw(harness, gxm, workload, renderer, c, program, LargeTriangles, inside: (16, 16, 47, 47)),
+             Draw(harness, gxm, workload, renderer, c, program, LargeTriangles + 1, inside: (16, 16, 47, 47))),
+            NoOrderedReadFeatures);
+        (int outside, int inside) evenBad = Regions(even, c.Background, c.Background);
+        (int outside, int inside) oddBad = Regions(odd, c.Background ^ c.Xor, c.Background);
+        output.WriteLine($"inside clip: {LargeTriangles} triangles -> {even.Path}, wrong outside {evenBad.outside}, inside {evenBad.inside}; {LargeTriangles + 1} -> {odd.Path}, wrong outside {oddBad.outside}, inside {oddBad.inside}");
+        Assert.Equal((0, 0), evenBad);
+        Assert.Equal((0, 0), oddBad);
+    }
+
+    /// <summary>Pixels of <paramref name="r"/> that are not <paramref name="outsideWanted"/> outside 16..47 and not
+    /// <paramref name="insideWanted"/> inside it.</summary>
+    private static (int Outside, int Inside) Regions(Result r, uint outsideWanted, uint insideWanted)
+    {
+        int outside = 0, inside = 0;
+        for (int y = 0; y < H; y++)
+        {
+            for (int x = 0; x < W; x++)
+            {
+                bool inRect = x >= 16 && x <= 47 && y >= 16 && y <= 47;
+                uint word = r.Words[(y * W + x) * r.PixelWords];
+                if (inRect && word != insideWanted)
+                {
+                    inside++;
+                }
+                else if (!inRect && word != outsideWanted)
+                {
+                    outside++;
+                }
+            }
+        }
+
+        return (outside, inside);
+    }
+
+    private static bool CoreFlag(VulkanRenderer renderer, string name)
+    {
+        object core = typeof(VulkanRenderer).GetField("_core", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(renderer)!;
+        return core.GetType().GetField(name) is { } f && (bool)f.GetValue(core)!;
     }
 
     /// <summary>The device features that order a draw's reads of its own colour, all masked.</summary>
@@ -204,12 +365,13 @@ public sealed class RendererOverlappingFetchTests(GuestMemoryFixture fx)
         });
 
     /// <summary>Runs <paramref name="draws"/> on a new renderer with the workload and the XOR program of the case.</summary>
-    private T WithWorkload<T>(Case c, bool direct, Func<HleHarness, Gxm, RendererTextureTests.Workload, VulkanRenderer, uint, T> draws, string quirks = "-RasterizationOrderColor")
+    private T WithWorkload<T>(Case c, bool direct, Func<HleHarness, Gxm, RendererTextureTests.Workload, VulkanRenderer, uint, T> draws, string quirks = "-RasterizationOrderColor",
+        string? msaaFetch = null)
     {
         using IDisposable driver = SoftwareVulkan.Use();
         // rasterization-order access masked: a device with it and with interlock (Mesa's lavapipe) takes the interlock
         // path, as NVIDIA and Intel desktop do; SwiftShader has neither
-        VulkanRenderer renderer = new(new VulkanRendererOptions { VSync = false, AsyncShaders = false, AsyncPipelines = false, GpuQuirks = quirks, SpirvDirect = direct });
+        VulkanRenderer renderer = new(new VulkanRendererOptions { VSync = false, AsyncShaders = false, AsyncPipelines = false, GpuQuirks = quirks, SpirvDirect = direct, MsaaFetch = msaaFetch });
         using HleHarness harness = new(fx, "overlapfetch");
         try
         {
@@ -248,8 +410,10 @@ public sealed class RendererOverlappingFetchTests(GuestMemoryFixture fx)
 
     /// <summary>One scene on a new surface filled with the case's background: one draw of <paramref name="triangles"/>
     /// copies of the full-surface triangle with the XOR program, or of the two triangles of <paramref name="rectangle"/>
-    /// (four vertices: top left, top right, bottom left, bottom right) in turn.</summary>
-    private static Result Draw(HleHarness harness, Gxm gxm, RendererTextureTests.Workload workload, VulkanRenderer renderer, Case c, uint program, int triangles, uint rectangle = 0)
+    /// (four vertices: top left, top right, bottom left, bottom right) in turn; <paramref name="inside"/>: under region
+    /// clip INSIDE with that rectangle (inclusive pixels, not drawn).</summary>
+    private static Result Draw(HleHarness harness, Gxm gxm, RendererTextureTests.Workload workload, VulkanRenderer renderer, Case c, uint program, int triangles, uint rectangle = 0,
+        (int X0, int Y0, int X1, int Y1)? inside = null)
     {
         int bytes = W * H * c.PixelBytes;
         uint data = harness.Alloc((uint)bytes);
@@ -280,6 +444,11 @@ public sealed class RendererOverlappingFetchTests(GuestMemoryFixture fx)
         Invoke(gxm, "sceGxmSetFragmentProgram", workload.Ctx, program);
         Invoke(gxm, "sceGxmSetFrontDepthFunc", workload.Ctx, 0x01C00000u); // SCE_GXM_DEPTH_FUNC_ALWAYS
         Invoke(gxm, "sceGxmSetCullMode", workload.Ctx, 0u);
+        if (inside is { } r)
+        {
+            Invoke(gxm, "sceGxmSetRegionClip", workload.Ctx, 0xC0000000u, (uint)r.X0, (uint)r.Y0, (uint)r.X1, (uint)r.Y1); // SCE_GXM_REGION_CLIP_INSIDE
+        }
+
         Assert.Equal(0, Call(gxm, "sceGxmSetVertexStream", workload.Ctx, 0u, rectangle != 0 ? rectangle : workload.Verts));
         Assert.Equal(0, Call(gxm, "sceGxmDraw", workload.Ctx, 0u, 0u, indices, (uint)(triangles * 3)));
         Assert.Equal(0, Call(gxm, "sceGxmEndScene", workload.Ctx, 0u, 0u));
