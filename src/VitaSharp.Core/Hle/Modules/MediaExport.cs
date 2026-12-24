@@ -78,6 +78,7 @@ public sealed partial class MediaExport : HleModule
         {
             var dst = Destination(device, Path.GetFileName(host));
             File.Copy(host, dst.Host);
+            DeviceUsage.Changed(dst.Host);
             vita = dst.Vita;
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
@@ -111,6 +112,7 @@ public sealed partial class MediaExport : HleModule
         {
             var dst = Destination("photo0", Now.ToString("yyyyMMdd_HHmmss") + ext);
             File.WriteAllBytes(dst.Host, bytes.ToArray());
+            DeviceUsage.Changed(dst.Host);
             vita = dst.Vita;
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)

@@ -1073,6 +1073,7 @@ public sealed partial class AppMgr
 
         Directory.CreateDirectory(Path.GetDirectoryName(host)!);
         File.WriteAllBytes(host, GuestMemory.ReadSpan(data, (int)size).ToArray());
+        DeviceUsage.Changed(host);
         return 0;
     }
 

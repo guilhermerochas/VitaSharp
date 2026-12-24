@@ -148,6 +148,7 @@ public sealed partial class RegMgrSystem
         {
             Directory.CreateDirectory(Path.GetDirectoryName(host)!);
             Reg.WriteValues(host, values);
+            DeviceUsage.Changed(host);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
