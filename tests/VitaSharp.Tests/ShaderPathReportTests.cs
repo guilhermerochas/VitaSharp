@@ -63,6 +63,13 @@ public sealed partial class ShaderPathReportTests(GuestMemoryFixture fx)
 
         AssertSplit(description);
         AssertSplit(Assert.Single(lines, line => line.Contains("[shadercache] session PCSA00083", StringComparison.Ordinal)));
+        // the F8 report classes every pipeline the GPU thread built itself (GpuThreadPipelineLogTests); without the
+        // workers no draw is predicted, so the draw's pipeline is "not reached"
+        string gpuThread = Assert.Single(description.Split('\n'), line => line.StartsWith("Pipelines built on the GPU thread, by the workers' prediction: ", StringComparison.Ordinal));
+        if (!async)
+        {
+            Assert.Contains("not reached by a worker", gpuThread);
+        }
     }
 
     /// <summary>One draw (a vertex and a fragment program, nothing cached); returns the F8 renderer description.</summary>

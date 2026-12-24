@@ -1016,6 +1016,7 @@ public sealed unsafe partial class VulkanRenderer
         long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
         NoteGpuThreadPipelineKind(key);
         NoteGpuThreadPipelinePrediction(fs.ProgramHash);
+        _gpuThreadPipelineLog.NoteBuilt(key, fs.ProgramHash, t0);
         if (DebugMode.Enabled)
         {
             DbgGpuThreadPipeline(key, vs, fs);
