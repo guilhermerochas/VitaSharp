@@ -49,6 +49,7 @@ internal sealed partial class SpirvEmitter : IShaderEmitter
     // while building
     private readonly Dictionary<(ShaderOp Op, uint Data), Variable> _variables = [];
     private readonly Dictionary<ShaderExpression, uint> _values = []; // of the current statement
+    private readonly Dictionary<uint, ShaderExpression> _constantTemporaries = []; // by temporary: its only value
     private readonly Dictionary<int, (uint Variable, uint Length)> _uniformBuffers = []; // by binding; length 0: not asked yet
     private SpirvModuleBuilder _module = null!;
 
@@ -379,8 +380,14 @@ internal sealed partial class SpirvEmitter : IShaderEmitter
             _variables[(ShaderOp.Word, (uint)bank)] = new Variable(_module.GlobalVariable(SpirvStorage.Private, type), SpirvStorage.Private);
         }
 
+        FindConstantTemporaries();
         foreach (ShaderExpression temporary in _temporaries)
         {
+            if (_constantTemporaries.ContainsKey(temporary.Data))
+            {
+                continue;
+            }
+
             uint type = _module.Type(temporary.Kind, temporary.Count);
             _variables[(ShaderOp.Temporary, temporary.Data)] = new Variable(_module.LocalVariable(type), SpirvStorage.Function);
         }
@@ -400,6 +407,16 @@ internal sealed partial class SpirvEmitter : IShaderEmitter
             switch (statement.Kind)
             {
                 case StatementKind.Assign:
+                    if (statement.Target!.Op == ShaderOp.Temporary && _constantTemporaries.ContainsKey(statement.Target.Data))
+                    {
+                        break;
+                    }
+
+                    if (BuildInto(statement.Target!, statement.Value!))
+                    {
+                        break;
+                    }
+
                     uint value = Evaluate(statement.Value!);
                     _module.EmitStatement(SpirvOp.Store, Pointer(statement.Target!), value);
                     break;
@@ -433,6 +450,46 @@ internal sealed partial class SpirvEmitter : IShaderEmitter
         }
 
         return _module.Build(vertex, returns: !_ended, writesDepth: _variables.ContainsKey((ShaderOp.BuiltIn, (uint)ShaderBuiltIn.FragDepth)), earlyTests);
+    }
+
+    /// <summary>The temporaries written once, as a whole, with a constant (a number of the constant table read by its bits, a
+    /// memory word without uniform data): the
+    /// constant itself is used where they are read, not a variable that only holds it. One written again, in part or by any
+    /// other statement keeps its variable.</summary>
+    private void FindConstantTemporaries()
+    {
+        _constantTemporaries.Clear();
+        var writes = new Dictionary<uint, int>();
+        foreach (Statement statement in _statements)
+        {
+            if (statement.Target is not { } target)
+            {
+                continue;
+            }
+
+            ShaderExpression written = target.Op == ShaderOp.Component && target.Args.Length > 0 ? target.Args[0] : target;
+            if (written.Op != ShaderOp.Temporary)
+            {
+                continue;
+            }
+
+            writes[written.Data] = writes.GetValueOrDefault(written.Data) + 1;
+            // a word of memory read without uniform data is fetchMemory's 0
+            if (statement.Kind == StatementKind.Assign && ReferenceEquals(target, written) && statement.Value is { } constant
+                && (constant.Op == ShaderOp.Constant || (constant.Op == ShaderOp.MemoryWord && !_hasUniforms))
+                && constant.Kind == written.Kind && constant.Count == written.Count)
+            {
+                _constantTemporaries[written.Data] = constant;
+            }
+        }
+
+        foreach ((uint temporary, int count) in writes)
+        {
+            if (count != 1)
+            {
+                _constantTemporaries.Remove(temporary);
+            }
+        }
     }
 
     /// <summary>The copies stand before everything else of main, so a buffer's length is asked once for all of them.</summary>
@@ -577,6 +634,7 @@ internal sealed partial class SpirvEmitter : IShaderEmitter
         id = expression.Op switch
         {
             ShaderOp.Constant => ConstantValue(expression),
+            ShaderOp.Temporary when _constantTemporaries.TryGetValue(expression.Data, out ShaderExpression? constant) => Evaluate(constant),
             ShaderOp.BufferWord => LoadBufferWord(BufferAt((int)expression.Data).Variable, expression.Index),
             >= ShaderOp.IndexRegister and <= ShaderOp.MemoryQuad => EvaluateMemory(expression),
             < ShaderOp.Component => _module.Emit(SpirvOp.Load, _module.Type(expression.Kind, expression.Count), Pointer(expression)),

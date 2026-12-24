@@ -185,6 +185,34 @@ internal sealed partial class SpirvEmitter
         return _module.Emit(SpirvOp.Load, floatType, result);
     }
 
+    /// <summary>A temporary that holds only a value built in a variable of its own (a memory read, <see cref="MemoryWord"/>,
+    /// or a choice, <see cref="Chosen"/>) is that variable: fetchMemory, fetch4 and the choice's blocks write the temporary,
+    /// with no copy into it. A word read without uniform data is the constant 0 (<see cref="FindConstantTemporaries"/>).
+    /// False for any other assignment.</summary>
+    private bool BuildInto(ShaderExpression target, ShaderExpression value)
+    {
+        if (target.Op != ShaderOp.Temporary || target.Kind != value.Kind || target.Count != value.Count)
+        {
+            return false;
+        }
+
+        switch (value.Op)
+        {
+            case ShaderOp.MemoryWord when _hasUniforms:
+                FetchWord(Regions(_hasMapped), 0, Evaluate(value.Args[0]), Pointer(target));
+                return true;
+            case ShaderOp.MemoryQuad:
+                uint address = Evaluate(value.Args[0]);
+                FetchQuad(address, Pointer(target));
+                return true;
+            case ShaderOp.Choose:
+                Chosen(value, Evaluate(value.Args[0]), Pointer(target));
+                return true;
+            default:
+                return false;
+        }
+    }
+
     private void FetchWord((uint Flag, int Binding, int Bytes)[] regions, int region, uint address, uint result)
     {
         if (region == regions.Length)
@@ -258,6 +286,13 @@ internal sealed partial class SpirvEmitter
     {
         uint vectorType = _module.Type('f', 4);
         uint result = _module.LocalVariable(vectorType);
+        FetchQuad(address, result);
+        return _module.Emit(SpirvOp.Load, vectorType, result);
+    }
+
+    /// <summary>result = fetch4(address).</summary>
+    private void FetchQuad(uint address, uint result)
+    {
         if (_hasUniforms)
         {
             uint boolType = _module.Type('b', 1), hit = _module.LocalVariable(boolType);
@@ -275,8 +310,6 @@ internal sealed partial class SpirvEmitter
         {
             FetchWords(address, result);
         }
-
-        return _module.Emit(SpirvOp.Load, vectorType, result);
     }
 
     private void FetchQuad((uint Flag, int Binding, int Bytes)[] regions, int region, uint address, uint result, uint hit)

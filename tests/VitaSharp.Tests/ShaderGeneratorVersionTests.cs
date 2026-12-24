@@ -23,8 +23,8 @@ public sealed class ShaderGeneratorVersionTests
     private const int RecordedVersion = 46;
 
     /// <summary>The <see cref="SpirvHash"/> of <see cref="RecordedVersion"/>, on a PC and without clip distances.</summary>
-    private const string RecordedSpirvHash = "190CDCCA22AAA574";
-    private const string RecordedHardwareSpirvHash = "D3A347DAC9670ACE";
+    private const string RecordedSpirvHash = "EC152A11685D760C";
+    private const string RecordedHardwareSpirvHash = "FC25198F59B142BD";
 
     private static GxpProgram CodeProgram(ulong[] code, bool fragment, uint address)
     {

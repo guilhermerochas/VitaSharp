@@ -187,13 +187,19 @@ internal sealed partial class SpirvEmitter
     {
         uint condition = Evaluate(choice.Args[0]);
         uint type = _module.Type(choice.Kind, choice.Count), result = _module.LocalVariable(type);
+        Chosen(choice, condition, result);
+        return _module.Emit(SpirvOp.Load, type, result);
+    }
+
+    /// <summary>result = the choice, written in the block of the operand it gives.</summary>
+    private void Chosen(ShaderExpression choice, uint condition, uint result)
+    {
         (uint Else, uint Merge, bool InElse) branch = OpenBranch(condition);
         StoreInItsBlock(result, choice.Args[1]);
         _module.EmitStatement(SpirvOp.Branch, branch.Merge);
         _module.StartBlock(branch.Else);
         StoreInItsBlock(result, choice.Args[2]);
         CloseBranch(branch with { InElse = true });
-        return _module.Emit(SpirvOp.Load, type, result);
     }
 
     /// <summary>What is evaluated in a block is not known after it.</summary>
