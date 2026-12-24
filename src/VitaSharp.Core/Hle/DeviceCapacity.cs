@@ -22,19 +22,26 @@ public static class DeviceCapacity
     /// <summary>The total and free bytes behind <paramref name="hostFolder"/> (a resolved device root).</summary>
     public static (ulong Total, ulong Free) Of(string hostFolder)
     {
-        ulong total = MaxBytes;
-        ulong free = MaxBytes / 2;
+        if (Drive(hostFolder) is not { } drive)
+        {
+            return (MaxBytes, MaxBytes / 2);
+        }
+
+        ulong total = Math.Min(drive.Total, MaxBytes);
+        return (total, Math.Min(drive.Free, total));
+    }
+
+    /// <summary>The host drive's own total and free bytes, not capped; null when the drive cannot be read.</summary>
+    private static (ulong Total, ulong Free)? Drive(string hostFolder)
+    {
         try
         {
-            (ulong driveTotal, ulong driveFree) = HostDriveSource is { } source ? source(hostFolder) : RealDrive(hostFolder);
-            total = Math.Min(driveTotal, MaxBytes);
-            free = Math.Min(driveFree, total);
+            return HostDriveSource is { } source ? source(hostFolder) : RealDrive(hostFolder);
         }
         catch (Exception e) when (e is IOException or ArgumentException or UnauthorizedAccessException)
         {
+            return null;
         }
-
-        return (total, free);
     }
 
     /// <summary><see cref="Of(string)"/> as the system software gets it: the same free space, and a capacity that leaves
@@ -58,9 +65,20 @@ public static class DeviceCapacity
             return (free + taken, free);
         }
 
-        // a big host drive: the card stays at 64 GiB and its free space is what the files and the reserve leave of it,
-        // or the capacity would be the drive's free space plus the files (a 1 TB disk gave a card of 123 GiB)
-        return (MaxBytes, MaxBytes - Math.Min(taken, MaxBytes));
+        if (taken < MaxBytes)
+        {
+            // a big host drive: the card stays at 64 GiB and its free space is what the files and the reserve leave of it,
+            // or the capacity would be the drive's free space plus the files (a 1 TB disk gave a card of 123 GiB)
+            return (MaxBytes, MaxBytes - taken);
+        }
+
+        // files past 64 GiB: a big card (an SD card or a USB drive of 128-512 GB shows at its size on a Vita), never a
+        // full one while the drive has room. Its free space is the drive's, less the reserve; the capacity, the files
+        // and the reserve on top of it.
+        ulong reserve = reserved ? CardReserve : 0;
+        ulong driveFree = Drive(hostFolder)?.Free ?? free;
+        ulong cardFree = driveFree > reserve ? driveFree - reserve : 0;
+        return (used + reserve + cardFree, cardFree);
     }
 
     /// <summary>The last used space each device gave the system software (<see cref="ForTheSystem"/>), for the F8 capture.</summary>
