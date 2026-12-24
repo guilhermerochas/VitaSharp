@@ -31,6 +31,14 @@ internal static class DeviceUsage
     /// <summary>The session ended: the next one counts its own devices (<see cref="Emulator.Dispose"/>).</summary>
     internal static void Forget() => s_counts.Clear();
 
+    /// <summary>The device served at <paramref name="hostFolder"/> was mounted (to be filled in).</summary>
+    internal static Task? Mounted(string hostFolder) => null;
+
+    /// <summary>A file or folder at <paramref name="hostPath"/> was written (to be filled in).</summary>
+    internal static void Changed(string hostPath)
+    {
+    }
+
     /// <summary>Whether the files under <paramref name="hostFolder"/> have a count kept (for the tests).</summary>
     internal static bool Keeps(string hostFolder) => s_counts.ContainsKey(Path.GetFullPath(hostFolder));
 
