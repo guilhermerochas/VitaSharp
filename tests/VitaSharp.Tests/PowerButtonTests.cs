@@ -311,6 +311,45 @@ public sealed class PowerButtonTests(GuestMemoryFixture fixture) : IDisposable
         Assert.Equal(0, Call(KernelModule("PowerKernel"), "kscePowerEncodeUBattery"));
     }
 
+    /// <summary>The restart a system program asks for after a restoration of the Content Manager's backup (or a format):
+    /// ScePower 3.74 (0x0442D852) sets the cold reset request of its power thread, which restarts the unit, and
+    /// SceVshBridge's vshPowerRequestColdReset (0x4123D4C1) calls it for a system program. Both were logged and ignored.</summary>
+    [Theory]
+    [InlineData("SystemMisc", "scePowerRequestColdReset")]
+    [InlineData("VshBridge", "vshPowerRequestColdReset")]
+    public void AColdResetOfTheSystemSoftwareRebootsTheSystemOnce(string module, string function)
+    {
+        _harness.Emu.Running = true;
+        _harness.Emu.IsSystemProgram = true;
+        Func<int> reboots = CountReboots();
+        int poweredOff = 0;
+        _harness.Emu.Vita.Power.PoweredOff += () => poweredOff++;
+
+        Assert.Equal(0, Call(KernelModule(module), function));
+        Assert.Equal(1, reboots());
+        Assert.Equal(0, Call(KernelModule(module), function));
+        Assert.Equal(1, reboots());
+        Assert.Equal(0, poweredOff);
+    }
+
+    /// <summary>The neighbour: a game's cold reset changes nothing. ScePower answers 0 to a caller that is not the
+    /// kernel nor a system program and sets no request; SceVshBridge refuses it with 0x80010058.</summary>
+    [Theory]
+    [InlineData("SystemMisc", "scePowerRequestColdReset", 0)]
+    [InlineData("VshBridge", "vshPowerRequestColdReset", unchecked((int)0x80010058))]
+    public void AGamesColdResetChangesNothing(string module, string function, int expected)
+    {
+        _harness.Emu.Running = true;
+        _harness.Emu.IsSystemProgram = false;
+        Func<int> reboots = CountReboots();
+        int poweredOff = 0;
+        _harness.Emu.Vita.Power.PoweredOff += () => poweredOff++;
+
+        Assert.Equal(expected, Call(KernelModule(module), function));
+        Assert.Equal(0, reboots());
+        Assert.Equal(0, poweredOff);
+    }
+
     [Fact]
     public void ARebootWithNoHostToBootAgainEndsTheSessionAsAPowerOff()
     {
