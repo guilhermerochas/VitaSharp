@@ -386,7 +386,21 @@ public sealed class Vfs
 
     /// <summary>The host path of a guest path, or null when no device serves it or it names nothing that can be inside
     /// the device's folder (<see cref="SafePath.IsInside"/>): no such file, for the guest.</summary>
+    /// <remarks>A path resolved for writing (<paramref name="forWrite"/>: a write, a removal, a new folder, a rename)
+    /// marks its device changed here, once for every caller: the system software's next question counts its files again
+    /// (<see cref="Hle.DeviceUsage.Changed"/>, nothing to do while no device is counted).</remarks>
     public string? Resolve(string vitaPath, bool forWrite = false)
+    {
+        string? host = ResolvePath(vitaPath, forWrite);
+        if (forWrite && host != null)
+        {
+            Hle.DeviceUsage.Changed(host);
+        }
+
+        return host;
+    }
+
+    private string? ResolvePath(string vitaPath, bool forWrite)
     {
         (string? dev, string? rel) = Split(vitaPath);
         rel = Normalize(rel);

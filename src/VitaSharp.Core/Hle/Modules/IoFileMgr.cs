@@ -79,11 +79,6 @@ public sealed partial class IoFileMgr : HleModule
         {
             Log.Warn($"IO: unmapped path '{path}'");
         }
-        else if (write)
-        {
-            // a write, a removal, a new folder or a rename: the device's used space is counted again at its next question
-            DeviceUsage.Changed(r);
-        }
 
         return r;
     }
