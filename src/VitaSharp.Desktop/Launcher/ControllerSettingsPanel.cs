@@ -1109,12 +1109,14 @@ public sealed class ControllerSettingsPanel : UserControl
     {
         _column = column;
         CancelListen();
-        SelectRow(c);
+        // the row is under the mouse: it is in view already and the list stays where it is
+        SelectRow(c, bringIntoView: false);
         ListenSelected(ListenMode.Replace);
     }
 
-    /// <summary>Selects a row: the picture outlines the control and turns to the face that has it.</summary>
-    void SelectRow(VitaControl c)
+    /// <summary>Selects a row: the picture outlines the control and turns to the face that has it; the keyboard and the
+    /// controller (<paramref name="bringIntoView"/>) also scroll the list to it when it is out of view.</summary>
+    void SelectRow(VitaControl c, bool bringIntoView = true)
     {
         _selectedRow = c;
         _layout.SelectedControl = c;
@@ -1125,10 +1127,14 @@ public sealed class ControllerSettingsPanel : UserControl
 
         RefreshBindings();
         ShowSelection();
-        if (_rowViews.TryGetValue(c, out Control? row))
+        if (!bringIntoView)
         {
-            row.BringIntoView();
+            return;
         }
+
+        // the rows were just built again: brought into view now, the new row (not laid out yet) would read as the top
+        // of the list and send the list to the top
+        Kit.BringIntoViewWhenLaidOut(this, () => _selectedRow == c && _rowViews.TryGetValue(c, out Control? row) ? row : null);
     }
 
     void MoveRow(int delta)
