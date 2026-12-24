@@ -138,29 +138,59 @@ public sealed class SdstorBlockDeviceTests(GuestMemoryFixture fixture) : IDispos
     }
 
     /// <summary>sceIoDevctl("sdstor0:", 1, name, out 0x10) on a partition of an image: its geometry as the partition
-    /// table gives it (+0 the first sector in the device, +4 the sector count, the rest zero), the same window an open
-    /// of the name reads; a name that reaches no device leaves the buffer as it was. With a card image the formatter of a
-    /// restoration (backup_restore 3.74) reads the card whole this way (FolderPartitionFormatTests).</summary>
+    /// table gives it (+0 the first sector in the device, +4 the sector count; sdstor 3.74 FUN_810035d0, case 1), the
+    /// same window an open of the name reads. With a card image the formatter of a restoration (backup_restore 3.74)
+    /// reads the card whole this way (FolderPartitionFormatTests).</summary>
     [Fact]
     public void TheGeometryOfAnImagesPartitionIsItsWindow()
     {
         _harness.Emu.Host.EmmcImage = BlockImage.Open(Image("geometry.img", 16, (3, true, 2, 2), (7, true, 8, 4)));
         uint buffer = _harness.Alloc(0x10);
-        (uint First, uint Count, uint Others) Geometry(string name)
+        (uint First, uint Count, uint Last) Geometry(string name)
         {
             GuestMemory.Fill(buffer, 0xEE, 0x10);
             uint argument = _harness.Str(name);
             Assert.Equal(0, Call(Io, "sceIoDevctl", "sdstor0:", 1, argument, (uint)(name.Length + 1), buffer, 0x10u));
-            return (GuestMemory.R32(buffer), GuestMemory.R32(buffer + 4), GuestMemory.R32(buffer + 8) | GuestMemory.R32(buffer + 12));
+            return (GuestMemory.R32(buffer), GuestMemory.R32(buffer + 4), GuestMemory.R32(buffer + 12));
         }
 
-        Assert.Equal((8u, 4u, 0u), Geometry("int-lp-ign-user"));
-        Assert.Equal((2u, 2u, 0u), Geometry("int-lp-act-os"));
-        Assert.Equal((0u, 16u, 0u), Geometry("int-lp-act-entire"));
+        // +0xC 1: an MMC device (sdif's NID_E091BA2E); +0xD 2: the memory card's device (a PCH-1000, no internal
+        // storage mode); +0xE and +0xF zero
+        Assert.Equal((8u, 4u, 0x0201u), Geometry("int-lp-ign-user"));
+        Assert.Equal((2u, 2u, 0x0201u), Geometry("int-lp-act-os"));
+        Assert.Equal((0u, 16u, 0x0201u), Geometry("int-lp-act-entire"));
         int user = Open("sdstor0:int-lp-ign-user", OpenRead);
         Assert.Equal(4L * 0x200, Seek(user, 0, 2));   // the count is what a seek to the end gives
         Assert.Equal(0, Call(Io, "sceIoClose", user));
-        Assert.Equal((0xEEEEEEEEu, 0xEEEEEEEEu, 0xEEEEEEEEu), Geometry("xmc-lp-ign-entire"));   // no card image
+    }
+
+    /// <summary>sdstor 3.74's devctl 1 (FUN_810035d0, case 1): a name that reaches no partition with a device, or one
+    /// of 0x15 bytes or more, is 0x80010013; an output that is not 0x10 bytes is 0x80010016; the buffer stays as it was.
+    /// The memory card (msif) is no sdif device: its +0xC is 0 (FUN_81002e28, types 2 and 3).</summary>
+    [Fact]
+    public void TheGeometryOfAMissingPartitionOrAShortBufferIsAnError()
+    {
+        const int NoDevice = unchecked((int)0x80010013), Invalid = unchecked((int)0x80010016);
+        _harness.Emu.Host.EmmcImage = BlockImage.Open(Image("geometry2.img", 16, (3, true, 2, 2), (7, true, 8, 4)));
+        uint buffer = _harness.Alloc(0x10);
+        int Geometry(string name, uint length, uint output, uint outputLength)
+        {
+            GuestMemory.Fill(buffer, 0xEE, 0x10);
+            return Call(Io, "sceIoDevctl", "sdstor0:", 1, _harness.Str(name), length, output, outputLength);
+        }
+
+        Assert.Equal(NoDevice, Geometry("xmc-lp-ign-entire", 18, buffer, 0x10));   // no card image
+        Assert.Equal(NoDevice, Geometry("int-lp-ign-vsh", 15, buffer, 0x10));      // no such partition
+        Assert.Equal(NoDevice, Geometry("int-lp-act-os", 0x15, buffer, 0x10));     // the name's length
+        Assert.Equal(Invalid, Geometry("int-lp-act-os", 14, buffer, 8));
+        Assert.Equal(Invalid, Geometry("int-lp-act-os", 14, 0, 0x10));
+        Assert.Equal(0xEEEEEEEEu, GuestMemory.R32(buffer + 12));
+
+        _harness.Emu.Host.MemoryCardImage = BlockImage.Open(Image("geometry-mc.img", 32, (8, false, 4, 28)));
+        Assert.Equal(0, Geometry("xmc-lp-ign-userext", 19, buffer, 0x10));
+        Assert.Equal(4u, GuestMemory.R32(buffer));
+        Assert.Equal(28u, GuestMemory.R32(buffer + 4));
+        Assert.Equal(0x0200u, GuestMemory.R32(buffer + 12));
     }
 
     [Fact]
