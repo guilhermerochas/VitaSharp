@@ -986,6 +986,9 @@ public sealed partial class GpuQueue : IDisposable
     /// <summary>Stopwatch ticks the worker was held for the display so far (<see cref="CountDisplayHold"/>).</summary>
     public static long DisplayHoldTicks => Interlocked.Read(ref s_displayHoldTicks);
 
+    /// <summary><see cref="DisplayHoldTicks"/> as a plain 64-bit read (the GPU worker's per-command meter).</summary>
+    internal static long DisplayHoldTicksRelaxed => Volatile.Read(ref s_displayHoldTicks);
+
     /// <summary>The worker held the GPU from <paramref name="t0"/> until the display released the buffer the next scene
     /// renders into (Gxm's fragment sync object wait, <see cref="WorkerWait"/>): counted in the PERF guest waits line.</summary>
     public static void CountDisplayHold(long t0)
@@ -1103,6 +1106,7 @@ public sealed partial class GpuQueue : IDisposable
 
                 if (!_queue.TryDequeue(out cmd))
                 {
+                    GpuWorkerMeter.Region idleWork = GpuWorkerMeter.Begin();
                     try
                     {
                         lock (_backendLock)
@@ -1115,6 +1119,7 @@ public sealed partial class GpuQueue : IDisposable
                         Log.Error($"GPU backend idle failed: {e}");
                     }
                     GpuDumpRecorder.Current?.AfterIdle(this);
+                    GpuWorkerMeter.Charge(GpuWorkerMeter.Kind.IdleWork, idleWork);
                     int idleWakeMs = _held.Count > 0 ? HeldWakeMs : Backend?.IdleWakeMs ?? 50;
                     long ti = FrameLedger.GpuIdleBegins();
                     if (s_lightSignals)
@@ -1197,8 +1202,20 @@ public sealed partial class GpuQueue : IDisposable
         AddressSpace.MakeCurrent(null); // a worker that ends works in no process's space (Memory.ThreadSpaces counts them)
     }
 
-    /// <summary>Runs one command on the backend (in its process's address space) and retires it.</summary>
+    /// <summary>Runs one command on the backend (in its process's address space) and retires it, charging its time to
+    /// its kind (<see cref="GpuWorkerMeter"/>); after a present the worker also reads its own CPU.</summary>
     private void ExecuteOne(GpuCommand cmd)
+    {
+        GpuWorkerMeter.Region region = GpuWorkerMeter.Begin();
+        ExecuteOneUnmetered(cmd);
+        GpuWorkerMeter.Charge(GpuWorkerMeter.KindOf(cmd), region);
+        if (cmd is PresentCommand && Thread.CurrentThread == _worker)
+        {
+            GpuWorkerMeter.SampleWorkerCpu();
+        }
+    }
+
+    private void ExecuteOneUnmetered(GpuCommand cmd)
     {
         if (cmd is PresentCommand { IsFlip: true } flip && !ClaimFlip(flip))
         {

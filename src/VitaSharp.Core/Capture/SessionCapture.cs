@@ -160,6 +160,9 @@ public sealed class SessionCapture : IPresentTap, IRandomHook, IDisposable
     private int _ringStatesSinceFull;
     private bool _statesRefused;
     private long _droppedPictures;
+    /// <summary>The GPU worker's counters at the previous present seen (only the presenting thread uses it).</summary>
+    private GpuWorkerMeter.Snapshot _workerAtLastPresent;
+    private long _lastStampedPresent;
     // timing of the pre-roll's periodic states (game stopped) for the PERF line
     private readonly List<double> _stateStopMs = new();
 
@@ -830,6 +833,25 @@ public sealed class SessionCapture : IPresentTap, IRandomHook, IDisposable
         }
     }
 
+    /// <summary><paramref name="info"/> with the GPU worker's time and CPU since the previous present; zero when that
+    /// one was not seen (the first of a recording: the counters also hold the time nothing recorded).</summary>
+    private PresentInfo StampWorker(in PresentInfo info)
+    {
+        var now = GpuWorkerMeter.Snapshot.Now();
+        GpuWorkerMeter.Snapshot since = now.Since(_workerAtLastPresent);
+        bool sawPrevious = info.Present == _lastStampedPresent + 1 && _workerAtLastPresent != default;
+        _workerAtLastPresent = now;
+        _lastStampedPresent = info.Present;
+        PresentInfo stamped = info;
+        if (sawPrevious)
+        {
+            stamped.WorkerMs = (float)(since.Ticks * 1000.0 / Stopwatch.Frequency);
+            stamped.WorkerCpuMs = (float)(since.CpuNs / 1e6);
+        }
+
+        return stamped;
+    }
+
     public void OnPresent(in PresentInfo info, ReadOnlySpan<byte> rgba, int w, int h)
     {
         BlockingCollection<Work>? q = _queue;
@@ -877,7 +899,7 @@ public sealed class SessionCapture : IPresentTap, IRandomHook, IDisposable
 
         try
         {
-            q.Add(new Work(WorkKind.Frame, info, px, w, h, dest, null));
+            q.Add(new Work(WorkKind.Frame, StampWorker(info), px, w, h, dest, null));
         }
         catch (InvalidOperationException)
         {
@@ -1811,13 +1833,21 @@ public sealed class SessionCapture : IPresentTap, IRandomHook, IDisposable
         }
 
         using var w = new StreamWriter(Path.Combine(r.Dir, "timeline.tsv"));
-        w.WriteLine("# present\tflip\tvblank\tguestUs\tflipMs\tpresentMs\tintervalMs\tgpuMs\tdraws\tscenes\tnewShaders\tnewPipelines\thitch\thitchMs\tfb\tsize\tpreroll\tpictureBytes\tvisTests\tvisVisible");
+        w.WriteLine(TimelineHeader);
         foreach ((PresentInfo presentInfo, byte flags, int bytes) in frames)
         {
-            w.WriteLine(string.Create(CultureInfo.InvariantCulture,
-                $"{presentInfo.Present}\t{presentInfo.Flip}\t{presentInfo.VBlank}\t{presentInfo.GuestUs}\t{(presentInfo.FlipNs - r.StartNs) / 1e6:F3}\t{(presentInfo.PresentNs - r.StartNs) / 1e6:F3}\t{presentInfo.IntervalMs:F2}\t{presentInfo.GpuMs:F2}\t{presentInfo.Draws}\t{presentInfo.Scenes}\t{presentInfo.NewShaders}\t{presentInfo.NewPipelines}\t{(string.IsNullOrEmpty(presentInfo.Hitch) ? "-" : presentInfo.Hitch)}\t{presentInfo.HitchMs:F2}\t0x{presentInfo.Address:X8}\t{presentInfo.SrcW}x{presentInfo.SrcH}\t{((flags & FramesFile.FlagPreRoll) != 0 ? 1 : 0)}\t{bytes}\t{presentInfo.VisTests}\t{presentInfo.VisVisible}"));
+            w.WriteLine(TimelineLine(presentInfo, flags, bytes, r.StartNs));
         }
     }
+
+    /// <summary>The header of timeline.tsv; new columns go at the end, so older readers find theirs. workerMs and
+    /// workerCpuMs are the GPU worker's time in commands and its own CPU since the previous present
+    /// (<see cref="GpuWorkerMeter"/>).</summary>
+    internal const string TimelineHeader = "# present\tflip\tvblank\tguestUs\tflipMs\tpresentMs\tintervalMs\tgpuMs\tdraws\tscenes\tnewShaders\tnewPipelines\thitch\thitchMs\tfb\tsize\tpreroll\tpictureBytes\tvisTests\tvisVisible\tworkerMs\tworkerCpuMs";
+
+    /// <summary>One line of timeline.tsv (pure, unit-tested).</summary>
+    internal static string TimelineLine(in PresentInfo presentInfo, byte flags, int bytes, long startNs) => string.Create(CultureInfo.InvariantCulture,
+        $"{presentInfo.Present}\t{presentInfo.Flip}\t{presentInfo.VBlank}\t{presentInfo.GuestUs}\t{(presentInfo.FlipNs - startNs) / 1e6:F3}\t{(presentInfo.PresentNs - startNs) / 1e6:F3}\t{presentInfo.IntervalMs:F2}\t{presentInfo.GpuMs:F2}\t{presentInfo.Draws}\t{presentInfo.Scenes}\t{presentInfo.NewShaders}\t{presentInfo.NewPipelines}\t{(string.IsNullOrEmpty(presentInfo.Hitch) ? "-" : presentInfo.Hitch)}\t{presentInfo.HitchMs:F2}\t0x{presentInfo.Address:X8}\t{presentInfo.SrcW}x{presentInfo.SrcH}\t{((flags & FramesFile.FlagPreRoll) != 0 ? 1 : 0)}\t{bytes}\t{presentInfo.VisTests}\t{presentInfo.VisVisible}\t{presentInfo.WorkerMs:F2}\t{presentInfo.WorkerCpuMs:F2}");
 
     /// <summary>
     /// The session.txt line of the crash-safe recording: the control file the recording had while it ran (its name: the
@@ -1916,7 +1946,7 @@ public sealed class SessionCapture : IPresentTap, IRandomHook, IDisposable
         sb.AppendLine("Files:");
         sb.AppendLine("  report.txt            the analyzer's findings (black frames, flashes, repeated / out-of-order presents, stalls, audio)");
         sb.AppendLine("  frames.vsfr           every presented frame (QOI, up to 480x272) with present/flip/vblank numbers and times");
-        sb.AppendLine("  timeline.tsv          one line per presented frame: timing, GPU ms, draws, stall cause");
+        sb.AppendLine("  timeline.tsv          one line per presented frame: timing, GPU ms, draws, stall cause, GPU worker ms and CPU ms");
         sb.AppendLine("  input.tsv             pad, touch, motion, random numbers, hotkeys and marks, by host time, guest time and flip");
         sb.AppendLine("  state_preroll.vss     save state at the start of the pre-roll; state_start.vss at the start of the recording");
         sb.AppendLine($"  gpu{GpuDumpFormat.Extension}              GPU dump from the start (replay-gpu)");

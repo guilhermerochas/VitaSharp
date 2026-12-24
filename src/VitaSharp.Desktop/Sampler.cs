@@ -266,7 +266,8 @@ sealed class Sampler
             int best = 0;
             for (int i = 1; i < w.Length; i++)
             {
-                if (i != (int)FrameLedger.Cat.BgShaderTranslate && i != (int)FrameLedger.Cat.BgShaderCompile && i != (int)FrameLedger.Cat.BgPipeline && w[i] > w[best])
+                if (i != (int)FrameLedger.Cat.BgShaderTranslate && i != (int)FrameLedger.Cat.BgShaderCompile && i != (int)FrameLedger.Cat.BgPipeline
+                    && i != (int)FrameLedger.Cat.GpuWorker && w[i] > w[best]) // (gpuWorker contains the GPU thread's other causes)
                 {
                     best = i;
                 }
