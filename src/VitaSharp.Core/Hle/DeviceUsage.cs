@@ -16,6 +16,14 @@ internal static class DeviceUsage
     private static readonly TimeSpan s_firstWait = TimeSpan.FromSeconds(3), s_fresh = TimeSpan.FromSeconds(30);
     private static readonly ConcurrentDictionary<string, Count> s_counts = new(StringComparer.Ordinal);
 
+    /// <summary>How a count measures a folder (null: <see cref="Measure"/>). Tests set one that waits for them, to stand
+    /// for a big library on a slow drive.</summary>
+    internal static Func<string, (ulong Bytes, int Files)>? Measurer { get; set; }
+
+    /// <summary>How the first answer waits for the first count (null: at most 3 s, then the host drive's numbers). Tests
+    /// wait for it whole: what they check must not depend on how fast the host counts.</summary>
+    internal static Action<Task>? FirstCountWait { get; set; }
+
     /// <summary>The bytes in use under <paramref name="hostFolder"/>, each file in whole clusters; null while the first
     /// count is not done.</summary>
     public static ulong? Of(string hostFolder) => s_counts.GetOrAdd(Path.GetFullPath(hostFolder), folder => new Count(folder)).Latest();
@@ -80,7 +88,7 @@ internal static class DeviceUsage
             ulong? bytes = null;
             try
             {
-                (ulong counted, int files) = Measure(folder);
+                (ulong counted, int files) = Measurer is { } measurer ? measurer(folder) : Measure(folder);
                 bytes = counted;
                 Log.Info($"storage: {Path.GetFileName(folder)}: has {counted >> 20} MB in {files} files (counted in {Stopwatch.GetElapsedTime(start).TotalMilliseconds:0} ms)");
             }
