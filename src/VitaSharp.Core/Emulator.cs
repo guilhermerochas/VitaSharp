@@ -255,6 +255,10 @@ public sealed partial class Emulator : IDisposable
         // without the shell the system does what the shell does for the volume buttons (VitaSystem.SystemVolume.cs)
         Vita.Power.VolumeKeyPressed += Vita.OnVolumeKey;
         Vita.Power.Muted = () => Vita.SystemMuted;
+        // the power menu's enter button is the system's (SCE_SYSTEM_PARAM_ID_ENTER_BUTTON: 0 circle, 1 cross)
+        Vita.Power.Menu.CircleConfirms = () => AppUtil.SystemParamInt(2, Registry.For(Options.FsRoot)) == 0;
+        // and its texts speak the system language (SCE_SYSTEM_PARAM_ID_LANG), as the shell's resources do
+        Vita.Power.Menu.SystemLanguage = () => AppUtil.SystemParamInt(1, Registry.For(Options.FsRoot));
         Pid = Vita.Register(this);
         AppId = Vita.RegisterApp(this);
         Vfs = new Vfs(options.FsRoot, options.SaveData, options.Model);

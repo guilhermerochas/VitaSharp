@@ -4261,4 +4261,10 @@ Copy: the old folder stays as it is. Move: each file leaves the old folder after
   <data name="CsSelectionStatus" xml:space="preserve">
     <value>{0} · Keyboard: {1} · Controller: {2} — Enter records a new key or button in the marked column.</value>
   </data>
+  <data name="PowerMenuPowerOff" xml:space="preserve">
+    <value>Power Off</value>
+  </data>
+  <data name="PowerMenuStandby" xml:space="preserve">
+    <value>Standby</value>
+  </data>
 </root>

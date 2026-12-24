@@ -692,9 +692,9 @@ public sealed partial class Ctrl : HleModule
     /// buttons, with the INTERCEPTED bit.</summary>
     ControllerState ApplicationState(ControllerState host)
     {
-        if (!Emu.IsForeground)
+        if (!Emu.IsForeground || Emu.Vita.Power.Menu.IsOpen)
         {
-            return ControllerState.Neutral;
+            return ControllerState.Neutral; // in the background, or the system's power menu has the buttons
         }
 
         host.Buttons &= ~(VitaButtons.PsButton | VitaButtons.PowerButton | VitaButtons.VolumeUp | VitaButtons.VolumeDown); // system buttons: applications never see them

@@ -275,6 +275,8 @@ public sealed partial class GameActivity : Activity, ISurfaceHolderCallback, Inp
         {
             TopMargin = Dp(12)
         });
+        // the system's power menu (a game without the shell, POWER held 2 s: GameActivity.PowerMenu.cs)
+        AddPowerMenu(root);
         // the loading screen from the tap on, over everything until the game is ready (GameActivity.LoadingScreen.cs)
         AddLoadingScreen(root, game);
         SetContentView(root);
@@ -377,6 +379,7 @@ public sealed partial class GameActivity : Activity, ISurfaceHolderCallback, Inp
         _session.Performance.HeatNoticeDue += OnHeatNoticeDue;
         _session.TrophyUnlocked += e => RunOnUiThread(() => ShowTrophy(e));
         _session.VolumeIndicatorChanged += indicator => RunOnUiThread(() => ShowVolumeBar(indicator));
+        _session.PowerMenuChanged += (open, selected) => RunOnUiThread(() => ShowPowerMenu(open, selected));
         // "Gravar tudo": started, saving, saved (with the folder), failed
         _session.CaptureStatus += s => RunOnUiThread(() => Toast.MakeText(this, s, ToastLength.Long)?.Show());
         // games ask for text through the IME dialog / SceIme: an Android text field with the system soft keyboard

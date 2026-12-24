@@ -1144,6 +1144,22 @@ public static class Runner
         };
         // the system's volume bar over the game (no shell): shown and taken away with the status badge
         emu.Vita.VolumeIndicatorChanged += _ => ShowPauseBadge(renderer);
+        // the system's power menu over the game (no shell: POWER held 2 s), driven by the controller; taken away only
+        // if it is the one shown (an IME or message panel keeps its own)
+        int powerMenuShown = 0;
+        emu.Vita.Power.Menu.Changed += menu =>
+        {
+            if (menu.IsOpen)
+            {
+                (byte[] panel, int panelWidth, int panelHeight) = PowerMenuOverlay.Render(menu, window.FramebufferSize.Height);
+                ShowCenter(panel, panelWidth, panelHeight);
+                Volatile.Write(ref powerMenuShown, 1);
+            }
+            else if (Interlocked.Exchange(ref powerMenuShown, 0) == 1)
+            {
+                ShowCenter(null, 0, 0);
+            }
+        };
         window.Tick += () =>
         {
             if (Volatile.Read(ref closeNow) == 1 && closeAfterSave)

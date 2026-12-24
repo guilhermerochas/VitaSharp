@@ -409,6 +409,7 @@ public static class CaptureContext
         }
         sb.AppendLine(vitaSystem.Power.CaptureLine()); // a black picture with the programs running: the display is off
         sb.AppendLine(vitaSystem.VolumeCaptureLine()); // the level heard, the mute, the volume bar and standby
+        sb.AppendLine(vitaSystem.Power.Menu.CaptureLine()); // the system's power menu (no shell): open, its choice
         sb.AppendLine(Package.MusicLibrary.Describe(emu.Options.FsRoot));
         foreach (string line in Package.MusicImport.Report())
         {

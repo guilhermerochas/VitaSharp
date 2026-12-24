@@ -1,4 +1,4 @@
-<!-- pair: README.pt-BR.md sha256=ff93c336038f9dac096c33e34cc1fc77df4338b797f9152d3c1707c82257b158 -->
+<!-- pair: README.pt-BR.md sha256=0e3e30bfc77d128feda26a7d9b3577caa3e9896538b2b68d70db7309128c27fa -->
 <div align="center">
 
 **English** | [Português](README.pt-BR.md)
@@ -293,7 +293,7 @@ bottom button is always Cross) and the gyroscope. Everything can be remapped in 
 | `X` or `Space` / `C` / `Z` / `V` | Cross / Circle / Square / Triangle |
 | `Q` / `E`, `Enter` / `Backspace` | L / R, Start / Select |
 | `Home` | PS button |
-| `End` | POWER button, with or without the Vita OS: a press puts the system in standby (the screen goes dark with a notice, the game pauses and its sound stops; the next press brings it back where it was and the game gets the power callbacks of a resume), held 2 s opens the system's power menu (with the Vita OS running), held 4 s turns the system off (the session ends) |
+| `End` | POWER button, with or without the Vita OS: a press puts the system in standby (the screen goes dark with a notice, the game pauses and its sound stops; the next press brings it back where it was and the game gets the power callbacks of a resume), held 2 s opens the system's power menu (Standby / Power Off, in the system language, chosen with the controller or a touch; with the Vita OS running it is the firmware's own menu), held 4 s turns the system off (the session ends) |
 | `Numpad +` / `Numpad -` | Volume + / volume - buttons, with or without the Vita OS: each press moves the system volume one of its 30 steps (held: repeats after 0.6 s), the volume bar shows over the game for 2 s, both held mute the sound, and the volume is kept for the next session (the registry's `main_volume`); it changes the whole audio output (the game never reads these buttons, as on the console) |
 | Left / right mouse button | Touch on the front screen / the rear touchpad |
 | `F1` / `Shift+F1` | Next / previous internal resolution while the game runs (1x, 2x, 3x, 4x; this session only, with an on-screen notice) |

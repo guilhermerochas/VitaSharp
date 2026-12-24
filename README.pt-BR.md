@@ -1,4 +1,4 @@
-<!-- pair: README.md sha256=3739285e51f1f91613466381a02a0b723f82cb09bc14962afd93c3061c71b31f -->
+<!-- pair: README.md sha256=58386ca653dd49c5470ddc45768b239747af1cac5a41aff18768026dbb319b84 -->
 <div align="center">
 
 [English](README.md) | **Português**
@@ -293,7 +293,7 @@ giroscópio. Tudo pode ser remapeado em **Configurações > Controles**, por con
 | `X` ou `Espaço` / `C` / `Z` / `V` | Cruz / Círculo / Quadrado / Triângulo |
 | `Q` / `E`, `Enter` / `Backspace` | L / R, Start / Select |
 | `Home` | Botão PS |
-| `End` | Botão POWER, com ou sem o Sistema do Vita: um toque põe o sistema em modo de espera (a tela apaga com um aviso, o jogo pausa e o som para; o toque seguinte volta ao mesmo ponto e o jogo recebe os callbacks de energia de uma retomada), segurar 2 s abre o menu de energia do sistema (com o Sistema do Vita rodando), segurar 4 s desliga (a sessão termina) |
+| `End` | Botão POWER, com ou sem o Sistema do Vita: um toque põe o sistema em modo de espera (a tela apaga com um aviso, o jogo pausa e o som para; o toque seguinte volta ao mesmo ponto e o jogo recebe os callbacks de energia de uma retomada), segurar 2 s abre o menu de energia do sistema (Colocar em espera / Desligar, no idioma do sistema, escolhido pelo controle ou por toque; com o Sistema do Vita rodando é o menu do próprio firmware), segurar 4 s desliga (a sessão termina) |
 | `+` / `-` do teclado numérico | Botões de volume + / volume -, com ou sem o Sistema do Vita: cada toque muda o volume do sistema em um dos seus 30 passos (segurado: repete depois de 0,6 s), a barra de volume aparece sobre o jogo por 2 s, os dois segurados tiram o som, e o volume fica para a próxima sessão (o `main_volume` do registro); muda toda a saída de áudio (o jogo nunca lê esses botões, como no console) |
 | Botão esquerdo / direito do mouse | Toque na tela frontal / no touchpad traseiro |
 | `F1` / `Shift+F1` | Resolução interna seguinte / anterior com o jogo rodando (1x, 2x, 3x, 4x; só nesta sessão, com aviso na tela) |
