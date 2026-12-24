@@ -178,7 +178,7 @@ public sealed partial class ShaderSessionTests(GuestMemoryFixture fx)
             Session(cache, Title, async, loadBeforeStart: false);
             Session(cache, Title, async, loadBeforeStart: false);
         });
-        List<string> sessions = lines.Where(line => line.Contains($"[shadercache] session {Title}:", StringComparison.Ordinal)).ToList();
+        var sessions = lines.Where(line => line.Contains($"[shadercache] session {Title}:", StringComparison.Ordinal)).ToList();
         Assert.Equal(2, sessions.Count);
         SessionLine first = Parse([sessions[0]], Title);
         SessionLine second = Parse([sessions[1]], Title);
@@ -207,7 +207,7 @@ public sealed partial class ShaderSessionTests(GuestMemoryFixture fx)
             File.Delete(Path.Combine(TitleDir(cache, Title), "pipelines.list"));
             Session(cache, Title, async: true, loadBeforeStart: false, holdWorkers: true);
         });
-        List<string> sessions = lines.Where(line => line.Contains($"[shadercache] session {Title}:", StringComparison.Ordinal)).ToList();
+        var sessions = lines.Where(line => line.Contains($"[shadercache] session {Title}:", StringComparison.Ordinal)).ToList();
         Assert.Equal(2, sessions.Count);
         SessionLine first = Parse([sessions[0]], Title);
         SessionLine second = Parse([sessions[1]], Title);
@@ -243,7 +243,7 @@ public sealed partial class ShaderSessionTests(GuestMemoryFixture fx)
             DebugMode.CaptureStopped();
         }
 
-        List<string> sessions = lines.Where(line => line.Contains($"[shadercache] session {Title}:", StringComparison.Ordinal)).ToList();
+        var sessions = lines.Where(line => line.Contains($"[shadercache] session {Title}:", StringComparison.Ordinal)).ToList();
         Assert.Equal(2, sessions.Count);
         SessionLine second = Parse([sessions[1]], Title);
         Assert.True(second.Translated == 0 && second.GpuThread == 0 && second.Workers == 0, "second session: " + second.Text);
@@ -302,7 +302,7 @@ public sealed partial class ShaderSessionTests(GuestMemoryFixture fx)
             KeepOnlyOptionRecords(cache, Title);
             Session(cache, Title, async: true, loadBeforeStart, waitForRebuild: !loadBeforeStart);
         });
-        List<string> sessions = lines.Where(line => line.Contains($"[shadercache] session {Title}:", StringComparison.Ordinal)).ToList();
+        var sessions = lines.Where(line => line.Contains($"[shadercache] session {Title}:", StringComparison.Ordinal)).ToList();
         Assert.Equal(2, sessions.Count);
         SessionLine first = Parse([sessions[0]], Title);
         SessionLine second = Parse([sessions[1]], Title);
@@ -318,6 +318,10 @@ public sealed partial class ShaderSessionTests(GuestMemoryFixture fx)
         }
 
         Assert.True(second.Translated == 0 && second.GpuThread == 0, "second session translated on the GPU thread: " + second.Text);
-        Assert.True(second.Workers >= first.GpuThread + first.Workers, "second session: " + second.Text);
+        // the rebuild covers each shader the first session used (from the cache, translated, or shared with a worker); a
+        // translation for a key the prefetch predicted but no draw used ("another key predicted" on the session line)
+        // counts among the first session's translations, never among its shaders
+        int used = first.FromCache + first.Translated + first.Prewarmed;
+        Assert.True(second.Workers >= used, $"second session rebuilt {second.Workers} of the {used} shaders the first used: " + second.Text + " | first session: " + first.Text);
     }
 }
