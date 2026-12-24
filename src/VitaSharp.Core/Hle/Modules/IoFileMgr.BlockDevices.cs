@@ -134,26 +134,71 @@ public sealed partial class IoFileMgr
 
     /// <summary>
     /// sceIoDevctl("sdstor0:", 1, name, ..., out 0x10) for a partition a "sdstor0:" name reaches (an image's, or the
-    /// raw side of one served from a host folder): its geometry as sdstor 3.74 answers it (+0 first sector, +4 sector
-    /// count; the rest, the device's words the formatter does not use, zero). A formatter checks the count against the
-    /// size a seek to the end gives. A name that reaches no device leaves the buffer untouched.
+    /// raw side of one served from a host folder), as sdstor 3.74 answers it (FUN_810035d0, case 1): +0 the first
+    /// sector in the device and +4 the sector count (the partition entry's two words), +8 the device's erase unit
+    /// (the card's register, which an image does not carry: 0), +0xC 1 for an sdif MMC device (the eMMC, a game card:
+    /// sdif's NID_E091BA2E answers 1 for a context with a block length; the memory card, msif, 0; an SD card's
+    /// NID_995748EA reaches no device here and the byte stays as it was), +0xD the memory card's device
+    /// (FUN_81001914: 0 in the internal storage mode, else the memory card, 2), +0xE and +0xF zero. A name that
+    /// reaches no partition with a device, or of 0x15 bytes or more, is 0x80010013 (ENODEV); an output that is not
+    /// 0x10 bytes is 0x80010016 (EINVAL); the buffer then stays as it was. A formatter checks the count against the
+    /// size a seek to the end gives.
     /// </summary>
-    private void FolderPartitionGeometry(uint name, uint nameLength, uint buffer, uint bufferLength)
+    private int FolderPartitionGeometry(uint name, uint nameLength, uint buffer, uint bufferLength)
     {
-        if (name == 0 || buffer == 0 || bufferLength != 0x10 || nameLength == 0 || nameLength > 0x40)
+        if (name == 0 || nameLength >= 0x15)
         {
-            return;
+            return SceError.IO_ENODEV;
         }
 
-        string path = SdstorDevices.DeviceName + GuestMemory.ReadCString(name, (int)nameLength);
+        string partitionName = GuestMemory.ReadCString(name, (int)Math.Max(nameLength, 1));
+        string path = SdstorDevices.DeviceName + partitionName;
         if (ResolveBlock(path) is not { } window)
         {
-            return;
+            return SceError.IO_ENODEV;
         }
 
-        GuestMemory.Span(buffer, 0x10).Clear();
+        if (buffer == 0 || bufferLength != 0x10)
+        {
+            return SceError.IO_EINVAL;
+        }
+
         GuestMemory.W32(buffer, (uint)window.FirstSector);
         GuestMemory.W32(buffer + 4, (uint)Math.Min(window.SectorCount, uint.MaxValue));
+        GuestMemory.W32(buffer + 8, 0);
+        if (SdifMmcDevice(partitionName) is { } mmc)
+        {
+            GuestMemory.Write(buffer + 0xC, mmc ? (byte)1 : (byte)0);
+        }
+
+        GuestMemory.Write(buffer + 0xD, MemoryCardDevice());
+        GuestMemory.Write(buffer + 0xE, (byte)0);
+        GuestMemory.Write(buffer + 0xF, (byte)0);
+        return 0;
+    }
+
+    /// <summary>Whether the device a partition name ("int-...", "xmc-...", "gcd-...") is on is an sdif MMC device (the
+    /// eMMC, a game card), false for the memory card (msif), null for an SD card in the game card slot (its query
+    /// reaches no device). The device word is sdstor's fixed vocabulary.</summary>
+    private bool? SdifMmcDevice(string partitionName)
+    {
+        string device = partitionName.TrimStart('/').Split('-')[0];
+        return device switch
+        {
+            "int" => true,
+            "gcd" or "ext" => Emu.Host.GameCardImage is { } slot && SdstorDevices.IsSdCard(slot) ? null : true,
+            _ => false,
+        };
+    }
+
+    /// <summary>The device sdstor 3.74 takes as the memory card (FUN_81001914): the internal one (0) in the internal
+    /// storage mode outside manufacturing, else the memory card slot (2).</summary>
+    private byte MemoryCardDevice()
+    {
+        SysmemKernel sysmem = Emu.Hle.Modules.OfType<SysmemKernel>().First();
+        bool internalStorage = sysmem.ksceSysrootIsManufacturingMode() == 0
+            && sysmem.ksceSysrootIsNonRemovableCardMode() != 0;
+        return internalStorage ? (byte)0 : (byte)2;
     }
 
     /// <summary>An unmount of ur0: (0x600) or ux0: (0x800): their raw side becomes a device until the mount comes

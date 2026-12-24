@@ -1019,7 +1019,7 @@ int fd, long offset, int whence)
         }
         else if (cmd == 1 && Host.SdstorDevices.IsSdstorPath(dev))
         {
-            FolderPartitionGeometry(arg, argLen, buf, bufLen);
+            return FolderPartitionGeometry(arg, argLen, buf, bufLen);
         }
 
         return 0;
