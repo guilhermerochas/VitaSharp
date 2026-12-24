@@ -70,6 +70,12 @@ public sealed unsafe class SdlGamepads : IDisposable
     /// <summary>The light callbacks SDL holds for the simulated controllers: kept alive with the backend.</summary>
     readonly List<VvBBBIProc> _virtualLights = [];
 
+    /// <summary>The simulated controllers this backend attached and has not detached (SDL thread only). SDL's joystick
+    /// subsystem is process wide and counts its users: while another user keeps it open, quitting it here does not remove
+    /// them, and they showed up in the next backend's list (CI run 51485184772, Linux). They are detached when the
+    /// backend stops.</summary>
+    readonly List<VirtualPad> _attachedVirtual = [];
+
     /// <summary>Raised (on the SDL thread) when a controller is connected or disconnected.</summary>
     public event Action? DevicesChanged;
 
@@ -198,6 +204,11 @@ public sealed unsafe class SdlGamepads : IDisposable
         }
 
         _devices.Clear();
+        foreach (var pad in _attachedVirtual.ToArray())
+        {
+            DetachNow(pad);
+        }
+
         _sdl.QuitSubSystem(InitJoystick | InitGameController);
     }
 
@@ -613,7 +624,9 @@ public sealed unsafe class SdlGamepads : IDisposable
                 return;
             }
             var js = sdl.JoystickOpen(index); // keeps a reference for SetVirtual*
-            done.SetResult(new VirtualPad(this, index, (nint)js, (nint)nameBytes));
+            var pad = new VirtualPad(this, index, (nint)js, (nint)nameBytes);
+            _attachedVirtual.Add(pad);
+            done.SetResult(pad);
         });
         return done.Task.Wait(TimeSpan.FromSeconds(5)) ? done.Task.Result : null;
     }
@@ -648,24 +661,32 @@ public sealed unsafe class SdlGamepads : IDisposable
 
     public void DetachVirtual(VirtualPad pad)
     {
-        _commands.Enqueue(() =>
-        {
-            var sdl = _sdl!;
-            // the virtual device index may have moved: detach by matching the joystick's instance id
-            int id = sdl.JoystickInstanceID((Joystick*)pad.Joystick);
-            sdl.JoystickClose((Joystick*)pad.Joystick);
-            int n = sdl.NumJoysticks();
-            for (int i = 0; i < n; i++)
-            {
-                if (sdl.JoystickIsVirtual(i) == SdlBool.True && sdl.JoystickGetDeviceInstanceID(i) == id)
-                {
-                    sdl.JoystickDetachVirtual(i);
-                    break;
-                }
-            }
+        _commands.Enqueue(() => DetachNow(pad));
+    }
 
-            Marshal.FreeHGlobal(pad.Name);
-        });
+    /// <summary>Detaches a simulated controller of this backend (SDL thread); a second call for the same one does nothing.</summary>
+    void DetachNow(VirtualPad pad)
+    {
+        if (!_attachedVirtual.Remove(pad))
+        {
+            return;
+        }
+
+        var sdl = _sdl!;
+        // the virtual device index may have moved: detach by matching the joystick's instance id
+        int id = sdl.JoystickInstanceID((Joystick*)pad.Joystick);
+        sdl.JoystickClose((Joystick*)pad.Joystick);
+        int n = sdl.NumJoysticks();
+        for (int i = 0; i < n; i++)
+        {
+            if (sdl.JoystickIsVirtual(i) == SdlBool.True && sdl.JoystickGetDeviceInstanceID(i) == id)
+            {
+                sdl.JoystickDetachVirtual(i);
+                break;
+            }
+        }
+
+        Marshal.FreeHGlobal(pad.Name);
     }
 
     /// <summary>Waits until the SDL thread has run every queued command and sampled the devices once more.</summary>
