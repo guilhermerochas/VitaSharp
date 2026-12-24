@@ -255,7 +255,7 @@ public sealed class ControllerSettingsScrollTests : IDisposable
     private static string HitPath(Window window, Point point)
     {
         var names = new List<string>();
-        for (Visual? visual = window.InputHitTest(point) as Visual; visual != null && names.Count < 8; visual = visual.GetVisualParent())
+        for (var visual = window.InputHitTest(point) as Visual; visual != null && names.Count < 8; visual = visual.GetVisualParent())
         {
             names.Add(visual.GetType().Name);
         }
