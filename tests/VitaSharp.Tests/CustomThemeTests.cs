@@ -4,6 +4,7 @@ using VitaSharp.Core.Firmware;
 using VitaSharp.Core.Io;
 using VitaSharp.Core.Localization;
 using VitaSharp.Core.Package;
+using VitaSharp.Core.Util;
 using VitaSharp.Desktop.Launcher.Ui;
 
 namespace VitaSharp.Tests;
@@ -120,6 +121,15 @@ public sealed class CustomThemeTests : IDisposable
         string theme = MakeTheme();
         Directory.CreateDirectory(Path.Combine(theme, folder));
         Assert.Contains("license", Refusal(theme));
+    }
+
+    /// <summary>The log (and the F8 capture's log) says where an installed theme went.</summary>
+    [Fact]
+    public void TheInstallationLogsWhereACustomThemeWent()
+    {
+        List<string> lines = LogCapture.Lines(LogLevel.Info, () => CustomTheme.Install(MakeTheme(), FsRoot));
+        Assert.Contains(lines, line => line.StartsWith("theme: installed custom", StringComparison.Ordinal)
+            && line.Contains("ux0:customtheme/My_Theme", StringComparison.Ordinal));
     }
 
     private string Refusal(string folder)

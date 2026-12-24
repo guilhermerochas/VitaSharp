@@ -2,6 +2,7 @@ using System.Text;
 using VitaSharp.Core.Io;
 using VitaSharp.Core.Localization;
 using VitaSharp.Core.Package;
+using VitaSharp.Core.Util;
 
 namespace VitaSharp.Tests;
 
@@ -114,6 +115,17 @@ public sealed class OfficialThemeFolderTests : IDisposable
 
         Assert.True(refused == null, $"the official theme was refused: {refused?.Message}");
         AssertInstalledAsTheFirmwareKeepsIt();
+    }
+
+    /// <summary>The log (and the F8 capture's log) says where the official theme and its licence went.</summary>
+    [Fact]
+    public void TheInstallationLogsWhereAnOfficialThemeWent()
+    {
+        string dump = Dump(pfs: false);
+        List<string> lines = LogCapture.Lines(LogLevel.Info, () => CustomTheme.Install(dump, FsRoot));
+        Assert.Contains(lines, line => line.StartsWith("theme: installed official", StringComparison.Ordinal)
+            && line.Contains("ux0:theme/" + ThemeId, StringComparison.Ordinal)
+            && line.Contains("ux0:license/theme/" + ThemeId, StringComparison.Ordinal));
     }
 
     /// <summary>A dump whose param.sfo is part of the encrypted image: the licence's content ID names the theme.</summary>
