@@ -258,7 +258,7 @@ internal static class ContentManagerLink
 
     /// <summary>A packet that went through whole. <paramref name="start"/>: its first bytes, header included (at most
     /// <see cref="PacketReader.KeptSize"/>).</summary>
-    private static void Packet(uint type, ReadOnlySpan<byte> start)
+    internal static void Packet(uint type, ReadOnlySpan<byte> start)
     {
         // a request has the data phase before its code; then both have the transaction and the parameters
         int codeOffset = type == CommandRequest ? HeaderSize + 4 : HeaderSize;
