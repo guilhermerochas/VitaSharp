@@ -606,6 +606,42 @@ public sealed class DeviceInfoReportTests(GuestMemoryFixture fixture) : IDisposa
         Assert.Contains("ur0: counted 1 time, the last at the mount, changed since: yes", DeviceUsage.StateLine(), StringComparison.Ordinal);
     }
 
+    /// <summary>A path resolved for writing marks its device changed in the file system itself, once for every caller
+    /// (sceIo, the save data of SceAppUtil, a mount's folder); a path resolved for reading leaves it as counted.</summary>
+    [Fact]
+    public void APathResolvedForWritingMarksItsDeviceAndOneForReadingDoesNot()
+    {
+        string folder = _harness.Emu.Vfs.Resolve("ur0:")!;
+        Task? count = DeviceUsage.Mounted(folder);
+        Assert.NotNull(count);
+        Assert.True(SpinWait.SpinUntil(() => count.IsCompleted, TimeSpan.FromMinutes(1)));
+
+        Assert.NotNull(_harness.Emu.Vfs.Resolve("ur0:data/read.bin"));
+        Assert.Contains("ur0: counted 1 time, the last at the mount, changed since: no", DeviceUsage.StateLine(), StringComparison.Ordinal);
+
+        Assert.NotNull(_harness.Emu.Vfs.Resolve("ur0:data/written.bin", forWrite: true));
+        Assert.Contains("ur0: counted 1 time, the last at the mount, changed since: yes", DeviceUsage.StateLine(), StringComparison.Ordinal);
+    }
+
+    /// <summary>A game's save data slot written by SceAppUtil (straight to the host, not through sceIoOpen) changes the
+    /// memory card that holds the save data, as a write through sceIoOpen does: the backup asks for the new size.</summary>
+    [Fact]
+    public void ASaveDataSlotWrittenBySceAppUtilChangesTheCardThatHoldsIt()
+    {
+        string card = _harness.Emu.Vfs.Resolve("ux0:")!;
+        string save = Path.Combine(card, "user", "00", "savedata", "TEST00001");
+        Directory.CreateDirectory(save);
+        _harness.Emu.Vfs.Mount("savedata0", save);
+        Task? count = DeviceUsage.Mounted(card);
+        Assert.NotNull(count);
+        Assert.True(SpinWait.SpinUntil(() => count.IsCompleted, TimeSpan.FromMinutes(1)));
+
+        Assert.Equal(0, Call(_harness.Module<AppUtil>(), "sceAppUtilSaveDataSlotCreate", 3u, 0u, 0u));
+
+        Assert.True(File.Exists(Path.Combine(save, "SlotParam_3.bin")));
+        Assert.Contains("ux0: counted 1 time, the last at the mount, changed since: yes", DeviceUsage.StateLine(), StringComparison.Ordinal);
+    }
+
     /// <summary>A game (not the system software) never pays for a count: its writes keep no count of the card, and its
     /// sceIoDevctl 0x3001 answers the drive's numbers before and after the write alike.</summary>
     [Fact]
