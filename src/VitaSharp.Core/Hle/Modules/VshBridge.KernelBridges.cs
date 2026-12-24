@@ -351,11 +351,18 @@ public sealed partial class VshBridge
 
         // os0/vs0 mounted again read-write (permission 2: VitaRW, file managers' tools) take writes from then on
         IoFileMgr.NoteMount(Emu, (uint)id, permission);
+        Io.MountedAgain((uint)id);
         return 0;
     }
 
-    /// <summary>(SceVshMountId id, int force, int, int): unmounts it again; nothing to release.</summary>
-    [Hle] int vshIoUmount(int id, int force, int a2, int a3) => 0;
+    /// <summary>(SceVshMountId id, int force, int, int): unmounts it again; nothing to release. ur0: and ux0:
+    /// unmounted have their raw side as a device until mounted again (a format, <see cref="IoFileMgr.Unmounted"/>).</summary>
+    [Hle]
+    int vshIoUmount(int id, int force, int a2, int a3)
+    {
+        Io.Unmounted((uint)id);
+        return 0;
+    }
 
     /// <summary>(const char *path, const SceIoStat *stat 0x58, unsigned bits, const opt *8): chstat for the shell
     /// (any file, through ksceIoChstatForVshbridge): the regular sceIoChstat on the path.</summary>

@@ -388,8 +388,11 @@ Found in this round (not fixed):
   never on a PS Vita nor from one. A restore (SceBackupRestore 0x5FFEA932, 3.74) unmounts ur0: and ux0:, formats both
   with its own formatter writing the raw partition ("sdstor0:int-lp-ign-user"; the memory card whole,
   "sdstor0:xmc-lp-ign-entire", or the internal "userext" without one) and only then writes the backup. With host
-  folders those raw partitions reach no device (ENOENT), so the format is not done as on a PS Vita (files that are not in
-  the backup would stay; the app's run has not shown yet whether it stops there). The restart at the end (the shell's
+  folders, "int-lp-*-user" and "int-lp-*-userext" are the raw side of ur0: and ux0: (a blank device of the folder's
+  capacity, only while the system has them unmounted; the memory card has no device without its image, so the system
+  keeps ux0: on "userext"): written raw and
+  mounted again (`_vshIoMount` 0x600/0x800), the folder is emptied, links removed and never followed
+  (`IoFileMgr.BlockDevices.cs`, log `[sectors] ux0: formatted`). The restart at the end (the shell's
   vshPowerRequestColdReset, ScePower's cold reset for a system program) restarts the System as a PS Vita does. Tested
   against the scripted PC; the app's own backup has not
   been run yet (the script above with `backup`; it also checks that two files made after the backup stay as they were).

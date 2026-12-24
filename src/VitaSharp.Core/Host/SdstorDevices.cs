@@ -200,6 +200,34 @@ public static class SdstorDevices
         return null;
     }
 
+    /// <summary>
+    /// The host folder's mount a "sdstor0:" name reaches when no eMMC image backs the device: the internal "user"
+    /// partition is ur0: and "userext" is ux0: (the system keeps ux0: there while its non-volatile data says no
+    /// memory card is in, the emulator's state: the memory card has no device without its image). Only logical
+    /// partitions; null for any other name. The raw side of such a partition is what a format writes
+    /// (vs0:vsh/common/backup_restore.suprx 3.74 formats ur0: and ux0: before a restoration).
+    /// </summary>
+    public static string? FolderMountOf(string path, HostServices host)
+    {
+        if (!IsSdstorPath(path) || host.EmmcImage != null)
+        {
+            return null;
+        }
+
+        string[] parts = path[DeviceName.Length..].TrimStart('/').Split('-');
+        if (parts.Length != 4 || parts[0] != "int" || parts[1] != "lp" || parts[2] is not ("act" or "ina" or "ign"))
+        {
+            return null;
+        }
+
+        return parts[3] switch
+        {
+            "user" => "ur0",
+            "userext" => "ux0",
+            _ => null,
+        };
+    }
+
     /// <summary>The F8 capture's lines: each block device the emulator exposes, its size and partitions (never the
     /// image's path).</summary>
     public static IEnumerable<string> CaptureLines(HostServices host)

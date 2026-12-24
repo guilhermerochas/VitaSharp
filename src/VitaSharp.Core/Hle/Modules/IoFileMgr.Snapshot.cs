@@ -70,7 +70,7 @@ public sealed partial class IoFileMgr
                 {
                     // a block device: reopened by its name on the image (no 'continue' here: the hand-written layout
                     // signature counts control flow, and the data read is the same as a file's)
-                    f.Block = Host.SdstorDevices.Resolve(f.VitaPath, Emu.Host);
+                    f.Block = ResolveBlock(f.VitaPath);
                     f.BlockWritable = write;
                     f.BlockPosition = pos;
                     if (f.Block == null)

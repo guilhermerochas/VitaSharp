@@ -18,7 +18,7 @@ public sealed class BlockImage : IDisposable
 {
     public const int SectorSize = 0x200;
 
-    private readonly FileStream _file;
+    private readonly FileStream? _file;
     private readonly object _lock = new();
 
     /// <summary>Where the device's sector 0 is in the file (0, or after a card image's header).</summary>
@@ -44,6 +44,29 @@ public sealed class BlockImage : IDisposable
         long stored = Math.Max(0, file.Length - card.ImageOffset) / SectorSize;
         _sectorCount = card.Trimmed ? Math.Max(stored, card.DeviceSize / SectorSize) : stored;
         _written = [];
+    }
+
+    /// <summary>A device of <paramref name="sectorCount"/> sectors that no file backs: it reads as zeros and keeps this
+    /// session's writes (the raw side of a partition served from a host folder).</summary>
+    private BlockImage(long sectorCount)
+    {
+        _sectorCount = sectorCount;
+        _written = [];
+    }
+
+    /// <summary>A device of <paramref name="sectorCount"/> sectors that no file backs (zeros, this session's writes).</summary>
+    public static BlockImage Blank(long sectorCount) => new(sectorCount);
+
+    /// <summary>True when a sector was written in this session (a card image or a blank device).</summary>
+    public bool Written
+    {
+        get
+        {
+            lock (_lock)
+            {
+                return _written is { Count: > 0 };
+            }
+        }
     }
 
     /// <summary>The device's size in sectors (the file's length, whole sectors only; a card image's card).</summary>
@@ -111,16 +134,17 @@ public sealed class BlockImage : IDisposable
         {
             if (_written == null)
             {
-                _file.Position = offset;
+                _file!.Position = offset;
                 _file.ReadExactly(data);
                 return;
             }
 
-            // a card image: what the file stores, zeros past a trimmed end, then this session's writes
-            long stored = Math.Clamp(_file.Length - _dataOffset - offset, 0, data.Length);
+            // a card image: what the file stores, zeros past a trimmed end, then this session's writes (a blank
+            // device stores nothing)
+            long stored = _file == null ? 0 : Math.Clamp(_file.Length - _dataOffset - offset, 0, data.Length);
             if (stored > 0)
             {
-                _file.Position = _dataOffset + offset;
+                _file!.Position = _dataOffset + offset;
                 _file.ReadExactly(data[..(int)stored]);
             }
 
@@ -151,7 +175,7 @@ public sealed class BlockImage : IDisposable
         {
             if (_written == null)
             {
-                _file.Position = offset;
+                _file!.Position = offset;
                 _file.Write(data);
                 _file.Flush();
                 return;
@@ -162,10 +186,10 @@ public sealed class BlockImage : IDisposable
                 if (!_written.TryGetValue(sector, out byte[]? contents))
                 {
                     contents = new byte[SectorSize];
-                    long stored = Math.Clamp(_file.Length - _dataOffset - sector * SectorSize, 0, SectorSize);
+                    long stored = _file == null ? 0 : Math.Clamp(_file.Length - _dataOffset - sector * SectorSize, 0, SectorSize);
                     if (stored > 0)
                     {
-                        _file.Position = _dataOffset + sector * SectorSize;
+                        _file!.Position = _dataOffset + sector * SectorSize;
                         _file.ReadExactly(contents.AsSpan(0, (int)stored));
                     }
 
@@ -179,5 +203,5 @@ public sealed class BlockImage : IDisposable
         }
     }
 
-    public void Dispose() => _file.Dispose();
+    public void Dispose() => _file?.Dispose();
 }

@@ -1,6 +1,7 @@
 using VitaSharp.Core.Host;
 using VitaSharp.Core.Kernel;
 using VitaSharp.Core.Memory;
+using VitaSharp.Core.SaveState;
 using VitaSharp.Core.Util;
 
 namespace VitaSharp.Core.Hle.Modules;
@@ -13,10 +14,175 @@ namespace VitaSharp.Core.Hle.Modules;
 // it write what fits.
 public sealed partial class IoFileMgr
 {
+    /// <summary>The raw side of the partitions served from host folders (ur0:, ux0:), by mount name: a blank device of
+    /// the folder's capacity that keeps what is written to it until the mount comes back.</summary>
+    [SnapshotIgnore] // a format in progress is not kept across a load: its raw writes are dropped, the folder stays
+    readonly Dictionary<string, BlockImage> _folderPartitions = [];
+
+    /// <summary>The partitions served from host folders that the system unmounted (vshIoUmount), by mount name: only
+    /// then is their raw side a device, as a format needs (the shell's checks of the raw names at boot, with everything
+    /// mounted, keep finding no device).</summary>
+    [SnapshotIgnore] // follows the unmount calls of the running format, made again by them
+    readonly HashSet<string> _unmountedFolders = [];
+
+    /// <summary>The window a "sdstor0:" name reaches: a block image's partition, or the raw side of a partition served
+    /// from a host folder (<see cref="SdstorDevices.FolderMountOf"/>); null for no device.</summary>
+    internal SdstorWindow? ResolveBlock(string path)
+    {
+        if (SdstorDevices.Resolve(path, Emu.Host) is { } window)
+        {
+            return window;
+        }
+
+        if (SdstorDevices.FolderMountOf(path, Emu.Host) is not { } mount || Emu.Vfs.Resolve(mount + ":") is not { } folder)
+        {
+            return null;
+        }
+
+        lock (_folderPartitions)
+        {
+            if (!_unmountedFolders.Contains(mount))
+            {
+                return null;
+            }
+
+            if (!_folderPartitions.TryGetValue(mount, out BlockImage? image))
+            {
+                long sectors = Math.Max(1, (long)(DeviceCapacity.Of(folder).Total / BlockImage.SectorSize));
+                image = BlockImage.Blank(sectors);
+                _folderPartitions[mount] = image;
+            }
+
+            return new SdstorWindow(image, 0, (ulong)image.SectorCount);
+        }
+    }
+
+    /// <summary>
+    /// A mount of ur0: (0x600) or ux0: (0x800) after its raw partition was written: the new file system a formatter
+    /// wrote is an empty one, so the host folder is emptied (backup_restore 3.74 formats both, FUN_81002d12, and mounts
+    /// them again before it writes the backup). A link in the folder is removed, never what it points to. A mount
+    /// without a raw write changes nothing.
+    /// </summary>
+    internal void MountedAgain(uint id)
+    {
+        if (FolderMountName(id) is not { } mount)
+        {
+            return;
+        }
+
+        lock (_folderPartitions)
+        {
+            _unmountedFolders.Remove(mount);
+            if (!_folderPartitions.TryGetValue(mount, out BlockImage? image) || !image.Written)
+            {
+                return;
+            }
+
+            _folderPartitions.Remove(mount);
+            image.Dispose();
+        }
+
+        if (Emu.Vfs.Resolve(mount + ":", forWrite: true) is not { } folder || !Directory.Exists(folder))
+        {
+            return;
+        }
+
+        int removed = EmptyFolder(folder);
+        Log.Info($"[sectors] {mount}: formatted (its raw partition was written, then mounted again): {removed} entries removed");
+    }
+
+    /// <summary>
+    /// sceIoDevctl("sdstor0:", 1, name, ..., out 0x10) for the raw side of a partition served from a host folder: the
+    /// partition's geometry as sdstor 3.74 answers it (+0 first sector, +4 sector count; the rest, the device's words
+    /// the formatter does not use, zero). A formatter checks the count against the size a seek to the end gives. Other
+    /// names are left as before (the buffer untouched).
+    /// </summary>
+    private void FolderPartitionGeometry(uint name, uint nameLength, uint buffer, uint bufferLength)
+    {
+        if (name == 0 || buffer == 0 || bufferLength != 0x10 || nameLength == 0 || nameLength > 0x40)
+        {
+            return;
+        }
+
+        string path = SdstorDevices.DeviceName + GuestMemory.ReadCString(name, (int)nameLength);
+        if (SdstorDevices.Resolve(path, Emu.Host) != null || ResolveBlock(path) is not { } window)
+        {
+            return;
+        }
+
+        GuestMemory.Span(buffer, 0x10).Clear();
+        GuestMemory.W32(buffer, (uint)window.FirstSector);
+        GuestMemory.W32(buffer + 4, (uint)Math.Min(window.SectorCount, uint.MaxValue));
+    }
+
+    /// <summary>An unmount of ur0: (0x600) or ux0: (0x800): their raw side becomes a device until the mount comes
+    /// back.</summary>
+    internal void Unmounted(uint id)
+    {
+        if (FolderMountName(id) is not { } mount)
+        {
+            return;
+        }
+
+        lock (_folderPartitions)
+        {
+            _unmountedFolders.Add(mount);
+        }
+    }
+
+    /// <summary>The mount name of a mount id served from a host folder that a format can rewrite, or null.</summary>
+    private static string? FolderMountName(uint id) => id switch
+    {
+        MountIdUr0 => "ur0",
+        MountIdUx0 => "ux0",
+        _ => null,
+    };
+
+    /// <summary>Removes everything in <paramref name="folder"/>, keeping the folder; a link (symbolic link, junction)
+    /// is removed itself and never followed. The count of top entries removed.</summary>
+    private static int EmptyFolder(string folder)
+    {
+        int removed = 0;
+        foreach (string entry in Directory.EnumerateFileSystemEntries(folder))
+        {
+            FileAttributes attributes = File.GetAttributes(entry);
+            bool directory = (attributes & FileAttributes.Directory) != 0;
+            if ((attributes & FileAttributes.ReadOnly) != 0)
+            {
+                File.SetAttributes(entry, attributes & ~FileAttributes.ReadOnly);
+            }
+
+            if ((attributes & FileAttributes.ReparsePoint) != 0)
+            {
+                if (directory)
+                {
+                    Directory.Delete(entry, recursive: false);
+                }
+                else
+                {
+                    File.Delete(entry);
+                }
+            }
+            else if (directory)
+            {
+                EmptyFolder(entry);
+                Directory.Delete(entry, recursive: false);
+            }
+            else
+            {
+                File.Delete(entry);
+            }
+
+            removed++;
+        }
+
+        return removed;
+    }
+
     /// <summary>Opens the window a "sdstor0:" name resolves to, or ENOENT.</summary>
     private int OpenBlockDevice(string path, int flags)
     {
-        if (SdstorDevices.Resolve(path, Emu.Host) is not { } window)
+        if (ResolveBlock(path) is not { } window)
         {
             Log.InfoOnce($"sdstor-open-{path}", $"[sectors] open {path}: no device (no image backs it, or no such partition)");
             return SceError.IO_ENOENT;
