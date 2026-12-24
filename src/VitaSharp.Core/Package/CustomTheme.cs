@@ -190,13 +190,18 @@ public sealed record CustomTheme(string Title, string Provider, int ContentVersi
         if (OfficialThemeId(source) is { } id)
         {
             CustomTheme installed = InstallOfficial(source, fsRoot, id, cancellationToken, origin);
+            string licence = FirmwareLayout.ThemeLicenseFiles(fsRoot, id).Any() ? "licence in" : "NO licence yet in";
+            Log.Info($"theme: installed official \"{installed.Title}\" in {FirmwareLayout.Themes.Guest(id)}, {licence} "
+                + $"{FirmwareLayout.ThemeLicenses.Guest(id)}, from {origin}");
             Register(fsRoot, Destination(source, fsRoot), null);
             return installed;
         }
 
         string destination = Destination(source, fsRoot);
+        string guest = FirmwareLayout.CustomThemes.Guest(Path.GetFileName(destination));
         if (Path.GetFullPath(source).TrimEnd('\\', '/').Equals(Path.GetFullPath(destination), StringComparison.OrdinalIgnoreCase))
         {
+            Log.Info($"theme: installed custom \"{theme.Title}\" in {guest} (already there), from {origin}");
             Register(fsRoot, destination, null);
             return theme;
         }
@@ -216,6 +221,7 @@ public sealed record CustomTheme(string Title, string Provider, int ContentVersi
             DeleteFolder(staging);
         }
 
+        Log.Info($"theme: installed custom \"{theme.Title}\" in {guest}, from {origin}");
         Register(fsRoot, destination, null);
         return theme;
     }
