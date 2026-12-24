@@ -117,10 +117,12 @@ jobs:
       # FFmpeg: build/FFmpeg.targets downloads nothing on macOS; FFmpeg.AutoGen 8.1 binds the 8.x libraries (libavcodec.62),
       # which Homebrew now ships only in the keg-only ffmpeg@8 formula (plain ffmpeg is 9.x, libavcodec.63); FFmpegLoader
       # looks in opt/ffmpeg@8/lib before lib. The decoder tests fail (not skip) on CI without it (FFmpegRequirement)
-      - name: Install MoltenVK, FFmpeg and tesseract (macOS)
+      # sdl2: Homebrew's SDL2 next to the copy from Ultz.Native.SDL, as libsdl2-dev on Linux, for the virtual-controller
+      # tests (SdlLightBarTests, LauncherNarrowWindowTests), which run on every platform
+      - name: Install MoltenVK, FFmpeg, SDL2 and tesseract (macOS)
         if: runner.os == 'macOS'
         run: |
-          brew install molten-vk vulkan-loader spirv-tools tesseract ffmpeg@8
+          brew install molten-vk vulkan-loader spirv-tools tesseract ffmpeg@8 sdl2
           ls "$(brew --prefix ffmpeg@8)/lib"/libavcodec*.dylib
           ls "$(brew --prefix ffmpeg@8)/lib"/libavcodec.62.dylib
       # the window test's child process reaches SwiftShader through the system Vulkan loader (its window surface),
