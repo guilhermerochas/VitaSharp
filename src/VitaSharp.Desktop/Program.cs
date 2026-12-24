@@ -454,25 +454,32 @@ public static class Program
     /// <summary>install &lt;game.pkg&gt; [&lt;work.bin|.rif|zRIF&gt;]: a PS Vita package needs its license; a
     /// PSP or PSone Classic package installs without one (it goes to ux0:pspemu; the user's own .rif and --act=act.dat are
     /// installed when given).</summary>
-    static int InstallPkgCli(string pkg, string[] rest)
+    static int InstallPkgCli(string pkg, string[] rest) =>
+        InstallPkgCli(pkg, rest, PkgDeveloperKey.FromFirmware(FsRoot), Ux0, Console.Out, Console.Error, RetroArchLists.UpdateNow);
+
+    /// <summary>The same with its key source, folder and outputs given. A developer package (a community theme made with
+    /// the SDK's tools) opens with the installed firmware's SceNpDrm key and installs with the licence it carries, none
+    /// asked, as "Theme by link" and the launcher do; without that firmware it is refused saying why.</summary>
+    internal static int InstallPkgCli(string pkg, string[] rest, Func<byte[]?> developerKey, string ux0, TextWriter output,
+                                      TextWriter error, Action afterInstall)
     {
         if (!File.Exists(pkg))
         {
-            Console.Error.WriteLine($"Package not found: {pkg}");
+            error.WriteLine($"Package not found: {pkg}");
             return 1;
         }
         string? license = rest.FirstOrDefault(a => !a.StartsWith("--"));
         PkgInfo info;
         try
         {
-            info = PkgInstaller.Inspect(pkg);
+            info = PkgInstaller.Inspect(pkg, developerKey);
         }
         catch (Exception e) when (e is InvalidDataException or NotSupportedException or IOException)
         {
-            Console.Error.WriteLine($"Not an installable package: {e.Message}");
+            error.WriteLine($"Not an installable package: {e.Message}");
             return 1;
         }
-        Console.WriteLine($"{info.Description}: {info.TitleId} \"{info.Title}\" ({info.ContentId})");
+        output.WriteLine($"{info.Description}: {info.TitleId} \"{info.Title}\" ({info.ContentId})");
         try
         {
             InstalledTitle t;
@@ -482,12 +489,12 @@ public static class Program
                 string? act = OptValue(rest, "--act");
                 if (license != null && !File.Exists(license))
                 {
-                    Console.Error.WriteLine($"License file not found: {license}");
+                    error.WriteLine($"License file not found: {license}");
                     return 1;
                 }
                 if (act != null && !File.Exists(act))
                 {
-                    Console.Error.WriteLine($"act.dat not found: {act}");
+                    error.WriteLine($"act.dat not found: {act}");
                     return 1;
                 }
                 var options = new PspInstallOptions
@@ -495,25 +502,32 @@ public static class Program
                     License = license != null ? File.ReadAllBytes(license) : null,
                     ActDat = act != null ? File.ReadAllBytes(act) : null,
                 };
-                t = PkgInstaller.InstallWithoutLicense(pkg, Ux0, options, Console.WriteLine);
+                t = PkgInstaller.InstallWithoutLicense(pkg, ux0, options, output.WriteLine);
             }
-            else if (license == null)
+            else if (info.AsksForLicense && license == null)
             {
-                Console.Error.WriteLine($"A {info.Description} package needs its license: install <game.pkg> <work.bin|.rif|zRIF>");
+                error.WriteLine($"A {info.Description} package needs its license: install <game.pkg> <work.bin|.rif|zRIF>");
                 return 1;
             }
             else
             {
-                t = PkgInstaller.Install(pkg, license, Ux0, Console.WriteLine);
+                if (!info.AsksForLicense)
+                {
+                    output.WriteLine($"pkg: debug package {info.ContentId}: installed with the licence it carries, none asked");
+                }
+
+                byte[] licenseBytes = PkgInstaller.LicenseFor(info, license);
+                t = PkgInstaller.Install(pkg, licenseBytes, ux0, output.WriteLine, null, default,
+                    info.IsDeveloperPackage ? developerKey : null);
             }
 
-            Console.WriteLine($"Installed {t.TitleId} \"{t.Title}\" ({t.Kind?.Describe() ?? t.Type.ToString()}) -> {t.Path}");
-            RetroArchLists.UpdateNow();
+            output.WriteLine($"Installed {t.TitleId} \"{t.Title}\" ({t.Kind?.Describe() ?? t.Type.ToString()}) -> {t.Path}");
+            afterInstall();
             return 0;
         }
         catch (Exception e) when (e is InvalidDataException or NotSupportedException or FileNotFoundException)
         {
-            Console.Error.WriteLine($"Install failed: {e.Message}");
+            error.WriteLine($"Install failed: {e.Message}");
             return 1;
         }
     }
