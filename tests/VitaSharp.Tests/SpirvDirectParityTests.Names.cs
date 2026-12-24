@@ -280,6 +280,21 @@ public sealed partial class SpirvDirectParityTests
         Assert.True(copies.Count == 0, $"{copies.Count} of {translated} programs: {string.Join("; ", copies.Take(20))}");
     }
 
+    /// <summary>A memory load of a program without uniform data reads zeros (fetchMemory's fallback): the zero goes into the
+    /// registers itself, not through a variable that only holds it. One word and four (the 128-bit loads of the Mali profile).</summary>
+    [Theory]
+    [InlineData(1u)]
+    [InlineData(4u)]
+    public void AMemoryLoadWithoutUniformDataIsNoCopyOfAZero(uint words)
+    {
+        ShaderGenerator.DeviceOptions mali = s_deviceProfiles.Single(device => device.Name == "Mali").Options;
+        GeneratedShader shader = Direct(FlowGxp([LoadWords(0, words), ShowBytes(Result)]), s_noHints, mali);
+        AssertValid(shader, $"load of {words}");
+        Assert.Empty(shader.UniformBuffers);
+        string[] copies = CopiesOfNames(SpirvReader.Read(shader.Spirv!));
+        Assert.True(copies.Length == 0, $"{copies.Length} copies: {string.Join("; ", copies)}");
+    }
+
     /// <summary>r0-r1 = max(r0-r1.yzxw, -35456): the third component reads the first as it was before the instruction (the test
     /// game's alu_overwritten_source).</summary>
     [Fact]
