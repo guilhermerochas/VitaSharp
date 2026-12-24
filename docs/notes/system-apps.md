@@ -385,8 +385,13 @@ Found in this round (not fixed):
   "tmp", writes .psvimg, .psvmd and .psvinf in parts and renames the folder when all is there. Its digest goes on from block
   to block (`sceSblDmac5HashTransform` with the state) and its cipher has a key the secure processor derives
   (`sceSblDmac5EncDecKeyGen`): the derivation here is VitaSharp's own, so a backup is restored only where VitaSharp made it,
-  never on a PS Vita nor from one. Differences after a restore: the memory card is not formatted first (files that are not in
-  the backup stay) and the console does not restart by itself. Tested against the scripted PC; the app's own backup has not
+  never on a PS Vita nor from one. A restore (SceBackupRestore 0x5FFEA932, 3.74) unmounts ur0: and ux0:, formats both
+  with its own formatter writing the raw partition ("sdstor0:int-lp-ign-user"; the memory card whole,
+  "sdstor0:xmc-lp-ign-entire", or the internal "userext" without one) and only then writes the backup. With host
+  folders those raw partitions reach no device (ENOENT), so the format is not done as on a PS Vita (files that are not in
+  the backup would stay; the app's run has not shown yet whether it stops there). The restart at the end (the shell's
+  vshPowerRequestColdReset, ScePower's cold reset for a system program) restarts the System as a PS Vita does. Tested
+  against the scripted PC; the app's own backup has not
   been run yet (the script above with `backup`; it also checks that two files made after the backup stay as they were).
   A refused cipher or hash logs its arguments (key id, key size, size, command, which pointers are NULL), and the F8 line
   `storage for the system software:` tells the used space each device gave the system (a backup's size), counted from its

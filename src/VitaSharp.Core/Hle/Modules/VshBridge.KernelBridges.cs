@@ -558,12 +558,19 @@ public sealed partial class VshBridge
     [Hle] int vshRtcUnregisterCallback(int cb) => 0;
 
     // ---- power
-    /// <summary>A cold reset of the unit (the "restart" after a system update or a format). VitaSharp never restarts
-    /// the guest (like scePowerRequestColdReset): logged and ignored.</summary>
+    /// <summary>A cold reset of the unit (the "restart" after a system update, a format or a restoration):
+    /// SceVshBridge 3.74 (0x4123D4C1) refuses a program that is not a system program (0x80010058) and calls
+    /// kscePowerRequestColdReset, which restarts the unit (<see cref="Kernel.SystemPower.Reboot"/>). 0.</summary>
     [Hle]
     int vshPowerRequestColdReset()
     {
-        Util.Log.Warn("vshPowerRequestColdReset (ignored)");
+        if (!Vsh)
+        {
+            return VSH_ERR_PERM;
+        }
+
+        Util.Log.Info("vshPowerRequestColdReset: reboot");
+        Emu.Vita.Power.Reboot();
         return 0;
     }
     /// <summary>(int time): how long POWER must stay down to be a hold (microseconds; 2 000 000 at boot), as

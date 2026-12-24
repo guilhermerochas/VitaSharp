@@ -78,7 +78,7 @@ public sealed partial class ContentManagerRealRun
     /// <summary>The Backup Utility: a backup is made, deleted by the console, put back in the PC's folder by this test and
     /// restored. Before that, a file of the test game's save is deleted from the copied data: the restoration has to bring
     /// it back as it was. Two files made after the backup, which it does not have, stay as they are: the memory card is not
-    /// formatted first as on a PS Vita (docs/notes/system-apps.md). A console restarts after it; the emulator only logs that request, so the request, or the text of
+    /// formatted first as on a PS Vita (docs/notes/system-apps.md). A console restarts after it and the emulator restarts the System the same way, so the request, or the text of
     /// the end, ends the step and the session.</summary>
     [ContentManagerRunFact]
     [Trait("Category", "Slow")]
