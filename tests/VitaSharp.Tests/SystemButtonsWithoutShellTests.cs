@@ -55,7 +55,7 @@ public sealed class SystemButtonsWithoutShellTests(GuestMemoryFixture fixture) :
     /// test folder has no firmware template).</summary>
     private Registry MainVolumeKey()
     {
-        Registry registry = Registry.For(_harness.Root);
+        var registry = Registry.For(_harness.Root);
         registry.Define("/CONFIG/SOUND/main_volume", Registry.KeyType.Int, 4);
         return registry;
     }
