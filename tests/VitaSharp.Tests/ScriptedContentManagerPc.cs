@@ -17,8 +17,14 @@ internal sealed class ScriptedContentManagerPc : IDisposable
 {
     public const string PcName = "Scripted PC", PairingCode = "12345678";
 
-    /// <summary>The capability the PC sends when the session opens (libmtp 3.74 reads it, FUN_81018bfa).</summary>
-    public const string Capability = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><capabilityInfo version=\"1.0\"></capabilityInfo>";
+    /// <summary>The capability the PC sends when the session opens, QCMA's: the game formats (Vita, PSP and PlayStation
+    /// games, PSP saves, PSM) and the system backup (QCMA's "systemUpdate" function comes with the PC's answers to the
+    /// update requests). libmtp 3.74 reads elements "function" with a "type", "format" with a "contentType" and
+    /// "option" with a "type" (FUN_81018bfa, FUN_810188f4).</summary>
+    public const string Capability = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><capabilityInfo version=\"1.0\">"
+        + "<function type=\"game\"><format contentType=\"vitaApp\"/><format contentType=\"PSPGame\"/>"
+        + "<format contentType=\"PSPSaveData\"/><format contentType=\"PSGame\"/><format contentType=\"PSMApp\"/></function>"
+        + "<function type=\"backup\"><option type=\"systemBackup\"/></function></capabilityInfo>";
 
     public const ushort OpenSession = MtpInitiator.OpenSession, GetObjectInfo = MtpInitiator.GetObjectInfo, GetObject = MtpInitiator.GetObject,
         SendObjectInfo = MtpInitiator.SendObjectInfo, SendObject = MtpInitiator.SendObject, SendNumOfObject = MtpInitiator.SendNumOfObject,
