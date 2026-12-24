@@ -1504,6 +1504,7 @@ public sealed unsafe partial class VulkanRenderer
         // with pixel interlock a programmable-blending draw of any size reads and writes the surface as a storage image
         // in primitive order, whole (VulkanRenderer.Interlock.cs); the fetch pass below covers the rest
         _fetchSplitSingle = false;
+        _fetchSplitLarge = false;
         byte interlockMask = !drawState.Front.FragmentEnabled || d.FragmentProgram.Info.Program.IsOutputUndefined ? (byte)0 : (byte)(d.FragmentProgram.Blend?.ColorMask ?? 0xF);
         // (in a multisampled scene the draw takes sample interlock instead of the input attachment or the copy)
         bool interlock = !tw1 && fs.Gen.UsesFragColor && !_feedbackUsed && (_multisampled ? _renderTarget != null && _depth != null && !_tw1Active : SingleFetchPossible())
@@ -1511,10 +1512,13 @@ public sealed unsafe partial class VulkanRenderer
         inputFetch &= !interlock;
         // (a program that reads and writes the pixel's words unconverted renders in the fetch pass through the surface's
         // unsigned view: its words come back exact and in primitive order; before, it read a copy taken before the draw)
-        // (a draw of more than FetchSplitMax pieces too: without interlock or rasterization order the pieces are the only
-        // ordered read; the copy from before the draw left every overlapped pixel read once, TestGame fetch_overlap_large)
+        // (a draw of more than FetchSplitMax pieces too, up to FETCH_SPLIT_LARGE_MAX: without interlock or rasterization
+        // order the pieces are the only ordered read; the copy from before the draw left every overlapped pixel read
+        // once, TestGame fetch_overlap_large; past FETCH_SPLIT_LARGE_MAX the draw reads the copy, as before past 256)
         bool singleFetch = !interlock && !inputFetch && !tw1 && fs.Gen.UsesFragColor && (fs.Gen.RawColorBits == 0 || RawSingleFetch(fs.Gen)) && SingleFetchPossible()
-            && (FetchLarge || FetchSplitDraw(d, topology, int.MaxValue));
+            && (FetchLarge || FetchSplitDraw(d, topology, FETCH_SPLIT_LARGE_MAX));
+        bool singleLarge = !singleFetch && _fetchSplitLarge;
+        _fetchSplitLarge = false;
         // a draw that renders in a fetch pass without reading the colour: it reads the scene's depth in place, or the
         // scene's open fetch pass takes it instead of ending (VITASHARP_FETCH_PASS_JOIN)
         bool passDraw = !interlock && (singleFetch || _feedbackUsed
@@ -1524,10 +1528,19 @@ public sealed unsafe partial class VulkanRenderer
         // (VITASHARP_MSAA_FETCH=copy): drawn piece by piece, each piece reading a new copy (what the earlier pieces drew)
         bool copySplit = _multisampled && !interlock && !inputFetch && !tw1 && fs.Gen.UsesFragColor && fs.Gen.RawColorBits == 0 && FetchSplitDraw(d, topology, FetchSplitMax);
         // a multisampled draw that reads the attachment itself: in pieces with barriers between them, unless the
-        // device orders the reads (rasterization-order access); any number of pieces, as the one-sample fetch pass
-        bool inputSplit = inputFetch && !_core.RasterizationOrderColor && FetchSplitDraw(d, topology, int.MaxValue);
+        // device orders the reads (rasterization-order access); up to FETCH_SPLIT_LARGE_MAX pieces, as the one-sample
+        // fetch pass (past it the draw is drawn whole, as before past 256)
+        bool inputSplit = inputFetch && !_core.RasterizationOrderColor && FetchSplitDraw(d, topology, FETCH_SPLIT_LARGE_MAX);
+        bool inputLarge = inputFetch && !inputSplit && _fetchSplitLarge;
         if (fs.Gen.UsesFragColor)
         {
+            if ((singleLarge || inputLarge) && TracingThisFrame)
+            {
+                // F8 draws.txt: too many pieces for the split: the draw reads the copy from before it (one sample) or
+                // the attachment without order (multisampled)
+                TraceLine(FetchPiecesLine(NextDrawId - 1, FETCH_SPLIT_LARGE_MAX + 1, inputLarge));
+            }
+
             // F8 targets.txt: the path this draw reads the colour through (VulkanRenderer.ColourReadPath.cs); one
             // primitive alone reads nothing of its own draw
             bool ordered = singleFetch || copySplit || (inputFetch && (_core.RasterizationOrderColor || inputSplit)) || _fetchSplitSingle;
@@ -2074,14 +2087,33 @@ public sealed unsafe partial class VulkanRenderer
     /// <summary>VITASHARP_FETCH_SPLIT=0 disables the piece-by-piece split of programmable-blending draws.</summary>
     private static readonly bool s_fetchSplit = Environment.GetEnvironmentVariable(EnvVars.FetchSplit)?.Trim() != "0";
     /// <summary>Largest programmable-blending draw drawn piece by piece through copies (VITASHARP_MSAA_FETCH=copy: each
-    /// piece costs a copy of the samples); the input-attachment paths (a barrier per piece) split draws of any size.</summary>
+    /// piece costs a copy of the samples); the input-attachment paths (a barrier per piece) go up to
+    /// <see cref="FETCH_SPLIT_LARGE_MAX"/>.</summary>
     private const int FetchSplitMax = 256;
+
+    /// <summary>
+    /// Largest programmable-blending draw drawn piece by piece through input attachments (the one-sample fetch pass and
+    /// the multisampled input attachment), on devices without interlock or rasterization-order access. Each piece costs
+    /// a barrier per band of the region clip, and on a tiler (the Mali-G57 of the phone) every barrier is a flush of the
+    /// tile, so the cap stays: high enough for the TestGame's gfx/fetch_overlap_large (300 overlapping triangles in one
+    /// draw, read wrong from the copy past the old cap of 256), low enough that a draw of thousands of triangles keeps
+    /// the copy from before the draw (one copy instead of thousands of barriers), as every draw past 256 did before.
+    /// </summary>
+    private const int FETCH_SPLIT_LARGE_MAX = 1024;
+
     private long _statFetchSplitDraws;
     private readonly List<(uint First, uint Count)> _fetchPieces = new();
 
-    /// <summary>F8 draws.txt line of a draw drawn piece by piece: its pieces, and "large" past <see cref="FetchSplitMax"/>.</summary>
-    internal static string FetchPiecesLine(int drawId, int pieces) =>
-        $"[fetch] id={drawId} pieces={pieces}{(pieces > FetchSplitMax ? $" (large: past {FetchSplitMax}, a barrier between every two)" : "")}";
+    /// <summary>The last <see cref="FetchSplitDraw"/> found more pieces than its maximum (not split for that).</summary>
+    private bool _fetchSplitLarge;
+
+    /// <summary>F8 draws.txt line of a programmable-blending draw drawn piece by piece: its pieces, and "large" past
+    /// <see cref="FetchSplitMax"/>; past <see cref="FETCH_SPLIT_LARGE_MAX"/> (not split) the path it takes instead: the
+    /// copy from before the draw, or the multisampled attachment read whole (<paramref name="inputAttachment"/>).</summary>
+    internal static string FetchPiecesLine(int drawId, int pieces, bool inputAttachment = false) =>
+        pieces > FETCH_SPLIT_LARGE_MAX
+            ? $"[fetch] id={drawId} pieces={pieces}+ (large: past {FETCH_SPLIT_LARGE_MAX}, {(inputAttachment ? "whole, unordered" : "copy")})"
+            : $"[fetch] id={drawId} pieces={pieces}{(pieces > FetchSplitMax ? $" (large: past {FetchSplitMax}, a barrier between every two)" : "")}";
 
     /// <summary>
     /// Splits a programmable-blending draw into pieces drawn one by one with a barrier in between (false = draw it
@@ -2106,6 +2138,8 @@ public sealed unsafe partial class VulkanRenderer
         bool split = Core.Gpu.FetchSplit.Pieces(raw, d.Index32, topology == PrimitiveTopology.TriangleStrip, _fetchPieces, max);
         // not split for having at most one piece (not for having too many): nothing of the draw overlaps
         _fetchSplitSingle = !split && _fetchPieces.Count <= 1;
+        // (Pieces stops at the piece past max: max pieces found and not split = more than max)
+        _fetchSplitLarge = !split && max > 1 && _fetchPieces.Count == max;
         return split;
     }
 
