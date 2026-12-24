@@ -46,6 +46,13 @@ public sealed partial class SystemPower : IDisposable
     /// <summary>The panel is lit. Off: a dark screen, no buttons and no touch for anyone; the programs go on.</summary>
     public bool DisplayOn { get; private set; } = true;
 
+    /// <summary>The panel shows a picture: the display is on and the system is not in standby (the console's standby
+    /// turns the panel off with everything else).</summary>
+    public bool PanelLit => DisplayOn && !Suspended;
+
+    /// <summary>Raised when standby darkens the panel (before the emulation stops) and when its end lights it again.</summary>
+    public event Action? PanelChanged;
+
     /// <summary>Who turned the display on or off last ("boot" before anyone did).</summary>
     public string DisplaySetBy { get; private set; } = "boot";
 
@@ -130,14 +137,32 @@ public sealed partial class SystemPower : IDisposable
     /// <summary>Whether the firmware's shell runs (the system sets it when it starts the poller; a test sets it).</summary>
     public Func<bool>? ShellRunning { get; set; }
 
+    /// <summary>The volume buttons where the shell does not run (the shell's own reading of them,
+    /// <see cref="SystemVolumeKeys"/>).</summary>
+    public SystemVolumeKeys VolumeKeys { get; } = new();
+
+    /// <summary>Raised with what the volume buttons asked for while the firmware's shell does not run (the system then
+    /// does what the shell does on the console: <see cref="VitaSystem.OnVolumeKey"/>).</summary>
+    public event Action<VolumeKeyAction>? VolumeKeyPressed;
+
+    /// <summary>Whether the sound is muted, for the volume buttons' mute (the system sets it; a test may).</summary>
+    public Func<bool>? Muted { get; set; }
+
     /// <summary>One sample of the host's buttons (the poller's, or a test's with its own clock). The host's POWER key
-    /// reaches the button thread only while the firmware's shell runs (its display off, power menu and power off); a
-    /// game booted on its own keeps the key without effect, so a press never suspends it nor a hold ends it.</summary>
+    /// reaches the button thread in every mode, as the console's does: with the firmware's shell running, the shell's
+    /// power switch mode decides (display off, its power menu); a game booted on its own gets the kernel's own (a press
+    /// puts the system in standby, the next press brings it back where it was; held until the kernel's power off, the
+    /// session ends). Without the shell the volume buttons are read here as the shell reads them
+    /// (<see cref="VolumeKeyPressed"/>); with it, the shell reads them itself (Ctrl).</summary>
     public void OnHostButtons(VitaButtons buttons, long nowUs)
     {
-        if ((buttons & VitaButtons.PowerButton) != 0 && ShellRunning?.Invoke() != true)
+        if (ShellRunning?.Invoke() != true && !Suspended && DisplayOn)
         {
-            buttons &= ~VitaButtons.PowerButton;
+            VolumeKeyAction action = VolumeKeys.Update(buttons, nowUs, Muted?.Invoke() == true);
+            if (action != VolumeKeyAction.None)
+            {
+                VolumeKeyPressed?.Invoke(action);
+            }
         }
 
         OnButtons(buttons, nowUs);
@@ -273,6 +298,7 @@ public sealed partial class SystemPower : IDisposable
             Suspended = true;
         }
         Log.Info("[power] standby");
+        PanelChanged?.Invoke();
         EmulationPause.Pause(StandbyReason, @internal: true);
         StandbyChanged?.Invoke(true);
     }
@@ -291,6 +317,7 @@ public sealed partial class SystemPower : IDisposable
         }
         Log.Info("[power] resume from standby");
         EmulationPause.Resume(StandbyReason);
+        PanelChanged?.Invoke();
         Callbacks.Post(PowerEvents.SystemSuspend, PowerEvents.SystemResuming, 0);
         SetDisplay(true, "the end of standby"); // it may have been off before (0x8100181C)
         Tick(0, "the end of standby", systemOnly: true);

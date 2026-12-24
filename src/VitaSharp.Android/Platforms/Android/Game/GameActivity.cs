@@ -59,7 +59,7 @@ public sealed partial class GameActivity : Activity, ISurfaceHolderCallback, Inp
     AndroidVulkanSurface? _surface;
     SurfaceView? _view;
     OnScreenControlsView? _controls;
-    TextView? _fps, _toast;
+    TextView? _fps, _toast, _volumeBar;
     // the pause chip over the top centre (the Vita's status bar): it hides while the screen is left alone
     TextView? _pauseChip;
     TextView? _controlsChip;
@@ -268,6 +268,13 @@ public sealed partial class GameActivity : Activity, ISurfaceHolderCallback, Inp
             TopMargin = Dp(12),
             RightMargin = Dp(96)
         });
+        // the system's volume bar (a game without the shell: VitaSystem.SystemVolume.cs), at the top of the screen
+        _volumeBar = Chip("", 14);
+        _volumeBar.Visibility = ViewStates.Gone;
+        root.AddView(_volumeBar, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent, GravityFlags.Top | GravityFlags.CenterHorizontal)
+        {
+            TopMargin = Dp(12)
+        });
         // the loading screen from the tap on, over everything until the game is ready (GameActivity.LoadingScreen.cs)
         AddLoadingScreen(root, game);
         SetContentView(root);
@@ -369,6 +376,7 @@ public sealed partial class GameActivity : Activity, ISurfaceHolderCallback, Inp
         _displayTuning = GameDisplayTuning.Start(this, _view!, _session.Performance);
         _session.Performance.HeatNoticeDue += OnHeatNoticeDue;
         _session.TrophyUnlocked += e => RunOnUiThread(() => ShowTrophy(e));
+        _session.VolumeIndicatorChanged += indicator => RunOnUiThread(() => ShowVolumeBar(indicator));
         // "Gravar tudo": started, saving, saved (with the folder), failed
         _session.CaptureStatus += s => RunOnUiThread(() => Toast.MakeText(this, s, ToastLength.Long)?.Show());
         // games ask for text through the IME dialog / SceIme: an Android text field with the system soft keyboard
@@ -951,6 +959,17 @@ public sealed partial class GameActivity : Activity, ISurfaceHolderCallback, Inp
             _logTime = now;
         }
         _fps.Visibility = _session.Settings.ShowFps || _session.Paused ? ViewStates.Visible : ViewStates.Invisible;
+    }
+
+    void ShowVolumeBar(VitaSharp.Core.Kernel.SystemVolumeIndicator indicator)
+    {
+        if (_volumeBar == null)
+        {
+            return;
+        }
+
+        _volumeBar.Text = indicator.BarText();
+        _volumeBar.Visibility = indicator.Visible ? ViewStates.Visible : ViewStates.Gone;
     }
 
     void ShowTrophy(TrophyUnlockedEvent e)

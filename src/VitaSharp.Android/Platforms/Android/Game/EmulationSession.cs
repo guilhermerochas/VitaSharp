@@ -68,6 +68,10 @@ public sealed partial class EmulationSession : IDisposable
     /// <summary>Raised (on an emulator thread) on a trophy unlock.</summary>
     public event Action<TrophyUnlockedEvent>? TrophyUnlocked;
 
+    /// <summary>Raised (on the system buttons' thread) when the system's volume bar opens, changes or closes (a game
+    /// booted without the shell: the system does what the shell does for the volume buttons).</summary>
+    public event Action<VitaSharp.Core.Kernel.SystemVolumeIndicator>? VolumeIndicatorChanged;
+
     public GameEntry Game => _game;
     public EffectiveSettings Settings => _settings;
     public bool Paused { get; private set; }
@@ -154,6 +158,8 @@ public sealed partial class EmulationSession : IDisposable
             Log.Info($"Game exited (0x{status:X}): leaving the game screen");
             Exited?.Invoke();
         };
+        // the system's volume bar (no shell: the system plays the shell's part for the volume buttons)
+        _emu.Vita.VolumeIndicatorChanged += indicator => VolumeIndicatorChanged?.Invoke(indicator);
         // the system turned off (POWER held, the shell's Power Off): the same end of the session
         _emu.Vita.Power.PoweredOff += () =>
         {

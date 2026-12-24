@@ -408,6 +408,7 @@ public static class CaptureContext
             sb.AppendLine($"process memory: pid 0x{p.Pid:X}: main {use.Main >> 10} KB, common dialog {use.Dialog >> 10} KB, contiguous {use.Contiguous >> 10} KB, CDRAM {use.Cdram >> 10} KB");
         }
         sb.AppendLine(vitaSystem.Power.CaptureLine()); // a black picture with the programs running: the display is off
+        sb.AppendLine(vitaSystem.VolumeCaptureLine()); // the level heard, the mute, the volume bar and standby
         sb.AppendLine(Package.MusicLibrary.Describe(emu.Options.FsRoot));
         foreach (string line in Package.MusicImport.Report())
         {

@@ -51,6 +51,15 @@ public sealed class SystemButtonsWithoutShellTests(GuestMemoryFixture fixture) :
         return toUs + Frame;
     }
 
+    /// <summary>The registry of the test's system with the firmware's /CONFIG/SOUND/main_volume key (an int; the
+    /// test folder has no firmware template).</summary>
+    private Registry MainVolumeKey()
+    {
+        Registry registry = Registry.For(_harness.Root);
+        registry.Define("/CONFIG/SOUND/main_volume", Registry.KeyType.Int, 4);
+        return registry;
+    }
+
     private static object? Member(object target, string name) =>
         target.GetType().GetProperty(name, BindingFlags.Public | BindingFlags.Instance)?.GetValue(target);
 
@@ -120,9 +129,10 @@ public sealed class SystemButtonsWithoutShellTests(GuestMemoryFixture fixture) :
     {
         VitaSystem vita = _harness.Emu.Vita;
         SystemPower power = Power(shell: false);
-        Registry registry = Registry.For(_harness.Root);
+        Registry registry = MainVolumeKey();
         registry.SetInt("/CONFIG/SOUND", "main_volume", 9);
-        vita.SetSystemVolume(9, "the test");
+        vita.UseSystemVolumeWithoutShell(_harness.Root); // the boot of a game alone: the registry's 9
+        Assert.Equal(9, vita.SystemVolume);
         long at = Hold(power, VitaButtons.VolumeUp, 0, Frame);
         object? indicator = Member(vita, "VolumeIndicator");
         Assert.NotNull(indicator);
@@ -144,7 +154,7 @@ public sealed class SystemButtonsWithoutShellTests(GuestMemoryFixture fixture) :
     public void ABootWithoutTheShellPlaysAtTheRegistryVolume()
     {
         VitaSystem vita = _harness.Emu.Vita;
-        Registry.For(_harness.Root).SetInt("/CONFIG/SOUND", "main_volume", 8);
+        MainVolumeKey().SetInt("/CONFIG/SOUND", "main_volume", 8);
         MethodInfo? boot = typeof(VitaSystem).GetMethod("UseSystemVolumeWithoutShell");
         Assert.NotNull(boot);
         boot!.Invoke(vita, [_harness.Root]);
@@ -213,6 +223,34 @@ public sealed class SystemButtonsWithoutShellTests(GuestMemoryFixture fixture) :
         input.Pad = new ControllerState { Buttons = VitaButtons.PowerButton | VitaButtons.VolumeUp | VitaButtons.VolumeDown | VitaButtons.Square, Lx = 128, Ly = 128, Rx = 128, Ry = 128 };
         Assert.Equal(1, Call(ctrl, "sceCtrlPeekBufferPositive", 0, buffer, 1u));
         Assert.Equal((uint)VitaButtons.Square, GuestMemory.R32(buffer + 8));
+    }
+
+    [Fact]
+    public void TheCaptureSaysTheVolumeTheBarAndStandby()
+    {
+        VitaSystem vita = _harness.Emu.Vita;
+        SystemPower power = Power(shell: false);
+        vita.UseSystemVolumeWithoutShell(_harness.Root);
+        Hold(power, VitaButtons.VolumeDown, 0, Frame);
+        string line = vita.VolumeCaptureLine();
+        Assert.Contains($"volume: {vita.SystemVolume}/30", line);
+        Assert.Contains("bar open", line);
+        Assert.Contains("buttons handled by the system (no shell)", line);
+        Assert.Contains("standby no", line);
+        Hold(power, VitaButtons.PowerButton, 3 * Second, 3 * Second + Second / 4);
+        Assert.Contains("standby yes", vita.VolumeCaptureLine());
+    }
+
+    [Fact]
+    public void TheBarTextHasTheThirtyStepsAndTheNumber()
+    {
+        string text = new SystemVolumeIndicator(true, 12, false).BarText();
+        Assert.Equal(12, text.Count(c => c == '\u25AE'));
+        Assert.Equal(18, text.Count(c => c == '\u25AF'));
+        Assert.EndsWith(" 12", text);
+        string muted = new SystemVolumeIndicator(true, 12, true).BarText();
+        Assert.Equal(0, muted.Count(c => c == '\u25AE'));
+        Assert.EndsWith(" 0", muted);
     }
 
     private sealed class ScriptedInput : IInputBackend

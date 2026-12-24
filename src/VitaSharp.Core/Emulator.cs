@@ -250,6 +250,11 @@ public sealed partial class Emulator : IDisposable
         Vita = new VitaSystem();
         // the display went off or on: what is in front is shown again, dark or lit, even if it flips no more frames
         Vita.Power.DisplayChanged += _ => Vita.Foreground?.OnForeground();
+        // standby darkens the panel and its end lights it again (the emulation is paused meanwhile: nothing flips)
+        Vita.Power.PanelChanged += () => Vita.Foreground?.OnForeground();
+        // without the shell the system does what the shell does for the volume buttons (VitaSystem.SystemVolume.cs)
+        Vita.Power.VolumeKeyPressed += Vita.OnVolumeKey;
+        Vita.Power.Muted = () => Vita.SystemMuted;
         Pid = Vita.Register(this);
         AppId = Vita.RegisterApp(this);
         Vfs = new Vfs(options.FsRoot, options.SaveData, options.Model);
@@ -2910,6 +2915,12 @@ public sealed partial class Emulator : IDisposable
         {
             // the system's POWER button is read from the host's controller from now on, also during standby
             Vita.Power.Start(() => Host.Input, () => Vita.Shell != null);
+            if (!RunsOnSystemCore)
+            {
+                // a title booted on its own: no shell will run, so the system plays its part for the volume buttons
+                // and applies the registry's volume at boot (VitaSystem.SystemVolume.cs)
+                Vita.UseSystemVolumeWithoutShell(Options.FsRoot);
+            }
         }
 
         int priority = (int)(ProcessParamPtrValue(0x14) ?? 0x10000100);

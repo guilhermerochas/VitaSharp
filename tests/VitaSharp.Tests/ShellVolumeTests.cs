@@ -16,7 +16,7 @@ namespace VitaSharp.Tests;
 /// sceAVConfigSetSystemVol, and SceAVConfig sets the audio output's volume. Before this, the shell in the background
 /// read a neutral pad (no volume bar over a game or the initial setup) and the system volume changed nothing heard.
 /// The volume is relative to the one the shell starts with (the codec's step size is not known); the host's POWER key
-/// reaches ScePower only while the shell runs (a game alone keeps the key without effect, as before).
+/// reaches ScePower in every mode (without the shell, the kernel's own power switch mode: SystemButtonsWithoutShellTests).
 /// </summary>
 [Collection("guest")]
 public sealed class ShellVolumeTests(GuestMemoryFixture fixture) : IDisposable

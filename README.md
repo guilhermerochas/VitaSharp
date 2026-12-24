@@ -1,4 +1,4 @@
-<!-- pair: README.pt-BR.md sha256=5e1a1c9d3e9269038a6fd3cc3d2ca3f482095c63ba9affe735a2795f79acbb96 -->
+<!-- pair: README.pt-BR.md sha256=ff93c336038f9dac096c33e34cc1fc77df4338b797f9152d3c1707c82257b158 -->
 <div align="center">
 
 **English** | [Português](README.pt-BR.md)
@@ -293,8 +293,8 @@ bottom button is always Cross) and the gyroscope. Everything can be remapped in 
 | `X` or `Space` / `C` / `Z` / `V` | Cross / Circle / Square / Triangle |
 | `Q` / `E`, `Enter` / `Backspace` | L / R, Start / Select |
 | `Home` | PS button |
-| `End` | POWER button: a press puts the system in standby (the picture stays, with a notice; the next press wakes it and the game gets the power callbacks of a resume), held 2 s opens the system's power menu (with the Vita OS running), held 4 s turns the system off (the session ends) |
-| `Numpad +` / `Numpad -` | Volume + / volume - buttons: with the Vita OS running, the system volume bar changes the volume of the whole audio output (the game never reads these buttons, as on the console) |
+| `End` | POWER button, with or without the Vita OS: a press puts the system in standby (the screen goes dark with a notice, the game pauses and its sound stops; the next press brings it back where it was and the game gets the power callbacks of a resume), held 2 s opens the system's power menu (with the Vita OS running), held 4 s turns the system off (the session ends) |
+| `Numpad +` / `Numpad -` | Volume + / volume - buttons, with or without the Vita OS: each press moves the system volume one of its 30 steps (held: repeats after 0.6 s), the volume bar shows over the game for 2 s, both held mute the sound, and the volume is kept for the next session (the registry's `main_volume`); it changes the whole audio output (the game never reads these buttons, as on the console) |
 | Left / right mouse button | Touch on the front screen / the rear touchpad |
 | `F1` / `Shift+F1` | Next / previous internal resolution while the game runs (1x, 2x, 3x, 4x; this session only, with an on-screen notice) |
 | `F2` / `Shift+F2` | Next / previous frame rate while the game runs (native, locked to 30, locked to 60, unlimited) |
