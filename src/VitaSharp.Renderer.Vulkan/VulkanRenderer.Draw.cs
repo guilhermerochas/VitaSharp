@@ -373,11 +373,15 @@ public sealed unsafe partial class VulkanRenderer
             NoteShaderTime(System.Diagnostics.Stopwatch.GetTimestamp() - t0);
             NoteStallWhat(ShaderName(program, hintKey) + " new (waited for its background translation)", System.Diagnostics.Stopwatch.GetTimestamp() - t0);
             Interlocked.Increment(ref _statAsyncWaited);
+            // shared by the job (translated by it, or only loaded from the pack in a later session): counted on the session
+            // line like a module a worker had already published, so its shaders add up (ShaderSessionTests)
+            Interlocked.Increment(ref _statShaderMemHits);
             return r;
         }
         // a job publishes its module before it leaves the in-flight table: one may have finished since the first lookup
         if (_modules.TryGetValue(key, out cached))
         {
+            Interlocked.Increment(ref _statShaderMemHits);
             return cached;
         }
 
@@ -388,6 +392,7 @@ public sealed unsafe partial class VulkanRenderer
             FrameLedger.AddSince(FrameLedger.Cat.ShaderWait, t0);
             NoteShaderTime(System.Diagnostics.Stopwatch.GetTimestamp() - t0);
             NoteStallWhat(ShaderName(program, hintKey) + " (waited for the program-load prefetch)", System.Diagnostics.Stopwatch.GetTimestamp() - t0);
+            Interlocked.Increment(ref _statShaderMemHits);
             return loaded;
         }
 
