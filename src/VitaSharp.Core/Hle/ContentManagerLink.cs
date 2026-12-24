@@ -288,6 +288,8 @@ internal static class ContentManagerLink
                 break;
             case Event:
                 s_event = $"0x{code:X4}";
+                // the console asks the PC for a list or a file with an event: the log tells each one, as F8 shows it
+                Log.Info($"content manager: event 0x{code:X4} (parameter 0x{Parameter(start, parameters):X})");
                 s_copy.Event(code, Parameter(start, parameters + 4));
                 if (code == CancelTaskEvent)
                 {
