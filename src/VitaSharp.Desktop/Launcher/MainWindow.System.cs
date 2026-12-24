@@ -80,7 +80,8 @@ public sealed partial class MainWindow
         right.Children.Add(_k.Card(new TrophyImportPanel(), 18, new Thickness(18, 14)));
         // side by side when there is room, one column below the other in a narrow window
         page.Children.Add(Kit.Columns(left, right, 900));
-        return new ScrollViewer { Content = page, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
+        // built again in place (F5, back from the Vita system): it stays where it was scrolled
+        return PageScroll(new ScrollViewer { Content = page, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled });
     }
 
     /// <summary>Songs copied into ux0:music: the firmware adds them to its music database when the user asks here. Making
@@ -131,7 +132,8 @@ public sealed partial class MainWindow
         }
 
         VitaSharp.Core.Package.MusicLibrary.Request(Program.FsRoot);
-        Navigate(PageSystem);
+        // the same page built again (the row shows the request): it stays where it was scrolled
+        ShowPage();
     }
 
     Control SettingsPageHost()

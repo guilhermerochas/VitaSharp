@@ -538,6 +538,25 @@ public sealed class Kit
         anchor.LayoutUpdated += OnLayout;
     }
 
+    /// <summary>Gives a scroller built again (a sidebar, a list) the position of the one it replaces once its content is
+    /// laid out (clamped to the end when the new content is shorter).</summary>
+    public static void RestoreOffsetWhenLaidOut(ScrollViewer scroll, Vector offset)
+    {
+        void OnLayout(object? sender, EventArgs e)
+        {
+            if (scroll.Extent.Height <= 0)
+            {
+                return;
+            }
+
+            scroll.LayoutUpdated -= OnLayout;
+            double end = Math.Max(0, scroll.Extent.Height - scroll.Viewport.Height);
+            scroll.Offset = new Vector(offset.X, Math.Min(offset.Y, end));
+        }
+
+        scroll.LayoutUpdated += OnLayout;
+    }
+
     /// <summary>True when <paramref name="control"/> is entirely inside the view of the scroller around it.</summary>
     static bool InScrollerView(Control control)
     {

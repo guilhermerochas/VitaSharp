@@ -55,7 +55,8 @@ public sealed partial class MainWindow
         var left = new DockPanel();
         DockPanel.SetDock(search, Dock.Top);
         left.Children.Add(search);
-        left.Children.Add(new ScrollViewer { Content = list });
+        // the page's main scroller: a game picked in it builds the page again with the list where it was
+        left.Children.Add(PageScroll(new ScrollViewer { Content = list }));
         RebuildTrophyList(list, games, selected.Game);
         cols.Children.Add(left);
         cols.Children.Add(Kit.At(new ScrollViewer { Content = TrophyDetail(selected.Game, selected.Sets).Also(d => d.Margin = new Thickness(0, 0, 0, 24)) }, col: 2));

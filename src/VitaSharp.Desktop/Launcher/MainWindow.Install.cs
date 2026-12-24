@@ -217,7 +217,8 @@ public sealed partial class MainWindow
             }
             page.Children.Add(_k.Card(rows, 18, new Thickness(0, 4)));
         }
-        return new ScrollViewer { Content = page, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
+        // built again at every change of the queue (a click, each progress step): it stays where it was scrolled
+        return PageScroll(new ScrollViewer { Content = page, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled });
     }
 
     Control JobRow(InstallJob j)
