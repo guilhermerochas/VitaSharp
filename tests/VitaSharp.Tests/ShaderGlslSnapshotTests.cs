@@ -59,7 +59,7 @@ public sealed class ShaderGlslSnapshotTests
         ["program inputs options"] = "5C49904DCEAC3A7F",
         ["sequences"] = "A551404A1D6DF43A",
         ["switch helpers"] = "107E7CF664435420",
-        ["texture reads"] = "A73F192A1E554B7A",
+        ["texture reads"] = "404BE9771AF2A15E",
         ["version cases"] = "6FC4F17ACE325C88",
     };
 

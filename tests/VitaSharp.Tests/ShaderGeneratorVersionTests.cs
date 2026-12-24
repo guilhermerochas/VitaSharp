@@ -20,7 +20,7 @@ namespace VitaSharp.Tests;
 public sealed class ShaderGeneratorVersionTests
 {
     /// <summary>The version the hashes below were recorded with.</summary>
-    private const int RecordedVersion = 45;
+    private const int RecordedVersion = 46;
 
     /// <summary>The <see cref="SpirvHash"/> of <see cref="RecordedVersion"/>, on a PC and without clip distances.</summary>
     private const string RecordedSpirvHash = "190CDCCA22AAA574";

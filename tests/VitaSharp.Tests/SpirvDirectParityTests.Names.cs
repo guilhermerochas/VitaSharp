@@ -72,7 +72,10 @@ public sealed partial class SpirvDirectParityTests
                 for (int mask = 1; mask < 16; mask++)
                 {
                     Val loaded = translator.Load(Operand.Make(0) with { Bank = Bank.FpConstant, Num = number, Type = type }, mask);
-                    yield return ($"constant {number} as {type}, mask {mask}", loaded, IsPlainConstant(loaded));
+                    // a word of the 32-bit table is written by its bits as a float or an int (the text was uintBitsToFloat(..u) and
+                    // int(..u)): never a name; as a uint it is a plain number
+                    bool byItsBits = type is DataType.F32 or DataType.Int32;
+                    yield return ($"constant {number} as {type}, mask {mask}", loaded, !byItsBits && IsPlainConstant(loaded));
                 }
             }
         }
@@ -292,6 +295,13 @@ public sealed partial class SpirvDirectParityTests
         Assert.StartsWith("local", name, StringComparison.Ordinal);
         SpirvInstruction[] results = [.. module.StoresTo("r").Where(store => module.Place(store.Operands[0]) != "r")]; // past the zeros of the whole bank
         Assert.All(results, store => Assert.True(module.RunsBefore(bound, store), "a register is written before its old value is read"));
-        Assert.Contains(results, store => module.Describe(store.Operands[1]).Contains($"{name}.z", StringComparison.Ordinal));
+        // the halves are packed into the words of r through a local of each word: the third component goes into the local of
+        // r0.y (its first half) and that local into r0.y, after the bound value was computed
+        SpirvInstruction third = Assert.Single(module.Find(SpirvOp.Store), store => module.Describe(store.Operands[1]) == $"{name}.z");
+        string half = module.Place(third.Operands[0]);
+        Assert.StartsWith("local", half, StringComparison.Ordinal);
+        SpirvInstruction word = Assert.Single(results, store => module.Describe(store.Operands[1]).Contains($"PackHalf2x16({half[..half.IndexOf('.', StringComparison.Ordinal)]})", StringComparison.Ordinal));
+        Assert.Equal("r[0].y", module.Place(word.Operands[0]));
+        Assert.True(module.RunsBefore(bound, third) && module.RunsBefore(third, word), "the third component is not the bound value's");
     }
 }

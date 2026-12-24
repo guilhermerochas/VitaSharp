@@ -23,10 +23,32 @@ public sealed class DebugOverrideShaderTests(GuestMemoryFixture fx)
     [InlineData("VITASHARP_DEBUG_NAN", "draws")]
     public void TheTranslatorWritesTheDebugModule(string name, string value)
     {
+        // the first texture is unit 0 (the GLSL's ftex0): the read of texture coordinate 0 through it
+        (byte[] plain, byte[] changed) = DebugModule(RendererTextureTests.SamplingFragmentGxp(unit: 0), name, value);
+        Assert.False(plain.AsSpan().SequenceEqual(changed), $"{name}={value} changed nothing");
+    }
+
+    /// <summary>VITASHARP_DEBUG_TEX0 shows texture unit 0: a program that reads only unit 3 keeps its own colour, as the GLSL path
+    /// did (it replaced the colour only where the text read ftex0 at v_TexCoord0).</summary>
+    [Theory]
+    [InlineData("1")]
+    [InlineData("uv")]
+    [InlineData("alpha")]
+    [InlineData("lod")]
+    public void TheFirstTexturePictureLeavesAProgramWithoutUnitZero(string value)
+    {
+        (byte[] plain, byte[] changed) = DebugModule(RendererTextureTests.SamplingFragmentGxp(unit: 3), "VITASHARP_DEBUG_TEX0", value);
+        Assert.True(plain.AsSpan().SequenceEqual(changed), $"VITASHARP_DEBUG_TEX0={value} changed a program that reads unit 3 only");
+    }
+
+    /// <summary>The module of <paramref name="gxp"/> without debug switches and the one <c>shadertest</c> writes with
+    /// <paramref name="name"/>=<paramref name="value"/>.</summary>
+    private (byte[] Plain, byte[] Changed) DebugModule(byte[] gxp, string name, string value)
+    {
         using var h = new HleHarness(fx, "debugshader");
         string programs = Path.Combine(h.Root, "programs");
         Directory.CreateDirectory(programs);
-        var program = new GxpProgram(RendererTextureTests.SamplingFragmentGxp(), 0x81000000);
+        var program = new GxpProgram(gxp, 0x81000000);
         File.WriteAllBytes(Path.Combine(programs, "a.gxp"), program.Data);
         byte[] plain = ShaderGenerator.Generate(program, s_neutral, ShaderGenerator.CaptureDeviceOptions(), spirvDirect: true).Spirv!;
 
@@ -37,7 +59,7 @@ public sealed class DebugOverrideShaderTests(GuestMemoryFixture fx)
         Assert.Contains("modules: 1 by the translator, 0 not translated", run.Output, StringComparison.Ordinal);
         byte[] changed = File.ReadAllBytes(Path.Combine(h.Root, "shadertest", $"{program.Hash:x16}.frag.spv"));
         _ = SpirvReader.Read(changed); // a whole module, not a cut one
-        Assert.False(plain.AsSpan().SequenceEqual(changed), $"{name}={value} changed nothing");
+        return (plain, changed);
     }
 
     /// <summary>A switch of the GLSL path is accepted and the log says it does nothing; values that asked for nothing say nothing.</summary>

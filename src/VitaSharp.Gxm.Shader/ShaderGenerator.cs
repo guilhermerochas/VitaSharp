@@ -419,7 +419,8 @@ public static class ShaderGenerator
     /// Version of the translator output. Persistent shader caches are keyed by it: bump it whenever a change to the
     /// USSE translation or to this generator alters the module (or its metadata) produced for an existing program.
     /// </summary>
-    public const int GeneratorVersion = 45;
+    // 46: the texture reads the translator refused (drawn with the GLSL compiler's module until then) have its own module
+    public const int GeneratorVersion = 46;
 
     /// <summary>Clip distances the generated vertex shaders may write (index 0 the far plane, 1-7 the GXM user clip
     /// planes 0-6): the Vulkan minimum of maxClipDistances.</summary>

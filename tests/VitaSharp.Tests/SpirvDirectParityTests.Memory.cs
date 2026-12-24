@@ -221,15 +221,18 @@ public sealed partial class SpirvDirectParityTests
     {
         const uint BindingDecoration = 33;
         var shared = new List<string>();
-        int bound = 0;
+        var wrong = new List<string>();
         foreach (string name in s_memoryPrograms.Keys)
         {
             GeneratedShader shader = Direct(s_memoryPrograms[name], s_noHints, s_options with { VectorLoads = true });
             Assert.True(shader.Spirv != null, $"{name} not translated: {shader.NoModuleReason}");
-            // the programs of the index registers read constants only: no buffer, no binding
-            if (Operands(shader.Spirv, 71).Any(operands => operands[1] == BindingDecoration))
+            // the programs of the index registers read constants only, and the second buffers (literal, texture, thread) are
+            // no uniform buffer slot: no buffer, no binding; every program of a uniform buffer slot has one
+            bool expected = !name.StartsWith("index", StringComparison.Ordinal) && !name.StartsWith("literal buffer", StringComparison.Ordinal)
+                && name is not ("texture buffer" or "thread buffer");
+            if (Operands(shader.Spirv, 71).Any(operands => operands[1] == BindingDecoration) != expected)
             {
-                bound++;
+                wrong.Add($"{name} (binding expected: {expected})");
             }
 
             string[] repeated = [.. SharedBindings(shader.Spirv)];
@@ -239,7 +242,7 @@ public sealed partial class SpirvDirectParityTests
             }
         }
 
-        Assert.True(bound >= s_memoryPrograms.Keys.Count(name => !name.StartsWith("index", StringComparison.Ordinal)), $"only {bound} modules have bindings");
+        Assert.True(wrong.Count == 0, $"{wrong.Count} modules with bindings where they should not be, or without them: {string.Join("; ", wrong)}");
         Assert.True(shared.Count == 0, $"{shared.Count} modules with two variables on one binding: {string.Join("; ", shared)}");
     }
 
