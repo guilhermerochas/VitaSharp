@@ -3,6 +3,7 @@ using Avalonia.Threading;
 using Avalonia.VisualTree;
 using VitaSharp.Core.Input;
 using VitaSharp.Core.Shell;
+using VitaSharp.Core.Util;
 using VitaSharp.Desktop.Input;
 
 namespace VitaSharp.Desktop.Launcher.Shell;
@@ -70,8 +71,9 @@ public sealed class ShellView : Panel, IDisposable
     {
         CloseLiveArea(sound: false);
         Sound(ShellSoundEffect.Confirm);
-        _liveArea = new LiveAreaView(_visuals, app) { Running = _gameRunning && _runningTitle == app.TitleId };
-        _liveArea.Closed += () => { CloseLiveArea(sound: true); LiveAreaClosed?.Invoke(); };
+        var liveArea = new LiveAreaView(_visuals, app) { Running = _gameRunning && _runningTitle == app.TitleId };
+        _liveArea = liveArea;
+        liveArea.Closed += () => NotifyLiveAreaClosed(liveArea.CloseVia);
         _liveArea.Started += a => { Sound(ShellSoundEffect.Confirm); LaunchRequested?.Invoke(a); };
         Children.Add(_liveArea);
         _liveArea.Focus();
@@ -92,6 +94,46 @@ public sealed class ShellView : Panel, IDisposable
         Children.Remove(_liveArea);
         _liveArea = null;
         _home.Focus();
+    }
+
+    /// <summary>Circle (East): closes the open LiveArea, back to the home screen, the way Back and Esc do.</summary>
+    internal void PressCircle()
+    {
+        if (_liveArea != null)
+        {
+            NotifyLiveAreaClosed("pad-circle");
+        }
+    }
+
+    /// <summary>True while the launcher shows this shell in its overlay (only for the log line).</summary>
+    internal bool InOverlay { get; set; }
+
+    /// <summary>The one place a LiveArea is closed by the user: Back, Esc or the controller's Circle (<paramref name="via"/>
+    /// says which, for the log and the F8 capture). Sound, removal, then <see cref="LiveAreaClosed"/>, once.</summary>
+    void NotifyLiveAreaClosed(string via)
+    {
+        LogLiveAreaClosed(via);
+        CloseLiveArea(sound: true);
+        LiveAreaClosed?.Invoke();
+    }
+
+    /// <summary>The launcher takes its overlay down (its Esc, its X button, another page, a launch): the open LiveArea
+    /// closes without sound and without <see cref="LiveAreaClosed"/>, as before; only the log line is new.</summary>
+    internal void CloseLiveAreaFromLauncher(string via)
+    {
+        if (_liveArea == null)
+        {
+            return;
+        }
+
+        LogLiveAreaClosed(via);
+        CloseLiveArea(sound: false);
+    }
+
+    void LogLiveAreaClosed(string via)
+    {
+        string titleId = _liveArea?.App.TitleId ?? "";
+        Log.Info($"shell: LiveArea closed via={via} app={titleId} overlay={InOverlay}");
     }
 
     /// <summary>A game started or stopped: BGM and controller polling pause while it runs.</summary>
@@ -224,9 +266,9 @@ public sealed class ShellView : Panel, IDisposable
                 _home.Activate();
             }
         }
-        if (Pressed(PadButton.East) && _liveArea != null)
+        if (Pressed(PadButton.East))
         {
-            CloseLiveArea(sound: true);
+            PressCircle();
         }
 
         if (_liveArea == null)

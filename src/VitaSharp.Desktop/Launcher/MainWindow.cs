@@ -80,6 +80,8 @@ public sealed partial class MainWindow : Window
     internal bool IsRunning => _running != null;
     internal Process? RunningProcessForTests => _running;
     internal void OpenLiveAreaForTests(GameEntry g) => OpenLiveArea(g);
+    internal bool LiveAreaOverlayVisibleForTests => _overlay.IsVisible;
+    internal Button? LiveAreaOverlayCloseButtonForTests => _overlay.Children.OfType<Button>().FirstOrDefault();
     /// <summary>Opens the game page's "Pastas" menu (ui-render).</summary>
     internal void ShowGameFoldersForTests()
     {
@@ -213,7 +215,7 @@ public sealed partial class MainWindow : Window
 
     void ShowPage()
     {
-        CloseOverlay();
+        CloseOverlay("page");
         ClearListItems();
         _pageScroll = null;
         if (_page == PageGame && _pageGame != null && !_all.Any(g => g.TitleId == _pageGame.TitleId))
@@ -489,7 +491,7 @@ public sealed partial class MainWindow : Window
         }
         else if (e.KeyModifiers == KeyModifiers.None && e.Key == Key.Escape && _overlay.IsVisible)
         {
-            CloseOverlay();
+            CloseOverlay("overlay-esc");
             e.Handled = true;
         }
         else if (e.KeyModifiers == KeyModifiers.None && e.Key == Key.Escape && _page == PageGame)
@@ -666,7 +668,7 @@ public sealed partial class MainWindow : Window
             SetStatus(S.AlreadyRunning(_runningTitle ?? ""));
             return;
         }
-        CloseOverlay();
+        CloseOverlay("launch");
         var exe = Environment.ProcessPath!;
         var psi = new ProcessStartInfo(exe)
         {
@@ -991,7 +993,7 @@ public sealed partial class MainWindow : Window
         {
             if (_overlay.IsVisible)
             {
-                CloseOverlay();
+                CloseOverlay("shell");
             }
         };
         _shell.SetApps(_all);
@@ -1036,7 +1038,7 @@ public sealed partial class MainWindow : Window
             BorderThickness = new Thickness(1),
             BoxShadow = BoxShadows.Parse("0 24 60 0 #66000000"),
         };
-        var close = _k.Secondary("", "x", CloseOverlay, 40);
+        var close = _k.Secondary("", "x", () => CloseOverlay("overlay-x"), 40);
         close.HorizontalAlignment = HorizontalAlignment.Right;
         close.VerticalAlignment = VerticalAlignment.Top;
         close.Margin = new Thickness(0, 16, 16, 0);
@@ -1044,10 +1046,13 @@ public sealed partial class MainWindow : Window
         _overlay.Children.Add(close);
         _overlay.IsVisible = true;
         shell.IsVisible = true;
+        shell.InOverlay = true;
         shell.OpenLiveArea(ShellAppOf(g));
     }
 
-    void CloseOverlay()
+    /// <summary>Takes the LiveArea overlay down; <paramref name="via"/> (overlay-esc, overlay-x, page, launch, shell) is
+    /// the log line's "how" when a LiveArea was still open in it.</summary>
+    void CloseOverlay(string via)
     {
         if (!_overlay.IsVisible)
         {
@@ -1057,9 +1062,11 @@ public sealed partial class MainWindow : Window
         _overlay.IsVisible = false;
         if (_shell != null && _shell.Parent is Control parent && parent.Parent == _overlay)
         {
-            _shell.CloseLiveArea(sound: false);
+            _shell.CloseLiveAreaFromLauncher(via);
             Detach(_shell);
         }
+
+        _shell?.InOverlay = false;
         _overlay.Children.Clear();
         if (_page == PageLibrary && _settings.View == LauncherSettings.ViewHome)
         {
