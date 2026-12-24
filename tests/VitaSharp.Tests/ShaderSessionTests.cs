@@ -45,18 +45,28 @@ public sealed partial class ShaderSessionTests(GuestMemoryFixture fx)
         (int)typeof(VulkanRenderer).GetField(field, BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(r)!;
 
     /// <summary>One session of <paramref name="title"/> on <paramref name="cache"/>: begin the title, optionally load the
-    /// shader cache before the game (or wait until the boot rebuild has queued its work), then draw.</summary>
-    private void Session(string cache, string title, bool async, bool loadBeforeStart, bool waitForRebuild = false)
+    /// shader cache before the game (or wait until the boot rebuild has queued its work), then draw. Returns the
+    /// pipelines the GPU thread compiled itself.</summary>
+    /// <param name="holdWorkers">the shader workers take no job until the draws are done: every draw that needs a queued
+    /// shader runs its job itself (<see cref="VulkanRenderer"/>'s ShaderJob.RunOrWait); the pipelines are built on the
+    /// GPU thread (no worker would build them)</param>
+    private int Session(string cache, string title, bool async, bool loadBeforeStart, bool waitForRebuild = false, bool holdWorkers = false)
     {
         using var h = new HleHarness(fx, "shadersession");
+        using var workersHeld = new ManualResetEventSlim(!holdWorkers);
         var renderer = new VulkanRenderer(new VulkanRendererOptions
         {
             VSync = false,
             AsyncShaders = async,
-            AsyncPipelines = async,
+            AsyncPipelines = async && !holdWorkers,
             CompileOnProgramLoad = false,
             ShaderCacheDir = cache,
         });
+        if (holdWorkers)
+        {
+            typeof(VulkanRenderer).GetProperty("TestWorkerGate", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(renderer, workersHeld);
+        }
+
         try
         {
             h.Emu.Gpu.Backend = renderer;
@@ -78,11 +88,14 @@ public sealed partial class ShaderSessionTests(GuestMemoryFixture fx)
             workload.Run(16);
             workload.RunFetch();
             h.Emu.Gpu.WaitIdle();
+            workersHeld.Set();
             Assert.True(renderer.WaitForBackgroundCompiles(CancellationToken.None));
             workload.Terminate();
+            return Stat(renderer, "_statGpuPipelines");
         }
         finally
         {
+            workersHeld.Set();
             h.Emu.Gpu.WaitIdle();
             h.Emu.Gpu.Backend = null;
             renderer.Dispose();
@@ -174,6 +187,71 @@ public sealed partial class ShaderSessionTests(GuestMemoryFixture fx)
         Assert.True(second.Translated == 0 && second.GpuThread == 0 && second.Workers == 0, "second session: " + second.Text);
         Assert.True(second.FromCache + second.Prewarmed >= first.GpuThread + first.Workers, "second session: " + second.Text);
         Assert.Contains("worst 0.00 ms; 0 translated on the GPU thread, 0 by the shader workers", second.Text);
+    }
+
+    [GeneratedRegex(@"(\d+) waited for by the GPU thread")]
+    private static partial Regex WaitedForByTheGpuThread();
+
+    /// <summary>A draw that reaches a shader whose queued job no worker took yet runs the job itself (in session 2 the
+    /// job only loads the shader from the pack): the line counts that shader like one a worker had already published,
+    /// so its shaders add up to those of the first session, and nothing is translated.</summary>
+    [SoftwareVulkanFact]
+    public void ADrawThatRunsAQueuedJobCountsItsShader()
+    {
+        using IDisposable driver = SoftwareVulkan.Use();
+        const string Title = "PCSA00094";
+        List<string> lines = Run(cache =>
+        {
+            Session(cache, Title, async: true, loadBeforeStart: false);
+            // nothing to prewarm: every shader of session 2 reaches the GPU thread through a draw
+            File.Delete(Path.Combine(TitleDir(cache, Title), "pipelines.list"));
+            Session(cache, Title, async: true, loadBeforeStart: false, holdWorkers: true);
+        });
+        List<string> sessions = lines.Where(line => line.Contains($"[shadercache] session {Title}:", StringComparison.Ordinal)).ToList();
+        Assert.Equal(2, sessions.Count);
+        SessionLine first = Parse([sessions[0]], Title);
+        SessionLine second = Parse([sessions[1]], Title);
+        Match waited = WaitedForByTheGpuThread().Match(second.Text);
+        Assert.True(waited.Success && Int(waited, 1) > 0, "no draw ran a queued job: " + second.Text);
+        Assert.True(second.Translated == 0 && second.GpuThread == 0 && second.Workers == 0, "second session: " + second.Text);
+        Assert.True(second.FromCache + second.Translated + second.Prewarmed >= first.GpuThread + first.Workers,
+            $"{first.GpuThread + first.Workers} shaders in the first session; second session: " + second.Text);
+    }
+
+    /// <summary>With the shader cache loaded before the game ("Carregar o cache de shaders antes de jogar"), session 2
+    /// translates nothing and builds no pipeline on the GPU thread: nothing is prepared in the middle of a frame. On a
+    /// failure the detailed log (on here) says, for each pipeline the GPU thread built, what the workers had predicted
+    /// for its fragment program and which key fields differ.</summary>
+    [SoftwareVulkanFact]
+    public void WithTheCacheLoadedBeforeTheGameTheSecondSessionBuildsNothingOnTheGpuThread()
+    {
+        using IDisposable driver = SoftwareVulkan.Use();
+        const string Title = "PCSA00095";
+        int gpuThreadPipelines = -1;
+        List<string> lines;
+        DebugMode.CaptureStarted();
+        try
+        {
+            lines = Run(cache =>
+            {
+                Session(cache, Title, async: true, loadBeforeStart: true);
+                gpuThreadPipelines = Session(cache, Title, async: true, loadBeforeStart: true);
+            });
+        }
+        finally
+        {
+            DebugMode.CaptureStopped();
+        }
+
+        List<string> sessions = lines.Where(line => line.Contains($"[shadercache] session {Title}:", StringComparison.Ordinal)).ToList();
+        Assert.Equal(2, sessions.Count);
+        SessionLine second = Parse([sessions[1]], Title);
+        Assert.True(second.Translated == 0 && second.GpuThread == 0 && second.Workers == 0, "second session: " + second.Text);
+        int secondStart = lines.IndexOf(sessions[0]);
+        Assert.True(gpuThreadPipelines == 0,
+            $"{gpuThreadPipelines} pipelines compiled on the GPU thread in session 2: "
+            + string.Join(" | ", lines.Skip(secondStart).Where(line => line.Contains("pipeline built on the GPU thread", StringComparison.Ordinal) || line.Contains("reached a pipeline the GPU thread built", StringComparison.Ordinal)))
+            + " | " + second.Text);
     }
 
     /// <summary>With an incomplete cache the translator is warmed up before the game's first draw, as with a complete
