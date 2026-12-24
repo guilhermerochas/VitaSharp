@@ -229,6 +229,54 @@ public sealed class ShellVolumeTests(GuestMemoryFixture fixture) : IDisposable
         Assert.True(power.DisplayOn);
     }
 
+    /// <summary>The shell's mute (both volume buttons held over 0.8 s: shell.self FUN_8114547a calls
+    /// sceAVConfigMuteOn) silences the output: SceAVConfig 3.74 (0x8100211c) sends the worker event 4, which sets its
+    /// muted flag (DAT_81007100) and mutes the codec; sceAVConfigGetVolCtrlEnable returns that flag as its 2nd value (the
+    /// shell's bar shows the mute from it); the shell's next press sets the same volume again
+    /// (sceAVConfigSetSystemVol), which brings the sound back. Before, the mute was only counted: the game kept playing.</summary>
+    [Fact]
+    public void TheShellsMuteSilencesTheOutputUntilTheNextVolumeSet()
+    {
+        ShellAndApplication();
+        VshBridge bridge = _harness.Module<VshBridge>();
+        Assert.Equal(0, Call(bridge, "sceAVConfigSetSystemVol", 20, 0, 0));
+        Assert.True(_harness.Emu.Vita.SystemVolumeGain > 0f);
+        Assert.Equal(0, Call(bridge, "sceAVConfigMuteOn"));
+        Assert.Equal(0f, _harness.Emu.Vita.SystemVolumeGain);
+        uint values = _harness.Alloc(12);
+        Assert.Equal(0, Call(bridge, "sceAVConfigGetVolCtrlEnable", new Ptr<int>(values), new Ptr<int>(values + 4)));
+        Assert.Equal(1u, GuestMemory.R32(values + 4));
+        // the shell's press while muted: the same volume again, the sound back
+        Assert.Equal(0, Call(bridge, "sceAVConfigSetSystemVol", 20, 0, 0));
+        Assert.True(_harness.Emu.Vita.SystemVolumeGain > 0f);
+        Assert.Equal(0, Call(bridge, "sceAVConfigGetVolCtrlEnable", new Ptr<int>(values), new Ptr<int>(values + 4)));
+        Assert.Equal(0u, GuestMemory.R32(values + 4));
+    }
+
+    [Fact]
+    public void ASaveStateKeepsTheMute()
+    {
+        VitaSystem vita = _harness.Emu.Vita;
+        vita.SetSystemVolume(20, "the test");
+        vita.OnVolumeKey(VolumeKeyAction.Mute);
+        Assert.Equal(0f, vita.SystemVolumeGain);
+        var writer = new VitaSharp.Core.SaveState.SnapshotWriter();
+        vita.SaveSystemVolume(writer);
+        var loaded = new VitaSystem();
+        loaded.LoadSystemVolume(writer.Data.ToArray());
+        Assert.True(loaded.SystemMuted);
+        Assert.Equal(0f, loaded.SystemVolumeGain);
+        Assert.Equal(20, loaded.SystemVolume);
+        // a state of a build before the mute was kept (volume and start only): not muted
+        var older = new VitaSharp.Core.SaveState.SnapshotWriter();
+        older.Write(12);
+        older.Write(20);
+        loaded.LoadSystemVolume(older.Data.ToArray());
+        Assert.False(loaded.SystemMuted);
+        Assert.Equal(12, loaded.SystemVolume);
+        Assert.True(loaded.SystemVolumeGain > 0f);
+    }
+
     [Fact]
     public void TheVolumeKeyOfTheShellStepsTheSystemVolume()
     {
