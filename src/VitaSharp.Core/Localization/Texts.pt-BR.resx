@@ -144,6 +144,12 @@
   <data name="Captures" xml:space="preserve">
     <value>Capturas</value>
   </data>
+  <data name="ThemeLinkAlreadyInstalled" xml:space="preserve">
+    <value>O tema {0} já está instalado, a mesma versão com os mesmos arquivos. Baixar e instalar de novo?</value>
+  </data>
+  <data name="ThemeLinkKept" xml:space="preserve">
+    <value>O tema {0} já está instalado: nada foi baixado.</value>
+  </data>
   <data name="ReplaceTheme" xml:space="preserve">
     <value>O tema {0} já está instalado. Trocar?</value>
   </data>
