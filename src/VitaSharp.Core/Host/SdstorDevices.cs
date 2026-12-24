@@ -201,29 +201,30 @@ public static class SdstorDevices
     }
 
     /// <summary>
-    /// The host folder's mount a "sdstor0:" name reaches when no eMMC image backs the device: the internal "user"
-    /// partition is ur0: and "userext" is ux0: (the system keeps ux0: there while its non-volatile data says no
-    /// memory card is in, the emulator's state: the memory card has no device without its image). Only logical
-    /// partitions; null for any other name. The raw side of such a partition is what a format writes
-    /// (vs0:vsh/common/backup_restore.suprx 3.74 formats ur0: and ux0: before a restoration).
+    /// The mount (served from a host folder) a "sdstor0:" name is the raw partition of: the internal "user" partition
+    /// is ur0:; ux0: is the memory card whole ("xmc-...-entire") when <paramref name="cardHoldsUx0"/> (the system's
+    /// non-volatile data says the card holds it, a PS Vita with a memory card), else the internal "userext" (no card).
+    /// Null for any other name. The raw side is what a format writes (vs0:vsh/common/backup_restore.suprx 3.74 formats
+    /// ur0: and ux0: before a restoration, choosing ux0:'s name by that same word).
     /// </summary>
-    public static string? FolderMountOf(string path, HostServices host)
+    public static string? FolderMountOf(string path, bool cardHoldsUx0)
     {
-        if (!IsSdstorPath(path) || host.EmmcImage != null)
+        if (!IsSdstorPath(path))
         {
             return null;
         }
 
         string[] parts = path[DeviceName.Length..].TrimStart('/').Split('-');
-        if (parts.Length != 4 || parts[0] != "int" || parts[1] != "lp" || parts[2] is not ("act" or "ina" or "ign"))
+        if (parts.Length != 4 || parts[2] is not ("act" or "ina" or "ign"))
         {
             return null;
         }
 
-        return parts[3] switch
+        return (parts[0], parts[1], parts[3]) switch
         {
-            "user" => "ur0",
-            "userext" => "ux0",
+            ("int", "lp", "user") => "ur0",
+            ("int", "lp", "userext") when !cardHoldsUx0 => "ux0",
+            ("xmc", "lp" or "pp", "entire") when cardHoldsUx0 => "ux0",
             _ => null,
         };
     }

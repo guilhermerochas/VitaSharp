@@ -19,7 +19,8 @@ public sealed class BlockImage : IDisposable
     public const int SectorSize = 0x200;
 
     private readonly FileStream? _file;
-    private readonly object _lock = new();
+    /// <summary>Guards the file and the written sectors (a blank device locks its shared sectors).</summary>
+    private readonly object _lock;
 
     /// <summary>Where the device's sector 0 is in the file (0, or after a card image's header).</summary>
     private readonly long _dataOffset;
@@ -32,6 +33,7 @@ public sealed class BlockImage : IDisposable
 
     private BlockImage(FileStream file, GameCardImage? card)
     {
+        _lock = new object();
         _file = file;
         Card = card;
         if (card == null)
@@ -46,28 +48,18 @@ public sealed class BlockImage : IDisposable
         _written = [];
     }
 
-    /// <summary>A device of <paramref name="sectorCount"/> sectors that no file backs: it reads as zeros and keeps this
-    /// session's writes (the raw side of a partition served from a host folder).</summary>
-    private BlockImage(long sectorCount)
+    /// <summary>A device of <paramref name="sectorCount"/> sectors that no file backs: it reads as zeros and keeps its
+    /// writes in <paramref name="written"/> (the raw side of a partition served from a host folder).</summary>
+    private BlockImage(long sectorCount, Dictionary<long, byte[]> written)
     {
+        _lock = written;
         _sectorCount = sectorCount;
-        _written = [];
+        _written = written;
     }
 
-    /// <summary>A device of <paramref name="sectorCount"/> sectors that no file backs (zeros, this session's writes).</summary>
-    public static BlockImage Blank(long sectorCount) => new(sectorCount);
-
-    /// <summary>True when a sector was written in this session (a card image or a blank device).</summary>
-    public bool Written
-    {
-        get
-        {
-            lock (_lock)
-            {
-                return _written is { Count: > 0 };
-            }
-        }
-    }
+    /// <summary>A device of <paramref name="sectorCount"/> sectors that no file backs: zeros, and the sectors written to
+    /// it kept in <paramref name="written"/> (by sector number; shared, so another view sees them).</summary>
+    public static BlockImage Blank(long sectorCount, Dictionary<long, byte[]> written) => new(sectorCount, written);
 
     /// <summary>The device's size in sectors (the file's length, whole sectors only; a card image's card).</summary>
     public long SectorCount => _sectorCount;

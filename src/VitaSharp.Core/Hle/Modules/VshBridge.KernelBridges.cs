@@ -146,6 +146,10 @@ public sealed partial class VshBridge
     // ---- SblSs: the NVS area of syscon and the per-console data encryption
     readonly Dictionary<int, byte[]> _nvs = new();
 
+    /// <summary>NVS byte 5, bit 0: the memory card holds ux0: (the shell sets it when it finds the card; backup_restore
+    /// 3.74 reads it to format the card whole, else the internal "userext").</summary>
+    internal bool MemoryCardHoldsUx0 => _nvs.GetValueOrDefault(5) is { Length: > 0 } word && (word[0] & 1) != 0;
+
     /// <summary>(int offset, void *buf, int unk, const opt *8: size &lt;= 0x20): reads bytes of the syscon non-volatile
     /// area; what _vshSblSsSetNvsData wrote comes back, the rest reads as zeros (a factory-fresh area).</summary>
     [Hle]

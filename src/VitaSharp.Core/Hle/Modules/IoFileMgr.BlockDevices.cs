@@ -14,19 +14,46 @@ namespace VitaSharp.Core.Hle.Modules;
 // it write what fits.
 public sealed partial class IoFileMgr
 {
-    /// <summary>The raw side of the partitions served from host folders (ur0:, ux0:), by mount name: a blank device of
-    /// the folder's capacity that keeps what is written to it until the mount comes back.</summary>
-    [SnapshotIgnore] // a format in progress is not kept across a load: its raw writes are dropped, the folder stays
-    readonly Dictionary<string, BlockImage> _folderPartitions = [];
-
-    /// <summary>The partitions served from host folders that the system unmounted (vshIoUmount), by mount name: only
-    /// then is their raw side a device, as a format needs (the shell's checks of the raw names at boot, with everything
-    /// mounted, keep finding no device).</summary>
-    [SnapshotIgnore] // follows the unmount calls of the running format, made again by them
+    /// <summary>The partitions served from host folders (ur0:, ux0:) that the system unmounted (vshIoUmount), by mount
+    /// name: only then is their raw side a device, as a format needs (the shell's checks of the raw names at boot, with
+    /// everything mounted, keep finding no device), and only then does a raw write rewrite the folder.</summary>
+    [SnapshotMissing] // states of builds before it: nothing was unmounted
     readonly HashSet<string> _unmountedFolders = [];
 
-    /// <summary>The window a "sdstor0:" name reaches: a block image's partition, or the raw side of a partition served
-    /// from a host folder (<see cref="SdstorDevices.FolderMountOf"/>); null for no device.</summary>
+    /// <summary>The unmounted partitions whose raw side was written (a new file system): emptied when mounted again.</summary>
+    [SnapshotMissing] // states of builds before it: no format was under way
+    readonly HashSet<string> _rewrittenFolders = [];
+
+    /// <summary>The size in sectors of the raw side of an unmounted folder's partition (the folder's capacity, taken
+    /// once when the raw side is first reached).</summary>
+    [SnapshotMissing] // states of builds before it: no format was under way
+    readonly Dictionary<string, long> _rawFolderSectors = [];
+
+    /// <summary>What was written to the raw side of an unmounted folder's partition with no image behind it: its
+    /// sectors by number (the rest reads as zeros), until the mount comes back.</summary>
+    [SnapshotMissing] // states of builds before it: no format was under way
+    readonly Dictionary<string, Dictionary<long, byte[]>> _rawFolderWrites = [];
+
+    /// <summary>The mount a "sdstor0:" name is the raw side of, while the system has it unmounted, or null. ux0: is on
+    /// the memory card ("xmc-...-entire") or on the internal "userext", as the system's non-volatile data says
+    /// (<see cref="VshBridge.MemoryCardHoldsUx0"/>, the word backup_restore 3.74 reads to choose).</summary>
+    private string? UnmountedFolderOf(string path)
+    {
+        bool cardHoldsUx0 = Emu.Hle.Modules.OfType<VshBridge>().FirstOrDefault()?.MemoryCardHoldsUx0 == true;
+        if (SdstorDevices.FolderMountOf(path, cardHoldsUx0) is not { } mount)
+        {
+            return null;
+        }
+
+        lock (_unmountedFolders)
+        {
+            return _unmountedFolders.Contains(mount) ? mount : null;
+        }
+    }
+
+    /// <summary>The window a "sdstor0:" name reaches: a block image's partition, or the raw side of an unmounted
+    /// partition served from a host folder with no image behind it (a blank device of the folder's capacity keeping
+    /// what is written); null for no device.</summary>
     internal SdstorWindow? ResolveBlock(string path)
     {
         if (SdstorDevices.Resolve(path, Emu.Host) is { } window)
@@ -34,26 +61,41 @@ public sealed partial class IoFileMgr
             return window;
         }
 
-        if (SdstorDevices.FolderMountOf(path, Emu.Host) is not { } mount || Emu.Vfs.Resolve(mount + ":") is not { } folder)
+        if (UnmountedFolderOf(path) is not { } mount || Emu.Vfs.Resolve(mount + ":") is not { } folder)
         {
             return null;
         }
 
-        lock (_folderPartitions)
+        lock (_unmountedFolders)
         {
-            if (!_unmountedFolders.Contains(mount))
+            if (!_rawFolderSectors.TryGetValue(mount, out long sectors))
             {
-                return null;
+                sectors = Math.Max(1, (long)(DeviceCapacity.Of(folder).Total / BlockImage.SectorSize));
+                _rawFolderSectors[mount] = sectors;
             }
 
-            if (!_folderPartitions.TryGetValue(mount, out BlockImage? image))
+            if (!_rawFolderWrites.TryGetValue(mount, out Dictionary<long, byte[]>? written))
             {
-                long sectors = Math.Max(1, (long)(DeviceCapacity.Of(folder).Total / BlockImage.SectorSize));
-                image = BlockImage.Blank(sectors);
-                _folderPartitions[mount] = image;
+                written = [];
+                _rawFolderWrites[mount] = written;
             }
 
-            return new SdstorWindow(image, 0, (ulong)image.SectorCount);
+            return new SdstorWindow(BlockImage.Blank(sectors, written), 0, (ulong)sectors);
+        }
+    }
+
+    /// <summary>A raw write reached <paramref name="path"/>: when it is the raw side of an unmounted folder's partition
+    /// (with or without an image behind it), the folder is rewritten and is emptied at its next mount.</summary>
+    private void NoteRawWrite(string path)
+    {
+        if (UnmountedFolderOf(path) is not { } mount)
+        {
+            return;
+        }
+
+        lock (_unmountedFolders)
+        {
+            _rewrittenFolders.Add(mount);
         }
     }
 
@@ -70,16 +112,15 @@ public sealed partial class IoFileMgr
             return;
         }
 
-        lock (_folderPartitions)
+        lock (_unmountedFolders)
         {
             _unmountedFolders.Remove(mount);
-            if (!_folderPartitions.TryGetValue(mount, out BlockImage? image) || !image.Written)
+            _rawFolderSectors.Remove(mount);
+            _rawFolderWrites.Remove(mount);
+            if (!_rewrittenFolders.Remove(mount))
             {
                 return;
             }
-
-            _folderPartitions.Remove(mount);
-            image.Dispose();
         }
 
         if (Emu.Vfs.Resolve(mount + ":", forWrite: true) is not { } folder || !Directory.Exists(folder))
@@ -92,10 +133,10 @@ public sealed partial class IoFileMgr
     }
 
     /// <summary>
-    /// sceIoDevctl("sdstor0:", 1, name, ..., out 0x10) for the raw side of a partition served from a host folder: the
-    /// partition's geometry as sdstor 3.74 answers it (+0 first sector, +4 sector count; the rest, the device's words
-    /// the formatter does not use, zero). A formatter checks the count against the size a seek to the end gives. Other
-    /// names are left as before (the buffer untouched).
+    /// sceIoDevctl("sdstor0:", 1, name, ..., out 0x10) for a partition a "sdstor0:" name reaches (an image's, or the
+    /// raw side of one served from a host folder): its geometry as sdstor 3.74 answers it (+0 first sector, +4 sector
+    /// count; the rest, the device's words the formatter does not use, zero). A formatter checks the count against the
+    /// size a seek to the end gives. A name that reaches no device leaves the buffer untouched.
     /// </summary>
     private void FolderPartitionGeometry(uint name, uint nameLength, uint buffer, uint bufferLength)
     {
@@ -105,7 +146,7 @@ public sealed partial class IoFileMgr
         }
 
         string path = SdstorDevices.DeviceName + GuestMemory.ReadCString(name, (int)nameLength);
-        if (SdstorDevices.Resolve(path, Emu.Host) != null || ResolveBlock(path) is not { } window)
+        if (ResolveBlock(path) is not { } window)
         {
             return;
         }
@@ -124,7 +165,7 @@ public sealed partial class IoFileMgr
             return;
         }
 
-        lock (_folderPartitions)
+        lock (_unmountedFolders)
         {
             _unmountedFolders.Add(mount);
         }
@@ -215,7 +256,7 @@ public sealed partial class IoFileMgr
     }
 
     /// <summary>Writes to a block device's window at <paramref name="offset"/>: what fits before its end.</summary>
-    private static int BlockWrite(OpenFile file, uint buffer, uint size, long offset)
+    private int BlockWrite(OpenFile file, uint buffer, uint size, long offset)
     {
         SdstorWindow window = file.Block!.Value;
         if (!file.BlockWritable)
@@ -232,13 +273,14 @@ public sealed partial class IoFileMgr
         if (count > 0)
         {
             window.Image.WriteAt(window.Start + offset, GuestMemory.ReadSpan(buffer, count));
+            NoteRawWrite(file.VitaPath);
         }
 
         return count;
     }
 
     /// <summary>sceIoRead/sceIoWrite on a block device: at the file's position, which advances.</summary>
-    private static int BlockTransfer(OpenFile file, uint buffer, uint size, bool write)
+    private int BlockTransfer(OpenFile file, uint buffer, uint size, bool write)
     {
         lock (file)
         {
