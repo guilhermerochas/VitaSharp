@@ -137,6 +137,32 @@ public sealed class SdstorBlockDeviceTests(GuestMemoryFixture fixture) : IDispos
         Assert.Equal(0, Call(Io, "sceIoClose", entire));
     }
 
+    /// <summary>sceIoDevctl("sdstor0:", 1, name, out 0x10) on a partition of an image: its geometry as the partition
+    /// table gives it (+0 the first sector in the device, +4 the sector count, the rest zero), the same window an open
+    /// of the name reads; a name that reaches no device leaves the buffer as it was. With a card image the formatter of a
+    /// restoration (backup_restore 3.74) reads the card whole this way (FolderPartitionFormatTests).</summary>
+    [Fact]
+    public void TheGeometryOfAnImagesPartitionIsItsWindow()
+    {
+        _harness.Emu.Host.EmmcImage = BlockImage.Open(Image("geometry.img", 16, (3, true, 2, 2), (7, true, 8, 4)));
+        uint buffer = _harness.Alloc(0x10);
+        (uint First, uint Count, uint Others) Geometry(string name)
+        {
+            GuestMemory.Fill(buffer, 0xEE, 0x10);
+            uint argument = _harness.Str(name);
+            Assert.Equal(0, Call(Io, "sceIoDevctl", "sdstor0:", 1, argument, (uint)(name.Length + 1), buffer, 0x10u));
+            return (GuestMemory.R32(buffer), GuestMemory.R32(buffer + 4), GuestMemory.R32(buffer + 8) | GuestMemory.R32(buffer + 12));
+        }
+
+        Assert.Equal((8u, 4u, 0u), Geometry("int-lp-ign-user"));
+        Assert.Equal((2u, 2u, 0u), Geometry("int-lp-act-os"));
+        Assert.Equal((0u, 16u, 0u), Geometry("int-lp-act-entire"));
+        int user = Open("sdstor0:int-lp-ign-user", OpenRead);
+        Assert.Equal(4L * 0x200, Seek(user, 0, 2));   // the count is what a seek to the end gives
+        Assert.Equal(0, Call(Io, "sceIoClose", user));
+        Assert.Equal((0xEEEEEEEEu, 0xEEEEEEEEu, 0xEEEEEEEEu), Geometry("xmc-lp-ign-entire"));   // no card image
+    }
+
     [Fact]
     public void ANameWithoutADeviceOrPartitionIsNotFound()
     {
