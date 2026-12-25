@@ -220,6 +220,7 @@ public sealed partial class MainWindow : Window
     /// where it was scrolled instead of jumping back to the top. <see cref="Navigate"/> opens a page at its own place.</summary>
     void ShowPage()
     {
+        _builtInPlace = true;
         string page = _page;
         bool kept = false;
         if (_pageScroll != null && _keptOffset == null && _keptFocus == null)
@@ -236,7 +237,13 @@ public sealed partial class MainWindow : Window
         {
             _keptOffset = null;
         }
+
+        _builtInPlace = false;
     }
+
+    /// <summary>The page is built again where it is (<see cref="ShowPage"/>), not opened: its parts with a place of their
+    /// own (the settings' section, a game's trophies) keep it too.</summary>
+    bool _builtInPlace;
 
     void BuildPage()
     {

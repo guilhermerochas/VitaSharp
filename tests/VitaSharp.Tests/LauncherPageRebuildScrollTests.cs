@@ -21,11 +21,13 @@ public sealed class LauncherPageRebuildScrollTests : IDisposable
 {
     private readonly string _root = Path.Combine(Path.GetTempPath(), "vitasharp-pagescroll-" + Guid.NewGuid().ToString("N"));
     private readonly string? _savedData = Environment.GetEnvironmentVariable(EnvVars.Data);
+    private readonly LanguageScope _language = new();
 
     public void Dispose()
     {
         Environment.SetEnvironmentVariable(EnvVars.Data, _savedData);
         TempFolder.DeleteQuietly(_root);
+        _language.Dispose();
     }
 
     private static void Pump()
@@ -40,6 +42,7 @@ public sealed class LauncherPageRebuildScrollTests : IDisposable
     private LauncherSettings PrepareData(int games, bool trophies = false)
     {
         string data = Path.Combine(_root, "data");
+        Directory.CreateDirectory(data);
         for (int i = 0; i < games; i++)
         {
             string id = $"PCSB{i:D5}";
@@ -256,6 +259,168 @@ public sealed class LauncherPageRebuildScrollTests : IDisposable
             Assert.NotSame(page, after);
             double expected = Math.Min(before, after.Extent.Height - after.Viewport.Height);
             Assert.True(Math.Abs(after.Offset.Y - expected) < 1, $"the system page jumped from {before:0} to {after.Offset.Y:0} (extent {after.Extent.Height}, viewport {after.Viewport.Height})");
+        }
+        finally
+        {
+            main.Close();
+        }
+    }
+
+    /// <summary>The settings' list of options: the scroller of the page's right side.</summary>
+    private static ScrollViewer SettingsList(MainWindow main)
+        => main.SettingsPageForTests!.GetVisualDescendants().OfType<ScrollViewer>().First(s => s.Content is StackPanel { MaxWidth: 900 });
+
+    /// <summary>The button of <paramref name="root"/> with this text.</summary>
+    private static Button ButtonWithText(Visual root, string text)
+        => root.GetVisualDescendants().OfType<Button>().Last(b => b.GetVisualDescendants().OfType<TextBlock>().Any(t => t.Text == text));
+
+    private static void PressF5(MainWindow main)
+    {
+        main.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.F5, Source = main });
+        Pump();
+    }
+
+    /// <summary>The interface language picked in the settings (the launcher is built again in it): the list stays at the
+    /// language's row. Before: back to the top.</summary>
+    [Fact]
+    public void PickingTheLanguageKeepsTheSettingsScrolled()
+    {
+        LauncherSettings settings = PrepareData(1);
+        settings.Language = VitaSharp.Core.Localization.Loc.English;
+        MainWindow main = new(settings) { Width = 1280, Height = 560 };
+        main.Show();
+        try
+        {
+            Pump();
+            main.Navigate(MainWindow.PageSettings);
+            Pump();
+            ScrollViewer list = SettingsList(main);
+            Assert.True(list.Extent.Height - list.Viewport.Height > 400, $"the settings must scroll (extent {list.Extent.Height}, viewport {list.Viewport.Height})");
+            list.Offset = new Vector(0, 200);
+            Pump();
+            SettingsPage page = main.SettingsPageForTests!;
+
+            ButtonWithText(list, S.LanguagePortuguese).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Pump();
+
+            Assert.NotSame(page, main.SettingsPageForTests);
+            Assert.Equal(VitaSharp.Core.Localization.Loc.Portuguese, settings.Language);
+            Assert.True(Math.Abs(SettingsList(main).Offset.Y - 200) < 1, $"the settings jumped from 200 to {SettingsList(main).Offset.Y:0}");
+
+            // a section picked afterwards is still scrolled to
+            main.SettingsPageForTests!.ShowSection(SettingsPage.SectionGeneral);
+            Pump();
+            Assert.Equal(0, SettingsList(main).Offset.Y);
+        }
+        finally
+        {
+            main.Close();
+        }
+    }
+
+    /// <summary>F5 on the settings: the list stays where it was, and the controller page stays open. Before: back to the
+    /// top of the general section in both cases.</summary>
+    [Fact]
+    public void RefreshingTheSettingsKeepsTheirPlace()
+    {
+        LauncherSettings settings = PrepareData(1);
+        MainWindow main = new(settings) { Width = 1280, Height = 560 };
+        main.Show();
+        try
+        {
+            Pump();
+            main.Navigate(MainWindow.PageSettings);
+            Pump();
+            SettingsList(main).Offset = new Vector(0, 300);
+            Pump();
+            PressF5(main);
+            Assert.True(Math.Abs(SettingsList(main).Offset.Y - 300) < 1, $"the settings jumped from 300 to {SettingsList(main).Offset.Y:0}");
+
+            main.SettingsPageForTests!.ShowSection(SettingsPage.SectionControls);
+            Pump();
+            PressF5(main);
+            Assert.True(main.GetVisualDescendants().OfType<ControllerSettingsPanel>().Any(), "the controller page closed");
+
+            // opened again from another page the settings start at the top, as before
+            main.Navigate(MainWindow.PageSystem);
+            Pump();
+            main.Navigate(MainWindow.PageSettings);
+            Pump();
+            Assert.Equal(0, SettingsList(main).Offset.Y);
+        }
+        finally
+        {
+            main.Close();
+        }
+    }
+
+    /// <summary>The filter picked over a game's trophies: they stay where they were scrolled, at most at the end of a
+    /// shorter list; another game's trophies start at the top. Before: always back to the top.</summary>
+    [Fact]
+    public void FilteringTheTrophiesKeepsThemScrolled()
+    {
+        LauncherSettings settings = PrepareData(3, trophies: true);
+        MainWindow main = new(settings) { MinHeight = 0, Width = 1280, Height = 360 };
+        main.Show();
+        try
+        {
+            Pump();
+            main.Navigate(MainWindow.PageTrophies);
+            Pump();
+            ScrollViewer Detail() => main.GetVisualDescendants().OfType<ScrollViewer>().First(s => s.Content is Control content
+                && content.GetVisualDescendants().OfType<TextBlock>().Any(t => t.Text == S.TrophiesMissing(3)));
+            ScrollViewer detail = Detail();
+            double bottom = detail.Extent.Height - detail.Viewport.Height;
+            Assert.True(bottom > 100, $"the trophies must scroll (extent {detail.Extent.Height}, viewport {detail.Viewport.Height})");
+            detail.Offset = new Vector(0, 90);
+            Pump();
+
+            ButtonWithText(detail, S.TrophiesMissing(3)).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Pump();
+            ScrollViewer after = Detail();
+            Assert.NotSame(detail, after);
+            Assert.True(Math.Abs(after.Offset.Y - 90) < 1, $"the trophies jumped from 90 to {after.Offset.Y:0}");
+
+            ButtonWithText(after, S.TrophiesGot(0)).RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); // none: a shorter list
+            Pump();
+            after = Detail();
+            double expected = Math.Min(90, Math.Max(0, after.Extent.Height - after.Viewport.Height));
+            Assert.True(Math.Abs(after.Offset.Y - expected) < 1, $"the shorter list is at {after.Offset.Y:0}, not {expected:0}");
+
+            ButtonWithText(after, S.FilterAllShort).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Pump();
+            Detail().Offset = new Vector(0, 90);
+            Pump();
+            ((StackPanel)TrophyList(main, 3).Content!).Children.OfType<Button>().Last().RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Pump();
+            Assert.Equal(0, Detail().Offset.Y);
+        }
+        finally
+        {
+            main.Close();
+        }
+    }
+
+    /// <summary>F5 on the first page of an empty library (the steps to start) in a low window. Before: back to the
+    /// top.</summary>
+    [Fact]
+    public void RefreshingTheEmptyLibraryKeepsItScrolled()
+    {
+        LauncherSettings settings = PrepareData(0);
+        MainWindow main = new(settings) { MinHeight = 0, Width = 1280, Height = 360 };
+        main.Show();
+        try
+        {
+            Pump();
+            ScrollViewer Welcome() => main.GetVisualDescendants().OfType<ScrollViewer>().First(s => s.Content is Control content
+                && content.GetVisualDescendants().OfType<TextBlock>().Any(t => t.Text == S.Welcome));
+            ScrollViewer page = Welcome();
+            Assert.True(page.Extent.Height - page.Viewport.Height > 100, $"the page must scroll (extent {page.Extent.Height}, viewport {page.Viewport.Height})");
+            page.Offset = new Vector(0, 100);
+            Pump();
+            PressF5(main);
+            Assert.NotSame(page, Welcome());
+            Assert.True(Math.Abs(Welcome().Offset.Y - 100) < 1, $"the first page jumped from 100 to {Welcome().Offset.Y:0}");
         }
         finally
         {

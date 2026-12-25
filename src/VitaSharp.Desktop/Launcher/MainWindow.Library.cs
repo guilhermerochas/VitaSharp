@@ -621,7 +621,7 @@ public sealed partial class MainWindow
             _k.Text(S.EmptyLibrary, 16, FontWeight.SemiBold).Also(t => t.HorizontalAlignment = HorizontalAlignment.Center),
             _k.Text(S.EmptyLibraryText, 13, color: static p => p.Muted).Also(t => t.HorizontalAlignment = HorizontalAlignment.Center));
         page.Children.Add(_k.Dashed(empty, 300).Also(d => d.Margin = new Thickness(0, 24, 0, 0)));
-        return new ScrollViewer { Content = page };
+        return PageScroll(new ScrollViewer { Content = page });
     }
 
     Control Step(int n, string icon, string title, string text, Control action, string? link, bool current)

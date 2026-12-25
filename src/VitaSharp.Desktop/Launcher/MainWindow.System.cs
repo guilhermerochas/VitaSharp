@@ -138,7 +138,20 @@ public sealed partial class MainWindow
 
     Control SettingsPageHost()
     {
+        SettingsPage? before = _builtInPlace ? _settingsPage : null;
+        if (before is { ShowsControls: true } && _contentHost.Child == before)
+        {
+            // the controller page stays as it is: its scrolls, what is not saved yet and its hold on the controllers
+            // (given up when it leaves the window)
+            return before;
+        }
+
         _settingsPage = new SettingsPage(_settings, SaveSettings);
+        if (before != null)
+        {
+            _settingsPage.KeepPlaceOf(before);
+        }
+
         // the palette change re-colours the window; the sidebar's theme control is drawn again with the new choice
         _settingsPage.ThemeChanged += SetTheme;
         _settingsPage.OpenSystem += () => Navigate(PageSystem);
