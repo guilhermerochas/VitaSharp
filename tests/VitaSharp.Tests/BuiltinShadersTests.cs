@@ -4,8 +4,7 @@ using VitaSharp.Renderer.Vulkan;
 namespace VitaSharp.Tests;
 
 /// <summary>
-/// The renderer's own shaders come as SPIR-V embedded in the assembly: each one, at each optimisation level, found by its
-/// name and with the bytes shaderc makes of today's GLSL. A failure here after a change to a built-in shader's GLSL means
+/// The renderer's own shaders come as SPIR-V embedded in the assembly: each one found by its name and with the bytes shaderc makes of today's GLSL. A failure here after a change to a built-in shader's GLSL means
 /// the files must be written again (docs/notes/builtin-shaders.md).
 /// </summary>
 public sealed class BuiltinShadersTests
@@ -14,19 +13,15 @@ public sealed class BuiltinShadersTests
 
     private static string Folder => Path.Combine(TestRepoRoot.Get(), "src", "VitaSharp.Renderer.Vulkan", "Shaders");
 
-    public static TheoryData<BuiltinShaderLevel> Levels => [.. BuiltinShaders.Levels];
-
-    /// <summary>Every shader the renderer can ask for, at every level a setting can ask for, has its module, and the F8
-    /// report's line counts them.</summary>
-    [Theory]
-    [MemberData(nameof(Levels))]
-    public void EveryVariantHasItsModule(BuiltinShaderLevel level)
+    /// <summary>Every shader the renderer can ask for has its module, and the F8 report's line counts them.</summary>
+    [Fact]
+    public void EveryVariantHasItsModule()
     {
         IReadOnlyList<BuiltinShader> variants = [.. BuiltinShaders.Variants()];
         long embedded = BuiltinShaders.Embedded;
         foreach (BuiltinShader shader in variants)
         {
-            Assert.Equal(0x07230203u, BitConverter.ToUInt32(BuiltinShaders.Load(shader, level)));
+            Assert.Equal(0x07230203u, BitConverter.ToUInt32(BuiltinShaders.Load(shader)));
         }
 
         // the totals are the process's: other tests may add to them meanwhile
@@ -41,8 +36,8 @@ public sealed class BuiltinShadersTests
     {
         foreach (BuiltinShader shader in BuiltinShaders.All())
         {
-            byte[] module = BuiltinShaders.Load(shader, BuiltinShaderLevel.Zero);
-            Assert.Equal(module, BuiltinShaders.Load(shader with { Glsl = shader.Glsl + "\n// edited\n" }, BuiltinShaderLevel.Zero));
+            byte[] module = BuiltinShaders.Load(shader);
+            Assert.Equal(module, BuiltinShaders.Load(shader with { Glsl = shader.Glsl + "\n// edited\n" }));
         }
     }
 
@@ -52,9 +47,9 @@ public sealed class BuiltinShadersTests
     {
         BuiltinShader shader = BuiltinShaders.MsaaLoadVertex;
         long missing = BuiltinShaders.Missing;
-        InvalidOperationException name = Assert.Throws<InvalidOperationException>(() => BuiltinShaders.Load(shader with { Name = "absent" }, BuiltinShaderLevel.Zero));
+        InvalidOperationException name = Assert.Throws<InvalidOperationException>(() => BuiltinShaders.Load(shader with { Name = "absent" }));
         Assert.Contains("absent.vert.o0.spv", name.Message, StringComparison.Ordinal);
-        InvalidOperationException stage = Assert.Throws<InvalidOperationException>(() => BuiltinShaders.Load(shader with { Stage = BuiltinShaderStage.Fragment }, BuiltinShaderLevel.Zero));
+        InvalidOperationException stage = Assert.Throws<InvalidOperationException>(() => BuiltinShaders.Load(shader with { Stage = BuiltinShaderStage.Fragment }));
         Assert.Contains("msaa-load.frag.o0.spv", stage.Message, StringComparison.Ordinal);
         Assert.InRange(BuiltinShaders.Missing, missing + 2, long.MaxValue);
     }
@@ -64,30 +59,39 @@ public sealed class BuiltinShadersTests
     [Fact]
     public void ShadersWithTheSameNameAreTheSame()
     {
-        foreach (IGrouping<string, BuiltinShader> sameName in BuiltinShaders.Variants().GroupBy(shader => BuiltinShaders.FileName(shader, BuiltinShaderLevel.Zero)))
+        foreach (IGrouping<string, BuiltinShader> sameName in BuiltinShaders.Variants().GroupBy(shader => BuiltinShaders.FileName(shader)))
         {
             Assert.True(sameName.Distinct().Count() == 1, sameName.Key + " stands for different shaders");
         }
     }
 
     /// <summary>Compiled again now, every variant gives the embedded bytes.</summary>
-    [ShadercTheory]
-    [MemberData(nameof(Levels))]
-    public void TheEmbeddedSpirvIsWhatShadercMakes(BuiltinShaderLevel level)
+    [ShadercFact]
+    public void TheEmbeddedSpirvIsWhatShadercMakes()
     {
-        using var compiler = new GlslCompiler((OptimizationLevel)(int)level);
+        using var compiler = new GlslCompiler(OptimizationLevel.Zero);
         foreach (BuiltinShader shader in BuiltinShaders.All())
         {
             byte[] now = BuiltinShaderModules.Compile(compiler, shader);
-            Assert.True(now.AsSpan().SequenceEqual(BuiltinShaders.Load(shader, level)), BuiltinShaders.FileName(shader, level) + " differs from what shaderc makes now" + WriteAgain);
+            Assert.True(now.AsSpan().SequenceEqual(BuiltinShaders.Load(shader)), BuiltinShaders.FileName(shader) + " differs from what shaderc makes now" + WriteAgain);
         }
+    }
+
+    /// <summary>One module for each shader, without optimisation: another level is a file nothing uses.</summary>
+    [Fact]
+    public void EveryModuleIsOfTheOneLevelInUse()
+    {
+        const string Prefix = "builtin-shaders/";
+        string[] embedded = [.. typeof(BuiltinShaders).Assembly.GetManifestResourceNames().Where(name => name.StartsWith(Prefix, StringComparison.Ordinal)).Select(name => name[Prefix.Length..])];
+        Assert.All(embedded.Concat(Directory.GetFiles(Folder, "*.spv").Select(path => Path.GetFileName(path))), file => Assert.EndsWith(".o0.spv", file, StringComparison.Ordinal));
+        Assert.Equal(BuiltinShaders.All().Count, embedded.Length);
     }
 
     /// <summary>The folder holds the files of today's shaders and no others.</summary>
     [Fact]
     public void TheFolderHasNoLeftoverFile()
     {
-        IEnumerable<string> expected = BuiltinShaders.All().SelectMany(shader => BuiltinShaders.Levels.Select(level => BuiltinShaders.FileName(shader, level)));
+        IEnumerable<string> expected = BuiltinShaders.All().Select(BuiltinShaders.FileName);
         Assert.Equal(expected.Order(StringComparer.Ordinal), Directory.GetFiles(Folder, "*.spv").Select(path => Path.GetFileName(path)).Order(StringComparer.Ordinal));
     }
 

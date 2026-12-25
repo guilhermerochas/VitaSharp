@@ -14,13 +14,10 @@ internal static class BuiltinShaderModules
     {
         IReadOnlyList<BuiltinShader> shaders = BuiltinShaders.All();
         Dictionary<string, byte[]> modules = [];
-        foreach (BuiltinShaderLevel level in BuiltinShaders.Levels)
+        using var compiler = new GlslCompiler(OptimizationLevel.Zero);
+        foreach (BuiltinShader shader in shaders)
         {
-            using var compiler = new GlslCompiler((OptimizationLevel)(int)level);
-            foreach (BuiltinShader shader in shaders)
-            {
-                modules[BuiltinShaders.FileName(shader, level)] = Compile(compiler, shader);
-            }
+            modules[BuiltinShaders.FileName(shader)] = Compile(compiler, shader);
         }
 
         Directory.CreateDirectory(folder);

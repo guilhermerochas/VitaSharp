@@ -23,7 +23,7 @@
 
   <ItemGroup>
     <!-- the renderer's own shaders as SPIR-V (BuiltinShaders.cs; written by build/builtin-shaders).
-         WithCulture: ".os.spv" is not a file in Ossetian, which would go to a satellite assembly -->
+         WithCulture: the part of a name before ".spv" is never a language, whose files would go to a satellite assembly -->
     <EmbeddedResource Include="Shaders\*.spv" LogicalName="builtin-shaders/%(Filename)%(Extension)" WithCulture="false" />
   </ItemGroup>
 

@@ -13,15 +13,6 @@ public enum BuiltinShaderStage
     Compute,
 }
 
-/// <summary>The optimisation the modules of the renderer's own shaders were compiled with. The value is part of every shader
-/// pack key: never change one.</summary>
-public enum BuiltinShaderLevel
-{
-    Zero = 0,
-    Size = 1,
-    Performance = 2,
-}
-
 /// <summary>One of the renderer's own shaders (not translated from a game's program): its name and stage find its module.
 /// <paramref name="Glsl"/> is the source the module was made from, read only when the modules are written again.</summary>
 public sealed record BuiltinShader(string Name, BuiltinShaderStage Stage, string Glsl);
@@ -73,13 +64,9 @@ public static class BuiltinShaders
 
     internal static BuiltinShader BenchDiscard { get; } = new("bench-discard", BuiltinShaderStage.Fragment, DiscardFs);
 
-    /// <summary>The level the renderer uses. It was the default of a setting that is gone, and it is in the key of the shader
-    /// packs players have (VulkanRenderer.CompilerKey): another value would make them all be built again.</summary>
-    internal const BuiltinShaderLevel UsedLevel = BuiltinShaderLevel.Zero;
-
-    /// <summary>The optimisation levels the files are made for: <see cref="UsedLevel"/>, and the two others that the setting
-    /// could ask for.</summary>
-    public static IReadOnlyList<BuiltinShaderLevel> Levels { get; } = [BuiltinShaderLevel.Zero, BuiltinShaderLevel.Size, BuiltinShaderLevel.Performance];
+    /// <summary>The optimisation level of shaderc the modules were made with, for the log and the F8 report. There is one: it was
+    /// the default of a setting that is gone.</summary>
+    internal const string UsedLevel = "Zero";
 
     /// <summary>Built-in shaders this process took from the embedded SPIR-V.</summary>
     public static long Embedded => Interlocked.Read(ref s_embedded);
@@ -142,11 +129,11 @@ public static class BuiltinShaders
         return shaders;
     }
 
-    /// <summary>The embedded SPIR-V of a built-in shader at <paramref name="level"/>, found by its name and stage.</summary>
+    /// <summary>The embedded SPIR-V of a built-in shader, found by its name and stage.</summary>
     /// <exception cref="InvalidOperationException">No module has that name.</exception>
-    public static byte[] Load(BuiltinShader shader, BuiltinShaderLevel level)
+    public static byte[] Load(BuiltinShader shader)
     {
-        string file = FileName(shader, level);
+        string file = FileName(shader);
         using Stream? stream = s_assembly.GetManifestResourceStream(ResourcePrefix + file);
         if (stream == null)
         {
@@ -160,17 +147,8 @@ public static class BuiltinShaders
         return spirv;
     }
 
-    /// <summary>The name of a shader's file.</summary>
-    public static string FileName(BuiltinShader shader, BuiltinShaderLevel level)
-    {
-        string optimization = level switch
-        {
-            BuiltinShaderLevel.Zero => "o0",
-            BuiltinShaderLevel.Size => "os",
-            _ => "o3",
-        };
-        return $"{FileStem(shader)}.{optimization}.spv";
-    }
+    /// <summary>The name of a shader's file (o0: <see cref="UsedLevel"/>).</summary>
+    public static string FileName(BuiltinShader shader) => $"{FileStem(shader)}.o0.spv";
 
     /// <summary>The text of <see cref="SourcesFile"/>: a line per shader, its file name without the level and its GLSL's hash.</summary>
     internal static string DescribeSources(IEnumerable<BuiltinShader> shaders) =>

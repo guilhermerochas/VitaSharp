@@ -396,12 +396,10 @@ public sealed unsafe partial class VulkanRenderer
             : null;
     }
 
-    private static uint CompilerLevel => CompilerKey(BuiltinShaders.UsedLevel);
-
     /// <summary>What wrote a shader, in its pack key. Bit 8 is the translator: the modules older versions compiled from GLSL
-    /// have it clear and are never taken for its own. The level changes none of its modules any more; it stays in the key so
+    /// have it clear and are never taken for its own. The bits below were the level of shaderc, 0 by default: they stay 0 so
     /// that the packs players have remain valid.</summary>
-    internal static uint CompilerKey(BuiltinShaderLevel level) => (uint)level | 0x100u;
+    internal const uint CompilerKey = 0x100u;
 
     /// <summary>The option record of a shader (cached per session), or null when the pack has none.</summary>
     private ShaderPackOptions? PackOptions(BlobPack pack, ulong programHash, ulong hintKey)
@@ -433,7 +431,7 @@ public sealed unsafe partial class VulkanRenderer
 
         options = found;
         ulong mask = _packPixelRegisters.Mask(pack, programHash, vertex, found.Mask, OptionRecordKeyBit, pixelRegisterCheck);
-        return ShaderPackKey(programHash, hintKey, mask, ShaderGenerator.OptionWord(_generatorOptions), CompilerLevel);
+        return ShaderPackKey(programHash, hintKey, mask, ShaderGenerator.OptionWord(_generatorOptions), CompilerKey);
     }
 
     /// <summary>Whether a fragment program reads the pixel-position global registers: one translation without
@@ -572,7 +570,7 @@ public sealed unsafe partial class VulkanRenderer
             o += InputRecordSize;
         }
         spv.CopyTo(body[o..]);
-        pack.Add(ShaderPackKey(programHash, hintKey, mask, word, CompilerLevel), buf);
+        pack.Add(ShaderPackKey(programHash, hintKey, mask, word, CompilerKey), buf);
     }
 
     /// <summary>Stores the pack record of (<paramref name="programHash"/>, <paramref name="fromHintKey"/>) under
@@ -606,7 +604,7 @@ public sealed unsafe partial class VulkanRenderer
             pack.Replace(ShaderOptionRecordKey(programHash, toHintKey), optionRecord);
             _packOptions[(programHash, toHintKey)] = options;
             ulong mask = _packPixelRegisters.Mask(pack, programHash, vertex, options.Mask, OptionRecordKeyBit, null);
-            pack.Add(ShaderPackKey(programHash, toHintKey, mask, ShaderGenerator.OptionWord(_generatorOptions), CompilerLevel), record);
+            pack.Add(ShaderPackKey(programHash, toHintKey, mask, ShaderGenerator.OptionWord(_generatorOptions), CompilerKey), record);
         }
     }
 

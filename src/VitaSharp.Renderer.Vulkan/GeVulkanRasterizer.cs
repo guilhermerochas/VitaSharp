@@ -2075,7 +2075,7 @@ public sealed unsafe class GeVulkanRasterizer : IGeRasterizer, IDisposable
 
     private ShaderModule CreateModule(BuiltinShader shader)
     {
-        byte[] spirv = BuiltinShaders.Load(shader, BuiltinShaderLevel.Zero);
+        byte[] spirv = BuiltinShaders.Load(shader);
         fixed (byte* code = spirv)
         {
             ShaderModuleCreateInfo info = new() { SType = StructureType.ShaderModuleCreateInfo, CodeSize = (nuint)spirv.Length, PCode = (uint*)code };
