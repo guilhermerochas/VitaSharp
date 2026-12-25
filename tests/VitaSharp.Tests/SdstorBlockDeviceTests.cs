@@ -3,6 +3,7 @@ using System.Text;
 using VitaSharp.Core.Hle;
 using VitaSharp.Core.Hle.Modules;
 using VitaSharp.Core.Host;
+using VitaSharp.Core.Loader;
 using VitaSharp.Core.Memory;
 using Xunit;
 using static VitaSharp.Tests.HleHarness;
@@ -191,6 +192,36 @@ public sealed class SdstorBlockDeviceTests(GuestMemoryFixture fixture) : IDispos
         Assert.Equal(4u, GuestMemory.R32(buffer));
         Assert.Equal(28u, GuestMemory.R32(buffer + 4));
         Assert.Equal(0x0200u, GuestMemory.R32(buffer + 12));
+    }
+
+    /// <summary>sdstor asks SceSysroot for the storage mode through its exports (FUN_81001914), so a hook on
+    /// ksceSysrootIsManufacturingMode or ksceSysrootIsNonRemovableCardMode runs, and its answer decides the memory card's
+    /// device (+0xD: 0 in the internal storage mode, else 2).</summary>
+    [Theory]
+    [InlineData(0x55392965u, 0x0201u)]   // manufacturing mode answered 1: never the internal storage
+    [InlineData(0x50FE3B4Du, 0x0001u)]   // non-removable card mode answered 1: the internal storage
+    public void AHookOnTheStorageModeIsSeenByTheGeometry(uint nid, uint expected)
+    {
+        _harness.Emu.Host.EmmcImage = BlockImage.Open(Image("geometry-hook.img", 16, (3, true, 2, 2), (7, true, 8, 4)));
+        uint buffer = _harness.Alloc(0x10);
+        const string Name = "int-lp-ign-user";
+        uint argument = _harness.Str(Name);
+        int seen = 0;
+        uint hook = _harness.Emu.Memory.Alloc(16, "storage mode hook");
+        Linker.WriteHleStub(hook, _harness.Emu.Hle.RegisterHostFunction("sdstortest:hook", context =>
+        {
+            seen++;
+            context.Return(1);
+        }), 0);
+        _harness.Emu.Code.Invalidate(hook, 16);
+        _harness.OnGuest(_ =>
+        {
+            _harness.Emu.Hle.RedirectInProcess(0x1234, nid, hook);
+            Assert.Equal(0, Call(Io, "sceIoDevctl", "sdstor0:", 1, argument, (uint)(Name.Length + 1), buffer, 0x10u));
+            _harness.Emu.Hle.ClearRedirectInProcess(0x1234, nid);
+        });
+        Assert.Equal(1, seen);
+        Assert.Equal(expected, GuestMemory.R32(buffer + 12));
     }
 
     [Fact]
