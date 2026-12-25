@@ -3,6 +3,7 @@ using System.Text.RegularExpressions;
 using VitaSharp.Core.Gpu;
 using VitaSharp.Core.Util;
 using VitaSharp.Renderer.Vulkan;
+using Xunit.Abstractions;
 
 namespace VitaSharp.Tests;
 
@@ -15,8 +16,11 @@ namespace VitaSharp.Tests;
 /// ahead of the game's draws, never translated by the GPU thread in the middle of a frame.
 /// </summary>
 [Collection("guest")]
-public sealed partial class ShaderSessionTests(GuestMemoryFixture fx)
+public sealed partial class ShaderSessionTests(GuestMemoryFixture fx, ITestOutputHelper output)
 {
+    /// <summary>The shaders in each title's pack at the end of its last session that began without one.</summary>
+    private readonly Dictionary<string, HashSet<ulong>> _firstSessionKeys = [];
+
     private const string FirstDraw = "[shader-session-test] first draw";
 
     [GeneratedRegex(@"\[shadercache\] session (\S+): shaders (\d+) from cache, (\d+) translated\+compiled, (\d+) prewarmed/shared")]
@@ -53,6 +57,8 @@ public sealed partial class ShaderSessionTests(GuestMemoryFixture fx)
     private int Session(string cache, string title, bool async, bool loadBeforeStart, bool waitForRebuild = false, bool holdWorkers = false)
     {
         using var h = new HleHarness(fx, "shadersession");
+        string pack = Path.Combine(TitleDir(cache, title), "shaders.pack");
+        bool firstSession = !File.Exists(pack);
         using var workersHeld = new ManualResetEventSlim(!holdWorkers);
         var renderer = new VulkanRenderer(new VulkanRendererOptions
         {
@@ -99,6 +105,10 @@ public sealed partial class ShaderSessionTests(GuestMemoryFixture fx)
             h.Emu.Gpu.WaitIdle();
             h.Emu.Gpu.Backend = null;
             renderer.Dispose();
+            if (firstSession)
+            {
+                _firstSessionKeys[title] = ShaderKeys(pack);
+            }
         }
     }
 
@@ -127,6 +137,18 @@ public sealed partial class ShaderSessionTests(GuestMemoryFixture fx)
                 TempFolder.DeleteQuietly(folder);
             }
         }
+    }
+
+    /// <summary>The keys of the shaders (not of the option records) in a pack.</summary>
+    private static HashSet<ulong> ShaderKeys(string path)
+    {
+        if (BlobPack.PeekVersion(path) is not { } version)
+        {
+            return [];
+        }
+
+        using BlobPack pack = BlobPack.Open(path, version)!;
+        return pack.Keys().Where(key => (key & (1ul << 63)) == 0).ToHashSet();
     }
 
     private static string TitleDir(string cache, string title) => Path.Combine(cache, "titles", title);
@@ -164,6 +186,28 @@ public sealed partial class ShaderSessionTests(GuestMemoryFixture fx)
         }
     }
 
+    /// <summary>How many shaders the draws of a session use: the translations of a session without shader workers on an
+    /// empty cache of its own, where nothing is predicted or queued and each shader is translated by the draw that needs
+    /// it. A session with workers is no reference: it may translate more, and its counts are what these tests check. When
+    /// <paramref name="first"/> did translate more, the test's output says which shaders no draw needs, or that one was
+    /// translated twice.</summary>
+    private int ShadersTheDrawsUse(SessionLine first, string title)
+    {
+        const string Alone = "PCSA00096";
+        SessionLine alone = Parse(Run(cache => Session(cache, Alone, async: false, loadBeforeStart: false)), Alone);
+        Assert.True(alone.Translated >= 3 && alone.Translated == alone.GpuThread && alone.Workers == 0 && alone.FromCache == 0, "session without workers: " + alone.Text);
+        int extra = first.GpuThread + first.Workers - alone.Translated;
+        if (extra > 0)
+        {
+            string[] unused = _firstSessionKeys[title].Except(_firstSessionKeys[Alone]).Select(key => key.ToString("X16")).ToArray();
+            output.WriteLine($"{extra} translations more than the {alone.Translated} shaders the draws use; "
+                + (unused.Length > 0 ? "predicted, needed by no draw: " + string.Join(", ", unused) : "no other shader in the pack: one was translated twice")
+                + "; first session: " + first.Text);
+        }
+
+        return alone.Translated;
+    }
+
     /// <summary>Session 2 with the same programs translates nothing on either thread: every shader comes from the pack
     /// (or the prewarm that loaded it from there), and the line says so, with the worst translation of the session.</summary>
     [SoftwareVulkanTheory]
@@ -185,12 +229,9 @@ public sealed partial class ShaderSessionTests(GuestMemoryFixture fx)
         Assert.True(first.GpuThread + first.Workers >= 3, "first session: " + first.Text);
         Assert.True(first.WorstMs > 0, "first session: " + first.Text);
         Assert.True(second.Translated == 0 && second.GpuThread == 0 && second.Workers == 0, "second session: " + second.Text);
-        // session 2 covers each shader the first session used (from the cache, translated, or shared with a worker); a
-        // translation for a key the prefetch predicted but no draw used counts among the first session's translations,
-        // never among its shaders
-        int used = first.FromCache + first.Translated + first.Prewarmed;
+        int used = ShadersTheDrawsUse(first, Title);
         Assert.True(second.FromCache + second.Prewarmed >= used,
-            $"second session covers {second.FromCache + second.Prewarmed} of the {used} shaders the first used: " + second.Text + " | first session: " + first.Text);
+            $"second session covers {second.FromCache + second.Prewarmed} of the {used} shaders the draws use: " + second.Text + " | first session: " + first.Text);
         Assert.Contains("worst 0.00 ms; 0 translated on the GPU thread, 0 by the shader workers", second.Text);
     }
 
@@ -219,8 +260,9 @@ public sealed partial class ShaderSessionTests(GuestMemoryFixture fx)
         Match waited = WaitedForByTheGpuThread().Match(second.Text);
         Assert.True(waited.Success && Int(waited, 1) > 0, "no draw ran a queued job: " + second.Text);
         Assert.True(second.Translated == 0 && second.GpuThread == 0 && second.Workers == 0, "second session: " + second.Text);
-        Assert.True(second.FromCache + second.Translated + second.Prewarmed >= first.GpuThread + first.Workers,
-            $"{first.GpuThread + first.Workers} shaders in the first session; second session: " + second.Text);
+        int used = ShadersTheDrawsUse(first, Title);
+        Assert.True(second.FromCache + second.Translated + second.Prewarmed >= used,
+            $"second session covers {second.FromCache + second.Translated + second.Prewarmed} of the {used} shaders the draws use: " + second.Text + " | first session: " + first.Text);
     }
 
     /// <summary>With the shader cache loaded before the game ("Carregar o cache de shaders antes de jogar"), session 2
@@ -323,10 +365,7 @@ public sealed partial class ShaderSessionTests(GuestMemoryFixture fx)
         }
 
         Assert.True(second.Translated == 0 && second.GpuThread == 0, "second session translated on the GPU thread: " + second.Text);
-        // the rebuild covers each shader the first session used (from the cache, translated, or shared with a worker); a
-        // translation for a key the prefetch predicted but no draw used ("another key predicted" on the session line)
-        // counts among the first session's translations, never among its shaders
-        int used = first.FromCache + first.Translated + first.Prewarmed;
-        Assert.True(second.Workers >= used, $"second session rebuilt {second.Workers} of the {used} shaders the first used: " + second.Text + " | first session: " + first.Text);
+        int used = ShadersTheDrawsUse(first, Title);
+        Assert.True(second.Workers >= used, $"second session rebuilt {second.Workers} of the {used} shaders the draws use: " + second.Text + " | first session: " + first.Text);
     }
 }
