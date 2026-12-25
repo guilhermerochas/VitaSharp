@@ -330,7 +330,7 @@ public sealed partial class ContentManagerRealRun
     {
         string computer = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<initiatorInfo platformType=\"PC\" platformSubtype=\"Unknown\" osVersion=\"0.0\" version=\"1.0\" "
             + $"protocolVersion=\"01900010\" name=\"{ScriptedContentManagerPc.PcName}\" applicationType=\"5\" />\n";
-        await pc.Initiator.StartSessionAsync(WithLength(computer), WithLength("<?xml version=\"1.0\" encoding=\"UTF-8\"?><capabilityInfo version=\"1.0\"></capabilityInfo>"));
+        await pc.Initiator.StartSessionAsync(WithLength(computer), WithLength(ScriptedContentManagerPc.Capability));
         NoteAnswer(MtpInitiator.SendHostStatus);
         await new ContentManagerAttendant(pc.Initiator, new ContentManagerLibrary(folder)) { Answered = NoteAnswer }.ServeAsync(int.MaxValue);
     }

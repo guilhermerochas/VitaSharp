@@ -2,6 +2,7 @@ using System.Buffers.Binary;
 using System.Globalization;
 using System.Text;
 using System.Xml.Linq;
+using VitaSharp.Core.Package;
 
 namespace VitaSharp.Tests;
 
@@ -141,6 +142,13 @@ internal sealed class ContentManagerLibrary(string root)
         {
             bool folder = Directory.Exists(path);
             string name = Path.GetFileName(path);
+            if (folder && SaveData(path, index) is { } save)
+            {
+                list.Add(save);
+                index++;
+                continue;
+            }
+
             list.Add(new XElement(folder ? "folder" : "file",
                 new XAttribute(folder ? "type" : "statusType", Regular),
                 new XAttribute("name", name),
@@ -159,4 +167,33 @@ internal sealed class ContentManagerLibrary(string root)
         text.CopyTo(data, 4);
         return data;
     }
+
+    /// <summary>A folder of the PSP saves as VitaMTP describes a save: its folder name, the TITLE, SAVEDATA_TITLE and
+    /// SAVEDATA_DETAIL of its PARAM.SFO, the time it changed and a regular status. Null for any other folder, or one
+    /// without a PARAM.SFO.</summary>
+    private XElement? SaveData(string path, int index)
+    {
+        string sfoPath = Path.Combine(path, "PARAM.SFO");
+        if (Path.GetDirectoryName(path) != Path.Combine(root, s_kinds[PspSaves]) || !File.Exists(sfoPath))
+        {
+            return null;
+        }
+
+        var sfo = Sfo.Load(sfoPath);
+        string updated = Time(Directory.GetLastWriteTimeUtc(path));
+        return new XElement("saveData",
+            new XAttribute("detail", sfo.GetString("SAVEDATA_DETAIL")),
+            new XAttribute("dirName", Path.GetFileName(path)),
+            new XAttribute("savedataTitle", sfo.GetString("SAVEDATA_TITLE")),
+            new XAttribute("dateTimeUpdated", updated),
+            new XAttribute("statusType", Regular),
+            new XAttribute("title", sfo.Title),
+            new XAttribute("index", index),
+            new XAttribute("ohfiParent", PspSaves),
+            new XAttribute("ohfi", NumberOf(path)),
+            new XAttribute("size", SizeOf(path)),
+            new XAttribute("dateTimeCreated", updated));
+    }
+
+    private static string Time(DateTime utc) => utc.ToString("yyyy-MM-ddTHH:mm:ss+00:00", CultureInfo.InvariantCulture);
 }
