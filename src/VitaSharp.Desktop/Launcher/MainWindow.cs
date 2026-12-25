@@ -210,10 +210,32 @@ public sealed partial class MainWindow : Window
         _page = page;
         _pageGame = game ?? (page == PageGame ? _pageGame : null);
         RebuildSidebar();
-        ShowPage();
+        BuildPage();
     }
 
+    /// <summary>Builds the page shown now again (a setting changed on it, a game started from it, the theme): it stays
+    /// where it was scrolled instead of jumping back to the top. <see cref="Navigate"/> opens a page at its own place.</summary>
     void ShowPage()
+    {
+        string page = _page;
+        bool kept = false;
+        if (_pageScroll != null && _keptOffset == null && _keptFocus == null)
+        {
+            _keptOffset = _pageScroll.Offset;
+            kept = true;
+        }
+
+        BuildPage();
+
+        // the game is gone and the library came instead (that page opens at its own place), or the page has no scroller
+        // any more (an empty list): nothing is kept for a later page
+        if (kept && (_page != page || _pageScroll == null))
+        {
+            _keptOffset = null;
+        }
+    }
+
+    void BuildPage()
     {
         CloseOverlay("page");
         ClearListItems();

@@ -501,6 +501,55 @@ public sealed class Kit
         return b;
     }
 
+    /// <summary>
+    /// Brings a control into view once the screen has been laid out. A row built again just now (a list rebuilt after
+    /// a click) has no position yet: brought into view at once it reads as the top of its list, and the scroller around
+    /// it jumps to the top. <paramref name="find"/> is asked again after each layout pass of <paramref name="anchor"/>
+    /// (a control that stays on screen: the list may be built once more meanwhile) until the control it answers has been
+    /// laid out; null = nothing to show any more. A control already in view moves nothing.
+    /// </summary>
+    public static void BringIntoViewWhenLaidOut(Control anchor, Func<Control?> find)
+    {
+        if (find() is { IsMeasureValid: true, IsArrangeValid: true } now)
+        {
+            now.BringIntoView();
+            return;
+        }
+
+        void OnLayout(object? sender, EventArgs e)
+        {
+            Control? later = find();
+            if (later == null)
+            {
+                anchor.LayoutUpdated -= OnLayout;
+                return;
+            }
+
+            if (later.IsMeasureValid && later.IsArrangeValid && Avalonia.VisualTree.VisualExtensions.GetVisualRoot(later) != null)
+            {
+                anchor.LayoutUpdated -= OnLayout;
+                if (!InScrollerView(later))
+                {
+                    later.BringIntoView();
+                }
+            }
+        }
+
+        anchor.LayoutUpdated += OnLayout;
+    }
+
+    /// <summary>True when <paramref name="control"/> is entirely inside the view of the scroller around it.</summary>
+    static bool InScrollerView(Control control)
+    {
+        if (Avalonia.VisualTree.VisualExtensions.FindAncestorOfType<ScrollViewer>(control) is not { } scroller
+            || control.TranslatePoint(default, scroller) is not { } top)
+        {
+            return false;
+        }
+
+        return top.Y >= 0 && top.Y + control.Bounds.Height <= scroller.Viewport.Height;
+    }
+
     // ------------------------------------------------------------------ controls
 
     public Button Chip(string text, bool selected, Action onClick, string? icon = null, bool dropdown = false)
