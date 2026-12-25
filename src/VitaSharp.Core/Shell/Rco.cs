@@ -93,11 +93,13 @@ public sealed record RcoFile(RcoElement Element, string Table, string Id, string
 /// element tree, id strings, id hashes, strings, wide strings, hashes, int arrays, float arrays and files. Elements are
 /// {name, attribute count, parent, previous, next, first child, last child} followed by 16-byte attributes {name, type,
 /// two value words}. File attributes point into the file table; the element's compress="on"/origsize say when the
-/// bytes are zlib compressed.
+/// bytes are zlib compressed. Each language of a string table is a compressed document of its own in the file table,
+/// the same format under the name "RCSF".
 /// </summary>
 public sealed class Rco
 {
     public const uint Magic = 0x464F4352; // "RCOF"
+    public const uint StringsMagic = 0x46534352; // "RCSF"
 
     public RcoElement Root { get; }
     public uint Version { get; }
@@ -107,9 +109,9 @@ public sealed class Rco
     private Rco(byte[] data)
     {
         _data = data;
-        if (data.Length < 0x50 || U32(0) != Magic)
+        if (data.Length < 0x50 || (U32(0) != Magic && U32(0) != StringsMagic))
         {
-            throw new InvalidDataException("not an RCO file (no RCOF magic)");
+            throw new InvalidDataException("not an RCO file (no RCOF or RCSF magic)");
         }
 
         Version = U32(4);
@@ -258,13 +260,13 @@ public sealed class Rco
 
     private string Utf16((int off, int size) t, int at, int len)
     {
-        // wide strings: offset in bytes, length in characters
-        if (len <= 0 || !InTable(t, at, len * 2))
+        // wide strings: offset in characters, size in bytes (with the closing zero)
+        if (len <= 0 || at < 0 || at > t.size / 2 || !InTable(t, at * 2, len))
         {
             return "";
         }
 
-        return Encoding.Unicode.GetString(_data, t.off + at, len * 2).TrimEnd('\0');
+        return Encoding.Unicode.GetString(_data, t.off + at * 2, len & ~1).TrimEnd('\0');
     }
 
     /// <summary>The bytes of a file attribute, inflated when its element says compress="on".</summary>

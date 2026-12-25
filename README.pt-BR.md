@@ -1,4 +1,4 @@
-<!-- pair: README.md sha256=693de45056718e1cb925f62c7b16859ba1578595265897b2abb5dd0052442bd1 -->
+<!-- pair: README.md sha256=c67c1d2b84ec6b72a162f6a809c91273f54daa411cccc18987a1fd825c9fb200 -->
 <div align="center">
 
 [English](README.md) | **Português**
@@ -293,8 +293,8 @@ giroscópio. Tudo pode ser remapeado em **Configurações > Controles**, por con
 | `X` ou `Espaço` / `C` / `Z` / `V` | Cruz / Círculo / Quadrado / Triângulo |
 | `Q` / `E`, `Enter` / `Backspace` | L / R, Start / Select |
 | `Home` | Botão PS |
-| `End` | Botão POWER: um toque põe o sistema em modo de espera (a imagem fica, com um aviso; o toque seguinte volta e o jogo recebe os callbacks de energia de uma retomada), segurar 2 s abre o menu de energia do sistema (com o Sistema do Vita rodando), segurar 4 s desliga (a sessão termina) |
-| `+` / `-` do teclado numérico | Botões de volume + / volume -: com o Sistema do Vita rodando, a barra de volume do sistema muda o volume de toda a saída de áudio (o jogo nunca lê esses botões, como no console) |
+| `End` | Botão POWER, com ou sem o Sistema do Vita: um toque põe o sistema em modo de espera (a tela apaga com um aviso, o jogo pausa e o som para; o toque seguinte volta ao mesmo ponto e o jogo recebe os callbacks de energia de uma retomada), segurar 2 s abre o menu de energia do sistema (Cancelar / Desligar lado a lado, no idioma do sistema e com os textos do próprio firmware instalado, escolhido com esquerda / direita e o botão de confirmar ou por toque; o modelo PS TV não tem esse menu e desliga; com o Sistema do Vita rodando é o menu do próprio firmware), segurar 4 s desliga (a sessão termina) |
+| `+` / `-` do teclado numérico | Botões de volume + / volume -, com ou sem o Sistema do Vita: cada toque muda o volume do sistema em um dos seus 30 passos (segurado: repete depois de 0,6 s), a barra de volume aparece sobre o jogo por 2 s, os dois segurados tiram o som, e o volume fica para a próxima sessão (o `main_volume` do registro); muda toda a saída de áudio (o jogo nunca lê esses botões, como no console) |
 | Botão esquerdo / direito do mouse | Toque na tela frontal / no touchpad traseiro |
 | `F1` / `Shift+F1` | Resolução interna seguinte / anterior com o jogo rodando (1x, 2x, 3x, 4x; só nesta sessão, com aviso na tela) |
 | `F2` / `Shift+F2` | Taxa de quadros seguinte / anterior com o jogo rodando (nativa, fixa em 30, fixa em 60, sem limite) |

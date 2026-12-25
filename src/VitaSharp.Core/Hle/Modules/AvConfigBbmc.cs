@@ -478,6 +478,8 @@ public sealed partial class VshBridge
         }
 
         _systemVolume = volume;
+        // the worker's set-volume event takes the mute off too: the shell sets the same volume again to bring the sound back
+        Emu.Vita.SetSystemMute(false, Emu.Describe());
         Emu.Vita.SetSystemVolume(volume, Emu.Describe());
         return 0;
     }
@@ -526,7 +528,9 @@ public sealed partial class VshBridge
         return 0;
     }
 
-    /// <summary>Mutes the output (the PS button + volume, or a call): event 4 to the worker; counted.</summary>
+    /// <summary>Mutes the output (the shell: both volume buttons held): SceAVConfig 3.74 (0x8100211c) sends its worker event
+    /// 4, which sets the muted flag (read back by sceAVConfigGetVolCtrlEnable) and mutes the codec; the output is silent
+    /// until the next sceAVConfigSetSystemVol.</summary>
     [Hle]
     int sceAVConfigMuteOn()
     {
@@ -535,6 +539,7 @@ public sealed partial class VshBridge
             return AVC_ERR_PERM;
         }
         _muteRequests++;
+        Emu.Vita.SetSystemMute(true, Emu.Describe());
         return 0;
     }
 

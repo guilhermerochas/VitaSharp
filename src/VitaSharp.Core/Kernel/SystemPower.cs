@@ -11,7 +11,8 @@ namespace VitaSharp.Core.Kernel;
 /// <para>What a short POWER press does is the power switch mode's (ScePower 0x81001C4C, <see cref="PressMode"/>): the
 /// kernel starts at "suspend", which is what a game launched directly gets; the shell sets "display off" once it runs
 /// (vshPowerSetPowerSwMode(4)) and reacts to the display going off by asking for the power save mode
-/// (sceAppMgrSetPowerSaveMode). A hold is only notified: the power menu is the shell's.</para>
+/// (sceAppMgrSetPowerSaveMode). A hold is notified, and the shell opens its power menu from it (on the PS TV it turns
+/// the system off); without the shell the system does the same itself (<see cref="Menu"/>).</para>
 /// <para>Display off (ScePower 0x8100644C): the panel is dark and the buttons and the touch panels read nothing, the
 /// system runs on (music plays), and the next POWER or PS press only turns it on.</para>
 /// <para>Standby stops the emulation (<see cref="EmulationPause"/>; the guest clock stops) until POWER is pressed
@@ -29,6 +30,7 @@ public sealed partial class SystemPower : IDisposable
     private Func<IInputBackend?>? _input;
     private bool _wasPowerDown;
     private bool _wasPsDown;
+    private bool _holdSeen;
 
     /// <summary>The bits of the power switch mode a short POWER press looks at.</summary>
     private const uint SuspendOnPress = 2;
@@ -45,6 +47,13 @@ public sealed partial class SystemPower : IDisposable
 
     /// <summary>The panel is lit. Off: a dark screen, no buttons and no touch for anyone; the programs go on.</summary>
     public bool DisplayOn { get; private set; } = true;
+
+    /// <summary>The panel shows a picture: the display is on and the system is not in standby (the console's standby
+    /// turns the panel off with everything else).</summary>
+    public bool PanelLit => DisplayOn && !Suspended;
+
+    /// <summary>Raised when standby darkens the panel (before the emulation stops) and when its end lights it again.</summary>
+    public event Action? PanelChanged;
 
     /// <summary>Who turned the display on or off last ("boot" before anyone did).</summary>
     public string DisplaySetBy { get; private set; } = "boot";
@@ -130,17 +139,62 @@ public sealed partial class SystemPower : IDisposable
     /// <summary>Whether the firmware's shell runs (the system sets it when it starts the poller; a test sets it).</summary>
     public Func<bool>? ShellRunning { get; set; }
 
+    /// <summary>The volume buttons where the shell does not run (the shell's own reading of them,
+    /// <see cref="SystemVolumeKeys"/>).</summary>
+    public SystemVolumeKeys VolumeKeys { get; } = new();
+
+    /// <summary>Raised with what the volume buttons asked for while the firmware's shell does not run (the system then
+    /// does what the shell does on the console: <see cref="VitaSystem.OnVolumeKey"/>).</summary>
+    public event Action<VolumeKeyAction>? VolumeKeyPressed;
+
+    /// <summary>Whether the sound is muted, for the volume buttons' mute (the system sets it; a test may).</summary>
+    public Func<bool>? Muted { get; set; }
+
+    /// <summary>The power menu the system opens on a POWER hold when no shell runs (with the shell, its own).</summary>
+    public SystemPowerMenu Menu { get; } = new();
+
     /// <summary>One sample of the host's buttons (the poller's, or a test's with its own clock). The host's POWER key
-    /// reaches the button thread only while the firmware's shell runs (its display off, power menu and power off); a
-    /// game booted on its own keeps the key without effect, so a press never suspends it nor a hold ends it.</summary>
+    /// reaches the button thread in every mode, as the console's does: with the firmware's shell running, the shell's
+    /// power switch mode decides (display off, its power menu); a game booted on its own gets the kernel's own (a press
+    /// puts the system in standby, the next press brings it back where it was; held until the kernel's power off, the
+    /// session ends). Without the shell the volume buttons are read here as the shell reads them
+    /// (<see cref="VolumeKeyPressed"/>); with it, the shell reads them itself (Ctrl).</summary>
     public void OnHostButtons(VitaButtons buttons, long nowUs)
     {
-        if ((buttons & VitaButtons.PowerButton) != 0 && ShellRunning?.Invoke() != true)
+        if (Menu.IsOpen && !Suspended)
         {
-            buttons &= ~VitaButtons.PowerButton;
+            if (Menu.Update(buttons) == PowerMenuItem.PowerOff)
+            {
+                Log.Info("[power] power menu: Power Off");
+                PowerOff();
+            }
         }
 
+        if (ShellRunning?.Invoke() != true && !Suspended && DisplayOn)
+        {
+            VolumeKeyAction action = VolumeKeys.Update(buttons, nowUs, Muted?.Invoke() == true);
+            if (action != VolumeKeyAction.None)
+            {
+                VolumeKeyPressed?.Invoke(action);
+            }
+        }
+
+        _holdSeen = false;
         OnButtons(buttons, nowUs);
+        if (_holdSeen && ShellRunning?.Invoke() != true && !Suspended && !Menu.IsOpen && Volatile.Read(ref _poweredOff) == 0)
+        {
+            // the shell's power callback (shell.self 3.74 FUN_8123607e) opens its power menu on the hold, or on the PS TV
+            // asks for the power off; without the shell the system does the same
+            if (Menu.PsTv)
+            {
+                Log.Info("[power] POWER held 2 s on a PS TV: the system turns off");
+                PowerOff();
+            }
+            else
+            {
+                Menu.Open(buttons);
+            }
+        }
     }
 
     /// <summary>One sample of the buttons (the poller's, or a test's with its own clock).</summary>
@@ -179,6 +233,7 @@ public sealed partial class SystemPower : IDisposable
         else if (events != 0)
         {
             Notify(events);
+            _holdSeen |= (events & PowerEvents.ButtonPowerHold) != 0;
         }
 
         if (powerOff)
@@ -273,6 +328,8 @@ public sealed partial class SystemPower : IDisposable
             Suspended = true;
         }
         Log.Info("[power] standby");
+        Menu.Close("standby");
+        PanelChanged?.Invoke();
         EmulationPause.Pause(StandbyReason, @internal: true);
         StandbyChanged?.Invoke(true);
     }
@@ -291,6 +348,7 @@ public sealed partial class SystemPower : IDisposable
         }
         Log.Info("[power] resume from standby");
         EmulationPause.Resume(StandbyReason);
+        PanelChanged?.Invoke();
         Callbacks.Post(PowerEvents.SystemSuspend, PowerEvents.SystemResuming, 0);
         SetDisplay(true, "the end of standby"); // it may have been off before (0x8100181C)
         Tick(0, "the end of standby", systemOnly: true);
@@ -312,6 +370,7 @@ public sealed partial class SystemPower : IDisposable
         }
 
         Log.Info("[power] power off: the session ends");
+        Menu.Close("power off");
         PoweredOff?.Invoke();
     }
 

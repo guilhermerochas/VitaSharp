@@ -250,6 +250,17 @@ public sealed partial class Emulator : IDisposable
         Vita = new VitaSystem();
         // the display went off or on: what is in front is shown again, dark or lit, even if it flips no more frames
         Vita.Power.DisplayChanged += _ => Vita.Foreground?.OnForeground();
+        // standby darkens the panel and its end lights it again (the emulation is paused meanwhile: nothing flips)
+        Vita.Power.PanelChanged += () => Vita.Foreground?.OnForeground();
+        // without the shell the system does what the shell does for the volume buttons (VitaSystem.SystemVolume.cs)
+        Vita.Power.VolumeKeyPressed += Vita.OnVolumeKey;
+        Vita.Power.Muted = () => Vita.SystemMuted;
+        // the power menu's enter button is the system's (SCE_SYSTEM_PARAM_ID_ENTER_BUTTON: 0 circle, 1 cross)
+        Vita.Power.Menu.CircleConfirms = () => AppUtil.SystemParamInt(2, Registry.For(Options.FsRoot)) == 0;
+        // and its texts speak the system language (SCE_SYSTEM_PARAM_ID_LANG), as the shell's resources do
+        Vita.Power.Menu.SystemLanguage = () => AppUtil.SystemParamInt(1, Registry.For(Options.FsRoot));
+        Vita.Power.Menu.FsRoot = Options.FsRoot;
+        Vita.Power.Menu.PsTv = Options.Model == VitaSharp.Core.Hle.ConsoleModel.PsTv;
         Pid = Vita.Register(this);
         AppId = Vita.RegisterApp(this);
         Vfs = new Vfs(options.FsRoot, options.SaveData, options.Model);
@@ -2922,6 +2933,12 @@ public sealed partial class Emulator : IDisposable
         {
             // the system's POWER button is read from the host's controller from now on, also during standby
             Vita.Power.Start(() => Host.Input, () => Vita.Shell != null);
+            if (!RunsOnSystemCore)
+            {
+                // a title booted on its own: no shell will run, so the system plays its part for the volume buttons
+                // and applies the registry's volume at boot (VitaSystem.SystemVolume.cs)
+                Vita.UseSystemVolumeWithoutShell(Options.FsRoot);
+            }
         }
 
         int priority = (int)(ProcessParamPtrValue(0x14) ?? 0x10000100);

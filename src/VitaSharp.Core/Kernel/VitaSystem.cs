@@ -951,7 +951,7 @@ public sealed partial class VitaSystem
         }
 
         SystemVolume = volume;
-        SystemVolumeGain = GainOfSystemVolume(volume, StartVolume);
+        SystemVolumeGain = SystemMuted ? 0f : GainOfSystemVolume(volume, StartVolume);
         Log.Info(string.Create(System.Globalization.CultureInfo.InvariantCulture,
             $"[avconfig] system volume {volume}/30 (output gain {SystemVolumeGain:0.####} relative to the start {StartVolume}, codec step unknown) by {by}"));
     }

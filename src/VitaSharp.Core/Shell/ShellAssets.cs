@@ -43,6 +43,7 @@ public sealed class ShellAssets
     public string FsRoot { get; }
     private readonly Dictionary<string, Rco?> _rcos = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, RgbaImage?> _textures = new();
+    private readonly Dictionary<string, Rco?> _strings = new();
     private readonly Dictionary<ShellSoundEffect, PcmSound?> _sounds = new();
     private readonly object _lock = new();
 
@@ -58,7 +59,7 @@ public sealed class ShellAssets
 
     /// <summary>Shell RCOs the home screen takes textures from.</summary>
     public const string TopMenuRco = "vsh/shell/topmenu_plugin.rco", IndicatorRco = "vsh/shell/indicator_plugin.rco",
-        LiveAreaRco = "vsh/shell/livearea_plugin.rco", CommonRco = "data/external/common/common_resource.rco";
+        LiveAreaRco = "vsh/shell/livearea_plugin.rco", PowerManageRco = "vsh/shell/power_manage_plugin.rco", CommonRco = "data/external/common/common_resource.rco";
 
     /// <summary>Texture ids (hashes, as firmware RCOs keep them) the home screen uses.</summary>
     public static class Textures
@@ -332,6 +333,54 @@ public sealed class ShellAssets
             }
             _rcos[rel] = r;
             return r;
+        }
+    }
+
+    /// <summary>The languages of the string tables, in the order of the system's language numbers
+    /// (SCE_SYSTEM_PARAM_LANG_*, 0 Japanese to 19 Turkish).</summary>
+    private static readonly string[] s_stringLocales =
+        ["ja", "en", "fr", "es", "de", "it", "nl", "pt", "ru", "ko", "zh-t", "zh-s", "fi", "sv", "da", "no", "pl", "pt-br", "en-gb", "tr"];
+
+    /// <summary>The string tables' name of a system language number; English for a number the console does not have.</summary>
+    public static string StringLocale(int systemLanguage) =>
+        systemLanguage >= 0 && systemLanguage < s_stringLocales.Length ? s_stringLocales[systemLanguage] : "en";
+
+    /// <summary>A text of the system in <paramref name="language"/> (<see cref="StringLocale"/>), by the hash of its id
+    /// ("0x........"): the plugin's own, else the common resource's, as libpaf's Plugin::GetString looks for it; null
+    /// when neither has it (or without firmware).</summary>
+    public string? String(string rco, string id, string language) =>
+        StringOf(StringsOf(rco, language), id) ?? StringOf(StringsOf(CommonRco, language), id);
+
+    /// <summary>A text of one language's document (a "stringset" with its strings).</summary>
+    private static string? StringOf(Rco? strings, string id) => strings?.Root.Children.FirstOrDefault(e => e.Id == id)?.Text("src");
+
+    /// <summary>The string table of one language of a shell RCO.</summary>
+    private Rco? StringsOf(string rco, string language)
+    {
+        string key = rco + "|" + language;
+        lock (_lock)
+        {
+            if (_strings.TryGetValue(key, out Rco? cached))
+            {
+                return cached;
+            }
+
+            Rco? strings = null;
+            Rco? file = RcoOf(rco);
+            if (file?.Find("stringtable", language) is { } locale)
+            {
+                try
+                {
+                    strings = Rco.Parse(file.ReadFile(locale));
+                }
+                catch (InvalidDataException e)
+                {
+                    Util.Log.Warn($"shell: the {language} texts of {rco}: {e.Message}");
+                }
+            }
+
+            _strings[key] = strings;
+            return strings;
         }
     }
 

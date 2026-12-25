@@ -269,7 +269,7 @@ public sealed partial class Display : HleModule
         }
 
         long now = System.Diagnostics.Stopwatch.GetTimestamp();
-        bool lit = Emu.Vita.Power.DisplayOn; // off: the program flips on, the panel is dark
+        bool lit = Emu.Vita.Power.PanelLit; // off or in standby: the program flips on, the panel is dark
         var present = new PresentCommand
         {
             // no framebuffer (_base 0): the renderer shows a black screen
@@ -354,7 +354,7 @@ public sealed partial class Display : HleModule
             return;
         }
 
-        bool lit = Emu.Vita.Power.DisplayOn;
+        bool lit = Emu.Vita.Power.PanelLit;
         Emu.Gpu.Submit(new PresentCommand
         {
             Frame = lit ? new DisplayFrame(_base, _pitch, _width, _height, (DisplayPixelFormat)_format) : default,
@@ -692,9 +692,9 @@ public sealed partial class Ctrl : HleModule
     /// buttons, with the INTERCEPTED bit.</summary>
     ControllerState ApplicationState(ControllerState host)
     {
-        if (!Emu.IsForeground)
+        if (!Emu.IsForeground || Emu.Vita.Power.Menu.IsOpen)
         {
-            return ControllerState.Neutral;
+            return ControllerState.Neutral; // in the background, or the system's power menu has the buttons
         }
 
         host.Buttons &= ~(VitaButtons.PsButton | VitaButtons.PowerButton | VitaButtons.VolumeUp | VitaButtons.VolumeDown); // system buttons: applications never see them

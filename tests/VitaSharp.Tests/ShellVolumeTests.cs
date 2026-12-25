@@ -16,7 +16,7 @@ namespace VitaSharp.Tests;
 /// sceAVConfigSetSystemVol, and SceAVConfig sets the audio output's volume. Before this, the shell in the background
 /// read a neutral pad (no volume bar over a game or the initial setup) and the system volume changed nothing heard.
 /// The volume is relative to the one the shell starts with (the codec's step size is not known); the host's POWER key
-/// reaches ScePower only while the shell runs (a game alone keeps the key without effect, as before).
+/// reaches ScePower in every mode (without the shell, the kernel's own power switch mode: SystemButtonsWithoutShellTests).
 /// </summary>
 [Collection("guest")]
 public sealed class ShellVolumeTests(GuestMemoryFixture fixture) : IDisposable
@@ -185,19 +185,26 @@ public sealed class ShellVolumeTests(GuestMemoryFixture fixture) : IDisposable
         Assert.Equal(1f, loaded.SystemVolumeGain);
     }
 
+    /// <summary>Reversed on 24/12 (the console's POWER button always does something; the shell always runs there):
+    /// without the shell the host's POWER key reaches the kernel's button thread, whose own power switch mode puts the
+    /// system in standby on a press and turns it off held to 4 s (SystemButtonsWithoutShellTests has the rest).</summary>
     [Fact]
-    public void WithoutTheShellTheHostPowerKeyDoesNothing()
+    public void WithoutTheShellTheHostPowerKeyReachesTheKernel()
     {
         SystemPower power = _harness.Emu.Vita.Power;
         bool poweredOff = false;
         power.PoweredOff += () => poweredOff = true;
         power.ShellRunning = () => false;
         const long Second = 1_000_000;
-        // a press: no standby (the game is not paused)
+        // a press: standby (the game is paused)
         power.OnHostButtons(VitaButtons.PowerButton, 0);
         power.OnHostButtons(VitaButtons.None, Second / 4);
+        Assert.True(power.Suspended);
+        // the next press wakes it
+        power.OnHostButtons(VitaButtons.PowerButton, Second / 2);
+        power.OnHostButtons(VitaButtons.None, 3 * Second / 4);
         Assert.False(power.Suspended);
-        // a hold past the 4 s the kernel turns the system off at: the session goes on
+        // a hold past the 4 s the kernel turns the system off at: the session ends
         for (long at = Second; at <= 7 * Second; at += Second / 2)
         {
             power.OnHostButtons(VitaButtons.PowerButton, at);
@@ -205,8 +212,7 @@ public sealed class ShellVolumeTests(GuestMemoryFixture fixture) : IDisposable
 
         power.OnHostButtons(VitaButtons.None, 8 * Second);
         Assert.False(power.Suspended);
-        Assert.True(power.DisplayOn);
-        Assert.False(poweredOff);
+        Assert.True(poweredOff);
     }
 
     [Fact]
@@ -221,6 +227,54 @@ public sealed class ShellVolumeTests(GuestMemoryFixture fixture) : IDisposable
         power.OnHostButtons(VitaButtons.PowerButton, 2_000_000);
         power.OnHostButtons(VitaButtons.None, 2_100_000);
         Assert.True(power.DisplayOn);
+    }
+
+    /// <summary>The shell's mute (both volume buttons held over 0.8 s: shell.self FUN_8114547a calls
+    /// sceAVConfigMuteOn) silences the output: SceAVConfig 3.74 (0x8100211c) sends the worker event 4, which sets its
+    /// muted flag (DAT_81007100) and mutes the codec; sceAVConfigGetVolCtrlEnable returns that flag as its 2nd value (the
+    /// shell's bar shows the mute from it); the shell's next press sets the same volume again
+    /// (sceAVConfigSetSystemVol), which brings the sound back. Before, the mute was only counted: the game kept playing.</summary>
+    [Fact]
+    public void TheShellsMuteSilencesTheOutputUntilTheNextVolumeSet()
+    {
+        ShellAndApplication();
+        VshBridge bridge = _harness.Module<VshBridge>();
+        Assert.Equal(0, Call(bridge, "sceAVConfigSetSystemVol", 20, 0, 0));
+        Assert.True(_harness.Emu.Vita.SystemVolumeGain > 0f);
+        Assert.Equal(0, Call(bridge, "sceAVConfigMuteOn"));
+        Assert.Equal(0f, _harness.Emu.Vita.SystemVolumeGain);
+        uint values = _harness.Alloc(12);
+        Assert.Equal(0, Call(bridge, "sceAVConfigGetVolCtrlEnable", new Ptr<int>(values), new Ptr<int>(values + 4)));
+        Assert.Equal(1u, GuestMemory.R32(values + 4));
+        // the shell's press while muted: the same volume again, the sound back
+        Assert.Equal(0, Call(bridge, "sceAVConfigSetSystemVol", 20, 0, 0));
+        Assert.True(_harness.Emu.Vita.SystemVolumeGain > 0f);
+        Assert.Equal(0, Call(bridge, "sceAVConfigGetVolCtrlEnable", new Ptr<int>(values), new Ptr<int>(values + 4)));
+        Assert.Equal(0u, GuestMemory.R32(values + 4));
+    }
+
+    [Fact]
+    public void ASaveStateKeepsTheMute()
+    {
+        VitaSystem vita = _harness.Emu.Vita;
+        vita.SetSystemVolume(20, "the test");
+        vita.OnVolumeKey(VolumeKeyAction.Mute);
+        Assert.Equal(0f, vita.SystemVolumeGain);
+        var writer = new VitaSharp.Core.SaveState.SnapshotWriter();
+        vita.SaveSystemVolume(writer);
+        var loaded = new VitaSystem();
+        loaded.LoadSystemVolume(writer.Data.ToArray());
+        Assert.True(loaded.SystemMuted);
+        Assert.Equal(0f, loaded.SystemVolumeGain);
+        Assert.Equal(20, loaded.SystemVolume);
+        // a state of a build before the mute was kept (volume and start only): not muted
+        var older = new VitaSharp.Core.SaveState.SnapshotWriter();
+        older.Write(12);
+        older.Write(20);
+        loaded.LoadSystemVolume(older.Data.ToArray());
+        Assert.False(loaded.SystemMuted);
+        Assert.Equal(12, loaded.SystemVolume);
+        Assert.True(loaded.SystemVolumeGain > 0f);
     }
 
     [Fact]

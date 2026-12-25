@@ -891,6 +891,21 @@ public static class Runner
 
             bool paused = EmulationPause.IsUserPaused;
             var c = capture?.Capture;
+            // the system's volume bar (a game without the shell: VitaSystem.SystemVolume.cs) while it is open
+            Core.Kernel.SystemVolumeIndicator volume = emu.Vita.VolumeIndicator;
+            if (volume.Visible && !emu.Vita.Power.Suspended)
+            {
+                string volumeKey = $"{System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(r)}|volume|{volume.Volume}|{volume.Muted}|{window.FramebufferSize.Height}";
+                if (volumeKey != Volatile.Read(ref shownBadge))
+                {
+                    Volatile.Write(ref shownBadge, volumeKey);
+                    (byte[] bar, int barWidth, int barHeight) = VolumeBar.Render(volume, window.FramebufferSize.Height);
+                    r.SetStatusOverlay(bar, barWidth, barHeight);
+                }
+
+                return;
+            }
+
             string? text = emu.Vita.Power.Suspended ? Loc.Get("GameStandby")
                 : paused ? PauseBadge.Text(window.PauseKeyLabel)
                 : c?.IsRecording == true ? $"REC {RecTime(c.RecordingSeconds)}"
@@ -1121,11 +1136,29 @@ public static class Runner
             s_rebootRequested = true;
             Volatile.Write(ref processExited, 1);
         };
-        // standby: the picture stays, with the standby notice until POWER wakes the system
+        // standby: the panel goes dark (SystemPower.PanelLit), with the standby notice until POWER wakes the system
         emu.Vita.Power.StandbyChanged += _ =>
         {
             ShowPauseBadge(renderer);
             ShowTitle();
+        };
+        // the system's volume bar over the game (no shell): shown and taken away with the status badge
+        emu.Vita.VolumeIndicatorChanged += _ => ShowPauseBadge(renderer);
+        // the system's power menu over the game (no shell: POWER held 2 s), driven by the controller; taken away only
+        // if it is the one shown (an IME or message panel keeps its own)
+        int powerMenuShown = 0;
+        emu.Vita.Power.Menu.Changed += menu =>
+        {
+            if (menu.IsOpen)
+            {
+                (byte[] panel, int panelWidth, int panelHeight) = PowerMenuOverlay.Render(menu, window.FramebufferSize.Height);
+                ShowCenter(panel, panelWidth, panelHeight);
+                Volatile.Write(ref powerMenuShown, 1);
+            }
+            else if (Interlocked.Exchange(ref powerMenuShown, 0) == 1)
+            {
+                ShowCenter(null, 0, 0);
+            }
         };
         window.Tick += () =>
         {
