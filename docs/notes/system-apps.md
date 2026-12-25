@@ -380,7 +380,25 @@ Found in this round (not fixed):
   the console"); the kind comes from the folder the console works in and the file's format (`Hle/ContentManagerCopy.cs`).
 - The tests' PC answers every request of the console as QCMA 0.4.1 does (`ContentManagerAttendant`, on a temporary
   folder): lists, whole applications with their save both ways, no room, cancels. Against a scripted console only; the
-  firmware's app against it is `build/content-manager-run.sh` / `.ps1` (not run yet).
+  firmware's app against it is `build/content-manager-run.sh` / `.ps1`.
+- Backup Utility: vs0:vsh/common/backup_restore.suprx makes the files and talks to the PC by itself. It makes the folder
+  "tmp", writes .psvimg, .psvmd and .psvinf in parts and renames the folder when all is there. Its digest goes on from block
+  to block (`sceSblDmac5HashTransform` with the state) and its cipher has a key the secure processor derives
+  (`sceSblDmac5EncDecKeyGen`): the derivation here is VitaSharp's own, so a backup is restored only where VitaSharp made it,
+  never on a PS Vita nor from one. A restore (SceBackupRestore 0x5FFEA932, 3.74) unmounts ur0: and ux0:, formats both
+  with its own formatter writing the raw partition ("sdstor0:int-lp-ign-user"; the memory card whole,
+  "sdstor0:xmc-lp-ign-entire", or the internal "userext" without one) and only then writes the backup. With host
+  folders, "int-lp-*-user" and "int-lp-*-userext" are the raw side of ur0: and ux0: (a blank device of the folder's
+  capacity, only while the system has them unmounted; ux0: is the card whole, "xmc-lp-*-entire", when the system's
+  NVS byte 5 bit 0 says the card holds it, as backup_restore chooses; with a card image the raw writes go to the image):
+  written raw and mounted again (`_vshIoMount` 0x600/0x800), the folder is emptied, links removed and never
+  followed (`IoFileMgr.BlockDevices.cs`, log `[sectors] ux0: formatted`); a format under way is in the save state.
+  The restart at the end (the shell's vshPowerRequestColdReset, ScePower's cold reset for a system program) restarts
+  the System as a PS Vita does. Tested against the scripted PC and run with the app itself (the script above with
+  `backup`: backed up, deleted, restored; the save comes back and two files made after the backup are gone).
+  A refused cipher or hash logs its arguments (key id, key size, size, command, which pointers are NULL), and the F8 line
+  `storage for the system software:` tells the used space each device gave the system (a backup's size), counted from its
+  files or, while they are not counted yet, taken from the host drive's numbers.
 - The Wi-Fi state (`Kernel/WlanState.cs`) is one for the system and starts from /CONFIG/NET/wifi_flag and
   /CONFIG/SYSTEM/flight_mode (only with `--net=real`): airplane mode turned on in Settings holds in the Content Manager.
 - (Fixed) Email (NPXS10072) "database from another PS Vita" (C2-14818-2) was not an ID mismatch: the app writes

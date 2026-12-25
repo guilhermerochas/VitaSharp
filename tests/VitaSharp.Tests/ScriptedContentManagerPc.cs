@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
+using System.Threading.Channels;
 using VitaSharp.Core.Host;
 using VitaSharp.Core.Host.Mtp;
 
@@ -30,7 +31,7 @@ internal sealed class ScriptedContentManagerPc : IDisposable
     private readonly TcpListener _requests;
     private readonly CancellationTokenSource _stop = new();
     private readonly List<string> _seen = [];
-    private readonly TaskCompletionSource<int> _standby = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly Channel<int> _standby = Channel.CreateUnbounded<int>();
     private MtpInitiator? _initiator;
 
     /// <param name="port">The port of the searches and of the requests; 0 = any free one, for each.</param>
@@ -59,6 +60,7 @@ internal sealed class ScriptedContentManagerPc : IDisposable
     public void Dispose()
     {
         _stop.Cancel();
+        _standby.Writer.TryComplete();
         Vanish();
         _search.Dispose();
         _requests.Stop();
@@ -80,10 +82,11 @@ internal sealed class ScriptedContentManagerPc : IDisposable
     }
 
     /// <summary>Connects back as the pairing ends: once the console sent STANDBY and closed its connection, to the port it
-    /// gave in CONNECT. QCMA waits a second more; the console must not need it.</summary>
+    /// gave in CONNECT. QCMA waits a second more; the console must not need it. A console that left and chose the PC again
+    /// is connected to again, as QCMA does.</summary>
     public async Task ConnectBackAsync(TimeSpan? limit = null)
     {
-        await ConnectAsync(await _standby.Task.WaitAsync(limit ?? TimeSpan.FromMinutes(2)));
+        await ConnectAsync(await _standby.Reader.ReadAsync().AsTask().WaitAsync(limit ?? TimeSpan.FromMinutes(2)));
     }
 
     /// <summary>The next thing the console asks for: its code and its parameters.</summary>
@@ -180,7 +183,7 @@ internal sealed class ScriptedContentManagerPc : IDisposable
 
             if (standby)
             {
-                _standby.TrySetResult(devicePort);
+                _standby.Writer.TryWrite(devicePort);
             }
         }
         catch (Exception e) when (e is OperationCanceledException or ObjectDisposedException or IOException)

@@ -1,4 +1,4 @@
-<!-- pair: development.md sha256=fd164e3a348eda44dd8d194e52f78362929efa1f06d68563992579e72efc83be -->
+<!-- pair: development.md sha256=bb6c1d087ab18ff9ead77b9d2b2f47b49aed8ea5498d0f57f02d429522b782b3 -->
 # Desenvolvimento
 
 [English](development.md) | **Português**
@@ -230,10 +230,11 @@ O que o `dotnet test tests/VitaSharp.Tests` precisa em cada sistema; um teste se
 - `VITASHARP_TEST_INSTALLED_DATA` (opcional, só leitura): uma pasta de dados do VitaSharp com jogos e firmware
   instalados, para os testes dos módulos reais instalados (`LleLibrariesTests`, o compilador do Piglet); sem ela, eles
   são pulados.
-- `build/content-manager-run.sh` / `.ps1` `<pasta de dados> <VitaSharpTest.vpk> <pasta de saída nova>` (só a pedido): o
+- `build/content-manager-run.sh` / `.ps1` `<pasta de dados> <VitaSharpTest.vpk> <pasta de saída nova> [backup]` (só a pedido): o
   Gerenciador de conteúdo do firmware, sem janela, com o PC de teste da suíte em 127.0.0.1. Ele busca, pareia, copia o
   jogo de teste com o save para o PC, lista e copia de volta, e imprime depois de cada passo a primeira chamada recusada
   ou função sem implementação. A pasta de dados é só lida (o firmware dela é copiado); o QCMA precisa estar fechado.
+  Com `backup`, ele faz um backup do sistema, lista, apaga e restaura, nos dados copiados.
   Ele define `VITASHARP_TEST_CONTENT_MANAGER_RUN`, sem a qual a suíte pula esta execução.
 - Shards: `build/test-shards.ps1` / `build/test-shards.sh` (bash 3.2 ou mais novo; Windows: Git Bash ou Windows
   PowerShell; Linux/macOS: bash ou pwsh) roda a suíte em N processos paralelos (`VITASHARP_TEST_SHARD=i/N`: as classes

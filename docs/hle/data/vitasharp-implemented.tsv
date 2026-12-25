@@ -10992,7 +10992,7 @@
 0x122ACDEA	ksceSblAuthMgrSetDmac5Key	SystemServicesVsh	SceSblAuthMgrForKernel	-	default
 0x89CCDA2C	ksceSblAuthMgrSetupAuthSegment	SystemServicesVsh	SceSblAuthMgrForKernel	-	default
 0xD0B1F759	sceSblDmac5EncDec	SystemServicesVsh	SceSblDmac5Mgr	vh	default
-0x5BF4F924	sceSblDmac5EncDecKeyGen	SystemServicesVsh	SceSblDmac5Mgr	vh	default
+0x5BF4F924	sceSblDmac5EncDecKeyGen	SystemServicesVsh	SceSblDmac5Mgr	vh
 0x09EBC6EF	sceSblDmac5HashTransform	Security	SceSblDmac5Mgr	vh
 0xCCE57D33	sceSblDmac5HmacKeyGen	SystemServicesVsh	SceSblDmac5Mgr	vh	default
 0x91C73A54	ksceSblFwLoaderLoad	SystemServicesVsh	SceSblFwLoaderForDriver	-

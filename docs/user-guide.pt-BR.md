@@ -1,4 +1,4 @@
-<!-- pair: user-guide.md sha256=6f9d6e22df184b091f65508d95897f00b1aa5a87efabd5a091c20f7ab4ef5199 -->
+<!-- pair: user-guide.md sha256=1113b0721d11cb91bfd141eb97c3033d1596f1cbea9f4beb6b3dc4c460046c6b -->
 # Guia do usuário
 
 [English](user-guide.md) | **Português**
@@ -252,6 +252,11 @@ Com o QCMA em outro PC, o firewall dele precisa liberar a entrada na porta 9309 
 porta 999 (TCP). No Linux, abrir a porta 999 exige uma permissão: o log dá o comando. Se o PC não aparecer, aperte F8
 nessa tela: a linha `content manager console:` do `context.txt` diz o estado do Wi-Fi, se algum programa deste PC escuta
 na porta 9309 e se uma porta foi recusada.
+
+Backups feitos no VitaSharp (Copiar conteúdo para o PC) só abrem no VitaSharp: a chave que os cifra é a do próprio
+emulador, porque o segredo do processador de segurança do Vita não está no VitaSharp. Um backup de um Vita real não
+restaura no VitaSharp, e um do VitaSharp não restaura num Vita real: o Gerenciador de Conteúdo recusa o arquivo, porque
+o SHA-256 dele não confere.
 
 ## Plugins do kernel
 

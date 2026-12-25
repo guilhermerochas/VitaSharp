@@ -31,7 +31,7 @@ public sealed class Vfs
         _systemLayer = Firmware.ModelSystemFiles.LayerOf(fsRoot, model);
         // vd0 is the system data partition (FW 3.74: the registry, and vd0:network/ifstat.bin, the interface statistics
         // the shell's SceNetCtl keeps)
-        foreach (string? dev in new[] { "ux0", "ur0", "uma0", "imc0", "tm0", "vs0", "os0", "sa0", "vd0", "pd0", "ud0", "host0", "sd0" })
+        foreach (string dev in (string[])[.. StorageDevices, "tm0", "vs0", "os0", "sa0", "vd0", "pd0", "ud0", "host0", "sd0"])
         {
             Mount(dev, Path.Combine(fsRoot, dev));
         }
@@ -94,6 +94,12 @@ public sealed class Vfs
     /// guest sees. A file of the layer the guest opens for writing is first copied to the device's own folder, and the
     /// device's copy is the one from then on.</summary>
     public void AddReplayLayer(string device, string hostPath) => _replayLayers[device.TrimEnd(':')] = hostPath;
+
+    /// <summary>The storage devices the user's files go to, each a folder of the data folder mounted for every process:
+    /// the memory card (ux0), the internal user storage (ur0), a USB drive or SD card (uma0) and the internal memory card
+    /// of the models that have one (imc0). The system software counts what their files take
+    /// (<see cref="Hle.DeviceUsage"/>).</summary>
+    public static readonly string[] StorageDevices = ["ux0", "ur0", "uma0", "imc0"];
 
     /// <summary>The media devices and their ux0 folders.</summary>
     public static readonly (string Device, FirmwareFolder Folder)[] MediaDevices = [("photo0", FirmwareLayout.Picture), ("music0", FirmwareLayout.Music), ("video0", FirmwareLayout.Video)];
@@ -380,7 +386,21 @@ public sealed class Vfs
 
     /// <summary>The host path of a guest path, or null when no device serves it or it names nothing that can be inside
     /// the device's folder (<see cref="SafePath.IsInside"/>): no such file, for the guest.</summary>
+    /// <remarks>A path resolved for writing (<paramref name="forWrite"/>: a write, a removal, a new folder, a rename)
+    /// marks its device changed here, once for every caller: the system software's next question counts its files again
+    /// (<see cref="Hle.DeviceUsage.Changed"/>, nothing to do while no device is counted).</remarks>
     public string? Resolve(string vitaPath, bool forWrite = false)
+    {
+        string? host = ResolvePath(vitaPath, forWrite);
+        if (forWrite && host != null)
+        {
+            Hle.DeviceUsage.Changed(host);
+        }
+
+        return host;
+    }
+
+    private string? ResolvePath(string vitaPath, bool forWrite)
     {
         (string? dev, string? rel) = Split(vitaPath);
         rel = Normalize(rel);

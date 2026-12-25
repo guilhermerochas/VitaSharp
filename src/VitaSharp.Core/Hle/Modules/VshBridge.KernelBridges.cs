@@ -146,6 +146,10 @@ public sealed partial class VshBridge
     // ---- SblSs: the NVS area of syscon and the per-console data encryption
     readonly Dictionary<int, byte[]> _nvs = new();
 
+    /// <summary>NVS byte 5, bit 0: the memory card holds ux0: (the shell sets it when it finds the card; backup_restore
+    /// 3.74 reads it to format the card whole, else the internal "userext").</summary>
+    internal bool MemoryCardHoldsUx0 => _nvs.GetValueOrDefault(5) is { Length: > 0 } word && (word[0] & 1) != 0;
+
     /// <summary>(int offset, void *buf, int unk, const opt *8: size &lt;= 0x20): reads bytes of the syscon non-volatile
     /// area; what _vshSblSsSetNvsData wrote comes back, the rest reads as zeros (a factory-fresh area).</summary>
     [Hle]
@@ -351,11 +355,18 @@ public sealed partial class VshBridge
 
         // os0/vs0 mounted again read-write (permission 2: VitaRW, file managers' tools) take writes from then on
         IoFileMgr.NoteMount(Emu, (uint)id, permission);
+        Io.MountedAgain((uint)id);
         return 0;
     }
 
-    /// <summary>(SceVshMountId id, int force, int, int): unmounts it again; nothing to release.</summary>
-    [Hle] int vshIoUmount(int id, int force, int a2, int a3) => 0;
+    /// <summary>(SceVshMountId id, int force, int, int): unmounts it again; nothing to release. ur0: and ux0:
+    /// unmounted have their raw side as a device until mounted again (a format, <see cref="IoFileMgr.Unmounted"/>).</summary>
+    [Hle]
+    int vshIoUmount(int id, int force, int a2, int a3)
+    {
+        Io.Unmounted((uint)id);
+        return 0;
+    }
 
     /// <summary>(const char *path, const SceIoStat *stat 0x58, unsigned bits, const opt *8): chstat for the shell
     /// (any file, through ksceIoChstatForVshbridge): the regular sceIoChstat on the path.</summary>
@@ -558,12 +569,19 @@ public sealed partial class VshBridge
     [Hle] int vshRtcUnregisterCallback(int cb) => 0;
 
     // ---- power
-    /// <summary>A cold reset of the unit (the "restart" after a system update or a format). VitaSharp never restarts
-    /// the guest (like scePowerRequestColdReset): logged and ignored.</summary>
+    /// <summary>A cold reset of the unit (the "restart" after a system update, a format or a restoration):
+    /// SceVshBridge 3.74 (0x4123D4C1) refuses a program that is not a system program (0x80010058) and calls
+    /// kscePowerRequestColdReset, which restarts the unit (<see cref="Kernel.SystemPower.Reboot"/>). 0.</summary>
     [Hle]
     int vshPowerRequestColdReset()
     {
-        Util.Log.Warn("vshPowerRequestColdReset (ignored)");
+        if (!Vsh)
+        {
+            return VSH_ERR_PERM;
+        }
+
+        Util.Log.Info("vshPowerRequestColdReset: reboot");
+        Emu.Vita.Power.Reboot();
         return 0;
     }
     /// <summary>(int time): how long POWER must stay down to be a hold (microseconds; 2 000 000 at boot), as

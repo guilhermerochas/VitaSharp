@@ -300,7 +300,9 @@ public sealed partial class AppMgr : HleModule
 
     /// <summary>psp2/appmgr.h: <c>int (int id, const char *titleid, char *mount_point)</c>; the syscall adds an ignored
     /// opt. FW 3.60 accepts 104 (exact <c>ABCD12345_67</c> id), 106/107 (<c>ux0:psm/&lt;id&gt;/RO</c>, <c>/RW</c>) and
-    /// 110 (<c>ux0:appmeta/&lt;id&gt;</c>, mounted by the shell's database rebuild for each folder it lists there); the
+    /// 110 (<c>ux0:appmeta/&lt;id&gt;</c>, mounted by the shell's database rebuild for each folder it lists there, and by
+    /// its installer as <c>new</c>, where it writes the metadata of the application it is installing; 3.74, 0x81020600:
+    /// any name whose path is shorter than 0x40, else 0x80800001, and the folder is made when missing); the
     /// target of 104 is not documented, so it is rejected like an unknown id. FW 3.74 appmgr for the PSM mounts
     /// 106/107: the title ID must be a PSM one (four capitals, five digits) and the mount point given, else 0x80800001
     /// (the PSM runtime 1.00 asks with an empty ID on FW 3.74, see NID_9D6D8058); the folder is created when missing
@@ -323,12 +325,17 @@ public sealed partial class AppMgr : HleModule
         }
 
         if (titleId == 0 || mountPoint == 0) return ERR_NULL_POINTER;
-        string tid = GuestMemory.ReadCString(titleId, 32);
+        string tid = GuestMemory.ReadCString(titleId, 0x40);
+        if (id == 110 && Io.FirmwareLayout.ApplicationMetadata.Guest(tid).Length >= 0x40)
+        {
+            return ERR_NULL;
+        }
+
         string? rel = id switch
         {
             // an installed application's metadata copy (param.sfo, icon, LiveArea) that the shell's database rebuild
             // (dbrecovery_plugin) reads for every entry of ux0:appmeta
-            110 when tid.Length == 9 && Io.SafePath.IsName(tid) => Io.FirmwareLayout.ApplicationMetadata.Relative(tid),
+            110 when Io.SafePath.IsName(tid) => Io.FirmwareLayout.ApplicationMetadata.Relative(tid),
             _ => null,
         };
         if (rel == null)
@@ -336,7 +343,8 @@ public sealed partial class AppMgr : HleModule
             Log.WarnOnce($"appdatamountbyid-{id}", $"sceAppMgrAppDataMountById({id}, {tid}): unsupported id");
             return ERR_PARAM;
         }
-        if (!Directory.Exists(Path.Combine(Emu.Options.FsRoot, rel.Replace('/', Path.DirectorySeparatorChar)))) return ERR_NOT_FOUND;
+
+        Directory.CreateDirectory(Path.Combine(Emu.Options.FsRoot, rel.Replace('/', Path.DirectorySeparatorChar)));
         return MountAlias($"am{id}", rel, mountPoint);
     }
 
@@ -956,7 +964,8 @@ public sealed partial class AppMgr : HleModule
         return 0;
     }
 
-    /// <summary>Capacity and free space of the host drive behind a device, capped at 64 GiB like a memory card.</summary>
+    /// <summary>Capacity and free space of the host drive behind a device, capped at 64 GiB like a memory card; for the
+    /// system software the difference is what the device's files take.</summary>
     [Hle]
     int sceAppMgrGetDevInfo(uint dev, Ptr<ulong> maxSize, Ptr<ulong> freeSize)
     {
@@ -965,7 +974,7 @@ public sealed partial class AppMgr : HleModule
         if (!d.Contains(':')) d += ":";
         var host = Emu.Vfs.Resolve(d);
         if (host == null) return ERRNO_ENOENT;
-        (ulong total, ulong free) = DeviceCapacity.Of(host);
+        (ulong total, ulong free) = Emu.IsSystemProgram ? DeviceCapacity.ForTheSystem(d, host) : DeviceCapacity.Of(host);
         maxSize.TrySet(total);
         freeSize.TrySet(free);
         return 0;

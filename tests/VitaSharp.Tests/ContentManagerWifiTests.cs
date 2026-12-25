@@ -731,6 +731,24 @@ public sealed partial class ContentManagerWifiTests : IDisposable
         Assert.Equal(13, Core.Hle.Modules.Net.Errno(System.Net.Sockets.SocketError.AccessDenied));
     }
 
+    /// <summary>Every event on the event connection (packet type 8) has its line in the log, with its first parameter:
+    /// the console asks the PC for a list or a file with one, so an F8 capture of a PC that did not answer shows what was
+    /// asked and when. Only the cancel had a line.</summary>
+    [Fact]
+    public void EveryEventHasItsLineInTheLog()
+    {
+        byte[] packet = new byte[8 + 2 + 4 + 4];
+        BinaryPrimitives.WriteInt32LittleEndian(packet, packet.Length);
+        BinaryPrimitives.WriteUInt32LittleEndian(packet.AsSpan(4), 8);
+        BinaryPrimitives.WriteUInt16LittleEndian(packet.AsSpan(8), MtpInitiator.EventImport);
+        BinaryPrimitives.WriteUInt32LittleEndian(packet.AsSpan(10), 5);
+        BinaryPrimitives.WriteUInt32LittleEndian(packet.AsSpan(14), 7);
+
+        List<string> lines = LogCapture.Lines(Core.Util.LogLevel.Info, () => ContentManagerLink.Packet(8, packet));
+
+        Assert.Contains($"content manager: event 0x{MtpInitiator.EventImport:X4} (parameter 0x7)", lines);
+    }
+
     private static (MtpObject Description, byte[] Content) Generated(ushort format, string name, int size, uint width = 0, uint height = 0) =>
         (new MtpObject(format, (uint)size, name, 0, width, height), RandomNumberGenerator.GetBytes(size));
 

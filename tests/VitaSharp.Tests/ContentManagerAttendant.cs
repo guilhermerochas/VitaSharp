@@ -162,9 +162,7 @@ internal sealed class ContentManagerAttendant(MtpInitiator initiator, ContentMan
     private async Task DescribeNamedAsync(uint id)
     {
         byte[] asked = await initiator.AskAsync(MtpInitiator.SendObjectStatus, id);
-        string? folder = library.PathOf(Word(asked, 0));
-        string? path = folder == null ? null : ChildOf(folder, Text(asked, 8, (int)Word(asked, 4)));
-        if (path != null && Path.Exists(path))
+        if (library.Find(Word(asked, 0), Text(asked, 8, (int)Word(asked, 4))) is { } path)
         {
             await initiator.TellAsync(MtpInitiator.SendObjectMetadata, id, library.Describe([path]));
         }
@@ -221,7 +219,8 @@ internal sealed class ContentManagerAttendant(MtpInitiator initiator, ContentMan
         }
 
         string? path = ChildOf(command == Rename ? Path.GetDirectoryName(target)! : target, Text(asked, 16, (int)Word(asked, 12)));
-        if (path == null || command is not (CreateFolder or CreateFile or Rename))
+        bool taken = path != null && command != CreateFile && Path.Exists(path); // a file is made again, empty
+        if (path == null || taken || command is not (CreateFolder or CreateFile or Rename))
         {
             await initiator.ReportAsync(id, FailedOperation);
             return;
@@ -237,6 +236,7 @@ internal sealed class ContentManagerAttendant(MtpInitiator initiator, ContentMan
                 break;
             case Rename:
                 Directory.Move(target, path); // a file too
+                library.Renamed(target, path);
                 break;
         }
 
@@ -253,8 +253,12 @@ internal sealed class ContentManagerAttendant(MtpInitiator initiator, ContentMan
             return;
         }
 
-        int offset = (int)BinaryPrimitives.ReadUInt64LittleEndian(asked.AsSpan(4)), size = (int)BinaryPrimitives.ReadUInt64LittleEndian(asked.AsSpan(12));
-        byte[] part = [.. (await File.ReadAllBytesAsync(path)).Skip(offset).Take(size)];
+        // only the part is read: a backup is asked for in thousands of them
+        long offset = (long)BinaryPrimitives.ReadUInt64LittleEndian(asked.AsSpan(4)), size = (long)BinaryPrimitives.ReadUInt64LittleEndian(asked.AsSpan(12));
+        await using FileStream file = new(path, FileMode.Open, FileAccess.Read);
+        byte[] part = new byte[Math.Clamp(file.Length - offset, 0, size)];
+        file.Position = offset;
+        await file.ReadExactlyAsync(part);
         await initiator.TellAsync(MtpInitiator.SendPartOfObject, id, [.. BitConverter.GetBytes((ulong)part.Length), .. part]);
         await initiator.ReportAsync(id, MtpInitiator.Done);
     }

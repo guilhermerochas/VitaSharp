@@ -1,4 +1,4 @@
-<!-- pair: user-guide.pt-BR.md sha256=fe5796dd235128b76fae5c137f27a19468b2bdb076226f342b8a15311a3e6929 -->
+<!-- pair: user-guide.pt-BR.md sha256=b18d4467cd09144ded6e823a1e555d4654197f53765ba673f154f681b0dd9317 -->
 # User guide
 
 **English** | [Português](user-guide.pt-BR.md)
@@ -248,6 +248,11 @@ With QCMA on another PC, its firewall must allow port 9309 in (UDP and TCP) and 
 (TCP). On Linux, opening port 999 needs a permission: the log gives the command. If the PC is not found, press F8 on
 that screen: the `content manager console:` line of `context.txt` tells the Wi-Fi state, whether a program of this PC
 listens on port 9309 and whether a port was refused.
+
+Backups made in VitaSharp (Copy Content to the PC) open only in VitaSharp: the key that seals them is the emulator's
+own, because the secret of the Vita's security processor is not in VitaSharp. A backup of a real Vita does not restore
+in VitaSharp, and one of VitaSharp does not restore on a real Vita: the Content Manager refuses the file, as its SHA-256
+does not match.
 
 ## Kernel plugins
 

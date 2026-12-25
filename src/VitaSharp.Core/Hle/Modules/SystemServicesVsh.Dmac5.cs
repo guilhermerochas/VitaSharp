@@ -158,8 +158,15 @@ public sealed partial class SystemServicesVsh
             return DMAC5_ERR_INVALID_ARGUMENT;
         }
 
+        Dmac5Cipher(src, dst, size, GuestMemory.ReadSpan(key, keyBytes).ToArray(), iv, mode, encrypt);
+        return 0;
+    }
+
+    /// <summary>The cipher with a key the host has.</summary>
+    static void Dmac5Cipher(uint src, uint dst, uint size, byte[] key, uint iv, Dmac5Mode mode, bool encrypt)
+    {
         using Aes aes = Aes.Create();
-        aes.Key = GuestMemory.ReadSpan(key, keyBytes).ToArray();
+        aes.Key = key;
         int length = (int)size;
         byte[] input = GuestMemory.ReadSpan(src, length).ToArray();
         byte[] output = new byte[length];
@@ -198,7 +205,6 @@ public sealed partial class SystemServicesVsh
 
         input.AsSpan(blocks).CopyTo(output.AsSpan(blocks)); // a partial last block passes through as the engine leaves it
         output.CopyTo(GuestMemory.Span(dst, length));
-        return 0;
     }
 
     static void Dmac5Ecb(Aes aes, byte[] input, byte[] output, int blocks, bool encrypt)

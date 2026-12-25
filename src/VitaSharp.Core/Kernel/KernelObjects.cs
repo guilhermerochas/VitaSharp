@@ -310,6 +310,7 @@ public static class SceError
     public const int IO_ENOENT = unchecked((int)0x80010002);
     public const int IO_EBADF = unchecked((int)0x80010009);
     public const int IO_EEXIST = unchecked((int)0x80010011);
+    public const int IO_ENODEV = unchecked((int)0x80010013);
     public const int IO_ENOTDIR = unchecked((int)0x80010014);
     public const int IO_EISDIR = unchecked((int)0x80010015);
     public const int IO_EINVAL = unchecked((int)0x80010016);

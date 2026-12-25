@@ -1,4 +1,4 @@
-<!-- pair: development.pt-BR.md sha256=ee20f3b5c2f5e61c55fd9720c40ccec899414b02e2bc9adc21cf88a5ff5a0d80 -->
+<!-- pair: development.pt-BR.md sha256=623b4d852bd89cb74fb2345e3c40870109a79d658d68d496e9558b03e584eb78 -->
 # Development
 
 **English** | [Português](development.pt-BR.md)
@@ -218,10 +218,11 @@ What `dotnet test tests/VitaSharp.Tests` needs per system; a test whose requirem
   `libshacccg.suprx` in `ur0:data` of Vita3K's data folder or of the folder named by `VITASHARP_TEST_INSTALLED_DATA`.
 - `VITASHARP_TEST_INSTALLED_DATA` (optional, read only): a VitaSharp data folder with installed games and firmware for
   the tests of real installed modules (`LleLibrariesTests`, the Piglet compiler); unset, they are skipped.
-- `build/content-manager-run.sh` / `.ps1` `<data folder> <VitaSharpTest.vpk> <new output folder>` (on request only): the
+- `build/content-manager-run.sh` / `.ps1` `<data folder> <VitaSharpTest.vpk> <new output folder> [backup]` (on request only): the
   firmware's Content Manager, without a window, against the suite's scripted PC on 127.0.0.1. It searches, pairs, copies
   the test game with its save to the PC, lists it and copies it back, and prints after each step the first refused call
   or function with no implementation. The data folder is only read (its firmware is copied); QCMA must be closed.
+  With `backup` it makes a system backup instead, lists it, deletes it and restores it in the copied data.
   It sets `VITASHARP_TEST_CONTENT_MANAGER_RUN`, without which the suite skips this run.
 - Shards: `build/test-shards.ps1` / `build/test-shards.sh` (bash 3.2 or newer; Windows: Git Bash or Windows
   PowerShell; Linux/macOS: bash or pwsh) runs the suite as N processes in parallel (`VITASHARP_TEST_SHARD=i/N`: the

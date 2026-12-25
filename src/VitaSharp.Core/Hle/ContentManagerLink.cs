@@ -258,7 +258,7 @@ internal static class ContentManagerLink
 
     /// <summary>A packet that went through whole. <paramref name="start"/>: its first bytes, header included (at most
     /// <see cref="PacketReader.KeptSize"/>).</summary>
-    private static void Packet(uint type, ReadOnlySpan<byte> start)
+    internal static void Packet(uint type, ReadOnlySpan<byte> start)
     {
         // a request has the data phase before its code; then both have the transaction and the parameters
         int codeOffset = type == CommandRequest ? HeaderSize + 4 : HeaderSize;
@@ -288,6 +288,8 @@ internal static class ContentManagerLink
                 break;
             case Event:
                 s_event = $"0x{code:X4}";
+                // the console asks the PC for a list or a file with an event: the log tells each one, as F8 shows it
+                Log.Info($"content manager: event 0x{code:X4} (parameter 0x{Parameter(start, parameters):X})");
                 s_copy.Event(code, Parameter(start, parameters + 4));
                 if (code == CancelTaskEvent)
                 {

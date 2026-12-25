@@ -1480,6 +1480,18 @@ public sealed partial class Emulator : IDisposable
         Klicensee = FindKlicensee();
         OpenApp0Image();
         IsSystemProgram = ModelSystemFiles.Holds(Options.FsRoot, AppPath);
+        if (IsSystemProgram)
+        {
+            // the memory cards are mounted for the system software from its start: their files are counted from then on,
+            // and a question waits only for what is left of that count
+            foreach (string device in Io.Vfs.StorageDevices)
+            {
+                if (Vfs.Resolve(device + ":") is { } host)
+                {
+                    DeviceUsage.Mounted(host);
+                }
+            }
+        }
         _startFirst.Clear();
         RunsOnSystemCore = IsSystemProgram && string.Equals(self, ShellSelf, StringComparison.OrdinalIgnoreCase)
             && Path.GetFileName(Path.TrimEndingDirectorySeparator(AppPath)).Equals("shell", StringComparison.OrdinalIgnoreCase);
@@ -3115,6 +3127,7 @@ public sealed partial class Emulator : IDisposable
         }
         EmulationPause.Changed -= OnPauseChanged;
         VitaSharp.Core.Gxm.GxmProgramInfo.Clear(); // the parsed programs of this system's guest memory
+        VitaSharp.Core.Hle.DeviceCapacity.Forget(); // the counts of the devices' files and what the system software was told of them
         Vita.Power.Dispose();
         Gpu.Shutdown(); // the worker first, then the backend once the worker left it
         if (Memory.Released == Gpu.Released)

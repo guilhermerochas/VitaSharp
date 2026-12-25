@@ -15,8 +15,8 @@ internal sealed class ContentManagerLibrary(string root)
     public const uint Music = 1, Photos = 2, Videos = 3, Packages = 5, SystemBackups = 6, Applications = 0xA, PspApplications = 0xD, PspSaves = 0xE,
         PsOneApplications = 0x10, PsmApplications = 0x12;
 
-    /// <summary>The bits of an object's kind in the list the console reads.</summary>
-    private const int FolderBit = 1, FileBit = 2, ApplicationBit = 4;
+    /// <summary>The kind QCMA gives each folder and file in the list the console reads: a regular one.</summary>
+    private const int Regular = 1;
 
     private const uint FirstObject = 0x100;
 
@@ -47,6 +47,22 @@ internal sealed class ContentManagerLibrary(string root)
         return _paths.GetValueOrDefault(number);
     }
 
+    /// <summary>The object a path names from a folder on, as QCMA finds it: the Content Manager asks for the name of a copied
+    /// application with "PCSE00001/sce_sys/param.sfo" under the applications. Null when there is none, or when the path leaves
+    /// the folder.</summary>
+    public string? Find(uint folder, string name)
+    {
+        string? path = PathOf(folder);
+        string[] parts = name.Split('/');
+        if (path == null || parts.Any(part => part is "" or "." or ".." || part.AsSpan().ContainsAny('\\', ':')))
+        {
+            return null;
+        }
+
+        path = Path.Combine([path, .. parts]);
+        return Path.Exists(path) ? path : null;
+    }
+
     public uint NumberOf(string path)
     {
         foreach ((uint known, string folder) in s_kinds)
@@ -68,6 +84,23 @@ internal sealed class ContentManagerLibrary(string root)
         uint number = FirstObject + (uint)_paths.Count;
         _paths[number] = path;
         return number;
+    }
+
+    /// <summary>An object has another name from now on: it and what is in it keep their numbers.</summary>
+    public void Renamed(string from, string to)
+    {
+        string inside = from + Path.DirectorySeparatorChar;
+        foreach ((uint number, string path) in _paths.ToArray())
+        {
+            if (path == from)
+            {
+                _paths[number] = to;
+            }
+            else if (path.StartsWith(inside, StringComparison.Ordinal))
+            {
+                _paths[number] = Path.Combine(to, path[inside.Length..]);
+            }
+        }
     }
 
     /// <summary>What a folder has, in the order of the names.</summary>
@@ -109,7 +142,7 @@ internal sealed class ContentManagerLibrary(string root)
             bool folder = Directory.Exists(path);
             string name = Path.GetFileName(path);
             list.Add(new XElement(folder ? "folder" : "file",
-                new XAttribute(folder ? "type" : "statusType", ApplicationBit | (folder ? FolderBit : FileBit)),
+                new XAttribute(folder ? "type" : "statusType", Regular),
                 new XAttribute("name", name),
                 new XAttribute("title", name),
                 new XAttribute("index", index),

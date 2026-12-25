@@ -200,6 +200,35 @@ public static class SdstorDevices
         return null;
     }
 
+    /// <summary>
+    /// The mount (served from a host folder) a "sdstor0:" name is the raw partition of: the internal "user" partition
+    /// is ur0:; ux0: is the memory card whole ("xmc-...-entire") when <paramref name="cardHoldsUx0"/> (the system's
+    /// non-volatile data says the card holds it, a PS Vita with a memory card), else the internal "userext" (no card).
+    /// Null for any other name. The raw side is what a format writes (vs0:vsh/common/backup_restore.suprx 3.74 formats
+    /// ur0: and ux0: before a restoration, choosing ux0:'s name by that same word).
+    /// </summary>
+    public static string? FolderMountOf(string path, bool cardHoldsUx0)
+    {
+        if (!IsSdstorPath(path))
+        {
+            return null;
+        }
+
+        string[] parts = path[DeviceName.Length..].TrimStart('/').Split('-');
+        if (parts.Length != 4 || parts[2] is not ("act" or "ina" or "ign"))
+        {
+            return null;
+        }
+
+        return (parts[0], parts[1], parts[3]) switch
+        {
+            ("int", "lp", "user") => "ur0",
+            ("int", "lp", "userext") when !cardHoldsUx0 => "ux0",
+            ("xmc", "lp" or "pp", "entire") when cardHoldsUx0 => "ux0",
+            _ => null,
+        };
+    }
+
     /// <summary>The F8 capture's lines: each block device the emulator exposes, its size and partitions (never the
     /// image's path).</summary>
     public static IEnumerable<string> CaptureLines(HostServices host)

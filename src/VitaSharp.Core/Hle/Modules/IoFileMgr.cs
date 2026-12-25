@@ -75,7 +75,11 @@ public sealed partial class IoFileMgr : HleModule
         _fios ??= Emu.Hle.Modules.OfType<Fios2User>().FirstOrDefault();
         if (_fios != null) path = _fios.Resolve(path);
         var r = Emu.Vfs.Resolve(path, write);
-        if (r == null) Log.Warn($"IO: unmapped path '{path}'");
+        if (r == null)
+        {
+            Log.Warn($"IO: unmapped path '{path}'");
+        }
+
         return r;
     }
 
@@ -199,7 +203,14 @@ public sealed partial class IoFileMgr : HleModule
             return GuestClose(f);
         }
 
+        string? written = f.Stream is { CanWrite: true } stream ? stream.Name : null;
         f.Stream?.Dispose();
+        if (written != null)
+        {
+            // what the file took once written (it was open for writing when the open marked the device changed)
+            DeviceUsage.Changed(written);
+        }
+
         return 0;
     }
 
@@ -885,7 +896,7 @@ int fd, long offset, int whence)
     static readonly string[] ReadOnlyDevices = ["app0", "vs0", "os0"];
 
     /// <summary>The vsh mount ids of the system partitions a mount with read-write permission makes writable.</summary>
-    internal const uint MountIdOs0 = 0x200, MountIdVs0 = 0x300;
+    internal const uint MountIdOs0 = 0x200, MountIdVs0 = 0x300, MountIdUr0 = 0x600, MountIdUx0 = 0x800;
 
     /// <summary>A mount with read-write permission (2): the system partition it names takes writes from then on;
     /// another permission puts the read-only default back.</summary>
@@ -1004,8 +1015,13 @@ int fd, long offset, int whence)
         // served device's drive, from the one source sceAppMgrGetDevInfo also answers from.
         if (cmd == 0x3001 && buf != 0 && bufLen >= 16)
         {
-            DeviceCapacity.WriteDevInfo(buf, bufLen, DeviceRoot(dev));
+            DeviceCapacity.WriteDevInfo(buf, bufLen, DeviceRoot(dev), Emu.IsSystemProgram ? dev : null);
         }
+        else if (cmd == 1 && Host.SdstorDevices.IsSdstorPath(dev))
+        {
+            return FolderPartitionGeometry(arg, argLen, buf, bufLen);
+        }
+
         return 0;
     }
 

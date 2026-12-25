@@ -107,6 +107,38 @@ public sealed class AppMgrSuspendTests(GuestMemoryFixture fixture) : IDisposable
         Assert.Equal(unchecked((int)0x80802012), Call(shell, "sceAppMgrGetProcessIdByAppIdForShell", -1));
     }
 
+    /// <summary>"Destroy other app by ..." spares the application it names and ends the others. The Content Manager takes a
+    /// shell lock when a backup starts, the shell answers with this call and the application's own process id, and the
+    /// backup closed itself.</summary>
+    [Theory]
+    [InlineData("sceAppMgrDestroyOtherAppByPidForShell", false)]
+    [InlineData("sceAppMgrDestroyOtherAppByAppIdForShell", true)]
+    public void TheApplicationTheShellNamesIsTheOneThatStays(string call, bool byApplication)
+    {
+        AppMgrShell shell = _harness.Module<AppMgrShell>();
+        Emulator other = OtherProcess();
+        other.Running = true;
+        Assert.Equal(unchecked((int)0x8080201C), Call(shell, call, byApplication ? other.AppId : other.Pid));
+        Assert.Equal(0, Call(shell, "sceAppMgrDeclareShellProcess2", _harness.Str("NPXS19999")));
+        while (_harness.Emu.Vita.TakeShellEvent() is not null)
+        {
+        }
+
+        Assert.Equal(unchecked((int)0x80802012), Call(shell, call, 0x7FFF0001));
+        Assert.Equal(0, _harness.Emu.Vita.ShellEventCount);
+
+        Assert.Equal(0, Call(shell, call, byApplication ? other.AppId : other.Pid));
+        Assert.True(other.Running);
+        byte[]? told = _harness.Emu.Vita.TakeShellEvent();
+        Assert.NotNull(told);
+        Assert.Equal((8, other.Pid, other.AppId), (BitConverter.ToInt32(told, 0), BitConverter.ToInt32(told, 4), BitConverter.ToInt32(told, 8)));
+        Assert.Equal(0, _harness.Emu.Vita.ShellEventCount);
+
+        // the shell names itself: the application goes
+        Assert.Equal(0, Call(shell, call, byApplication ? _harness.Emu.AppId : _harness.Emu.Pid));
+        Assert.False(other.Running);
+    }
+
     /// <summary>The screen shows only the short code of an error: the log (and the F8 capture) names the error itself.</summary>
     [Fact]
     public void TheErrorBehindAShownCodeIsLogged()

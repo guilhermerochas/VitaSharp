@@ -1,8 +1,9 @@
 # Runs the firmware's own Content Manager (NPXS10026, the shell and libmtp) against the test suite's scripted PC, on
 # 127.0.0.1 only and without a window: search, pair, copy the test game with its save to the PC, list it, copy it back.
+# With "backup" it makes a system backup instead, lists it, deletes it and restores it, all in the copied data.
 # After each step it prints the first refused call or function with no implementation. Same as
 # build/content-manager-run.sh.
-# Usage: build/content-manager-run.ps1 <data folder> <VitaSharpTest.vpk> <new output folder>
+# Usage: build/content-manager-run.ps1 <data folder> <VitaSharpTest.vpk> <new output folder> [backup]
 #   data folder: a VitaSharp data folder with the firmware installed; only read, its firmware is copied.
 #   output folder: gets report.txt (the steps), vitasharp.log, shots/, the PC's files (pc/) and the copied data.
 # The build comes first; the run itself ends in at most 10 minutes and stops only the emulator it started.
@@ -11,12 +12,13 @@ param(
     [Parameter(Position = 0)][string]$Data,
     [Parameter(Position = 1)][string]$Vpk,
     [Parameter(Position = 2)][string]$Out,
+    [Parameter(Position = 3)][ValidateSet('', 'backup')][string]$Part = '',
     [switch]$Help
 )
 $ErrorActionPreference = 'Stop'
-$testName = 'ContentManagerRealRun'
+$testName = if ($Part -eq 'backup') { 'ContentManagerRealRun.TheContentManagerBacksUp' } else { 'ContentManagerRealRun.TheContentManagerCopies' }
 if ($Help -or -not $Data -or -not $Vpk -or -not $Out) {
-    Get-Content $PSCommandPath -TotalCount 9 | ForEach-Object { $_ -replace '^# ?', '' }
+    Get-Content $PSCommandPath -TotalCount 10 | ForEach-Object { $_ -replace '^# ?', '' }
     if ($Help) { exit 0 }
     exit 2
 }

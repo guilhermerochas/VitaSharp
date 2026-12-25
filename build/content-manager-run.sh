@@ -2,9 +2,10 @@
 #
 # Runs the firmware's own Content Manager (NPXS10026, the shell and libmtp) against the test suite's scripted PC, on
 # 127.0.0.1 only and without a window: search, pair, copy the test game with its save to the PC, list it, copy it back.
+# With "backup" it makes a system backup instead, lists it, deletes it and restores it, all in the copied data.
 # After each step it prints the first refused call or function with no implementation. Same as
 # build/content-manager-run.ps1.
-# Usage: build/content-manager-run.sh <data folder> <VitaSharpTest.vpk> <new output folder>
+# Usage: build/content-manager-run.sh <data folder> <VitaSharpTest.vpk> <new output folder> [backup]
 #   data folder: a VitaSharp data folder with the firmware installed; only read, its firmware is copied.
 #   output folder: gets report.txt (the steps), vitasharp.log, shots/, the PC's files (pc/) and the copied data.
 # The build comes first; the run itself ends in at most 10 minutes and stops only the emulator it started.
@@ -14,13 +15,14 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 readonly SCRIPT_DIR
-readonly TEST_NAME='ContentManagerRealRun'
+readonly COPY_TEST='ContentManagerRealRun.TheContentManagerCopies'
+readonly BACKUP_TEST='ContentManagerRealRun.TheContentManagerBacksUp'
 
 #######################################
 # Prints the usage (the header above).
 #######################################
 usage() {
-  sed -n '3,12p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+  sed -n '3,13p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
 }
 
 main() {
@@ -28,11 +30,14 @@ main() {
     usage
     return 0
   fi
-  if [[ $# -ne 3 ]]; then
+  if [[ $# -lt 3 || $# -gt 4 || "${4:-backup}" != "backup" ]]; then
     usage >&2
     return 2
   fi
-  local data="$1" vpk="$2" out="$3"
+  local data="$1" vpk="$2" out="$3" test_name="${COPY_TEST}"
+  if [[ $# -eq 4 ]]; then
+    test_name="${BACKUP_TEST}"
+  fi
   if [[ ! -d "${data}/fs/vs0" ]]; then
     echo "content-manager-run: no firmware in ${data} (fs/vs0)" >&2
     return 2
@@ -52,7 +57,7 @@ main() {
   local status=0
   VITASHARP_TEST_INSTALLED_DATA="${data}" VITASHARP_TESTGAME_VPK="${vpk}" VITASHARP_TEST_CONTENT_MANAGER_RUN="${out}" \
     DOTNET_DbgEnableMiniDump=0 dotnet test "${SCRIPT_DIR}/../tests/VitaSharp.Tests" -c Release \
-    -m:2 -p:UseSharedCompilation=false -p:VitaSharpFastBuild=true -o "${out}/bin" --filter "FullyQualifiedName~${TEST_NAME}" \
+    -m:2 -p:UseSharedCompilation=false -p:VitaSharpFastBuild=true -o "${out}/bin" --filter "FullyQualifiedName~${test_name}" \
     >"${out}/test.log" 2>&1 || status=$?
   if [[ ! -f "${out}/report.txt" ]]; then
     echo "content-manager-run: the run did not start:" >&2

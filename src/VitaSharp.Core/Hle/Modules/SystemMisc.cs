@@ -1436,7 +1436,21 @@ public sealed partial class SystemMisc : HleModule
         Emu.Vita.Power.PowerOff();
         return 0;
     }
-    [Hle] int scePowerRequestColdReset() { Log.Warn("scePowerRequestColdReset (ignored)"); return 0; }
+    /// <summary>scePowerRequestColdReset(): ScePower 3.74 (0x0442D852) sets the cold reset request (0x80) of its power
+    /// thread only for the kernel or a system program (the Settings format, the Content Manager restoration), which
+    /// restarts the unit (<see cref="Kernel.SystemPower.Reboot"/>); for a game it sets nothing. 0 either way.</summary>
+    [Hle]
+    int scePowerRequestColdReset()
+    {
+        if (!Emu.IsSystemProgram)
+        {
+            return 0;
+        }
+
+        Log.Info("scePowerRequestColdReset: reboot");
+        Emu.Vita.Power.Reboot();
+        return 0;
+    }
     /// <summary>A suspend is required: under the battery fake status, a minute after its time ran out (the module's
     /// rule); a real battery never asks here (the chip's low battery event goes to the shell).</summary>
     [Hle]

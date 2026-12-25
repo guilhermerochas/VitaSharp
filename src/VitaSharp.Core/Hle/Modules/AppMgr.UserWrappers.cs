@@ -63,19 +63,37 @@ public sealed partial class AppMgrShell
             return ERR_NOT_SHELL;
         }
 
-        foreach (var p in Emu.Vita.Processes)
+        return EndOtherApplications(Emu, nameof(sceAppMgrDestroyOtherApp));
+    }
+
+    /// <summary>Ends every application except the shell and <paramref name="stays"/>, then tells the shell which one stayed
+    /// (FW 3.74 SceAppMgr 0x8100F3E4, the common part of the three "destroy other application" calls); 0x80802012 when
+    /// there is none to stay.</summary>
+    private int EndOtherApplications(Emulator? stays, string call)
+    {
+        if (stays == null)
         {
-            if (!p.IsShell && p != Emu)
+            return ERR_NOT_FOUND;
+        }
+
+        foreach (Emulator process in Emu.Vita.Processes)
+        {
+            if (!process.IsShell && process != stays)
             {
-                p.Terminate($"ended by {Emu.Describe()} (sceAppMgrDestroyOtherApp)");
+                process.Terminate($"ended by {Emu.Describe()} ({call}: {stays.Describe()} stays)");
             }
+        }
+
+        if (Emu.Vita.Shell != null)
+        {
+            Emu.Vita.PostShellEvent(Kernel.ShellEvents.OtherAppsEnded, stays.Pid, stays.AppId);
         }
 
         return 0;
     }
 
-    /// <summary>(SceUID pid): the shell ends an application by process id (0x8080201C for other callers, 0x80802012
-    /// when no application runs in that process).</summary>
+    /// <summary>(SceUID pid): the shell ends every application but the one of that process: an application that takes the
+    /// shell's lock to run alone (a backup) stays. 0x8080201C for other callers, 0x80802012 for an unknown process.</summary>
     [Hle]
     int sceAppMgrDestroyOtherAppByPidForShell(int pid)
     {
@@ -84,13 +102,7 @@ public sealed partial class AppMgrShell
             return ERR_SHELL_ONLY;
         }
 
-        if (Emu.Vita.ByPid(pid) is not { IsShell: false } p)
-        {
-            return ERR_NOT_FOUND;
-        }
-
-        p.Terminate("ended by the shell (sceAppMgrDestroyOtherAppByPidForShell)");
-        return 0;
+        return EndOtherApplications(Emu.Vita.ByPid(pid), nameof(sceAppMgrDestroyOtherAppByPidForShell));
     }
 
     /// <summary>A game leaves for its LiveArea (the "exit" a game offers): the shell gets event 0x10 for it, as for the
@@ -1061,6 +1073,7 @@ public sealed partial class AppMgr
 
         Directory.CreateDirectory(Path.GetDirectoryName(host)!);
         File.WriteAllBytes(host, GuestMemory.ReadSpan(data, (int)size).ToArray());
+        DeviceUsage.Changed(host);
         return 0;
     }
 

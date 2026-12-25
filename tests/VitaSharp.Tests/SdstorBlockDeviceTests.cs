@@ -3,6 +3,7 @@ using System.Text;
 using VitaSharp.Core.Hle;
 using VitaSharp.Core.Hle.Modules;
 using VitaSharp.Core.Host;
+using VitaSharp.Core.Loader;
 using VitaSharp.Core.Memory;
 using Xunit;
 using static VitaSharp.Tests.HleHarness;
@@ -135,6 +136,92 @@ public sealed class SdstorBlockDeviceTests(GuestMemoryFixture fixture) : IDispos
         Assert.Equal((byte)0xA5, GuestMemory.Read<byte>(buffer + 0x1FF));      // the user partition's sector 1 = sector 9
         Assert.Equal(0x2000L, Seek(entire, 0, 2));
         Assert.Equal(0, Call(Io, "sceIoClose", entire));
+    }
+
+    /// <summary>sceIoDevctl("sdstor0:", 1, name, out 0x10) on a partition of an image: its geometry as the partition
+    /// table gives it (+0 the first sector in the device, +4 the sector count; sdstor 3.74 FUN_810035d0, case 1), the
+    /// same window an open of the name reads. With a card image the formatter of a restoration (backup_restore 3.74)
+    /// reads the card whole this way (FolderPartitionFormatTests).</summary>
+    [Fact]
+    public void TheGeometryOfAnImagesPartitionIsItsWindow()
+    {
+        _harness.Emu.Host.EmmcImage = BlockImage.Open(Image("geometry.img", 16, (3, true, 2, 2), (7, true, 8, 4)));
+        uint buffer = _harness.Alloc(0x10);
+        (uint First, uint Count, uint Last) Geometry(string name)
+        {
+            GuestMemory.Fill(buffer, 0xEE, 0x10);
+            uint argument = _harness.Str(name);
+            Assert.Equal(0, Call(Io, "sceIoDevctl", "sdstor0:", 1, argument, (uint)(name.Length + 1), buffer, 0x10u));
+            return (GuestMemory.R32(buffer), GuestMemory.R32(buffer + 4), GuestMemory.R32(buffer + 12));
+        }
+
+        // +0xC 1: an MMC device (sdif's NID_E091BA2E); +0xD 2: the memory card's device (a PCH-1000, no internal
+        // storage mode); +0xE and +0xF zero
+        Assert.Equal((8u, 4u, 0x0201u), Geometry("int-lp-ign-user"));
+        Assert.Equal((2u, 2u, 0x0201u), Geometry("int-lp-act-os"));
+        Assert.Equal((0u, 16u, 0x0201u), Geometry("int-lp-act-entire"));
+        int user = Open("sdstor0:int-lp-ign-user", OpenRead);
+        Assert.Equal(4L * 0x200, Seek(user, 0, 2));   // the count is what a seek to the end gives
+        Assert.Equal(0, Call(Io, "sceIoClose", user));
+    }
+
+    /// <summary>sdstor 3.74's devctl 1 (FUN_810035d0, case 1): a name that reaches no partition with a device, or one
+    /// of 0x15 bytes or more, is 0x80010013; an output that is not 0x10 bytes is 0x80010016; the buffer stays as it was.
+    /// The memory card (msif) is no sdif device: its +0xC is 0 (FUN_81002e28, types 2 and 3).</summary>
+    [Fact]
+    public void TheGeometryOfAMissingPartitionOrAShortBufferIsAnError()
+    {
+        const int NoDevice = unchecked((int)0x80010013), Invalid = unchecked((int)0x80010016);
+        _harness.Emu.Host.EmmcImage = BlockImage.Open(Image("geometry2.img", 16, (3, true, 2, 2), (7, true, 8, 4)));
+        uint buffer = _harness.Alloc(0x10);
+        int Geometry(string name, uint length, uint output, uint outputLength)
+        {
+            GuestMemory.Fill(buffer, 0xEE, 0x10);
+            return Call(Io, "sceIoDevctl", "sdstor0:", 1, _harness.Str(name), length, output, outputLength);
+        }
+
+        Assert.Equal(NoDevice, Geometry("xmc-lp-ign-entire", 18, buffer, 0x10));   // no card image
+        Assert.Equal(NoDevice, Geometry("int-lp-ign-vsh", 15, buffer, 0x10));      // no such partition
+        Assert.Equal(NoDevice, Geometry("int-lp-act-os", 0x15, buffer, 0x10));     // the name's length
+        Assert.Equal(Invalid, Geometry("int-lp-act-os", 14, buffer, 8));
+        Assert.Equal(Invalid, Geometry("int-lp-act-os", 14, 0, 0x10));
+        Assert.Equal(0xEEEEEEEEu, GuestMemory.R32(buffer + 12));
+
+        _harness.Emu.Host.MemoryCardImage = BlockImage.Open(Image("geometry-mc.img", 32, (8, false, 4, 28)));
+        Assert.Equal(0, Geometry("xmc-lp-ign-userext", 19, buffer, 0x10));
+        Assert.Equal(4u, GuestMemory.R32(buffer));
+        Assert.Equal(28u, GuestMemory.R32(buffer + 4));
+        Assert.Equal(0x0200u, GuestMemory.R32(buffer + 12));
+    }
+
+    /// <summary>sdstor asks SceSysroot for the storage mode through its exports (FUN_81001914), so a hook on
+    /// ksceSysrootIsManufacturingMode or ksceSysrootIsNonRemovableCardMode runs, and its answer decides the memory card's
+    /// device (+0xD: 0 in the internal storage mode, else 2).</summary>
+    [Theory]
+    [InlineData(0x55392965u, 0x0201u)]   // manufacturing mode answered 1: never the internal storage
+    [InlineData(0x50FE3B4Du, 0x0001u)]   // non-removable card mode answered 1: the internal storage
+    public void AHookOnTheStorageModeIsSeenByTheGeometry(uint nid, uint expected)
+    {
+        _harness.Emu.Host.EmmcImage = BlockImage.Open(Image("geometry-hook.img", 16, (3, true, 2, 2), (7, true, 8, 4)));
+        uint buffer = _harness.Alloc(0x10);
+        const string Name = "int-lp-ign-user";
+        uint argument = _harness.Str(Name);
+        int seen = 0;
+        uint hook = _harness.Emu.Memory.Alloc(16, "storage mode hook");
+        Linker.WriteHleStub(hook, _harness.Emu.Hle.RegisterHostFunction("sdstortest:hook", context =>
+        {
+            seen++;
+            context.Return(1);
+        }), 0);
+        _harness.Emu.Code.Invalidate(hook, 16);
+        _harness.OnGuest(_ =>
+        {
+            _harness.Emu.Hle.RedirectInProcess(0x1234, nid, hook);
+            Assert.Equal(0, Call(Io, "sceIoDevctl", "sdstor0:", 1, argument, (uint)(Name.Length + 1), buffer, 0x10u));
+            _harness.Emu.Hle.ClearRedirectInProcess(0x1234, nid);
+        });
+        Assert.Equal(1, seen);
+        Assert.Equal(expected, GuestMemory.R32(buffer + 12));
     }
 
     [Fact]

@@ -17,20 +17,21 @@ public sealed partial class AppUtil : HleModule
     internal const int SlotParamSize = 4 + 64 + 128 + 512 + 64 + 4 + 4 + 16 + 48;
     const int SlotUserParamOffset = 4 + 64 + 128 + 512 + 64, SlotSizeOffset = SlotUserParamOffset + 4, SlotTimeOffset = SlotSizeOffset + 4;
 
-    string? Host(string vitaPath) => Emu.Vfs.Resolve(vitaPath);
+    /// <param name="forWrite">The file is written, made or removed: the Vfs marks its device changed.</param>
+    string? Host(string vitaPath, bool forWrite = false) => Emu.Vfs.Resolve(vitaPath, forWrite);
 
-    internal string SavePath(string rel) => SaveFilePath(rel) ?? throw new InvalidDataException($"\"{rel}\" is not in the save data");
+    internal string SavePath(string rel, bool forWrite = false) => SaveFilePath(rel, forWrite) ?? throw new InvalidDataException($"\"{rel}\" is not in the save data");
 
     /// <summary>The host path of a save file the guest names; null when the name leaves the save data.</summary>
-    string? SaveFilePath(string rel)
+    string? SaveFilePath(string rel, bool forWrite = false)
     {
         rel = rel.Replace('\\', '/');
         int colon = rel.IndexOf(':');
         if (colon >= 0) rel = rel[(colon + 1)..];
-        return Host("savedata0:" + rel.TrimStart('/')) ?? VitaSharp.Core.Io.Vfs.ResolveUnder(Path.Combine(Path.GetTempPath(), "vitasharp-save"), rel);
+        return Host("savedata0:" + rel.TrimStart('/'), forWrite) ?? VitaSharp.Core.Io.Vfs.ResolveUnder(Path.Combine(Path.GetTempPath(), "vitasharp-save"), rel);
     }
 
-    internal string SlotPath(uint slot) => SavePath($"SlotParam_{slot}.bin");
+    internal string SlotPath(uint slot, bool forWrite = false) => SavePath($"SlotParam_{slot}.bin", forWrite);
 
     public bool SlotExists(uint slot) => File.Exists(SlotPath(slot));
 
@@ -261,6 +262,7 @@ public sealed partial class AppUtil : HleModule
                 else
                 {
                     File.WriteAllBytes(file, area);
+                    DeviceUsage.Changed(file); // a host path, not resolved through the Vfs
                 }
             }
             catch (IOException)
@@ -345,6 +347,7 @@ public sealed partial class AppUtil : HleModule
             src.CopyTo(dst);
             Directory.CreateDirectory(Path.GetDirectoryName(p)!);
             File.WriteAllBytes(p, data);
+            DeviceUsage.Changed(p); // the bound file is kept as a host path, not resolved again through the Vfs
         }
         return (int)size;
     }
@@ -369,7 +372,7 @@ public sealed partial class AppUtil : HleModule
     [Hle]
     internal int sceAppUtilSaveDataSlotCreate(uint slot, uint param, uint mountPoint)
     {
-        var p = SlotPath(slot);
+        var p = SlotPath(slot, forWrite: true);
         Directory.CreateDirectory(Path.GetDirectoryName(p)!);
         File.WriteAllBytes(p, param != 0 ? GuestMemory.Span(param, SlotParamSize).ToArray() : new byte[SlotParamSize]);
         return 0;
@@ -402,7 +405,7 @@ public sealed partial class AppUtil : HleModule
     [Hle]
     internal int sceAppUtilSaveDataSlotDelete(uint slot, uint mountPoint)
     {
-        var p = SlotPath(slot);
+        var p = SlotPath(slot, forWrite: true);
         if (File.Exists(p)) File.Delete(p);
         return 0;
     }
@@ -482,7 +485,7 @@ public sealed partial class AppUtil : HleModule
     /// <summary>Stores a slot's param as given.</summary>
     void WriteSlotParam(uint slot, byte[] param)
     {
-        string path = SlotPath(slot);
+        string path = SlotPath(slot, forWrite: true);
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         File.WriteAllBytes(path, param);
     }
@@ -494,7 +497,7 @@ public sealed partial class AppUtil : HleModule
         {
             uint f = files + i * 64;
             string guestPath = GuestMemory.ReadCString(GuestMemory.R32(f));
-            if (SaveFilePath(guestPath) is not { } path)
+            if (SaveFilePath(guestPath, forWrite: true) is not { } path)
             {
                 Log.Warn($"save data write {guestPath} refused: the name leaves the save data");
                 continue;
@@ -523,7 +526,7 @@ public sealed partial class AppUtil : HleModule
     /// <summary>Stores the slot param (given, or the existing one) with the current modification time.</summary>
     internal void UpdateSlotAfterSave(uint id, uint param)
     {
-        var p = SlotPath(id);
+        var p = SlotPath(id, forWrite: true);
         byte[] data = param != 0 ? GuestMemory.Span(param, SlotParamSize).ToArray()
             : File.Exists(p) ? File.ReadAllBytes(p) : new byte[SlotParamSize];
         if (data.Length < SlotParamSize) Array.Resize(ref data, SlotParamSize);
@@ -664,7 +667,7 @@ public sealed partial class AppUtil : HleModule
             }
 
             string rel = GuestMemory.ReadCString(GuestMemory.R32(item), 200);
-            if (SaveFilePath(rel) is not { } host)
+            if (SaveFilePath(rel, forWrite: true) is not { } host)
             {
                 continue; // no such file, as a missing one
             }

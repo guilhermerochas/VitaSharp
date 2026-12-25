@@ -47,7 +47,7 @@ public sealed partial class AppMgrShell
     [Hle("sceAppMgrGetRawPathOfApp0ByPidForShell")] int GetRawPathOfApp0ByPidUser(int pid, uint path) => _sceAppMgrGetRawPathOfApp0ByPidForShellThroughEntry(pid, path);
     [Hle("sceAppMgrLaunchVideoStreamingApp")] int LaunchVideoStreamingAppUser(uint extra, uint size, uint opt) => _sceAppMgrLaunchVideoStreamingAppThroughEntry(extra, size, opt);
 
-    /// <summary>(SceUID appId): the shell ends an application by application id (as DestroyAppByAppId, shell only).</summary>
+    /// <summary>(SceUID appId): the shell ends every application but that one (shell only).</summary>
     [Hle]
     int sceAppMgrDestroyOtherAppByAppIdForShell(int appId)
     {
@@ -56,13 +56,7 @@ public sealed partial class AppMgrShell
             return ERR_SHELL_ONLY;
         }
 
-        if (Emu.Vita.ByAppId(appId) is not { IsShell: false } p)
-        {
-            return ERR_NOT_FOUND;
-        }
-
-        p.Terminate("ended by the shell (sceAppMgrDestroyOtherAppByAppIdForShell)");
-        return 0;
+        return EndOtherApplications(Emu.Vita.ByAppId(appId), nameof(sceAppMgrDestroyOtherAppByAppIdForShell));
     }
 
     /// <summary>Whether an application other than the shell and the caller runs.</summary>

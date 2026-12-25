@@ -472,7 +472,7 @@ public sealed partial class SysmemKernel
     /// flags.</summary>
     [Hle(Nid = 0x55392965, Library = "SceSysrootForKernel", ReturnsValue = true)]
     [Hle(Nid = 0x55392965, Library = "SceSysrootForDriver", ReturnsValue = true)]
-    uint ksceSysrootIsManufacturingMode() => (KblWord(0x6C) >> 2) & 1;
+    internal uint ksceSysrootIsManufacturingMode() => (KblWord(0x6C) >> 2) & 1;
 
     /// <summary>ksceSysrootIsSdCardMode (0x7B7F8171)(): bit 19 of the boot flags.</summary>
     [Hle(Nid = 0x7B7F8171, Library = "SceSysrootForKernel", ReturnsValue = true)]
@@ -498,7 +498,7 @@ public sealed partial class SysmemKernel
     /// byte +0x35 clear.</summary>
     [Hle(Nid = 0x50FE3B4D, Library = "SceSysrootForKernel", ReturnsValue = true)]
     [Hle(Nid = 0x50FE3B4D, Library = "SceSysrootForDriver", ReturnsValue = true)]
-    uint ksceSysrootIsNonRemovableCardMode() => (KblByte(0x35) & 1u) ^ 1u;
+    internal uint ksceSysrootIsNonRemovableCardMode() => (KblByte(0x35) & 1u) ^ 1u;
 
     /// <summary>ksceSysrootIsSafeMode (0x834439A7)(): boot mode byte +0x33 set; or a wakeup of kind 0x18, 0x19 or
     /// 0x1F; or of kind 0xB (or 4 with KBL +0xD0 set) with the boot loader's bits 0x54 &lt;&lt; 8 and 0xC0 of KBL
