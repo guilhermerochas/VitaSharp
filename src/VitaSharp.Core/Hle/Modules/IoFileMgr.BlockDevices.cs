@@ -196,8 +196,8 @@ public sealed partial class IoFileMgr
     private byte MemoryCardDevice()
     {
         SysmemKernel sysmem = Emu.Hle.Modules.OfType<SysmemKernel>().First();
-        bool internalStorage = sysmem.ksceSysrootIsManufacturingMode() == 0
-            && sysmem.ksceSysrootIsNonRemovableCardMode() != 0;
+        bool internalStorage = sysmem.ksceSysrootIsManufacturingModeThroughEntry() == 0
+            && sysmem.ksceSysrootIsNonRemovableCardModeThroughEntry() != 0;
         return internalStorage ? (byte)0 : (byte)2;
     }
 
