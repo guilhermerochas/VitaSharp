@@ -108,16 +108,21 @@ jobs:
       # tesseract: the OCR of screen-text (ScreenTextTests; Windows uses the system's Windows.Media.Ocr)
       # spirv-tools: spirv-val checks every module the shader translator writes (SpirvDirectParityTests); Windows goes without
       # fonts-noto-cjk: the IME overlay's CJK font fallback (ImeTextInputTests; Windows and macOS have CJK fonts)
-      - name: Install a software Vulkan device, shaderc, tesseract and a CJK font (Linux)
+      # libsdl2-dev: the distribution's SDL2 (libSDL2-2.0.so / libSDL2.so, the names Silk.NET.SDL loads), for the same
+      # reason as shaderc: the copy from Ultz.Native.SDL does not load on the runner ("SDL game controller support
+      # unavailable"), and the virtual-controller tests (SdlLightBarTests, LauncherNarrowWindowTests) need SDL itself
+      - name: Install a software Vulkan device, shaderc, SDL2, tesseract and a CJK font (Linux)
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y mesa-vulkan-drivers libvulkan1 libshaderc-dev spirv-tools tesseract-ocr fonts-noto-cjk
+        run: sudo apt-get update && sudo apt-get install -y mesa-vulkan-drivers libvulkan1 libshaderc-dev libsdl2-dev spirv-tools tesseract-ocr fonts-noto-cjk
       # FFmpeg: build/FFmpeg.targets downloads nothing on macOS; FFmpeg.AutoGen 8.1 binds the 8.x libraries (libavcodec.62),
       # which Homebrew now ships only in the keg-only ffmpeg@8 formula (plain ffmpeg is 9.x, libavcodec.63); FFmpegLoader
       # looks in opt/ffmpeg@8/lib before lib. The decoder tests fail (not skip) on CI without it (FFmpegRequirement)
-      - name: Install MoltenVK, FFmpeg and tesseract (macOS)
+      # sdl2: Homebrew's SDL2 next to the copy from Ultz.Native.SDL, as libsdl2-dev on Linux, for the virtual-controller
+      # tests (SdlLightBarTests, LauncherNarrowWindowTests), which run on every platform
+      - name: Install MoltenVK, FFmpeg, SDL2 and tesseract (macOS)
         if: runner.os == 'macOS'
         run: |
-          brew install molten-vk vulkan-loader spirv-tools tesseract ffmpeg@8
+          brew install molten-vk vulkan-loader spirv-tools tesseract ffmpeg@8 sdl2
           ls "$(brew --prefix ffmpeg@8)/lib"/libavcodec*.dylib
           ls "$(brew --prefix ffmpeg@8)/lib"/libavcodec.62.dylib
       # the window test's child process reaches SwiftShader through the system Vulkan loader (its window surface),

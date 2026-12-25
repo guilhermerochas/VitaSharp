@@ -235,11 +235,12 @@ public sealed class RendererTextureTests(GuestMemoryFixture fx)
 
         /// <summary>Registers <paramref name="gxp"/> and creates a fragment program object of it with the output
         /// register format <paramref name="outputFormat"/> (SceGxmOutputRegisterFormat; 0 = the declared output).</summary>
-        public uint CreateFragmentProgram(byte[] gxp, uint outputFormat)
+        /// <param name="blendInfo">a SceGxmBlendInfo word for the program (its colour mask in the low byte), or none</param>
+        public uint CreateFragmentProgram(byte[] gxp, uint outputFormat, uint? blendInfo = null)
         {
-            uint id = _h.Word(0), fp = _h.Word(0);
+            uint id = _h.Word(0), fp = _h.Word(0), info = blendInfo is { } b ? _h.Word(b) : 0u;
             Assert.Equal(0, Call(_g, "sceGxmShaderPatcherRegisterProgram", _patcher, Copy(_h, gxp), new Ptr<uint>(id)));
-            Assert.Equal(0, Call(_g, "sceGxmShaderPatcherCreateFragmentProgram", _patcher, GuestMemory.R32(id), outputFormat, 0u, 0u, _vertexGxp, new Ptr<uint>(fp)));
+            Assert.Equal(0, Call(_g, "sceGxmShaderPatcherCreateFragmentProgram", _patcher, GuestMemory.R32(id), outputFormat, 0u, info, _vertexGxp, new Ptr<uint>(fp)));
             return GuestMemory.R32(fp);
         }
 
