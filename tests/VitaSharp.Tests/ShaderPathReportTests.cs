@@ -12,6 +12,8 @@ namespace VitaSharp.Tests;
 [Collection("guest")]
 public sealed partial class ShaderPathReportTests(GuestMemoryFixture fx)
 {
+    private const string PhoneGpu = "mali";
+
     [GeneratedRegex(@"shader path: direct \(2 direct, 0 not translated\), direct emit ([\d.]+) ms \([\d.]+/shader, in translate\); translate ([\d.]+) ms \(([\d.]+)/shader\), (\d+) shaders, driver pipelines ([\d.]+) ms \(all threads\); translator per shader p50 [\d.]+ ms, p90 [\d.]+ ms, worst ([\d.]+) ms; (\d+) translated on the GPU thread, (\d+) by the shader workers; frames stalled >= 16\.7 ms by a new shader: \d+")]
     private static partial Regex ShaderPathText();
 
@@ -21,21 +23,39 @@ public sealed partial class ShaderPathReportTests(GuestMemoryFixture fx)
     [SoftwareVulkanFact]
     public void TheSessionLineAndTheCaptureSplitTheWorkersShaders() => CheckSplit(async: true);
 
-    /// <summary>The switch that sent the shaders through GLSL is accepted, named in the log once for each renderer, and changes
-    /// nothing.</summary>
-    [SoftwareVulkanFact]
-    public void ZeroNoLongerTurnsTheDirectPathOff()
+    /// <summary>The switch that sent the shaders through GLSL is accepted and changes nothing, on a computer and with a phone's
+    /// GPU: the values that asked for GLSL are named in the log once for each renderer, the others are not.</summary>
+    [SoftwareVulkanTheory]
+    [InlineData(null, null)]
+    [InlineData("", null)]
+    [InlineData("0", null)]
+    [InlineData("1", null)]
+    [InlineData("off", null)]
+    [InlineData(null, PhoneGpu)]
+    [InlineData("", PhoneGpu)]
+    [InlineData("0", PhoneGpu)]
+    [InlineData("1", PhoneGpu)]
+    [InlineData("off", PhoneGpu)]
+    public void ZeroNoLongerTurnsTheDirectPathOff(string? setting, string? gpuProfile)
     {
         using IDisposable driver = SoftwareVulkan.Use();
         string? before = Environment.GetEnvironmentVariable(EnvVars.ShaderSpirvDirect);
-        Environment.SetEnvironmentVariable(EnvVars.ShaderSpirvDirect, "0");
+        Environment.SetEnvironmentVariable(EnvVars.ShaderSpirvDirect, setting);
         try
         {
             string description = "";
             // the renderer warns about a switch that changes nothing (VulkanRenderer.cs, RetiredShaderSwitches)
-            List<string> lines = LogCapture.Lines(LogLevel.Warn, () => description = DrawWithTwoShaders(async: false));
+            List<string> lines = LogCapture.Lines(LogLevel.Warn, () => description = DrawWithTwoShaders(async: false, gpuProfile));
             AssertSplit(description);
-            Assert.Contains(lines, line => line.Contains("VITASHARP_SHADER_SPIRV_DIRECT=0 has no effect", StringComparison.Ordinal));
+            string[] notes = [.. lines.Where(line => line.Contains(EnvVars.ShaderSpirvDirect, StringComparison.Ordinal))];
+            if (setting is "0" or "off")
+            {
+                Assert.Contains($"{EnvVars.ShaderSpirvDirect}={setting} has no effect", Assert.Single(notes), StringComparison.Ordinal);
+            }
+            else
+            {
+                Assert.Empty(notes);
+            }
         }
         finally
         {
@@ -73,7 +93,7 @@ public sealed partial class ShaderPathReportTests(GuestMemoryFixture fx)
     }
 
     /// <summary>One draw (a vertex and a fragment program, nothing cached); returns the F8 renderer description.</summary>
-    private string DrawWithTwoShaders(bool async)
+    private string DrawWithTwoShaders(bool async, string? gpuProfile = null)
     {
         using var h = new HleHarness(fx, "shaderpath");
         string cache = Path.Combine(h.Root, "shadercache-" + Guid.NewGuid().ToString("N"));
@@ -83,6 +103,7 @@ public sealed partial class ShaderPathReportTests(GuestMemoryFixture fx)
             AsyncShaders = async,
             AsyncPipelines = async,
             CompileOnProgramLoad = false,
+            GpuProfile = gpuProfile,
             ShaderCacheDir = cache,
         });
         try

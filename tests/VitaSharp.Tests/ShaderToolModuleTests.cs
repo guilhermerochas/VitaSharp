@@ -225,11 +225,25 @@ public sealed class ShaderToolModuleTests(GuestMemoryFixture fx)
 /// <summary>[Fact] skipped when spirv-val (SPIRV-Tools) is not installed.</summary>
 public sealed class SpirvValidatorFactAttribute : FactAttribute
 {
+    internal const string Missing = "spirv-val not found (Windows: the Vulkan SDK; Linux: apt install spirv-tools; macOS: brew install spirv-tools)";
+
     public SpirvValidatorFactAttribute()
     {
         if (SpirvValidator.Find() == null)
         {
-            Skip = "spirv-val not found (Windows: the Vulkan SDK; Linux: apt install spirv-tools; macOS: brew install spirv-tools)";
+            Skip = Missing;
+        }
+    }
+}
+
+/// <summary>[Theory] skipped when spirv-val (SPIRV-Tools) is not installed.</summary>
+public sealed class SpirvValidatorTheoryAttribute : TheoryAttribute
+{
+    public SpirvValidatorTheoryAttribute()
+    {
+        if (SpirvValidator.Find() == null)
+        {
+            Skip = SpirvValidatorFactAttribute.Missing;
         }
     }
 }

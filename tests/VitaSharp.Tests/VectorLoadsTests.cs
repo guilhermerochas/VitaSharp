@@ -219,7 +219,7 @@ public sealed class VectorLoadsTests
         Assert.Equal([.. QuadLoads("set0.b1", QuadIndex(Address)), .. WordLoads("set0.b1", s_fallbackWords)], Loads(computed));
     }
 
-    /// <summary>Each variant's module is whole: its structure reads without an error.</summary>
+    /// <summary>Each variant's module is whole, and valid for spirv-val where it is installed.</summary>
     [Theory]
     [InlineData(false, false)]
     [InlineData(true, false)]
@@ -230,6 +230,20 @@ public sealed class VectorLoadsTests
         GeneratedShader shader = Generate(true, fragment, split ? 8192u : 256u, split);
 
         Assert.True(shader.Spirv != null, $"not translated: {shader.NoModuleReason}");
-        Assert.Null(ShaderCorpusTable.ModuleError(shader.Spirv));
+        Assert.Null(ModuleCheck.Error(shader.Spirv));
+    }
+
+    /// <summary>The check of the variants' modules tells a whole module with a value of the wrong type.</summary>
+    [SpirvValidatorTheory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public void AVectorLoadModuleWithAnInvalidOperandIsTold(bool fragment, bool split)
+    {
+        byte[] invalid = ModuleCheck.WithAStoreOfTheWrongType(Generate(true, fragment, split ? 8192u : 256u, split).Spirv!);
+
+        Assert.Null(ShaderCorpusTable.ModuleError(invalid));
+        Assert.StartsWith("spirv-val: ", ModuleCheck.Error(invalid));
     }
 }

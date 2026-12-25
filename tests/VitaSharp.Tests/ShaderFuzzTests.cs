@@ -6,7 +6,7 @@ namespace VitaSharp.Tests;
 /// <summary>
 /// The USSE translator over every opcode group with pseudo-random operand fields, in vertex and fragment programs: a
 /// game can hand the GPU any program, so the translation must never throw (a throw on the GPU worker drops the
-/// draw), and the GLSL it writes must compile with shaderc, which the renderer feeds it to.
+/// draw), and the module it writes must be valid SPIR-V, which the renderer gives to the driver.
 /// </summary>
 [Collection("guest")]
 public sealed class ShaderFuzzTests
@@ -94,22 +94,28 @@ public sealed class ShaderFuzzTests
             RegisterModules.Read(shader).Instructions.Any(instruction => instruction.Op is SpirvOp.DPdx or SpirvOp.DPdy);
     }
 
-    /// <summary>Every program has a module whose structure reads without an error (what is inside it is for spirv-val and
-    /// the drawn tests).</summary>
+    /// <summary>Every program has a whole module, valid for spirv-val where it is installed.</summary>
     [Fact]
     public void EveryTranslationGivesAWholeModule()
     {
         var all = Programs().Where(p => p.Shader != null).ToList();
-        var errors = new List<string>();
-        foreach ((string name, _, _, GeneratedShader? shader, _) in all)
-        {
-            string? error = shader!.Spirv is { } module ? ShaderCorpusTable.ModuleError(module) : $"not translated: {shader.NoModuleReason}";
-            if (error != null)
-            {
-                errors.Add($"{name}: {error}");
-            }
-        }
+        string[] missing = [.. all.Where(p => p.Shader!.Spirv == null).Select(p => $"{p.Name}: {p.Shader!.NoModuleReason}")];
+        Assert.True(missing.Length == 0, $"{missing.Length} of {all.Count} programs were not translated: " + string.Join(" | ", missing.Take(15)));
 
-        Assert.True(errors.Count == 0, $"{errors.Count} of {all.Count} programs have no whole module: " + string.Join(" | ", errors.Take(15)));
+        string?[] checkedModules = ModuleCheck.Errors([.. all.Select(p => p.Shader!.Spirv!)]);
+        string[] errors = [.. all.Zip(checkedModules).Where(pair => pair.Second != null).Select(pair => $"{pair.First.Name}: {pair.Second}")];
+        Assert.True(errors.Length == 0, $"{errors.Length} of {all.Count} programs have no valid module: " + string.Join(" | ", errors.Take(15)));
+    }
+
+    /// <summary>A whole module with a value of the wrong type is told, alone and among the others.</summary>
+    [SpirvValidatorFact]
+    public void AWholeModuleWithAnInvalidOperandIsTold()
+    {
+        byte[] valid = Programs().First(p => p.Shader?.Spirv != null).Shader!.Spirv!;
+        byte[] invalid = ModuleCheck.WithAStoreOfTheWrongType(valid);
+
+        Assert.Null(ShaderCorpusTable.ModuleError(invalid));
+        Assert.StartsWith("spirv-val: ", ModuleCheck.Error(invalid));
+        Assert.Equal([true, false, true], ModuleCheck.Errors([valid, invalid, valid]).Select(error => error == null));
     }
 }
