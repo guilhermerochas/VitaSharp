@@ -17,6 +17,11 @@ public sealed partial class MainWindow
     string _trophyFilter = "all";
     string _trophyQuery = "";
 
+    /// <summary>The scroller of the trophies shown now and their game (its position is given to the next one built for
+    /// the same game).</summary>
+    ScrollViewer? _trophyDetailScroll;
+    string? _trophyDetailGame;
+
     Control TrophiesPage()
     {
         var games = _all.Select(g => (Game: g, Sets: TrophiesOf(g))).Where(x => x.Sets.Count > 0)
@@ -59,7 +64,15 @@ public sealed partial class MainWindow
         left.Children.Add(PageScroll(new ScrollViewer { Content = list }));
         RebuildTrophyList(list, games, selected.Game);
         cols.Children.Add(left);
-        cols.Children.Add(Kit.At(new ScrollViewer { Content = TrophyDetail(selected.Game, selected.Sets).Also(d => d.Margin = new Thickness(0, 0, 0, 24)) }, col: 2));
+        var detail = new ScrollViewer { Content = TrophyDetail(selected.Game, selected.Sets).Also(d => d.Margin = new Thickness(0, 0, 0, 24)) };
+        if (_builtInPlace && _trophyDetailGame == selected.Game.TitleId && _trophyDetailScroll?.Offset is { } kept && kept != default)
+        {
+            Kit.RestoreOffsetWhenLaidOut(detail, kept); // the same game's trophies, filtered
+        }
+
+        _trophyDetailScroll = detail;
+        _trophyDetailGame = selected.Game.TitleId;
+        cols.Children.Add(Kit.At(detail, col: 2));
         page.Children.Add(Kit.At(cols, row: 1));
         return page;
     }

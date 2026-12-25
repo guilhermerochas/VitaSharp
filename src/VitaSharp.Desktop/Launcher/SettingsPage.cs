@@ -33,6 +33,10 @@ public sealed class SettingsPage : UserControl
     readonly ScrollViewer _scroll = new() { HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
     string _section = SectionGeneral;
 
+    /// <summary>Counts the places asked for: a scroll to a section waits for the layout, and only the last one asked for
+    /// is made.</summary>
+    int _place;
+
     /// <summary>The theme was picked (the launcher re-colours itself and updates its own theme control).</summary>
     public event Action<string>? ThemeChanged;
     /// <summary>"Sistema do Vita" was picked in the list (it has its own page).</summary>
@@ -92,8 +96,14 @@ public sealed class SettingsPage : UserControl
 
         if (_anchors.TryGetValue(section, out var anchor))
         {
+            int place = ++_place;
             Avalonia.Threading.Dispatcher.UIThread.Post(() =>
             {
+                if (place != _place)
+                {
+                    return;
+                }
+
                 if (section == SectionGeneral)
                 {
                     _scroll.Offset = default;
@@ -103,6 +113,22 @@ public sealed class SettingsPage : UserControl
                     anchor.BringIntoView(new Rect(0, 0, 1, _scroll.Viewport.Height));
                 }
             }, Avalonia.Threading.DispatcherPriority.Loaded);
+        }
+    }
+
+    /// <summary>The controller page is the section shown.</summary>
+    public bool ShowsControls => _section == SectionControls;
+
+    /// <summary>Shows what <paramref name="before"/> (the page this one replaces, built again after a change of language
+    /// or a refresh) showed: the same section, with the list where it was scrolled.</summary>
+    public void KeepPlaceOf(SettingsPage before)
+    {
+        _section = before._section;
+        BuildNav();
+        _place++;
+        if (before._scroll.Offset != default)
+        {
+            Kit.RestoreOffsetWhenLaidOut(_scroll, before._scroll.Offset);
         }
     }
 
