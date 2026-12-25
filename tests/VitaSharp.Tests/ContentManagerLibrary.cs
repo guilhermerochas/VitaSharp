@@ -179,7 +179,7 @@ internal sealed class ContentManagerLibrary(string root)
             return null;
         }
 
-        Sfo sfo = Sfo.Load(sfoPath);
+        var sfo = Sfo.Load(sfoPath);
         string updated = Time(Directory.GetLastWriteTimeUtc(path));
         return new XElement("saveData",
             new XAttribute("detail", sfo.GetString("SAVEDATA_DETAIL")),
