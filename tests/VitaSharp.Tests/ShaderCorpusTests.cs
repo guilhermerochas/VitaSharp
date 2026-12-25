@@ -154,6 +154,15 @@ public sealed class ShaderCorpusTests
         Assert.Equal((ShaderVerdict.Ok, "", ""), (own.Verdict, own.Detail, own.NoModule));
         ShaderCorpusEntry everywhere = ShaderCorpusTable.Evaluate("TEST00001", cube, ShaderCorpusTable.DeviceProfiles);
         Assert.Equal((ShaderVerdict.Ok, "", ""), (everywhere.Verdict, everywhere.Detail, everywhere.NoModule));
+
+        // relaxed half precision has no module: the reason of each device that has none, and only of those
+        const string Reason = "half precision";
+        GxpProgram halves = new(TextureReadPrograms.Fragment([TextureReadPrograms.Smp()], halves: true), 0x81000000);
+        (string Name, ShaderGenerator.DeviceOptions Options)[] relaxed =
+            [.. ShaderCorpusTable.DeviceProfiles.Select(profile => (profile.Name, profile.Options with { RelaxHalfPrecision = true }))];
+        Assert.Equal($"PC: {Reason}; Mali: {Reason}; Qualcomm: {Reason}", ShaderCorpusTable.Evaluate("TEST00001", halves, relaxed).NoModule);
+        Assert.Equal($"Mali: {Reason}", ShaderCorpusTable.Evaluate("TEST00001", halves, [ShaderCorpusTable.DeviceProfiles[0], relaxed[1], ShaderCorpusTable.DeviceProfiles[2]]).NoModule);
+        Assert.Equal("", ShaderCorpusTable.Evaluate("TEST00001", halves, ShaderCorpusTable.DeviceProfiles).NoModule);
     }
 
     /// <summary>The column is counted in the summary and the report, and the tables written before it still read.</summary>
