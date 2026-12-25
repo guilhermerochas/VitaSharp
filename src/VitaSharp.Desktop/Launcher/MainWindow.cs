@@ -41,6 +41,9 @@ public sealed partial class MainWindow : Window
 
     readonly Grid _root = new() { ColumnDefinitions = new ColumnDefinitions("252,*") };
     readonly Border _sidebarHost = new();
+
+    /// <summary>The sidebar's scroller shown now (its position is given to the next one built).</summary>
+    ScrollViewer? _sidebarScroll;
     readonly Border _contentHost = new() { ClipToBounds = true };
     readonly Panel _overlay = new() { IsVisible = false };
     readonly DockPanel _statusBar = new();
@@ -310,7 +313,15 @@ public sealed partial class MainWindow : Window
         nav.Children.Add(NavItem("download", S.InstallNav, _page == PageInstall, () => Navigate(PageInstall), pending > 0 ? pending.ToString(S.Culture) : null));
         nav.Children.Add(new Border { Height = 1, Background = Kit.B(static p => p.Border), Margin = new Thickness(8, 12) });
         nav.Children.Add(NavItem("settings", S.Settings, _page == PageSettings, () => Navigate(PageSettings)));
-        s.Children.Add(new ScrollViewer { Content = nav, VerticalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto });
+        var navScroll = new ScrollViewer { Content = nav, VerticalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto };
+        // built again at every page (it marks the page shown): it stays where it was scrolled
+        if (_sidebarScroll?.Offset is { } kept && kept != default)
+        {
+            Kit.RestoreOffsetWhenLaidOut(navScroll, kept);
+        }
+
+        _sidebarScroll = navScroll;
+        s.Children.Add(navScroll);
         _sidebarHost.Child = s;
     }
 
