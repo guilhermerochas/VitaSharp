@@ -353,7 +353,7 @@ public class ShellTests
         Element("texture", Table, -1, TexB, -1, -1, ("id", 11, 8, 0), ("src", 8, 0, compressed.Length),
             ("compress", 3, S("on"), 2), ("origsize", 1, fileA.Length, 0));
         Element("texture", Table, TexA, -1, -1, -1, ("id", 11, 16, 0), ("src", 8, offB, fileB.Length), ("type", 3, S("texture/png"), 11),
-            ("style", 5, 1, 0), ("pos", 6, 0, 3), ("size", 7, 0, 2), ("label", 4, 0, 3));
+            ("style", 5, 1, 0), ("pos", 6, 0, 3), ("size", 7, 0, 2), ("label", 4, 0, 6)); // 3 characters: the size of a wide string is in bytes
         Assert.Equal(TexB + 28 + 7 * 16, (int)tree.Length);
 
         byte[][] tables = [tree.ToArray(), [], idInt, strings.ToArray(), wide, hashes, ints, floats, files.ToArray()];
@@ -407,6 +407,72 @@ public class ShellTests
         Assert.Equal(["0xAABBCCDD", "0x12345678"], files.Select(f => f.Id));
         Assert.All(files, f => Assert.Equal("texturetable", f.Table));
         Assert.Contains("<texture ", rco.Dump());
+    }
+
+    /// <summary>A wide string is {offset in characters, size in bytes with the closing zero}, as in every string table
+    /// of the firmware (power_manage_plugin.rco 3.74: "Power Off" is 20 bytes; the next text starts 10 characters
+    /// later).</summary>
+    [Fact]
+    public void RcoReadsWideStringsByCharacterOffsetAndByteLength()
+    {
+        static SyntheticRco.Node Text(string text) => new("string", [("src", new SyntheticRco.Wide(text))]);
+        var rco = Rco.Parse(SyntheticRco.Build(new("resource", [], Text("Primeiro"), Text("電源を切る"), Text("Último")), SyntheticRco.Rcof));
+        Assert.Equal(["Primeiro", "電源を切る", "Último"], rco.Root.Children.Select(c => c.Text("src")));
+    }
+
+    /// <summary>The text of a string table (ShellAssets.String): plugin file, id, language.</summary>
+    private static string? ShellString(string fsRoot, string id, string language)
+    {
+        System.Reflection.MethodInfo? read = typeof(ShellAssets).GetMethod("String");
+        Assert.True(read != null, "the shell's string tables are not read");
+        return (string?)read!.Invoke(new ShellAssets(fsRoot), ["vsh/shell/test_plugin.rco", id, language]);
+    }
+
+    private static void WriteFirmwareFile(string fsRoot, string relative, byte[] data)
+    {
+        string path = Path.Combine([fsRoot, "vs0", .. relative.Split('/')]);
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.WriteAllBytes(path, data);
+    }
+
+    /// <summary>Each language of a string table is a compressed document of its own (RCSF) in the file table.</summary>
+    [Fact]
+    public void RcoReadsACompressedLocaleTable()
+    {
+        string root = Path.Combine(Path.GetTempPath(), "vitasharp-rcstrings-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            WriteFirmwareFile(root, "vsh/shell/test_plugin.rco", SyntheticRco.StringTable(
+                ("en", [(0x11u, "First"), (0x22u, "Second")]), ("ja", [(0x11u, "一番"), (0x22u, "二番")])));
+            Assert.Equal("Second", ShellString(root, "0x00000022", "en"));
+            Assert.Equal("二番", ShellString(root, "0x00000022", "ja"));
+            Assert.Null(ShellString(root, "0x00000022", "fr"));
+            Assert.Null(ShellString(root, "0x00000033", "en"));
+        }
+        finally
+        {
+            TempFolder.DeleteQuietly(root);
+        }
+    }
+
+    /// <summary>A text the plugin's file does not have is the common resource's (libpaf's Plugin::GetString); one it has
+    /// is its own; without firmware there is none.</summary>
+    [Fact]
+    public void AStringMissingFromThePluginComesFromTheCommonResource()
+    {
+        string root = Path.Combine(Path.GetTempPath(), "vitasharp-rcstrings-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            Assert.Null(ShellString(root, "0x00000011", "en"));
+            WriteFirmwareFile(root, "vsh/shell/test_plugin.rco", SyntheticRco.StringTable(("en", [(0x11u, "Plugin")])));
+            WriteFirmwareFile(root, ShellAssets.CommonRco, SyntheticRco.StringTable(("en", [(0x11u, "Common"), (0x22u, "Shared")])));
+            Assert.Equal("Plugin", ShellString(root, "0x00000011", "en"));
+            Assert.Equal("Shared", ShellString(root, "0x00000022", "en"));
+        }
+        finally
+        {
+            TempFolder.DeleteQuietly(root);
+        }
     }
 
     [Fact]
