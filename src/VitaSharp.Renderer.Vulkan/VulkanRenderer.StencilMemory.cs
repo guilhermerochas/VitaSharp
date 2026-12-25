@@ -1119,7 +1119,7 @@ public sealed unsafe partial class VulkanRenderer
     /// <summary>A stencil plane in a buffer: one byte per sample, rows of <paramref name="Stride"/> bytes (a multiple of 4).</summary>
     private readonly record struct StencilRegion(Buffer Buffer, uint Offset, uint Stride, uint Width, uint Height);
 
-    /// <summary>The push constants of <see cref="StencilScaleGlsl"/>.</summary>
+    /// <summary>The push constants of <see cref="BuiltinShaders.StencilScale"/>.</summary>
     [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
     private struct StencilScalePush
     {
@@ -1133,55 +1133,6 @@ public sealed unsafe partial class VulkanRenderer
         public uint DestinationHeight;
         public float SourcePerDestination;
     }
-
-    /// <summary>Each destination sample takes the source sample under its centre (nearest); four samples per word, the
-    /// bytes past the region's width keep theirs.</summary>
-    internal const string StencilScaleGlsl = """
-#version 450
-layout(local_size_x = 8, local_size_y = 8) in;
-layout(std430, set = 0, binding = 0) readonly buffer SourceRows { uint sourceWords[]; };
-layout(std430, set = 0, binding = 1) buffer DestinationRows { uint destinationWords[]; };
-layout(push_constant) uniform Regions
-{
-    uint sourceOffset;
-    uint sourceStride;
-    uint sourceWidth;
-    uint sourceHeight;
-    uint destinationOffset;
-    uint destinationStride;
-    uint destinationWidth;
-    uint destinationHeight;
-    float sourcePerDestination;
-} regions;
-uint stencilAt(uint column, uint row)
-{
-    uint sourceColumn = min(uint((float(column) + 0.5) * regions.sourcePerDestination), regions.sourceWidth - 1u);
-    uint sourceRow = min(uint((float(row) + 0.5) * regions.sourcePerDestination), regions.sourceHeight - 1u);
-    uint offset = regions.sourceOffset + sourceRow * regions.sourceStride + sourceColumn;
-    return (sourceWords[offset >> 2] >> ((offset & 3u) * 8u)) & 0xFFu;
-}
-void main()
-{
-    uint firstColumn = gl_GlobalInvocationID.x * 4u;
-    uint row = gl_GlobalInvocationID.y;
-    if (firstColumn >= regions.destinationWidth || row >= regions.destinationHeight)
-    {
-        return;
-    }
-    uint wordIndex = (regions.destinationOffset + row * regions.destinationStride + firstColumn) >> 2;
-    uint word = destinationWords[wordIndex];
-    for (uint lane = 0u; lane < 4u; lane++)
-    {
-        uint column = firstColumn + lane;
-        if (column < regions.destinationWidth)
-        {
-            uint shift = lane * 8u;
-            word = (word & ~(0xFFu << shift)) | (stencilAt(column, row) << shift);
-        }
-    }
-    destinationWords[wordIndex] = word;
-}
-""";
 
     private DescriptorSetLayout _stencilScaleSetLayout;
     private PipelineLayout _stencilScalePipelineLayout;

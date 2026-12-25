@@ -1,4 +1,4 @@
-<!-- pair: development.md sha256=eee23ded65b65362a5199602af7b613658d7923da1bb2bc591fa490ccc565fd8 -->
+<!-- pair: development.md sha256=5963bc42b474b6c97db056ec0c8c44c45d89c19cbe2214b52e2e81ed94767f38 -->
 # Desenvolvimento
 
 [English](development.md) | **Português**
@@ -45,8 +45,8 @@ build/testgame-run.ps1 <VitaSharp.Desktop> <vpk> <saída>       # o jogo de test
 build/testgame-compare.ps1 <results.txt> <gravação>           # uma rodada do jogo de teste contra a de um PS Vita de verdade (também .sh; -Record)
 ```
 
-Os shaders do próprio renderizador vão embutidos em SPIR-V (`src/VitaSharp.Renderer.Vulkan/Shaders/*.spv`). Depois de
-mudar o GLSL de um deles, ou de acrescentar um a `BuiltinShaders.All`, gere os arquivos de novo (o mesmo comando no
+Os shaders do próprio renderizador vão embutidos em SPIR-V (`src/VitaSharp.Renderer.Vulkan/Shaders/*.spv`), com o
+GLSL deles na mesma pasta. Depois de mudar o GLSL de um deles, ou de acrescentar um a `BuiltinShaders.All`, gere os arquivos de novo (o mesmo comando no
 Windows, Linux e macOS) e faça o commit deles; o `BuiltinShadersTests` falha até lá:
 
 ```sh

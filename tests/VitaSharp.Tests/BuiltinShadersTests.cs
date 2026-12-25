@@ -11,7 +11,7 @@ public sealed class BuiltinShadersTests
 {
     private const string WriteAgain = ": run build/builtin-shaders (.ps1 or .sh)";
 
-    private static string Folder => Path.Combine(TestRepoRoot.Get(), "src", "VitaSharp.Renderer.Vulkan", "Shaders");
+    private static string Folder => BuiltinShaderModules.Folder;
 
     /// <summary>Every shader the renderer can ask for has its module, and the F8 report's line counts them.</summary>
     [Fact]
@@ -34,7 +34,7 @@ public sealed class BuiltinShadersTests
     [Fact]
     public void AnEditedSourceStillGivesTheEmbeddedModule()
     {
-        foreach (BuiltinShader shader in BuiltinShaders.All())
+        foreach (BuiltinShader shader in BuiltinShaderModules.Sources())
         {
             byte[] module = BuiltinShaders.Load(shader);
             Assert.Equal(module, BuiltinShaders.Load(shader with { Glsl = shader.Glsl + "\n// edited\n" }));
@@ -70,7 +70,7 @@ public sealed class BuiltinShadersTests
     public void TheEmbeddedSpirvIsWhatShadercMakes()
     {
         using var compiler = new GlslCompiler(OptimizationLevel.Zero);
-        foreach (BuiltinShader shader in BuiltinShaders.All())
+        foreach (BuiltinShader shader in BuiltinShaderModules.Sources())
         {
             byte[] now = BuiltinShaderModules.Compile(compiler, shader);
             Assert.True(now.AsSpan().SequenceEqual(BuiltinShaders.Load(shader)), BuiltinShaders.FileName(shader) + " differs from what shaderc makes now" + WriteAgain);
@@ -87,19 +87,39 @@ public sealed class BuiltinShadersTests
         Assert.Equal(BuiltinShaders.All().Count, embedded.Length);
     }
 
-    /// <summary>The folder holds the files of today's shaders and no others.</summary>
+    /// <summary>The folder holds the modules and the GLSL of today's shaders and no others.</summary>
     [Fact]
     public void TheFolderHasNoLeftoverFile()
     {
-        IEnumerable<string> expected = BuiltinShaders.All().Select(BuiltinShaders.FileName);
-        Assert.Equal(expected.Order(StringComparer.Ordinal), Directory.GetFiles(Folder, "*.spv").Select(path => Path.GetFileName(path)).Order(StringComparer.Ordinal));
+        IReadOnlyList<BuiltinShader> shaders = BuiltinShaders.All();
+        IEnumerable<string> texts = shaders.Where(shader => shader.Glsl == null).Select(BuiltinShaders.SourceFileName);
+        IEnumerable<string> expected = [.. shaders.Select(BuiltinShaders.FileName), .. texts, nameof(DepthShaders) + ".cs", BuiltinShaders.SourcesFile];
+        Assert.Equal(expected.Order(StringComparer.Ordinal), Directory.GetFiles(Folder).Select(path => Path.GetFileName(path)).Order(StringComparer.Ordinal));
     }
+
+    /// <summary>The emulator's own shaders are in one folder: no module anywhere else in the repository, and no GLSL anywhere
+    /// else in the emulator (the translator of the games' shaders and the tests' GLSL do not count).</summary>
+    [Fact]
+    public void EveryOwnShaderIsInTheOneFolder()
+    {
+        string root = TestRepoRoot.Get();
+        IEnumerable<string> modules = new[] { "src", "tests", "tools", "build", "docs" }.SelectMany(top => FilesOf(Path.Combine(root, top))).Where(path => path.EndsWith(".spv", StringComparison.Ordinal));
+        string translator = Path.Combine(root, "src", "VitaSharp.Gxm.Shader") + Path.DirectorySeparatorChar;
+        IEnumerable<string> texts = FilesOf(Path.Combine(root, "src")).Where(path => !path.StartsWith(translator, StringComparison.Ordinal) && File.ReadAllBytes(path).AsSpan().IndexOf("#version "u8) >= 0);
+        string[] own = [.. modules.Concat(texts)];
+        Assert.NotEmpty(own);
+        Assert.Empty(own.Where(path => Path.GetDirectoryName(path) != Folder).Select(path => Path.GetRelativePath(root, path)));
+    }
+
+    /// <summary>The files under a folder, without what a build writes.</summary>
+    private static IEnumerable<string> FilesOf(string folder) => !Directory.Exists(folder) ? [] :
+        Directory.EnumerateFiles(folder).Concat(Directory.EnumerateDirectories(folder).Where(path => Path.GetFileName(path) is not ("bin" or "obj")).SelectMany(FilesOf));
 
     /// <summary>The modules were written from today's GLSL: the hashes recorded next to them are the sources'.</summary>
     [Fact]
     public void TheModulesAreOfTodaysSources()
     {
-        IReadOnlyList<string> stale = BuiltinShaders.StaleSources(File.ReadAllText(Path.Combine(Folder, BuiltinShaders.SourcesFile)), BuiltinShaders.All());
+        IReadOnlyList<string> stale = BuiltinShaders.StaleSources(File.ReadAllText(Path.Combine(Folder, BuiltinShaders.SourcesFile)), BuiltinShaderModules.Sources());
         Assert.True(stale.Count == 0, "the GLSL changed and the modules were not written again: " + string.Join(", ", stale) + WriteAgain);
     }
 
@@ -107,14 +127,14 @@ public sealed class BuiltinShadersTests
     [Fact]
     public void AChangedSourceIsNamed()
     {
-        IReadOnlyList<BuiltinShader> shaders = BuiltinShaders.All();
+        IReadOnlyList<BuiltinShader> shaders = BuiltinShaderModules.Sources();
         string recorded = BuiltinShaders.DescribeSources(shaders);
         Assert.Empty(BuiltinShaders.StaleSources(recorded, shaders));
         Assert.Empty(BuiltinShaders.StaleSources(recorded.ReplaceLineEndings("\r\n"), shaders));
-        Assert.Empty(BuiltinShaders.StaleSources(recorded, shaders.Select(shader => shader with { Glsl = shader.Glsl.ReplaceLineEndings("\r\n") })));
+        Assert.Empty(BuiltinShaders.StaleSources(recorded, shaders.Select(shader => shader with { Glsl = shader.Glsl!.ReplaceLineEndings("\r\n") })));
 
-        Assert.Equal(["nan-scan.comp"], BuiltinShaders.StaleSources(recorded, shaders.Select(shader => shader == BuiltinShaders.NanScan ? shader with { Glsl = shader.Glsl + " " } : shader)));
-        Assert.Equal(["added.vert"], BuiltinShaders.StaleSources(recorded, [.. shaders, BuiltinShaders.MsaaLoadVertex with { Name = "added" }]));
-        Assert.Equal(["ge-draw.frag"], BuiltinShaders.StaleSources(recorded, shaders.Where(shader => shader != BuiltinShaders.GeDrawFragment)));
+        Assert.Equal(["nan-scan.comp"], BuiltinShaders.StaleSources(recorded, shaders.Select(shader => shader.Name == BuiltinShaders.NanScan.Name ? shader with { Glsl = shader.Glsl + " " } : shader)));
+        Assert.Equal(["added.vert"], BuiltinShaders.StaleSources(recorded, [.. shaders, shaders[0] with { Name = "added", Stage = BuiltinShaderStage.Vertex }]));
+        Assert.Equal(["ge-draw.frag"], BuiltinShaders.StaleSources(recorded, shaders.Where(shader => BuiltinShaders.SourceFileName(shader) != "ge-draw.frag")));
     }
 }

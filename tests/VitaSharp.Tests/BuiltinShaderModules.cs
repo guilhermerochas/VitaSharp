@@ -7,12 +7,19 @@ namespace VitaSharp.Tests;
 /// build/builtin-shaders runs (docs/notes/builtin-shaders.md).</summary>
 internal static class BuiltinShaderModules
 {
+    /// <summary>The one folder of the renderer's own shaders: modules, GLSL and the hashes.</summary>
+    internal static string Folder => Path.Combine(TestRepoRoot.Get(), "src", "VitaSharp.Renderer.Vulkan", "Shaders");
+
+    /// <summary>Every built-in shader with its GLSL, read from its file when it has one.</summary>
+    internal static IReadOnlyList<BuiltinShader> Sources() =>
+        [.. BuiltinShaders.All().Select(shader => shader.Glsl != null ? shader : shader with { Glsl = File.ReadAllText(Path.Combine(Folder, BuiltinShaders.SourceFileName(shader))) })];
+
     /// <summary>Compiles every built-in shader into <paramref name="folder"/>, in place of the .spv files there, and writes
     /// the hashes of their sources; returns how many modules it wrote. A shader that does not compile leaves the folder as
     /// it was.</summary>
     public static int Write(string folder)
     {
-        IReadOnlyList<BuiltinShader> shaders = BuiltinShaders.All();
+        IReadOnlyList<BuiltinShader> shaders = Sources();
         Dictionary<string, byte[]> modules = [];
         using var compiler = new GlslCompiler(OptimizationLevel.Zero);
         foreach (BuiltinShader shader in shaders)
@@ -44,6 +51,6 @@ internal static class BuiltinShaderModules
             BuiltinShaderStage.Compute => ShaderKind.ComputeShader,
             _ => ShaderKind.FragmentShader,
         };
-        return compiler.Compile(shader.Glsl, kind, out string? error) ?? throw new InvalidOperationException($"{shader.Name}: {error}");
+        return compiler.Compile(shader.Glsl!, kind, out string? error) ?? throw new InvalidOperationException($"{shader.Name}: {error}");
     }
 }

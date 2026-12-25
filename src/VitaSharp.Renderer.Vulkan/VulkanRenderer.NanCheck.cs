@@ -110,40 +110,6 @@ public sealed unsafe partial class VulkanRenderer
         public uint Slot, W, H; public float Huge;
     }
 
-    internal const string NanScanGlsl = """
-#version 450
-layout(local_size_x = 16, local_size_y = 16) in;
-layout(set = 0, binding = 0) uniform sampler2D img;
-layout(std430, set = 0, binding = 1) buffer Res { uint r[]; } res;
-layout(push_constant) uniform P { uint slot; uint w; uint h; float huge; } pc;
-shared uint sNan, sInf, sHuge, sNeg, sFirst, sFirstHuge;
-void main() {
-    if (gl_LocalInvocationIndex == 0u) { sNan = 0u; sInf = 0u; sHuge = 0u; sNeg = 0u; sFirst = 0u; sFirstHuge = 0u; }
-    barrier();
-    uvec2 p = gl_GlobalInvocationID.xy;
-    if (p.x < pc.w && p.y < pc.h) {
-        vec4 v = texelFetch(img, ivec2(p), 0);
-        bool n = any(isnan(v)), i = any(isinf(v));
-        uint inv = 0xFFFFFFFFu - ((p.y << 16) | p.x);
-        if (n) atomicAdd(sNan, 1u);
-        if (i) atomicAdd(sInf, 1u);
-        if (n || i) atomicMax(sFirst, inv);
-        else if (any(greaterThanEqual(abs(v), vec4(pc.huge)))) { atomicAdd(sHuge, 1u); atomicMax(sFirstHuge, inv); }
-        if (any(lessThan(v, vec4(0.0)))) atomicAdd(sNeg, 1u);
-    }
-    barrier();
-    if (gl_LocalInvocationIndex == 0u) {
-        uint b = pc.slot * 8u;
-        if (sNan != 0u) atomicAdd(res.r[b], sNan);
-        if (sInf != 0u) atomicAdd(res.r[b + 1u], sInf);
-        if (sHuge != 0u) atomicAdd(res.r[b + 2u], sHuge);
-        if (sNeg != 0u) atomicAdd(res.r[b + 3u], sNeg);
-        if (sFirst != 0u) atomicMax(res.r[b + 4u], sFirst);
-        if (sFirstHuge != 0u) atomicMax(res.r[b + 5u], sFirstHuge);
-    }
-}
-""";
-
     private static bool NanScannable(Format f) => f is Format.R16G16B16A16Sfloat or Format.R16G16Sfloat or Format.R16Sfloat
         or Format.R32Sfloat or Format.R32G32Sfloat or Format.B10G11R11UfloatPack32 or Format.E5B9G9R9UfloatPack32;
 

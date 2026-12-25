@@ -11,6 +11,10 @@ chose another one, is accepted with a warning in the log and does nothing.
   2-sample one.
 - The session line and the F8 report say `built-in shaders: N from the embedded SPIR-V, M missing`.
 
+The GLSL is in the same folder, and only there: a text file per shader with the start of its module's name
+(`Shaders/<name>.<stage>`), and `DepthShaders.cs` for the depth passes, whose text depends on the sample layout or on a ratio.
+No build carries the text files. `BuiltinShadersTests` fails for a `.spv`, or GLSL of the emulator's own, anywhere else.
+
 After a change to the GLSL of one, or a new one in `BuiltinShaders.Variants`, write the files again and commit them:
 
 ```sh

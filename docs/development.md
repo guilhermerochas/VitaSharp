@@ -1,4 +1,4 @@
-<!-- pair: development.pt-BR.md sha256=7cea6b8a9ef4e0ea2627547cd7736af82a76945013acca888d3c3c4bdadfca8c -->
+<!-- pair: development.pt-BR.md sha256=1a331d11fd4b0ae216666066842bc2f4de2823443d0847175c257a8b3c9e8c26 -->
 # Development
 
 **English** | [Português](development.pt-BR.md)
@@ -43,8 +43,8 @@ build/testgame-run.ps1 <VitaSharp.Desktop> <vpk> <out>         # the test game h
 build/testgame-compare.ps1 <results.txt> <recording>          # a test game run against a real PS Vita's results (also .sh; -Record)
 ```
 
-The renderer's own shaders are embedded as SPIR-V (`src/VitaSharp.Renderer.Vulkan/Shaders/*.spv`). After a change to the
-GLSL of one, or a new one in `BuiltinShaders.All`, write the files again (same command on Windows, Linux and macOS) and
+The renderer's own shaders are embedded as SPIR-V (`src/VitaSharp.Renderer.Vulkan/Shaders/*.spv`), with their
+GLSL in the same folder. After a change to the GLSL of one, or a new one in `BuiltinShaders.All`, write the files again (same command on Windows, Linux and macOS) and
 commit them; `BuiltinShadersTests` fails until then:
 
 ```sh

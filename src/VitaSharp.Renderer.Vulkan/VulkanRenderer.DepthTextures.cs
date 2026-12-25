@@ -348,26 +348,6 @@ public sealed unsafe partial class VulkanRenderer
     /// </summary>
     private static int UnpackLayout(DepthTarget dt) => dt.TwoXAsFour ? 2 : dt.Samples == SampleCountFlags.Count2Bit ? 1 : 0;
 
-    // 4X: Vulkan's standard 4x positions (0 top left, 1 top right, 2 bottom left, 3 bottom right). 2X: Vulkan's 2x
-    // positions put sample 1 at (0.25, 0.25) above sample 0 at (0.75, 0.75); in a 4-sample image the 2X scene's upper
-    // and lower samples are 0 (0.375, 0.125) and 3 (0.625, 0.875)
-    private static readonly string[] s_depthUnpackFetch =
-    [
-        "texelFetch(src, p >> 1, (p.y & 1) * 2 + (p.x & 1))",
-        "texelFetch(src, ivec2(p.x, p.y >> 1), 1 - (p.y & 1))",
-        "texelFetch(src, ivec2(p.x, p.y >> 1), (p.y & 1) * 3)",
-    ];
-
-    /// <summary>The unpack pass's fragment shader for a <see cref="UnpackLayout"/> layout.</summary>
-    public static string DepthUnpackFs(int layout) => $$"""
-#version 450
-layout(set = 0, binding = 0) uniform sampler2DMS src;
-void main() {
-    ivec2 p = ivec2(gl_FragCoord.xy);
-    gl_FragDepth = {{s_depthUnpackFetch[layout]}}.r;
-}
-""";
-
     private readonly Pipeline[] _depthUnpackPipelines = new Pipeline[3];
     private readonly ShaderModule[] _depthUnpackFs = new ShaderModule[3];
 
@@ -434,26 +414,6 @@ void main() {
     /// </summary>
     public static bool DepthPackable(SampleCountFlags dst, bool dstSupersampled, SampleCountFlags src, bool srcSupersampled) =>
         dst != SampleCountFlags.Count1Bit && src == SampleCountFlags.Count1Bit && !dstSupersampled && !srcSupersampled;
-
-    /// <summary>The one-sample depth texel that sample <paramref name="sample"/> of pixel p takes, for a
-    /// <see cref="UnpackLayout"/> layout (the positions of <see cref="s_depthUnpackFetch"/>).</summary>
-    private static string DepthPackCoord(int layout, int sample) => layout switch
-    {
-        0 => $"ivec2(p.x * 2 + {sample & 1}, p.y * 2 + {sample >> 1})",
-        1 => $"ivec2(p.x, p.y * 2 + {(sample == 1 ? 0 : 1)})",
-        _ => $"ivec2(p.x, p.y * 2 + {(sample < 2 ? 0 : 1)})",
-    };
-
-    /// <summary>The pack pass's fragment shader for one sample of a <see cref="UnpackLayout"/> layout (the draw's sample
-    /// mask keeps the other samples).</summary>
-    public static string DepthPackFs(int layout, int sample) => $$"""
-#version 450
-layout(set = 0, binding = 0) uniform sampler2D src;
-void main() {
-    ivec2 p = ivec2(gl_FragCoord.xy);
-    gl_FragDepth = texelFetch(src, {{DepthPackCoord(layout, sample)}}, 0).r;
-}
-""";
 
     private readonly Dictionary<(int, int), (Pipeline Pipeline, ShaderModule Fs)> _depthPackPipelines = new();
     private long _statDepthPacks;
@@ -602,17 +562,6 @@ void main() {
     }
 
     // ------------------------------------------------------------------ one-sample depth of another sample mapping
-
-    /// <summary>The resample pass's fragment shader: destination texel p takes the source texel under its centre,
-    /// <paramref name="ratioX"/> x <paramref name="ratioY"/> source texels per destination texel.</summary>
-    public static string DepthResampleFs(float ratioX, float ratioY) => FormattableString.Invariant($$"""
-#version 450
-layout(set = 0, binding = 0) uniform sampler2D src;
-void main() {
-    ivec2 p = ivec2(gl_FragCoord.xy * vec2({{ratioX:0.0###}}, {{ratioY:0.0###}}));
-    gl_FragDepth = texelFetch(src, min(p, textureSize(src, 0) - 1), 0).r;
-}
-""");
 
     private readonly Dictionary<(float, float), (Pipeline Pipeline, ShaderModule Fs)> _depthResamplePipelines = new();
     private long _statDepthResamples;
