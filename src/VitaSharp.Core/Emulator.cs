@@ -259,6 +259,8 @@ public sealed partial class Emulator : IDisposable
         Vita.Power.Menu.CircleConfirms = () => AppUtil.SystemParamInt(2, Registry.For(Options.FsRoot)) == 0;
         // and its texts speak the system language (SCE_SYSTEM_PARAM_ID_LANG), as the shell's resources do
         Vita.Power.Menu.SystemLanguage = () => AppUtil.SystemParamInt(1, Registry.For(Options.FsRoot));
+        Vita.Power.Menu.FsRoot = Options.FsRoot;
+        Vita.Power.Menu.PsTv = Options.Model == VitaSharp.Core.Hle.ConsoleModel.PsTv;
         Pid = Vita.Register(this);
         AppId = Vita.RegisterApp(this);
         Vfs = new Vfs(options.FsRoot, options.SaveData, options.Model);

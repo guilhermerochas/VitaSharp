@@ -11,8 +11,8 @@ namespace VitaSharp.Core.Kernel;
 /// <para>What a short POWER press does is the power switch mode's (ScePower 0x81001C4C, <see cref="PressMode"/>): the
 /// kernel starts at "suspend", which is what a game launched directly gets; the shell sets "display off" once it runs
 /// (vshPowerSetPowerSwMode(4)) and reacts to the display going off by asking for the power save mode
-/// (sceAppMgrSetPowerSaveMode). A hold is notified, and the shell opens its power menu from it; without the shell the
-/// system opens the same menu itself (<see cref="Menu"/>).</para>
+/// (sceAppMgrSetPowerSaveMode). A hold is notified, and the shell opens its power menu from it (on the PS TV it turns
+/// the system off); without the shell the system does the same itself (<see cref="Menu"/>).</para>
 /// <para>Display off (ScePower 0x8100644C): the panel is dark and the buttons and the touch panels read nothing, the
 /// system runs on (music plays), and the next POWER or PS press only turns it on.</para>
 /// <para>Standby stops the emulation (<see cref="EmulationPause"/>; the guest clock stops) until POWER is pressed
@@ -163,12 +163,7 @@ public sealed partial class SystemPower : IDisposable
     {
         if (Menu.IsOpen && !Suspended)
         {
-            PowerMenuItem? chosen = Menu.Update(buttons);
-            if (chosen == PowerMenuItem.Standby)
-            {
-                Suspend();
-            }
-            else if (chosen == PowerMenuItem.PowerOff)
+            if (Menu.Update(buttons) == PowerMenuItem.PowerOff)
             {
                 Log.Info("[power] power menu: Power Off");
                 PowerOff();
@@ -188,9 +183,17 @@ public sealed partial class SystemPower : IDisposable
         OnButtons(buttons, nowUs);
         if (_holdSeen && ShellRunning?.Invoke() != true && !Suspended && !Menu.IsOpen && Volatile.Read(ref _poweredOff) == 0)
         {
-            // the shell's power callback opens its power menu on the hold (shell.self 3.74 FUN_8123607e); without the
-            // shell the system opens the same menu
-            Menu.Open(buttons);
+            // the shell's power callback (shell.self 3.74 FUN_8123607e) opens its power menu on the hold, or on the PS TV
+            // asks for the power off; without the shell the system does the same
+            if (Menu.PsTv)
+            {
+                Log.Info("[power] POWER held 2 s on a PS TV: the system turns off");
+                PowerOff();
+            }
+            else
+            {
+                Menu.Open(buttons);
+            }
         }
     }
 

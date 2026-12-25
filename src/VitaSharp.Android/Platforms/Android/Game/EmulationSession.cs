@@ -73,8 +73,8 @@ public sealed partial class EmulationSession : IDisposable
     public event Action<VitaSharp.Core.Kernel.SystemVolumeIndicator>? VolumeIndicatorChanged;
 
     /// <summary>Raised (on the system buttons' thread) when the system's power menu opens, moves or closes (a game
-    /// booted without the shell, POWER held 2 s): whether it is open and the highlighted choice.</summary>
-    public event Action<bool, VitaSharp.Core.Kernel.PowerMenuItem>? PowerMenuChanged;
+    /// booted without the shell, POWER held 2 s): whether it is open and the highlighted choice, if any.</summary>
+    public event Action<bool, VitaSharp.Core.Kernel.PowerMenuItem?>? PowerMenuChanged;
 
     /// <summary>A touch on a choice of the system's power menu: chosen as with the controller.</summary>
     public void TouchPowerMenu(VitaSharp.Core.Kernel.PowerMenuItem item) => _emu.Vita.Power.Menu.Touch(item);

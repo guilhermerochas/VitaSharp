@@ -4261,10 +4261,10 @@ Copiar: a pasta antiga fica como está. Mover: cada arquivo sai da pasta antiga 
   <data name="CsSelectionStatus" xml:space="preserve">
     <value>{0} · Teclado: {1} · Controle: {2} — Enter grava uma tecla ou botão novo na coluna marcada.</value>
   </data>
+  <data name="PowerMenuCancel" xml:space="preserve">
+    <value>Cancelar</value>
+  </data>
   <data name="PowerMenuPowerOff" xml:space="preserve">
     <value>Desligar</value>
-  </data>
-  <data name="PowerMenuStandby" xml:space="preserve">
-    <value>Colocar em espera</value>
   </data>
 </root>
