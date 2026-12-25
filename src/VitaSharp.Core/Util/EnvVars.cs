@@ -523,13 +523,8 @@ public static class EnvVars
     /// <summary>1 (default on the phone, PhoneDefaults; 0: off): a guest memory access looks the thread's address space up only while a thread works
     /// in another space than the first, instead of always once a second space exists (Memory.ThreadSpaces).</summary>
     public const string ThreadSpaces = "VITASHARP_THREAD_SPACES";
-    /// <summary>No effect any more (size or perf gives a warning in the log): it chose how shaderc optimised the shaders, then
-    /// which embedded modules of the renderer's own shaders were used.</summary>
-    public const string ShadercOpt = "VITASHARP_SHADERC_OPT";
-    /// <summary>No effect any more (0 gives a warning in the log): it turned off the start of the GLSL compiler.</summary>
-    public const string ShadercWarm = "VITASHARP_SHADERC_WARM";
     public const string ShaderRebuild = "VITASHARP_SHADER_REBUILD";
-    /// <summary>No effect any more (0 gives a warning in the log): it sent every shader through GLSL and shaderc. The
+    /// <summary>No effect any more (0 gives a warning in the log): it sent every shader through GLSL. The
     /// translator always writes the SPIR-V itself (Gxm.Shader SpirvEmitter).</summary>
     public const string ShaderSpirvDirect = "VITASHARP_SHADER_SPIRV_DIRECT";
     public const string ShaderWorkers = "VITASHARP_SHADER_WORKERS";

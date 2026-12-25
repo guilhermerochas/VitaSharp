@@ -67,7 +67,7 @@ public static class BuiltinShaders
     /// <summary>The GPU bench's fragment shader that draws nothing.</summary>
     internal static BuiltinShader BenchDiscard { get; } = new("bench-discard", BuiltinShaderStage.Fragment);
 
-    /// <summary>The optimisation level of shaderc the modules were made with, for the log and the F8 report. There is one: it was
+    /// <summary>The optimisation level the modules were made with, for the log and the F8 report. There is one: it was
     /// the default of a setting that is gone.</summary>
     internal const string UsedLevel = "Zero";
 

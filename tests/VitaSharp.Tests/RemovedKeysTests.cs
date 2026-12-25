@@ -5,7 +5,7 @@ using VitaSharp.Core.Util;
 namespace VitaSharp.Tests;
 
 /// <summary>
-/// The keys of the measurement builds that are gone: what they turned on is fixed per system now (PhoneDefaultsTests), or
+/// The keys of the measurement builds and of the GLSL compiler that are gone: what they turned on is fixed per system now (PhoneDefaultsTests), or
 /// the measurement is closed. A value left in an old config/env.txt must change nothing, so no source names them. The
 /// names are built here in two parts: this file is not a reader.
 /// </summary>
@@ -36,6 +36,8 @@ public sealed class RemovedKeysTests
     [InlineData("COVERED_DEMAND_RUNS")]
     [InlineData("MEASURE_GEOMETRY_ONCE")]
     [InlineData("GC_PACE_NICE")]
+    [InlineData("SHADERC_OPT")]
+    [InlineData("SHADERC_WARM")]
     public void NothingReadsARemovedKey(string suffix)
     {
         string name = Prefix + suffix;

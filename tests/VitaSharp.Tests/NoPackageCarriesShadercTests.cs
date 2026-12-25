@@ -82,12 +82,12 @@ public sealed class NoPackageCarriesShadercTests
         Assert.Empty(LinesNamingShaderc(s_packagingFiles.Concat(Files("build/package", "*"))));
     }
 
-    /// <summary>The files a system's package is made of, by name, in the code (RetroArchGames, CoreLibraries).</summary>
+    /// <summary>Neither the files a system's package is made of (RetroArchGames, CoreLibraries), nor an option of the library,
+    /// nor a comment about it.</summary>
     [Fact]
-    public void NoSourceOfTheEmulatorNamesTheLibraryFile()
+    public void NoSourceOfTheEmulatorNamesTheLibrary()
     {
-        string[] named = LinesNamingShaderc(Files("src", "*.cs"));
-        Assert.DoesNotContain(named, line => line.Contains("shaderc_shared", StringComparison.OrdinalIgnoreCase));
+        Assert.Empty(LinesNamingShaderc(Files("src", "*.cs")));
     }
 
     /// <summary>The compiler of the built-in shaders' GLSL is a package of the tests project itself, and no other

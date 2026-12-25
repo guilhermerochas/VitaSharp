@@ -247,8 +247,6 @@ public sealed partial class SpirvDirectParityTests(GuestMemoryFixture fx)
     public void TheShaderPacksOfTheDirectPathStayValid()
     {
         Assert.Equal(0x100u, VulkanRenderer.CompilerKey);
-        Assert.Equal("--shaderc-opt=fast", RetiredShaderSwitches.OptionNote(["--vulkan", "--shaderc-opt=fast"])?.Split(' ')[0]);
-        Assert.Null(RetiredShaderSwitches.OptionNote(["--vulkan", "--shaderc-optimum=1"]));
     }
 
     /// <summary>

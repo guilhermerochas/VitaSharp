@@ -3,7 +3,7 @@ namespace VitaSharp.Core.Gxm.Shader;
 /// <summary>
 /// Predicates, branches, loops and discard. A block ends at a break, a continue or a discard: what the program has after it
 /// in the same branch never runs and is not written (glslang drops it too), and a merge block no branch reaches is
-/// <c>OpUnreachable</c>. A discard is <c>OpKill</c>, what shaderc writes for it in a Vulkan 1.0 module.
+/// <c>OpUnreachable</c>. A discard is <c>OpKill</c>, what glslang writes for it in a Vulkan 1.0 module.
 /// </summary>
 internal sealed partial class SpirvEmitter
 {

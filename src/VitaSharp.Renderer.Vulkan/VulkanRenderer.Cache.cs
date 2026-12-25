@@ -397,7 +397,7 @@ public sealed unsafe partial class VulkanRenderer
     }
 
     /// <summary>What wrote a shader, in its pack key. Bit 8 is the translator: the modules older versions compiled from GLSL
-    /// have it clear and are never taken for its own. The bits below were the level of shaderc, 0 by default: they stay 0 so
+    /// have it clear and are never taken for its own. The bits below were the level of the GLSL compiler, 0 by default: they stay 0 so
     /// that the packs players have remain valid.</summary>
     internal const uint CompilerKey = 0x100u;
 

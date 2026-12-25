@@ -2,8 +2,7 @@
 
 The shaders that are not translated from a game (MSAA load, depth pack/unpack/resample, rotated present, NaN scan,
 stencil scale, the GE rasterizer, the GPU bench's discard) are SPIR-V files embedded in `VitaSharp.Renderer.Vulkan`
-(`Shaders/<name>.<stage>.o0.spv`; `o0`: written without optimisation, the only level there is). `--shaderc-opt`, which
-chose another one, is accepted with a warning in the log and does nothing.
+(`Shaders/<name>.<stage>.o0.spv`; `o0`: written without optimisation, the only level there is).
 
 - The renderer finds a module by its name and stage (`BuiltinShaders.Load`). A name without a module is an error that
   gives the file's name; nothing is compiled at run time (the emulator has no shader compiler).

@@ -14,8 +14,8 @@ namespace VitaSharp.Tests;
 
 /// <summary>
 /// "Fast shader compilation" chose how shaderc compiled; nothing is compiled any more. The option is on no screen and the
-/// launcher does not pass it, while a command line with <c>--shaderc-opt</c> and the settings files that have it still
-/// work, with every other setting kept.
+/// launcher does not pass it, while a command line with <c>--shaderc-opt</c>, an environment with the compiler's two keys
+/// and the settings files that have it still work, with every other setting kept.
 /// </summary>
 [Collection(LauncherCollection.Name)]
 public sealed partial class RetiredShadercOptionTests : IDisposable
@@ -35,7 +35,7 @@ public sealed partial class RetiredShadercOptionTests : IDisposable
         TempFolder.DeleteQuietly(_root);
     }
 
-    /// <summary>The game starts, the renderer uses the modules it uses without the option, and the log says why.</summary>
+    /// <summary>The game starts and the renderer uses the modules it uses without the option, which nothing reads.</summary>
     [SoftwareVulkanTheory]
     [InlineData("--shaderc-opt=perf")]
     [InlineData("--shaderc-opt=zero")]
@@ -44,7 +44,16 @@ public sealed partial class RetiredShadercOptionTests : IDisposable
     {
         string output = RunGame(option);
         Assert.Equal("Zero", BuiltinLevel().Match(output).Groups[1].Value);
-        Assert.Contains(option + " has no effect", output, StringComparison.Ordinal);
+        Assert.DoesNotContain("has no effect", output, StringComparison.Ordinal);
+    }
+
+    /// <summary>The keys of an old script or config/env.txt: the same.</summary>
+    [SoftwareVulkanFact]
+    public void TheOldKeysOfTheCompilerAreAcceptedAndIgnored()
+    {
+        string output = RunGame(new Dictionary<string, string> { ["VITASHARP_SHADERC_OPT"] = "perf", ["VITASHARP_SHADERC_WARM"] = "0" });
+        Assert.Equal("Zero", BuiltinLevel().Match(output).Groups[1].Value);
+        Assert.DoesNotContain("has no effect", output, StringComparison.Ordinal);
     }
 
     /// <summary>Without the option: the same modules, and no line about it.</summary>
@@ -173,10 +182,12 @@ public sealed partial class RetiredShadercOptionTests : IDisposable
         return text;
     }
 
-    private string RunGame(params string[] options)
+    private string RunGame(params string[] options) => RunGame([], options);
+
+    private string RunGame(Dictionary<string, string> environment, params string[] options)
     {
         string app = SyntheticTitle.Install(Path.Combine(_root, "fs"));
-        DesktopProcess.Result run = DesktopProcess.Run(_root, ["run", app, "--headless", "--vulkan", "--no-vsync", "--cpu=interp", "--frames=5", .. options]);
+        DesktopProcess.Result run = DesktopProcess.Run(_root, ["run", app, "--headless", "--vulkan", "--no-vsync", "--cpu=interp", "--frames=5", .. options], env: environment);
         Assert.True(run.ExitCode == 0, run.Output);
         Assert.Contains("Run finished: ", run.Output, StringComparison.Ordinal);
         return run.Output;
