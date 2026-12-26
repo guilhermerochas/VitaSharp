@@ -48,6 +48,7 @@ public sealed class StartupMeter
     private TimeSpan _gcPauseAtBegin;
     private string? _split;
     private volatile bool _splitLogged = true;
+    private readonly List<(string Name, long End)> _parts = [];
 
     /// <param name="frequency">Ticks per second of the timestamps given.</param>
     public StartupMeter(long frequency)
@@ -75,6 +76,7 @@ public sealed class StartupMeter
             _excessMs = 0;
             _jitMs = 0;
             _split = null;
+            _parts.Clear();
             _gcAtBegin = GC.CollectionCount(0);
             _gcPauseAtBegin = GC.GetTotalPauseDuration();
         }
@@ -97,6 +99,40 @@ public sealed class StartupMeter
             _stepTicks[(int)step] = now;
             _stepsSet |= 1 << (int)step;
             _lastStep = step;
+        }
+    }
+
+    /// <summary>A part of creating the emulator ended at <paramref name="now"/> (it started where the previous one
+    /// ended, the first at <see cref="Begin"/>): the seconds before the input step that no other line explained.</summary>
+    public void Part(string name, long now)
+    {
+        lock (_lock)
+        {
+            _parts.Add((name, now));
+        }
+    }
+
+    /// <summary>E.g. "emulator created in 1.85 s (CPU 0.02 s, guest memory 0.40 s, ...)"; null without parts.</summary>
+    public string? DescribeParts()
+    {
+        lock (_lock)
+        {
+            if (_parts.Count == 0)
+            {
+                return null;
+            }
+
+            System.Globalization.CultureInfo inv = System.Globalization.CultureInfo.InvariantCulture;
+            var sb = new System.Text.StringBuilder();
+            long previous = _boot;
+            foreach ((string name, long end) in _parts)
+            {
+                sb.Append(sb.Length == 0 ? "" : ", ").Append(name).Append(' ')
+                    .Append(((end - previous) / (_ticksPerMs * 1000)).ToString("F2", inv)).Append(" s");
+                previous = end;
+            }
+
+            return $"emulator created in {((previous - _boot) / (_ticksPerMs * 1000)).ToString("F2", inv)} s ({sb})";
         }
     }
 
@@ -173,6 +209,11 @@ public sealed class StartupMeter
         double pausedMs = (GC.GetTotalPauseDuration() - _gcPauseAtBegin).TotalMilliseconds;
         sb.Append("GC meanwhile ").Append(collections.ToString(inv)).Append(" collections, ")
             .Append(pausedMs.ToString("F0", inv)).Append(" ms paused");
+        if (DescribeParts() is { } parts)
+        {
+            sb.Append("; ").Append(parts);
+        }
+
         return sb.ToString();
     }
 

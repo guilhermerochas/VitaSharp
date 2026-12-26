@@ -205,7 +205,7 @@ public sealed class DriverPipelineCacheTests : IDisposable
         report.Record(DriverCacheAnswer.Hit, 12 * ms);
         report.Record(DriverCacheAnswer.Hit, 20 * ms);
         report.Record(DriverCacheAnswer.Miss, 117 * ms);
-        Assert.Equal("driver cache file read 310 ms, checked 60 ms, merged 900 ms; pipelines by the driver's answer: 2 hits (32 ms), 1 misses (117 ms), 0 without an answer (0 ms)",
+        Assert.Equal("driver cache file read 310 ms, checked 60 ms, merged 900 ms; pipelines by the driver's answer: 2 hits (32 ms), 1 misses (117 ms), 0 without an answer (0 ms); 2 slower than 16 ms (137 ms)",
             report.Describe());
     }
 

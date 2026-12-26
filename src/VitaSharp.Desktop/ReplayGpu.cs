@@ -328,6 +328,7 @@ static class ReplayGpu
         var ro = new VulkanRendererOptions
         {
             ShaderCacheDir = ShaderCacheDir(options, out bool temporaryCache),
+            DriverDiskCacheDir = DriverDiskCacheDir(),
             Validation = options.Contains("--validation"),
             VSync = false,
             DumpFramesDir = s.Out,
@@ -442,6 +443,12 @@ static class ReplayGpu
         temporary = string.IsNullOrWhiteSpace(given);
         return temporary ? Path.Combine(Path.GetTempPath(), "vitasharp-replay-shadercache-" + Guid.NewGuid().ToString("N")) : Path.GetFullPath(given!);
     }
+
+    /// <summary>
+    /// The folder of the NVIDIA driver's own disk cache during a replay: one for all replays, in the temporary folder,
+    /// never the user's, whose entries a game needs (a replay of a large dump writes tens of megabytes there).
+    /// </summary>
+    internal static string DriverDiskCacheDir() => Path.Combine(Path.GetTempPath(), "vitasharp-replay-drivercache");
 
     static void DeleteTemporaryCache(string dir)
     {

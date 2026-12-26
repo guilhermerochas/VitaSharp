@@ -211,6 +211,7 @@ public sealed partial class Emulator : IDisposable
             Log.Warn($"--cpu={backend}: {Jit.WhyUnavailable(backend)}; falling back to {Jit.Mode}");
         }
         Log.Info(Jit.Enabled ? Jit.Describe() : "CPU backend: interpreter only (JIT disabled)");
+        StartupMeter.Current.Part("CPU", EmulationPause.ActiveHostTicks);
         TraceHle = options.TraceHle;
         PsnAccount.Current = options.Psn;
         NetConfig.Current = options.Net;
@@ -241,9 +242,11 @@ public sealed partial class Emulator : IDisposable
         Log.Info(options.Psn.SignedIn
             ? $"PSN: emulated account '{options.Psn.OnlineId}' signed in ({(LocalPsn.Rpcn is { } rc ? $"Score/TUS on RPCN server {rc.Config.Host}:{rc.Config.Port}" : options.Psn.LocalServices ? $"local services in {NpRoot}" : "servers unreachable")})"
             : "PSN: signed out, offline");
+        StartupMeter.Current.Part("network", EmulationPause.ActiveHostTicks);
         Memory = options.Memory ?? new GuestMemory();
         Space = Memory.Primary;
         Code.Space = Space;
+        StartupMeter.Current.Part("guest memory", EmulationPause.ActiveHostTicks);
         Host = new Host.HostServices();
         Gpu = new Gpu.GpuQueue();
         Memory.Released = Gpu.Released;
@@ -263,9 +266,12 @@ public sealed partial class Emulator : IDisposable
         Vita.Power.Menu.PsTv = Options.Model == VitaSharp.Core.Hle.ConsoleModel.PsTv;
         Pid = Vita.Register(this);
         AppId = Vita.RegisterApp(this);
+        StartupMeter.Current.Part("system", EmulationPause.ActiveHostTicks);
         Vfs = new Vfs(options.FsRoot, options.SaveData, options.Model);
         InsertGameCard();
+        StartupMeter.Current.Part("files", EmulationPause.ActiveHostTicks);
         InitProcess();
+        StartupMeter.Current.Part("process", EmulationPause.ActiveHostTicks);
         // the syscon chip's RTC counter runs on the system's guest time (Kernel/SysconChip.cs)
         Vita.Syscon.GuestClockUs = () => Kernel.ProcessTimeUs;
         EmulationPause.Changed += OnPauseChanged;
@@ -283,6 +289,9 @@ public sealed partial class Emulator : IDisposable
                 Log.Info(SessionLifetime.Line());
             }
         }
+
+        StartupMeter.Current.Part("rest", EmulationPause.ActiveHostTicks);
+        Log.Info($"Startup: {StartupMeter.Current.DescribeParts()}");
     }
 
     /// <summary>A further process of the same system (<see cref="SpawnProcess"/>): shares the guest memory's shared regions

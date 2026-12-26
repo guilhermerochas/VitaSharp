@@ -175,6 +175,23 @@ public sealed class StartupMeterTests
         Assert.StartsWith("Startup split: game 0.20 s, code-precompile to the first frame 2.30 s; first frame 2.50 s", split, StringComparison.Ordinal);
     }
 
+    /// <summary>The parts of creating the emulator (1.85 s of Killzone's warm start had no line) end the split.</summary>
+    [Fact]
+    public void TheSplitGivesThePartsOfCreatingTheEmulator()
+    {
+        var meter = new StartupMeter(1_000_000);
+        meter.Begin(Session.Ticks(1_000));
+        Assert.Null(meter.DescribeParts());
+        meter.Part("CPU", Session.Ticks(1_020));
+        meter.Part("guest memory", Session.Ticks(2_850));
+        const string Parts = "emulator created in 1.85 s (CPU 0.02 s, guest memory 1.83 s)";
+        Assert.Equal(Parts, meter.DescribeParts());
+        Assert.Null(meter.Present(Session.Ticks(3_000), 0));
+        Assert.EndsWith(" ms paused; " + Parts, meter.TakeSplit(), StringComparison.Ordinal);
+        meter.Begin(Session.Ticks(5_000));
+        Assert.Null(meter.DescribeParts());
+    }
+
     [Fact]
     public void NoStepsStillGiveTheFirstFrame()
     {

@@ -38,6 +38,8 @@ internal static class TestDataIsolation
         Root = Path.Combine(Path.GetTempPath(), "vitasharp-testdata-" + Environment.ProcessId + "-" + Guid.NewGuid().ToString("N")[..8]);
         Directory.CreateDirectory(Root);
         Environment.SetEnvironmentVariable(EnvVars.Data, Root);
+        // the NVIDIA driver's own disk cache of a test on the real GPU, and of the processes the tests start
+        VitaSharp.Renderer.Vulkan.DriverDiskCache.Use(Path.Combine(Root, "drivercache"));
         VitaSharp.Desktop.Launcher.FirmwarePanel.FindVita3K = NoVita3K;
         // a controller plugged into this machine adds a column to the Controls page: the tests see simulated ones only
         VitaSharp.Desktop.Input.SdlGamepads.VirtualOnly = true;

@@ -1198,7 +1198,7 @@ public sealed unsafe partial class VulkanRenderer
     /// missing from it (while the game waits, the end of the wait asks: <see cref="LoadShaderCacheBeforeStart"/>).</summary>
     private void EndBootWork(bool stopped, string reason)
     {
-        Log.Info($"[shadercache] {_driverCacheReport.Describe()}");
+        Log.Info($"[shadercache] {_driverCacheReport.Describe()}{DriverDiskCacheSummary()}");
         if (!stopped)
         {
             _driverCacheSaver?.RequestIfNew(reason);
@@ -1371,7 +1371,9 @@ public sealed unsafe partial class VulkanRenderer
     }
 
     /// <summary>What the driver cache gave and its writes so far (session line and F8 report).</summary>
-    private string DriverCacheSummary() => $"{_driverCacheReport.Describe()}; {_driverCacheFile?.Describe() ?? "driver cache not used"}";
+    private string DriverCacheSummary() => $"{_driverCacheReport.Describe()}; {_driverCacheFile?.Describe() ?? "driver cache not used"}{DriverDiskCacheSummary()}";
+
+    private string DriverDiskCacheSummary() => DriverDiskCache.Describe(_core.Properties.VendorID) is { } disk ? "; " + disk : "";
 
     /// <summary>Title exit: stop the prewarm, persist the driver cache, close the packs and log the session summary.</summary>
     private void CloseTitleCaches()
