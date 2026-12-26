@@ -2176,25 +2176,29 @@ public sealed partial class Gxm : HleModule
     }
 
     /// <summary>The draw's bound uniform buffers, each stage from <paramref name="blocks"/> when the stage's last block
-    /// there has the same bytes (null: always a copy of its own).</summary>
+    /// there has the same bytes (null: always a copy of its own). The split slots lie outside the block and the reuse does
+    /// not compare them, so every draw gets its own: Killzone draws the two detail levels of a model with one bone palette
+    /// and an instance buffer each, and the second one lost its matrices (the body vanished during the change).</summary>
     static void CopyLateUniforms(DrawCommand d, UniformBlockCache? blocks, int path)
     {
         GxmProgramInfo vertexInfo = d.VertexProgram.Info;
-        if (blocks == null || !blocks.Vertex.Reuse(d, vertexInfo, path))
+        bool vertexReused = blocks != null && blocks.Vertex.Reuse(d, vertexInfo, path);
+        CopySlots(vertexInfo, d.VertexUniformAddrs, d.VertexUniformSpan, d.UniformChunk, d.VertexUniformsOffset, d, 0, path, vertexReused);
+
+        if (d.FragmentProgram.Info is { } fragmentInfo)
         {
-            CopySlots(vertexInfo, d.VertexUniformAddrs, d.VertexUniformSpan, d.UniformChunk, d.VertexUniformsOffset, d, 0, path);
+            bool fragmentReused = blocks != null && blocks.Fragment.Reuse(d, fragmentInfo, path);
+            CopySlots(fragmentInfo, d.FragmentUniformAddrs, d.FragmentUniformSpan, d.UniformChunk, d.FragmentUniformsOffset, d, 2, path, fragmentReused);
         }
 
-        if (d.FragmentProgram.Info is { } fragmentInfo && (blocks == null || !blocks.Fragment.Reuse(d, fragmentInfo, path)))
-        {
-            CopySlots(fragmentInfo, d.FragmentUniformAddrs, d.FragmentUniformSpan, d.UniformChunk, d.FragmentUniformsOffset, d, 2, path);
-        }
+        DrawCopyStats.CountMissingSplits(d);
     }
 
     /// <summary>Copies the bound buffers' slots (index 0-13) of a draw whose CopyUniforms deferred them (every byte of
     /// the slot is written, as there). The split slots of a draw whose scene the guest ended share one copy per buffer
-    /// with the scene's other draws (<see cref="CopySplit"/>).</summary>
-    static void CopySlots(GxmProgramInfo info, uint[] buffers, Span<byte> data, UniformChunk? chunk, int chunkOffset, DrawCommand d, int stage, int path)
+    /// with the scene's other draws (<see cref="CopySplit"/>). With <paramref name="splitOnly"/> the stage reads another
+    /// draw's block, which must not be written: only the split slots are copied.</summary>
+    static void CopySlots(GxmProgramInfo info, uint[] buffers, Span<byte> data, UniformChunk? chunk, int chunkOffset, DrawCommand d, int stage, int path, bool splitOnly)
     {
         if (info.UniformBytes == 0) return;
         bool share = UbShare && d.Scene is { SceneEnded: true };
@@ -2209,11 +2213,17 @@ public sealed partial class Gxm : HleModule
                 if (UbStats && n > 0) UbStat(addr, n, slot.ByteSize);
                 continue;
             }
+
+            if (splitOnly)
+            {
+                continue;
+            }
+
             int size = addr == 0 ? 0 : Math.Min(SlotCopySize(info, slot, addr, buffers), data.Length - slot.DataOffset);
             WriteSlot(slot.DataOffset, slot.ByteSize, addr, size, data, chunk, chunkOffset, path);
             if (UbStats && size > 0) UbStat(addr, size, slot.ByteSize);
         }
-        if (UbZeroCheck && data.Length > 0) CheckPoison(info, data);
+        if (UbZeroCheck && !splitOnly && data.Length > 0) CheckPoison(info, data);
     }
 
     /// <summary>

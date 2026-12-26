@@ -585,6 +585,27 @@ public sealed class GxmUniformReuseTests(GuestMemoryFixture fx)
         });
     }
 
+    /// <summary>F8 / last.log: a draw whose split slot was left without data is counted, a complete one is not.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ReportCountsDrawsWithoutTheirSplitSlots(bool fragment)
+    {
+        Run(() =>
+        {
+            ShaderGenerator.SplitUniformSlots = true;
+            uint instance = Buffer(0xF4), view = Buffer(0xF5), palette = Buffer(0xF6), defaults = Buffer(0xF7);
+            DrawCommand draw = SplitDraw(EndedScene(), SplitInfo(), instance, view, palette, defaults, fragment);
+            long before = DrawCopyStats.MissingSplits;
+            DrawCopyStats.CountMissingSplits(draw); // nothing copied yet
+            Assert.Equal(before + 1, DrawCopyStats.MissingSplits);
+            Gxm.CopyLateUniforms(draw);
+            Assert.Equal(before + 1, DrawCopyStats.MissingSplits);
+            Assert.EndsWith($"left without data since the start: {before + 1} (0 expected)", DrawCopyStats.Line(0), StringComparison.Ordinal);
+            Release(draw);
+        });
+    }
+
     [Fact]
     public void ReuseIsOnOnEverySystem()
     {
