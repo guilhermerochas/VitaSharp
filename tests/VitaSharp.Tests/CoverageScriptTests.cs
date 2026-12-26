@@ -38,6 +38,10 @@ public abstract class CoverageScriptTests : IDisposable
         done
         mkdir -p "${results}/run1"
         echo "<coverage/>" > "${results}/run1/coverage.cobertura.xml"
+        if [[ -n "${FAKE_COPY:-}" ]]; then
+          mkdir -p "${results}/user_machine_date/In/machine"
+          echo "${FAKE_COPY}" > "${results}/user_machine_date/In/machine/coverage.cobertura.xml"
+        fi
         if [[ -n "${FAKE_TESTS:-}" ]]; then
           echo "<Counters total=\"${FAKE_TESTS}\" executed=\"1\" passed=\"1\" failed=\"2\" error=\"0\" />" > "${results}/coverage.trx"
         fi
@@ -69,6 +73,11 @@ public abstract class CoverageScriptTests : IDisposable
         $results = Join-Path $args[$index + 1] 'run1'
         New-Item -ItemType Directory -Force $results | Out-Null
         Set-Content -Path (Join-Path $results 'coverage.cobertura.xml') -Value '<coverage/>'
+        if ($env:FAKE_COPY) {
+            $copy = Join-Path $args[$index + 1] 'user_machine_date/In/machine'
+            New-Item -ItemType Directory -Force $copy | Out-Null
+            Set-Content -Path (Join-Path $copy 'coverage.cobertura.xml') -Value $env:FAKE_COPY
+        }
         if ($env:FAKE_TESTS) {
             $counters = '<Counters total="' + $env:FAKE_TESTS + '" executed="1" passed="1" failed="2" error="0" />'
             Set-Content -Path (Join-Path $args[$index + 1] 'coverage.trx') -Value $counters
@@ -108,7 +117,7 @@ public abstract class CoverageScriptTests : IDisposable
 
     /// <summary>Runs the real script with the fakes; <paramref name="assemblies"/> is the "Assemblies:" line of the summary,
     /// <paramref name="shard"/> and <paramref name="tests"/> the part of the suite and the tests its results count.</summary>
-    private (int ExitCode, string Text) RunScript(string script, int assemblies, string? shard = null, string? tests = null, string? merge = null)
+    private (int ExitCode, string Text) RunScript(string script, int assemblies, string? shard = null, string? tests = null, string? merge = null, string? copy = null)
     {
         string bash = PrepushCheckTests.Bash() ?? throw new InvalidOperationException("no bash");
         Directory.CreateDirectory(Lib);
@@ -165,6 +174,7 @@ public abstract class CoverageScriptTests : IDisposable
         // the suite's own part must not reach the script
         psi.Environment["VITASHARP_TEST_SHARD"] = shard ?? "";
         psi.Environment["FAKE_TESTS"] = tests ?? "";
+        psi.Environment["FAKE_COPY"] = copy ?? "";
 
         using Process process = Process.Start(psi)!;
         Task<string> error = process.StandardError.ReadToEndAsync();
@@ -209,6 +219,24 @@ public abstract class CoverageScriptTests : IDisposable
         Assert.Equal(["tests=" + tests, "failed=2", "assemblies=7"], File.ReadAllLines(part + ".txt"));
     }
 
+    /// <summary>The trx logger leaves a copy of the raw coverage under "In": the same file twice is one measurement, two
+    /// different ones are not a part.</summary>
+    protected void CheckPartWithCopy(string script, string copy, bool good)
+    {
+        (int exitCode, string text) = RunScript(script, 7, "1/3", "100", copy: copy);
+        string raw = Path.Combine(Output, "parts", "coverage-part-1-of-3.cobertura.xml");
+        Assert.True(exitCode == (good ? 0 : 5), $"exit {exitCode}\n{text}");
+        Assert.Equal(good, File.Exists(raw));
+        if (good)
+        {
+            Assert.Equal("<coverage/>", File.ReadAllText(raw).Trim());
+        }
+        else
+        {
+            Assert.Contains("expected one coverage.cobertura.xml", text, StringComparison.Ordinal);
+        }
+    }
+
     /// <summary>The merge: every part given to the report and the tests added up, or exit 5 and no report at all.</summary>
     protected void CheckMerge(string script, string parts, string? error)
     {
@@ -250,6 +278,14 @@ public abstract class CoverageScriptTests : IDisposable
 public sealed class CoverageShTests : CoverageScriptTests
 {
     [PrepushTheory("sh")]
+    [InlineData("<coverage/>", true)]
+    [InlineData("<coverage other='1'/>", false)]
+    public void APartAcceptsOnlyTheSameRawCoverageTwice(string copy, bool good)
+    {
+        CheckPartWithCopy("sh", copy, good);
+    }
+
+    [PrepushTheory("sh")]
     [InlineData(0)]
     [InlineData(7)]
     public void AnEmptyCoverageReportFailsTheScript(int assemblies)
@@ -284,6 +320,14 @@ public sealed class CoverageShTests : CoverageScriptTests
 /// <summary>build/coverage.ps1 (Windows PowerShell on Windows, pwsh on Linux and macOS).</summary>
 public sealed class CoveragePs1Tests : CoverageScriptTests
 {
+    [PrepushTheory("ps1")]
+    [InlineData("<coverage/>", true)]
+    [InlineData("<coverage other='1'/>", false)]
+    public void APartAcceptsOnlyTheSameRawCoverageTwice(string copy, bool good)
+    {
+        CheckPartWithCopy("ps1", copy, good);
+    }
+
     [PrepushTheory("ps1")]
     [InlineData(0)]
     [InlineData(7)]
