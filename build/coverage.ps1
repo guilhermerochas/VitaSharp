@@ -61,7 +61,9 @@ function Save-Part([int] $Assemblies) {
     $index, $count = $shard -split '/'
     $name = "coverage-part-$index-of-$count"
     $raw = @(Get-ChildItem $results -Recurse -Filter 'coverage.cobertura.xml' | ForEach-Object FullName)
-    if ($raw.Count -ne 1) { Stop-Parts "coverage part ${shard}: expected one coverage.cobertura.xml, found: $raw" }
+    # the trx logger leaves a copy of the file under <run>\In\<machine>: the same bytes are the same measurement
+    $distinct = @($raw | ForEach-Object { [BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash([IO.File]::ReadAllBytes($_))) } | Sort-Object -Unique)
+    if ($distinct.Count -ne 1) { Stop-Parts "coverage part ${shard}: expected one coverage.cobertura.xml, found: $raw" }
     $trx = Join-Path $results 'coverage.trx'
     $total = 0
     $failed = 0

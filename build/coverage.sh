@@ -113,10 +113,12 @@ part_value() {
 #######################################
 save_part() {
   local out="$1" shard="$2" assemblies="$3" name trx total failed
-  local reports
+  local reports distinct
   name="coverage-part-${shard%/*}-of-${shard#*/}"
   reports="$(find "${out}/results" -name coverage.cobertura.xml)"
-  if [[ -z "${reports}" || "${reports}" == *$'\n'* ]]; then
+  # the trx logger leaves a copy of the file under <run>/In/<machine>: the same bytes are the same measurement
+  distinct="$(find "${out}/results" -name coverage.cobertura.xml -exec cksum {} + | awk '{ print $1, $2 }' | sort -u | wc -l)"
+  if ((distinct != 1)); then
     echo "coverage part ${shard}: expected one coverage.cobertura.xml, found: ${reports}" >&2
     return 5
   fi
@@ -133,7 +135,7 @@ save_part() {
   fi
   rm -rf "${out}/parts"
   mkdir -p "${out}/parts"
-  cp "${reports}" "${out}/parts/${name}.cobertura.xml"
+  cp "${reports%%$'\n'*}" "${out}/parts/${name}.cobertura.xml"
   printf 'tests=%s\nfailed=%s\nassemblies=%s\n' "${total}" "${failed:-0}" "${assemblies}" >"${out}/parts/${name}.txt"
   echo "coverage part ${shard}: ${total} tests, ${assemblies} assemblies"
 }
