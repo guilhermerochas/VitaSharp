@@ -144,6 +144,56 @@ public sealed class LibretroReleaseTests : IDisposable
         Assert.Contains("the zip is not the one in SHA256SUMS.txt", output, StringComparison.Ordinal);
     }
 
+    /// <summary>Git Bash has no unzip on GitHub's Windows machines: the check is the PowerShell one there, with the same answers. Any other
+    /// system says what it needs, and does not accept the package.</summary>
+    [PrepushTheory("sh")]
+    [InlineData("whole", 0, "vitasharp-libretro.zip: ok (1 systems)")]
+    [InlineData("file", 1, "error: missing or empty: core/vitasharp_libretro.so")]
+    [InlineData("version", 1, "error: the core's .info shows version '1.2.3', not '1.2.4'")]
+    [InlineData("sum", 1, "error: the zip is not the one in SHA256SUMS.txt")]
+    [InlineData("system", 1, "error: unzip is needed to read vitasharp-libretro.zip")]
+    public void ThePackageIsCheckedOnAWindowsWithoutUnzip(string problem, int expected, string says)
+    {
+        if (problem != "system" && !OperatingSystem.IsWindows())
+        {
+            return; // no PowerShell to go to
+        }
+
+        Dictionary<string, string> package = Package("Linux");
+        if (problem == "file")
+        {
+            package.Remove("core/vitasharp_libretro.so");
+        }
+
+        string zip = Zip(package);
+        string sums = Path.Combine(_root, "SHA256SUMS.txt");
+        File.WriteAllText(sums, $"{(problem == "sum" ? new string('0', 64) : Sum(zip))}  {Path.GetFileName(zip)}\n");
+        (int exit, string output) = Run("sh", "check-libretro-zip", WithoutUnzip(problem == "system" ? "uname() { echo Linux; }\n" : ""), Slashes(zip), problem == "version" ? "1.2.4" : Version, Slashes(sums));
+        Assert.True(exit == expected, $"exit code {exit}: {output}");
+        Assert.Contains(says, output, StringComparison.Ordinal);
+        Assert.Equal(expected, output.Split('\n').Count(line => line.StartsWith("error: ", StringComparison.Ordinal)));
+    }
+
+    /// <summary>The variables of a bash that finds no unzip, installed or not, and says so as bash does.</summary>
+    private Dictionary<string, string> WithoutUnzip(string more)
+    {
+        string file = Path.Combine(_root, "without-unzip.sh");
+        File.WriteAllText(file, """
+            command() {
+              if [[ "$1" == -v && "$2" == unzip ]]; then
+                return 1
+              fi
+              builtin command "$@"
+            }
+            unzip() {
+              echo "${BASH_SOURCE[1]}: line ${BASH_LINENO[0]}: unzip: command not found" >&2
+              return 127
+            }
+
+            """.ReplaceLineEndings("\n") + more);
+        return new() { ["BASH_ENV"] = Slashes(file) };
+    }
+
     /// <summary>The check runs where the zip is made and where it is published.</summary>
     [Fact]
     public void TheWorkflowsCheckThePackage()
