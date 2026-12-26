@@ -62,8 +62,22 @@ public class ProgramInputTests
         ShaderGenerator.SplitUniformSlots = false;
         try
         {
-            GeneratedShader gen = ShaderGenerator.Generate(Program(4, true, sa: 0, words: 1), new ShaderHints([], [], 0x01000000, false));
-            Assert.Contains(expected, gen.Glsl);
+            SpirvReader module = RegisterModules.Read(Program(4, true, sa: 0, words: 1), new ShaderHints([], [], 0x01000000, false));
+            string[] values = [.. module.StoresTo("sa[0].x").Select(store => module.Describe(store.Operands[1]))];
+            string[] conditions = [.. module.Find(SpirvOp.BranchConditional).Select(branch => module.Describe(branch.Operands[0]))];
+            Assert.Matches(@"^Bitcast<float>\(set0\.b1\[\d+\]\)$", values[0]);
+            if (expected.Contains("fetchMemory", StringComparison.Ordinal))
+            {
+                // the word's number is compared with the buffer's length; past it the register is 0
+                string word = values[0]["Bitcast<float>(set0.b1[".Length..^2];
+                Assert.Equal("0", Assert.Single(values[1..]));
+                Assert.Equal($"ULessThan({word}u, ArrayLength(set0.b1, 0))", Assert.Single(conditions));
+            }
+            else
+            {
+                Assert.Single(values);
+                Assert.Empty(conditions);
+            }
         }
         finally
         {

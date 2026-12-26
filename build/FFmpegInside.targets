@@ -1,0 +1,109 @@
+<Project>
+  <!--
+    FFmpeg inside the Native AOT libretro core: the static libraries that build/build-ffmpeg (.ps1 on Windows, .sh on Linux and
+    macOS) makes for this system, linked into it. The core calls them by address (FFmpegLoader.Inside), so the functions it
+    uses are exported. Without the libraries, or with VitaSharpFFmpegInside=false, the core is built as before and uses the
+    folder "ffmpeg" next to it. That folder is published either way: the H.264 encoder (camera videos) is only there.
+  -->
+  <PropertyGroup>
+    <FFmpegInsideVersion>8.1.3</FFmpegInsideVersion>
+    <FFmpegInsideFolder>$([MSBuild]::NormalizeDirectory('$(MSBuildThisFileDirectory)', '..', 'third_party', 'ffmpeg-static', '$(FFmpegInsideVersion)', '$(RuntimeIdentifier)'))</FFmpegInsideFolder>
+    <FFmpegInsidePrefix Condition="!$(RuntimeIdentifier.StartsWith('win'))">lib</FFmpegInsidePrefix>
+    <FFmpegInsideSuffix>.a</FFmpegInsideSuffix>
+    <FFmpegInsideSuffix Condition="$(RuntimeIdentifier.StartsWith('win'))">.lib</FFmpegInsideSuffix>
+    <VitaSharpFFmpegInside Condition="'$(VitaSharpFFmpegInside)' == '' and '$(RuntimeIdentifier)' != ''
+                                      and Exists('$(FFmpegInsideFolder)$(FFmpegInsidePrefix)avformat$(FFmpegInsideSuffix)')
+                                      and Exists('$(FFmpegInsideFolder)$(FFmpegInsidePrefix)avcodec$(FFmpegInsideSuffix)')
+                                      and Exists('$(FFmpegInsideFolder)$(FFmpegInsidePrefix)swresample$(FFmpegInsideSuffix)')
+                                      and Exists('$(FFmpegInsideFolder)$(FFmpegInsidePrefix)avutil$(FFmpegInsideSuffix)')">true</VitaSharpFFmpegInside>
+  </PropertyGroup>
+
+  <!-- every function of FFmpeg that the core calls: FFmpegInside.s_functions (LibretroFFmpegTests compares them) -->
+  <ItemGroup>
+    <FFmpegInsideFunction Include="av_buffer_ref" />
+    <FFmpegInsideFunction Include="av_buffer_unref" />
+    <FFmpegInsideFunction Include="av_channel_layout_default" />
+    <FFmpegInsideFunction Include="av_dict_get" />
+    <FFmpegInsideFunction Include="av_find_best_stream" />
+    <FFmpegInsideFunction Include="av_frame_alloc" />
+    <FFmpegInsideFunction Include="av_frame_free" />
+    <FFmpegInsideFunction Include="av_frame_unref" />
+    <FFmpegInsideFunction Include="av_free" />
+    <FFmpegInsideFunction Include="av_freep" />
+    <FFmpegInsideFunction Include="av_hwdevice_ctx_create" />
+    <FFmpegInsideFunction Include="av_hwdevice_find_type_by_name" />
+    <FFmpegInsideFunction Include="av_hwdevice_get_type_name" />
+    <FFmpegInsideFunction Include="av_hwframe_transfer_data" />
+    <FFmpegInsideFunction Include="av_log_set_level" />
+    <FFmpegInsideFunction Include="av_malloc" />
+    <FFmpegInsideFunction Include="av_mallocz" />
+    <FFmpegInsideFunction Include="av_packet_alloc" />
+    <FFmpegInsideFunction Include="av_packet_free" />
+    <FFmpegInsideFunction Include="av_packet_from_data" />
+    <FFmpegInsideFunction Include="av_packet_unref" />
+    <FFmpegInsideFunction Include="av_read_frame" />
+    <FFmpegInsideFunction Include="av_sample_fmt_is_planar" />
+    <FFmpegInsideFunction Include="av_seek_frame" />
+    <FFmpegInsideFunction Include="av_strerror" />
+    <FFmpegInsideFunction Include="avcodec_alloc_context3" />
+    <FFmpegInsideFunction Include="avcodec_find_decoder" />
+    <FFmpegInsideFunction Include="avcodec_flush_buffers" />
+    <FFmpegInsideFunction Include="avcodec_free_context" />
+    <FFmpegInsideFunction Include="avcodec_get_hw_config" />
+    <FFmpegInsideFunction Include="avcodec_open2" />
+    <FFmpegInsideFunction Include="avcodec_parameters_to_context" />
+    <FFmpegInsideFunction Include="avcodec_receive_frame" />
+    <FFmpegInsideFunction Include="avcodec_send_packet" />
+    <FFmpegInsideFunction Include="avcodec_version" />
+    <FFmpegInsideFunction Include="avformat_alloc_context" />
+    <FFmpegInsideFunction Include="avformat_close_input" />
+    <FFmpegInsideFunction Include="avformat_find_stream_info" />
+    <FFmpegInsideFunction Include="avformat_open_input" />
+    <FFmpegInsideFunction Include="avio_alloc_context" />
+    <FFmpegInsideFunction Include="avio_context_free" />
+  </ItemGroup>
+
+  <!-- each library before the ones it uses: Linux's linker reads them once, in this order -->
+  <ItemGroup Condition="'$(VitaSharpFFmpegInside)' == 'true'">
+    <NativeLibrary Include="$(FFmpegInsideFolder)$(FFmpegInsidePrefix)avformat$(FFmpegInsideSuffix)" />
+    <NativeLibrary Include="$(FFmpegInsideFolder)$(FFmpegInsidePrefix)avcodec$(FFmpegInsideSuffix)" />
+    <NativeLibrary Include="$(FFmpegInsideFolder)$(FFmpegInsidePrefix)swresample$(FFmpegInsideSuffix)" />
+    <NativeLibrary Include="$(FFmpegInsideFolder)$(FFmpegInsidePrefix)avutil$(FFmpegInsideSuffix)" />
+    <IlcArg Include="@(FFmpegInsideFunction->'--export-dynamic-symbol:%(Identity)')" />
+  </ItemGroup>
+
+  <!-- Windows: for the decoding on the graphics card -->
+  <ItemGroup Condition="'$(VitaSharpFFmpegInside)' == 'true' and $(RuntimeIdentifier.StartsWith('win'))">
+    <LinkerArg Include="d3d11.lib;dxgi.lib" />
+  </ItemGroup>
+
+  <!-- -u: the list of exports alone takes nothing out of a static library. -Bsymbolic: the exported functions are visible to the
+       whole process, and a frontend with an FFmpeg of its own (RetroArch) would answer the calls between the ones inside -->
+  <ItemGroup Condition="'$(VitaSharpFFmpegInside)' == 'true' and $(RuntimeIdentifier.StartsWith('linux'))">
+    <LinkerArg Include="@(FFmpegInsideFunction->'-Wl,-u,%(Identity)')" />
+    <LinkerArg Include="-Wl,-Bsymbolic" />
+  </ItemGroup>
+
+  <!-- macOS: C names have an underscore in front; a library's calls are already bound to itself -->
+  <ItemGroup Condition="'$(VitaSharpFFmpegInside)' == 'true' and $(RuntimeIdentifier.StartsWith('osx'))">
+    <LinkerArg Include="@(FFmpegInsideFunction->'-Wl,-u,_%(Identity)')" />
+    <LinkerArg Include="-framework CoreFoundation;-framework CoreMedia;-framework CoreVideo;-framework VideoToolbox" />
+  </ItemGroup>
+
+  <Target Name="VitaSharpFFmpegInsideMessage" BeforeTargets="PrepareForPublish">
+    <Message Importance="high" Condition="'$(VitaSharpFFmpegInside)' == 'true'" Text="FFmpeg $(FFmpegInsideVersion) is inside the core" />
+    <Message Importance="high" Condition="'$(VitaSharpFFmpegInside)' != 'true'"
+             Text="FFmpeg is not inside the core (build/build-ffmpeg): the core uses the folder ffmpeg next to it" />
+  </Target>
+
+  <!-- what the package says about it: build/publish takes these files -->
+  <Target Name="VitaSharpFFmpegInsideNotice" AfterTargets="Publish">
+    <PropertyGroup>
+      <_FFmpegNotice>ffmpeg-folder.txt</_FFmpegNotice>
+      <_FFmpegNotice Condition="'$(VitaSharpFFmpegInside)' == 'true'">ffmpeg-inside.txt</_FFmpegNotice>
+    </PropertyGroup>
+    <Copy SourceFiles="$(MSBuildThisFileDirectory)package/$(_FFmpegNotice)" DestinationFiles="$(PublishDir)FFmpeg.txt" />
+    <Copy SourceFiles="$(MSBuildThisFileDirectory)../third_party/ffmpeg/LICENSE-FFmpeg-LGPL.txt" DestinationFiles="$(PublishDir)FFmpeg-LICENSE-LGPL.txt"
+          Condition="'$(VitaSharpFFmpegInside)' == 'true'" />
+  </Target>
+</Project>

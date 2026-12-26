@@ -8,7 +8,7 @@ namespace VitaSharp.Tests;
 /// <summary>
 /// <see cref="GeneratedShader.OptionsRead"/>: the translation records which process-wide generator options it read,
 /// and the shader pack keys each shader by those options only (<see cref="VulkanRenderer.ShaderPackKey"/>). The
-/// contract: an option a translation did not record cannot change its GLSL (else the pack would hand out a shader made
+/// contract: an option a translation did not record cannot change its module (else the pack would hand out a shader made
 /// for other options), and an option that only matters to some programs is recorded only by them (else a new GPU
 /// quirk rebuilds every shader of a title: 294 shaders and 30 s in God of War II's first session on the phone when
 /// AvoidSplitUniformSlots turned SplitUniformSlots off, which only programs with a slot to split read).
@@ -119,9 +119,8 @@ public sealed class ShaderOptionsReadTests
                 }, () => ShaderGenerator.Generate(program, s_hints, ShaderGenerator.CaptureDeviceOptions(), spirvDirect: true));
                 if ((baseline.OptionsRead & field) == 0)
                 {
-                    Assert.Equal(baseline.Glsl, changed.Glsl);
                     Assert.Equal(baseline.Spirv, changed.Spirv);
-                    Assert.Equal(baseline.GlslReason, changed.GlslReason);
+                    Assert.Equal(baseline.NoModuleReason, changed.NoModuleReason);
                 }
             }
         }
@@ -143,9 +142,11 @@ public sealed class ShaderOptionsReadTests
 
     private static (ulong Read, string On, string Off) Split(GxpProgram program)
     {
-        GeneratedShader on = WithOptions(() => ShaderGenerator.SplitUniformSlots = true, () => ShaderGenerator.Generate(program, s_hints));
-        string off = WithOptions(() => ShaderGenerator.SplitUniformSlots = false, () => ShaderGenerator.Generate(program, s_hints).Glsl);
-        return (on.OptionsRead, on.Glsl, off);
+        GeneratedShader Translated(bool split) => WithOptions(() => ShaderGenerator.SplitUniformSlots = split,
+            () => ShaderGenerator.Generate(program, s_hints, ShaderGenerator.CaptureDeviceOptions(), spirvDirect: true));
+        GeneratedShader on = Translated(true), off = Translated(false);
+        Assert.True(on.Spirv != null && off.Spirv != null, $"{on.NoModuleReason} {off.NoModuleReason}");
+        return (on.OptionsRead, Convert.ToHexString(on.Spirv), Convert.ToHexString(off.Spirv));
     }
 
     [Fact]
@@ -174,7 +175,7 @@ public sealed class ShaderOptionsReadTests
     }
 
     /// <summary>Every option a renderer sets (<see cref="ShaderGenerator.DeviceOptions"/>) is a field of the option word, so
-    /// a new one cannot change the GLSL without being part of the cache key of the shaders that read it.</summary>
+    /// a new one cannot change the module without being part of the cache key of the shaders that read it.</summary>
     [Fact]
     public void EveryDeviceOptionIsAFieldOfTheOptionWord()
     {

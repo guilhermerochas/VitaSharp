@@ -1,0 +1,16 @@
+scene	case	stage	gxp	hints	options read	option values	sha256	origin	state	reason
+vertex attributes	F32 x4, array of 1	vertex	DE68F538C54D5CBB	24F4365D42327854	C	0	4037b3869c08abab0b94d466a1b6265f62b42218b8cae533612e8941172e0548	glslang	active	
+vertex attributes	F32 x4, array of 1	vertex	DE68F538C54D5CBB	31A31987BF81E2B7	C	0	214b59ac8714957fc31007c2a9a495ae8052c58839af8d4e5b3d217953a745b3	glslang	active	
+vertex attributes	F32 x4, array of 1	vertex	DE68F538C54D5CBB	354FFB20BAC44A30	C	0	6568ebd8571e73e6dba9ac2e7c80e77f6331c31eae734e1ab2d26b056ec7cece	glslang	active	
+vertex attributes	F32 x4, array of 1	vertex	DE68F538C54D5CBB	5B5CA4A032B28959	C	0	cbefcaa32e1a5e8ff48388f8ea6b210b08db52c13c89c0428b5e2cee5d7cea7a	glslang	active	
+vertex attributes	F32 x4, array of 1	vertex	DE68F538C54D5CBB	8CC1905F62797BB0	C	0	5e2554f8597d8355d3aa1c05195f02da7f4f933beaf64ae333141b8d0fdeb011	glslang	active	
+vertex attributes	F32 x4, array of 1	vertex	DE68F538C54D5CBB	9B9D540DEAA5A3F6	C	0	ad605c525eaf990e9b9db2a4f05c60f40056fbc8cc79a49275e25aac80f871b6	glslang	active	
+vertex attributes	F32 x4, array of 1	vertex	DE68F538C54D5CBB	A61F56B45D185076	4C	0	5ff0292b39ec9695435daf3bf21b3a049b1f9b5b88a4af13fab7caef4a144ef4	glslang	active	
+vertex attributes	F32 x4, array of 1	vertex	DE68F538C54D5CBB	B2CE39DEDA67BAD9	C	0	21f9c8f1028a156076202c4db87c814a9b99ddeb3869ce8390f8baf06ad9bef1	glslang	active	
+vertex attributes	F32 x4, array of 1	vertex	DE68F538C54D5CBB	F238A9B34CF4CEC8	C	0	0db7b9035efa956e5ac70500435d234e73d8c0f2f8b7e012194551fcbd05375d	glslang	active	
+vertex attributes	F32 x4, array of 1	vertex	DE68F538C54D5CBB	FEE78CDDCA44392B	C	0	515d98666bd654b292ddc9a45dd3d4c66750af5b9240bd4018f4f0902d21734a	glslang	active	
+vertex attributes	F32 x4, array of 2	vertex	B42424753752D7B6	5B5CA4A032B28959	C	0	a75947788df9b8ba2383251a6988f6eece112b351b18296fa3c3b147f8423897	glslang	active	
+vertex attributes	F32 x4, array of 2, registers	vertex	A5C265EA6F7D1523	5B5CA4A032B28959	C	0	0ca936dbf7a4c9aa33bf3e7dc6ac8f58f595fee5e71577fb0c35ed334cbd3443	glslang	active	
+vertex attributes	U16 x4, array of 2, registers	vertex	C806A5B99A0FF0D3	9AC71474A53F9D48	C	0	bc29770c12aeaa8e40d0a1e39f3a3a1f943c2fabc6f12f8ea1cf37823b8d0cdc	glslang	active	
+vertex attributes	U8 x4, array of 4, registers	vertex	1820FF537F164DC5	B424DAC99FDE720E	C	0	81b19acddd0da02d2f3ecb60b973d5dda813cfe9f8911dbe1d20b63c039e63c7	glslang	active	
+vertex attributes	fragment	fragment	7653926D163A2607	DFB9F86D61C4037E	C	0	df21abc777d04bb4bf0290085666dbeb5121f7a19e4694734f45760988e846a3	glslang	active	

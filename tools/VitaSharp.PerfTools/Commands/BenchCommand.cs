@@ -20,7 +20,7 @@ internal sealed class BenchCommand : IPerfCommand
 
         Console.WriteLine("vitasharp-perf bench run --root DIR --fixtures a,b [--variants base,v1] [--rounds 4] [--reps 3] [--param k=v;k=v] [--run ID]");
         Console.WriteLine("    one process per (fixture, variant, round), interleaved A/B/A/B, affinity 0x0F, below normal priority; prints the table");
-        Console.WriteLine("vitasharp-perf bench shaders --root DIR --fixture a [--out DIR]   writes the fixture's translated GLSL (HASH_HINT.vert|frag) to edit as a variant");
+        Console.WriteLine("vitasharp-perf bench shaders --root DIR --fixture a [--out DIR]   writes the fixture's translated shaders to edit as a variant (HASH_HINT.vert.spv|frag.spv)");
         Console.WriteLine("vitasharp-perf bench table <results.tsv>... [--base base] [--scenes N]   median, spread and delta vs the base variant");
         Console.WriteLine("vitasharp-perf bench --child \"fixture=a;variant=v;reps=3;...\" --root DIR   one run in this process (what run starts)");
         Console.WriteLine("  parameters: reps warm draw drawmode=without|only depthload=clear|dontcare depthstore=store|dontcare barrier=full");
@@ -103,7 +103,7 @@ internal sealed class BenchCommand : IPerfCommand
         string root = Root(perfArgs);
         string fixture = perfArgs.Get("--fixture") ?? throw new PerfArgsException("--fixture NAME missing");
         string outDir = Path.GetFullPath(perfArgs.Get("--out") ?? Path.Combine(root, "variants", "_translated", fixture));
-        // perfArgs fresh shader cache: every shader is translated, so its GLSL is known
+        // perfArgs fresh shader cache: every shader is translated, so its module is known
         string tmp = Path.Combine(Path.GetTempPath(), "vitasharp-bench-" + Environment.ProcessId);
         var spec = GpuBenchSpec.Parse($"fixture={fixture};reps=0;warm=1;run=shaders", root);
         spec.Root = tmp;

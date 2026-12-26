@@ -1,6 +1,5 @@
 using System.Buffers.Binary;
 using VitaSharp.Core.Gxm.Shader;
-using VitaSharp.Renderer.Vulkan;
 
 namespace VitaSharp.Tests;
 
@@ -36,33 +35,30 @@ public sealed class FloatBitsOutputTests
         return new GxpProgram(d, 0x81000000);
     }
 
-    private static GeneratedShader Generate(uint colorFormat, bool floatBits) =>
-        ShaderGenerator.Generate(Program(), new ShaderHints([], [], colorFormat, FloatBitsOutput: floatBits));
+    private static PixelModule Generate(uint colorFormat, bool floatBits) =>
+        PixelModule.Of(Program(), new ShaderHints([], [], colorFormat, FloatBitsOutput: floatBits));
 
     [Theory]
     [InlineData(F32F32)]
     [InlineData(F32)]
     public void AFloatColourGoesOutAsItsBitsThroughTheIntegerView(uint colorFormat)
     {
-        GeneratedShader gen = Generate(colorFormat, floatBits: true);
+        PixelModule module = Generate(colorFormat, floatBits: true);
 
-        Assert.Equal(32, gen.RawColorBits);
-        Assert.Contains("layout(location = 0) out uvec4 out_raw;", gen.Glsl);
-        Assert.DoesNotContain("out vec4 out_color", gen.Glsl);
-        // the same colour the float view would store, then its bits (after any debug override of out_color)
-        int colour = gen.Glsl.IndexOf("out_color = ", StringComparison.Ordinal);
-        int bits = gen.Glsl.LastIndexOf("out_raw = floatBitsToUint(out_color);", StringComparison.Ordinal);
-        Assert.True(colour > 0 && bits > colour, "the bits must be taken from the final colour");
+        Assert.Equal(32, module.Shader.RawColorBits);
+        Assert.Equal(["uint4 out0"], module.Outputs);
+        // the same colour the float view would store, then its bits
+        Assert.Equal($"Bitcast<uint4>({Generate(colorFormat, floatBits: false).Colour})", module.Colour);
     }
 
     [Fact]
     public void WithoutTheHintTheColourKeepsTheFloatView()
     {
-        GeneratedShader gen = Generate(F32F32, floatBits: false);
+        PixelModule module = Generate(F32F32, floatBits: false);
 
-        Assert.Equal(0, gen.RawColorBits);
-        Assert.Contains("layout(location = 0) out vec4 out_color;", gen.Glsl);
-        Assert.DoesNotContain("out_raw", gen.Glsl);
+        Assert.Equal(0, module.Shader.RawColorBits);
+        Assert.Equal(["float4 out0"], module.Outputs);
+        Assert.StartsWith("float4(", module.Colour, StringComparison.Ordinal);
     }
 
     [Theory]
@@ -72,10 +68,11 @@ public sealed class FloatBitsOutputTests
     {
         // halves and normalised bytes are conversions of the colour: their bits are not the colour's float bits
         Assert.False(ShaderGenerator.FloatBitsOutputPossible(colorFormat));
-        GeneratedShader gen = Generate(colorFormat, floatBits: true);
+        PixelModule module = Generate(colorFormat, floatBits: true);
 
-        Assert.Equal(0, gen.RawColorBits);
-        Assert.Contains("layout(location = 0) out vec4 out_color;", gen.Glsl);
+        Assert.Equal(0, module.Shader.RawColorBits);
+        Assert.Equal(["float4 out0"], module.Outputs);
+        Assert.Equal(Generate(colorFormat, floatBits: false).Colour, module.Colour);
     }
 
     [Fact]
@@ -108,12 +105,9 @@ public sealed class FloatBitsOutputTests
         Assert.Equal(16, new ShaderRecipe(7, bits.Key(), false, bits).Encode()[^1]);
     }
 
-    [ShadercFact]
+    [Fact]
     public void TheVariantCompiles()
     {
-        using var compiler = new ShaderCompiler(null);
-
-        Assert.NotNull(compiler.Compile(Generate(F32F32, floatBits: true).Glsl, false, out string? error));
-        Assert.Null(error);
+        SpirvDirectParityTests.AssertValidModule(Generate(F32F32, floatBits: true).Shader);
     }
 }

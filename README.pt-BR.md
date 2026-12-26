@@ -1,4 +1,4 @@
-<!-- pair: README.md sha256=c67c1d2b84ec6b72a162f6a809c91273f54daa411cccc18987a1fd825c9fb200 -->
+<!-- pair: README.md sha256=99b676380876c7f7b11d92a10f7fccd26a307b20159c55b8c17461de6958e322 -->
 <div align="center">
 
 [English](README.md) | **Português**
@@ -439,8 +439,8 @@ Componentes de terceiros:
 
 | Componente | Usado para | Licença |
 | --- | --- | --- |
-| [Silk.NET](https://github.com/dotnet/Silk.NET) | bindings de Vulkan, OpenAL, SDL2, janelas e shaderc | MIT |
-| [OpenAL Soft](https://openal-soft.org/), [SDL2](https://www.libsdl.org/), [shaderc](https://github.com/google/shaderc) | som e microfone, controles, compilador de shaders (bibliotecas nativas) | LGPL-2.0-or-later, zlib, Apache-2.0 |
+| [Silk.NET](https://github.com/dotnet/Silk.NET) | bindings de Vulkan, OpenAL, SDL2 e janelas | MIT |
+| [OpenAL Soft](https://openal-soft.org/), [SDL2](https://www.libsdl.org/) | som e microfone, controles (bibliotecas nativas) | LGPL-2.0-or-later, zlib |
 | [Avalonia](https://avaloniaui.net/) | o launcher do desktop | MIT |
 | [.NET MAUI](https://github.com/dotnet/maui), [MauiReactor](https://github.com/adospace/reactorui-maui) | o app Android | MIT |
 | [FFmpeg](https://ffmpeg.org/) pelo FFmpeg.AutoGen | decodificação de vídeo e MP3/AAC (baixado no build) | LGPL |

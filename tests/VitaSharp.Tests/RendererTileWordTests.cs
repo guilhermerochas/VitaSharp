@@ -68,15 +68,18 @@ public sealed class RendererTileWordTests(GuestMemoryFixture fx)
         var hints = new ShaderHints([], [], 0, false, OutputUchar4);
         GeneratedShader written = ShaderGenerator.Generate(writer, hints);
         GeneratedShader read = ShaderGenerator.Generate(reader, hints);
-        Assert.True((written.TileWord1 & TileWord1Use.Writes) != 0, written.Glsl);
-        Assert.True((read.TileWord1 & TileWord1Use.Reads) != 0, read.Glsl);
-        Assert.Contains("out_tile_word1 = floatBitsToUint(o[0].y);", ShaderGenerator.Generate(writer, hints with { TileWord1 = true }).Glsl);
+        Assert.True((written.TileWord1 & TileWord1Use.Writes) != 0, string.Join("; ", written.Warnings));
+        Assert.True((read.TileWord1 & TileWord1Use.Reads) != 0, string.Join("; ", read.Warnings));
+        var kept = PixelModule.Of(writer, hints with { TileWord1 = true });
+        Assert.Equal(["float4 out0", "uint out1"], kept.Outputs);
+        Assert.Equal("Bitcast<uint>(o[0].y)", kept.LastValue("out1")); // the word as it is, beside the converted colour
+        Assert.Equal(PixelModule.BytesColour, kept.Colour);
+        Assert.Equal(["float4 out0"], PixelModule.Of(writer, hints).Outputs);
     }
 
     /// <summary>The red byte of every pixel of the last presented frame after the writer and the reader drew the whole
     /// surface in one scene.</summary>
-    /// <param name="direct">the shaders are the translator's own SPIR-V</param>
-    private byte[] Run(string tag, ushort multisample, string msaa, string? msaaFetch, string? gpuQuirks, bool direct)
+    private byte[] Run(string tag, ushort multisample, string msaa, string? msaaFetch, string? gpuQuirks)
     {
         using IDisposable driver = SoftwareVulkan.Use();
         string frames = Path.Combine(Path.GetTempPath(), "vitasharp-tileword-" + Guid.NewGuid().ToString("N"));
@@ -90,7 +93,6 @@ public sealed class RendererTileWordTests(GuestMemoryFixture fx)
                 Msaa = msaa,
                 MsaaFetch = msaaFetch,
                 GpuQuirks = gpuQuirks,
-                SpirvDirect = direct,
                 DumpFramesDir = frames,
                 DumpEvery = 1,
             });
@@ -118,7 +120,7 @@ public sealed class RendererTileWordTests(GuestMemoryFixture fx)
                         harness.Emu.Gpu.Submit(new PresentCommand { Frame = new DisplayFrame(workload.Data, W, W, H, DisplayPixelFormat.A8B8G8R8) });
                         Assert.Equal(0, Call(gxm, "sceGxmFinish", workload.Ctx));
                         harness.Emu.Gpu.WaitIdle();
-                        Assert.Matches(direct ? @"shader path: direct \(\d+ direct, 0 by GLSL\)" : "shader path: glsl;", renderer.DescribeForDiagnostics());
+                        Assert.Matches(@"shader path: direct \(\d+ direct, 0 not translated\)", renderer.DescribeForDiagnostics());
                     }
                     finally
                     {
@@ -163,26 +165,10 @@ public sealed class RendererTileWordTests(GuestMemoryFixture fx)
     [InlineData("native", "copy", "+TileBased")]
     [InlineData("ss", null, null)]
     [InlineData("ss", null, "+TileBased")]
-    public void ALaterProgramOfTheSceneReadsTheWordAnEarlierOneLeft(string msaa, string? msaaFetch, string? gpuQuirks) =>
-        AssertWordKept(msaa, msaaFetch, gpuQuirks, direct: false);
-
-    /// <summary>The same with the SPIR-V the translator writes itself.</summary>
-    [SoftwareVulkanTheory]
-    [InlineData("off", null, null)]
-    [InlineData("off", null, "+TileBased")]
-    [InlineData("native", null, null)]
-    [InlineData("native", null, "+TileBased")]
-    [InlineData("native", "copy", null)]
-    [InlineData("native", "copy", "+TileBased")]
-    [InlineData("ss", null, null)]
-    [InlineData("ss", null, "+TileBased")]
-    public void TheDirectModulesReadTheWordAnEarlierOneLeft(string msaa, string? msaaFetch, string? gpuQuirks) =>
-        AssertWordKept(msaa, msaaFetch, gpuQuirks, direct: true);
-
-    private void AssertWordKept(string msaa, string? msaaFetch, string? gpuQuirks, bool direct)
+    public void ALaterProgramOfTheSceneReadsTheWordAnEarlierOneLeft(string msaa, string? msaaFetch, string? gpuQuirks)
     {
         ushort multisample = msaa == "off" ? (ushort)0 : (ushort)2; // 4X with downscale
-        byte[] red = Run($"tw1{msaa}{msaaFetch}{gpuQuirks}", multisample, msaa, msaaFetch, gpuQuirks, direct);
+        byte[] red = Run($"tw1{msaa}{msaaFetch}{gpuQuirks}", multisample, msaa, msaaFetch, gpuQuirks);
         int kept = red.Count(r => r == Word), lost = red.Count(r => r == 0), colour = red.Count(r => r == Colour);
         Assert.True(kept == red.Length, $"MSAA {msaa}, fetch {msaaFetch ?? "input"}, GPU quirks {gpuQuirks ?? "of the device"}: {kept} of {red.Length} pixels read the word back ({lost} read zero, {colour} kept the writer's colour)");
     }

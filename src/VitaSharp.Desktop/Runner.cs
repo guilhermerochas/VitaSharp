@@ -508,9 +508,8 @@ public static class Runner
             ShaderCacheDir = Opt(options, "--shader-cache") ?? Path.Combine(Program.DataRoot, "shadercache"),
             Validation = options.Contains("--validation"),
             VSync = !options.Contains("--no-vsync"),
-            // stutter options (launcher: Configuracoes > Geral > Desempenho); VITASHARP_SHADERC_OPT, VITASHARP_ASYNC_SHADERS,
+            // stutter options (launcher: Configuracoes > Geral > Desempenho); VITASHARP_ASYNC_SHADERS,
             // VITASHARP_ASYNC_PIPELINES and VITASHARP_SHADER_WORKERS override them
-            ShaderOptimization = Opt(options, "--shaderc-opt"),
             AsyncShaders = OnOff(options, "--async-shaders") ?? true,
             AsyncPipelines = OnOff(options, "--async-pipelines") ?? true,
             // --compile-on-program-load=on|off: shaders and pipelines compiled when the game creates its programs
@@ -537,9 +536,9 @@ public static class Runner
             FrameFindings findings = _flicker = new FrameFindings();
             rendererOptions.FrameSink = (n, px, w, h) => findings.Add(FlickerFrame(n), px, w, h);
         }
-        if (rendererOptions.ShaderOptimization is { } so && ShaderCompiler.ParseOptLevel(so) == null)
+        if (RetiredShaderSwitches.OptionNote(options) is { } retiredOption)
         {
-            Log.Warn($"--shaderc-opt={so} not recognised (use zero, size or perf): using the default");
+            Log.Warn(retiredOption);
         }
 
         if (headless)

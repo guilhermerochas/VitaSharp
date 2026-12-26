@@ -97,21 +97,12 @@ public sealed class RendererFetchRoundTripTests(GuestMemoryFixture fx)
     [SoftwareVulkanTheory]
     [InlineData(null, (ushort)0)]
     [InlineData("-RasterizationOrderColor", (ushort)0)]
-    [InlineData(null, (ushort)2)]
-    public void TheFetchedPixelWrittenBackKeepsItsBits(string? gpuQuirks, ushort multisample) => AssertBitsKept(gpuQuirks, multisample, direct: false);
-
-    /// <summary>The same with the SPIR-V the translator writes itself.</summary>
-    [SoftwareVulkanTheory]
-    [InlineData(null, (ushort)0)]
-    [InlineData("-RasterizationOrderColor", (ushort)0)]
     [InlineData("+TileBased", (ushort)0)]
     [InlineData(null, (ushort)2)]
     [InlineData("+TileBased", (ushort)2)]
-    public void TheDirectModulesKeepTheBitsOfTheFetchedPixel(string? gpuQuirks, ushort multisample) => AssertBitsKept(gpuQuirks, multisample, direct: true);
-
-    private void AssertBitsKept(string? gpuQuirks, ushort multisample, bool direct)
+    public void TheFetchedPixelWrittenBackKeepsItsBits(string? gpuQuirks, ushort multisample)
     {
-        List<string> failures = Run(gpuQuirks, multisample, fragmentEnabled: true, pairs: null, out _, direct);
+        List<string> failures = Run(gpuQuirks, multisample, fragmentEnabled: true, pairs: null, out _);
         Assert.True(failures.Count == 0, string.Join(" | ", failures));
     }
 
@@ -247,9 +238,8 @@ public sealed class RendererFetchRoundTripTests(GuestMemoryFixture fx)
     {
         foreach (Pair pair in s_pairs)
         {
-            GeneratedShader shader = ShaderGenerator.Generate(new GxpProgram(IdentityGxp(), 0x81000000), new ShaderHints([], [], pair.ColorFormat, false, pair.OutputFormat));
-            Assert.True(shader.Glsl.Contains("last_frag", StringComparison.Ordinal) || shader.Glsl.Contains("subpassLoad", StringComparison.Ordinal)
-                || shader.Glsl.Contains("imageLoad", StringComparison.Ordinal), $"{pair.Name}: the program does not read the surface");
+            var module = PixelModule.Of(new GxpProgram(IdentityGxp(), 0x81000000), new ShaderHints([], [], pair.ColorFormat, false, pair.OutputFormat));
+            Assert.True(module.ReadsThePixel, $"{pair.Name}: the program does not read the surface");
         }
     }
 
@@ -276,12 +266,12 @@ public sealed class RendererFetchRoundTripTests(GuestMemoryFixture fx)
     private List<string> Run(string? gpuQuirks, ushort multisample, bool fragmentEnabled, Pair[]? pairs = null) =>
         Run(gpuQuirks, multisample, fragmentEnabled, pairs, out _);
 
-    private List<string> Run(string? gpuQuirks, ushort multisample, bool fragmentEnabled, Pair[]? pairs, out int foreignRawRenderings, bool direct = false)
+    private List<string> Run(string? gpuQuirks, ushort multisample, bool fragmentEnabled, Pair[]? pairs, out int foreignRawRenderings)
     {
         using IDisposable driver = SoftwareVulkan.Use();
         var failures = new List<string>();
         string directPath = "";
-        VulkanRenderer renderer = new(new VulkanRendererOptions { VSync = false, AsyncShaders = false, AsyncPipelines = false, GpuQuirks = gpuQuirks, SpirvDirect = direct });
+        VulkanRenderer renderer = new(new VulkanRendererOptions { VSync = false, AsyncShaders = false, AsyncPipelines = false, GpuQuirks = gpuQuirks });
         using (HleHarness harness = new(fx, "fetchroundtrip"))
         {
             try
@@ -344,7 +334,7 @@ public sealed class RendererFetchRoundTripTests(GuestMemoryFixture fx)
             }
         }
 
-        Assert.Matches(direct ? @"shader path: direct \(\d+ direct, 0 by GLSL\)" : "shader path: glsl;", directPath);
+        Assert.Matches(@"shader path: direct \(\d+ direct, 0 not translated\)", directPath);
         return failures;
     }
 

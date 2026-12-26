@@ -113,26 +113,93 @@ public sealed partial class SpirvDirectParityTests
     public void EveryVertexAttributeIsWrittenAsValidSpirv()
     {
         string[] uncovered = [.. s_drawnAttributes.Concat(AllAttributes()).Where(attribute => Direct(attribute.Program(), attribute.Hints(), s_options).Spirv == null).Select(attribute => attribute.Name)];
-        Assert.True(uncovered.Length == 0, "by GLSL: " + string.Join(", ", uncovered));
+        Assert.True(uncovered.Length == 0, "not translated: " + string.Join(", ", uncovered));
         foreach (VertexAttribute attribute in s_drawnAttributes.Concat(AllAttributes().Where((_, i) => i % 5 == 0)))
         {
             AssertValid(Direct(attribute.Program(), attribute.Hints(), s_options), attribute.Name);
         }
     }
 
+    private const string AttributeSceneName = "vertex attributes", AttributeFragmentCase = "fragment";
+
+    /// <summary>The fragment program that shows the attribute: one for all.</summary>
+    private static byte[] AttributeFragmentGxp() => FlowGxp([s_colourIsCoordinate, s_output]);
+
+    /// <summary>The programs whose frozen modules are the family "inputs". Attributes that differ only in the vertex stream
+    /// have one program, and a line of the table for each stream (<see cref="DrawnHints"/>).</summary>
+    internal static FrozenShaders.Case[] InputCases =>
+    [
+        .. s_drawnAttributes.DistinctBy(attribute => (attribute.Type, attribute.Components, attribute.ArraySize, attribute.RegisterFormat)).Select(attribute => new FrozenShaders.Case(
+            AttributeSceneName, $"{attribute.Type} x{attribute.Components}, array of {attribute.ArraySize}{(attribute.RegisterFormat ? ", registers" : "")}", attribute.Program())),
+        new(AttributeSceneName, AttributeFragmentCase, AttributeFragmentGxp()),
+    ];
+
+    /// <summary>The key of the hints the renderer translates the program of <paramref name="attribute"/> with
+    /// (VulkanRenderer.VertexHints): a format for each of the 16 texture units, U8U8U8U8 for one without a texture, and no
+    /// varying mask, which is off by default.</summary>
+    private static ulong DrawnHints(VertexAttribute attribute) =>
+        (attribute.Hints() with { TextureFormats = [.. Enumerable.Repeat((uint)TexBase.U8U8U8U8, 16)] }).CanonicalKey();
+
+    private static (ulong Gxp, ulong Hints) DrawnKey(VertexAttribute attribute) => (new GxpProgram(attribute.Program(), 0x81000000).Hash, DrawnHints(attribute));
+
+    /// <summary>The attributes that share a program are told apart by their streams: a line for each, without a GPU, and one
+    /// for the vertex program of the workload, which the renderer translates when it is created.</summary>
+    [Fact]
+    public void EveryDrawnAttributeHasItsFrozenModule()
+    {
+        HashSet<(ulong Gxp, ulong Hints)> lines = [.. FrozenShaders.Load("inputs").Rows.Where(row => row.IsVertex && row.State == FrozenShaders.Active).Select(row => (row.Key.Gxp, row.Key.Hints))];
+        VertexAttribute workload = new("the workload's", ParamType.F32, 4, 1, false, F32, 4, 0, 16);
+        Assert.Equal(RendererTextureTests.VertexGxp(), workload.Program());
+        Assert.True(lines.Remove(DrawnKey(workload)), "no line for the vertex program of the workload");
+        Assert.Empty(s_drawnAttributes.Where(attribute => !lines.Contains(DrawnKey(attribute))).Select(attribute => attribute.Name));
+        Assert.Equal(s_drawnAttributes.Length, lines.Count);
+    }
+
     [SoftwareVulkanFact]
-    public void TheVertexAttributesDrawThePixelsOfTheGlsl()
+    [Trait("ShaderReference", "inputs")]
+    public void TheVertexAttributesDrawThePixelsOfTheFrozenModules()
     {
         using IDisposable driver = SoftwareVulkan.Use();
         // one fragment program, a frame per attribute
-        byte[][] programs = [.. s_drawnAttributes.Select(_ => FlowGxp([s_colourIsCoordinate, s_output]))];
-        List<byte[]> glsl = Render(programs, direct: false, out _, draw: AttributeScene), spirv = Render(programs, direct: true, out string report, draw: AttributeScene);
-        Assert.Contains("shader path: direct (", report, StringComparison.Ordinal);
-        Assert.DoesNotContain("program inputs", report, StringComparison.Ordinal);
-        string[] different = [.. s_drawnAttributes.Where((_, i) => !glsl[i].SequenceEqual(spirv[i])).Select(attribute => attribute.Name)];
+        byte[][] programs = [.. s_drawnAttributes.Select(_ => AttributeFragmentGxp())];
+        FrozenShaders.Scene scene = FrozenShaders.Load("inputs").SceneOf(AttributeSceneName, InputCases, s_options, FrozenShaders.RecordsNow ? FrozenShaders.Compile : null);
+        (List<byte[]> frozen, List<byte[]> spirv, string frozenReport, string directReport) = RenderWithFrozen(programs, scene, AttributeScene);
+        Assert.Empty(scene.Problems());
+        AssertDirect(frozenReport, s_drawnAttributes.Length + 1); // the vertex programs and their fragment program
+        AssertDirect(directReport, s_drawnAttributes.Length + 1);
+        Assert.DoesNotContain("program inputs", directReport, StringComparison.Ordinal);
+        string[] different = [.. s_drawnAttributes.Where((_, i) => !frozen[i].SequenceEqual(spirv[i])).Select(attribute => attribute.Name)];
         Assert.True(different.Length == 0, "other pixels: " + string.Join(", ", different));
-        string[] empty = [.. s_drawnAttributes.Where((_, i) => glsl[i].Distinct().Count() < 8).Select(attribute => attribute.Name)];
+        string[] empty = [.. s_drawnAttributes.Where((_, i) => frozen[i].Distinct().Count() < 8).Select(attribute => attribute.Name)];
         Assert.True(empty.Length == 0, "nothing drawn: " + string.Join(", ", empty));
+        scene.Keep();
+    }
+
+    /// <summary>The comparison sees the module of another attribute: with those of the U16N and S16N streams swapped (the same
+    /// bytes fetched, converted another way), these two and only they differ.</summary>
+    [SoftwareVulkanFact]
+    public void TheModuleOfAnotherAttributeDrawsOtherPixels()
+    {
+        using IDisposable driver = SoftwareVulkan.Use();
+        VertexAttribute[] swapped = [.. s_drawnAttributes.Where(attribute => attribute.Format is U16N or S16N)];
+        Assert.Equal(2, swapped.Length);
+        FrozenShaders.Row[] rows = [.. swapped.Select(attribute => FrozenShaders.Load("inputs").Rows.Single(row => (row.Key.Gxp, row.Key.Hints) == DrawnKey(attribute)))];
+        string folder = Directory.CreateTempSubdirectory("vitasharp-frozen-").FullName;
+        try
+        {
+            File.Copy(Path.Combine(FrozenShaders.Folder, "inputs.pack"), Path.Combine(folder, "inputs.pack"));
+            string table = File.ReadAllText(Path.Combine(FrozenShaders.Folder, "inputs.tsv"));
+            File.WriteAllText(Path.Combine(folder, "inputs.tsv"), table.Replace(rows[0].Sha256, "other", StringComparison.Ordinal)
+                .Replace(rows[1].Sha256, rows[0].Sha256, StringComparison.Ordinal).Replace("other", rows[1].Sha256, StringComparison.Ordinal));
+            FrozenShaders.Scene scene = FrozenShaders.Load("inputs", folder).SceneOf(AttributeSceneName, InputCases, s_options, compile: null);
+            (List<byte[]> frozen, List<byte[]> spirv, _, _) = RenderWithFrozen([.. s_drawnAttributes.Select(_ => AttributeFragmentGxp())], scene, AttributeScene);
+            Assert.Empty(scene.Problems());
+            Assert.Equal(swapped.Select(attribute => attribute.Name), s_drawnAttributes.Where((_, i) => !frozen[i].SequenceEqual(spirv[i])).Select(attribute => attribute.Name));
+        }
+        finally
+        {
+            TempFolder.DeleteQuietly(folder);
+        }
     }
 
     private static void AttributeScene(HleHarness harness, RendererTextureTests.Workload workload, Gxm gxm, uint[] programs, int index, uint triangle, uint texture)
@@ -171,10 +238,12 @@ public sealed partial class SpirvDirectParityTests
     public void TheBufferPointerAndThePointCoordinateAreWrittenAsValidSpirv()
     {
         GeneratedShader pointer = Direct(PointerFragmentGxp(), new ShaderHints([], [], 0, false, 0), s_options);
-        Assert.True(pointer.Glsl.Contains("(int(ub[", StringComparison.Ordinal), pointer.Glsl);
         AssertValid(pointer);
+        string[] lines = Reader(pointer).Lines();
+        Assert.True(lines.Any(line => line.Contains("IAdd(Bitcast<int>(set0.b1[", StringComparison.Ordinal)), string.Join('\n', lines));
         GeneratedShader point = Direct(PointCoordinateGxp(), new ShaderHints([], [], 0, false, 0), s_options);
-        Assert.Contains("vec4(gl_PointCoord, 0.0, 1.0)", point.Glsl, StringComparison.Ordinal);
         AssertValid(point);
+        SpirvReader module = Reader(point);
+        Assert.Equal(["PointCoord.x", "PointCoord.y", "0", "1"], "xyzw".Select(component => module.Source(module.StoresTo($"pa[0].{component}").First().Operands[1])));
     }
 }

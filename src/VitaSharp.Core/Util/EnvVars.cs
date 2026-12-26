@@ -238,7 +238,8 @@ public static class EnvVars
     /// <summary>The text file with the PSP compat core's KIRK keys (src/VitaSharp.Compat/Psp/KirkKeys.cs, value in CompatEnvVars); default: keys/kirk.txt in the
     /// data folder. The keys are the user's and never in the repository (docs/notes/psp-compat.md, "KIRK").</summary>
     public const string KirkKeys = Compat.CompatEnvVars.KirkKeys;
-    public const string DebugFs = Gxm.Shader.ShaderEnvVars.DebugFs;
+    /// <summary>No effect any more (a warning in the log): it replaced the output of one fragment program by a GLSL expression.</summary>
+    public const string DebugFs = "VITASHARP_DEBUG_FS";
     public const string DebugInject = "VITASHARP_DEBUG_INJECT";
     public const string DebugMode = "VITASHARP_DEBUG_MODE";
     public const string DebugNan = Gxm.Shader.ShaderEnvVars.DebugNan;
@@ -256,8 +257,8 @@ public static class EnvVars
     /// on GPUs with VK_EXT_fragment_shader_interlock pixel interlock and no rasterization-order access, instead of
     /// reading and writing the colour as a storage image in an interlock critical section (VulkanRenderer.Interlock.cs).</summary>
     public const string FetchInterlock = "VITASHARP_FETCH_INTERLOCK";
-    /// <summary>=1: generated shaders copy register-resident uniforms into SA with a loop, as generator v19 did (A/B runs).</summary>
-    public const string ShaderUniformLoop = Gxm.Shader.ShaderEnvVars.ShaderUniformLoop;
+    /// <summary>No effect any more (a warning in the log): =1 copied register-resident uniforms with a loop, as generator v19 did.</summary>
+    public const string ShaderUniformLoop = "VITASHARP_SHADER_UNIFORM_LOOP";
     /// <summary>1/0: other draws of the scene keep rendering in an open fetch pass instead of ending it (default on
     /// tile-based GPUs; VulkanRenderer.SingleFetch.cs).</summary>
     public const string FetchPassJoin = "VITASHARP_FETCH_PASS_JOIN";
@@ -522,13 +523,14 @@ public static class EnvVars
     /// <summary>1 (default on the phone, PhoneDefaults; 0: off): a guest memory access looks the thread's address space up only while a thread works
     /// in another space than the first, instead of always once a second space exists (Memory.ThreadSpaces).</summary>
     public const string ThreadSpaces = "VITASHARP_THREAD_SPACES";
+    /// <summary>No effect any more (size or perf gives a warning in the log): it chose how shaderc optimised the shaders, then
+    /// which embedded modules of the renderer's own shaders were used.</summary>
     public const string ShadercOpt = "VITASHARP_SHADERC_OPT";
-    /// <summary>0 (A/B): no background shaderc warm-up at renderer start (ShaderCompiler.WarmProcessInBackground); there is
-    /// none either while VITASHARP_SHADER_SPIRV_DIRECT is on.</summary>
+    /// <summary>No effect any more (0 gives a warning in the log): it turned off the start of the GLSL compiler.</summary>
     public const string ShadercWarm = "VITASHARP_SHADERC_WARM";
     public const string ShaderRebuild = "VITASHARP_SHADER_REBUILD";
-    /// <summary>1 (default; on Android 0): the translator writes the SPIR-V of the shaders it fully covers itself
-    /// (Gxm.Shader SpirvEmitter); every other shader still goes through GLSL and shaderc.</summary>
+    /// <summary>No effect any more (0 gives a warning in the log): it sent every shader through GLSL and shaderc. The
+    /// translator always writes the SPIR-V itself (Gxm.Shader SpirvEmitter).</summary>
     public const string ShaderSpirvDirect = "VITASHARP_SHADER_SPIRV_DIRECT";
     public const string ShaderWorkers = "VITASHARP_SHADER_WORKERS";
     public const string ShaderWorkerPrio = "VITASHARP_SHADER_WORKER_PRIO";
@@ -560,8 +562,8 @@ public static class EnvVars
     public const string TestShard = "VITASHARP_TEST_SHARD";
     public const string TestTrace = "VITASHARP_TEST_TRACE";
     /// <summary>Tests: "record" makes the pixel comparisons with frozen shaders add the modules missing from
-    /// tests/VitaSharp.Tests/Fixtures/ShaderReference, compiled by shaderc from the GLSL (build/shader-reference sets it). A
-    /// module already there is never replaced, and the CI refuses it. Unset: the modules are only read.</summary>
+    /// tests/VitaSharp.Tests/Fixtures/ShaderReference, when they are from glslang (build/shader-reference sets it):
+    /// nothing writes GLSL any more, so a new case is refused and the recorded ones stay. Unset: the modules are only read.</summary>
     public const string ShaderReference = "VITASHARP_SHADER_REFERENCE";
     /// <summary>Tests: the qemu-user version a run is emulated by (build/qemu-arm64 sets it, e.g. "10.0.2"). With it, the
     /// ARM64 host tests are skipped when that qemu runs stale code after a rewrite through the code arena's write mapping
@@ -854,8 +856,7 @@ public static class EnvVars
     /// guest code instead of sceGxmNotificationWait
     /// (Killzone Mercenary's render job waits for the previous frame's first scene). Renderer.Vulkan EndScene.</summary>
     public const string GpuSubmitAtNotification = "VITASHARP_GPU_SUBMIT_AT_NOTIFICATION";
-    /// <summary>half (A/B): the generated shaders declare the GXP's half-register values, F16 varyings and F16/U8/C10
-    /// colour outputs mediump (RelaxedPrecision), as Vita3K does. Default off (everything highp).</summary>
+    /// <summary>No effect any more (half gives a warning in the log): it declared half-register values mediump in the GLSL.</summary>
     public const string ShaderFp16 = "VITASHARP_SHADER_FP16";
     /// <summary>1: a CPU transfer that reads a writeback still in flight runs when that frame retires (in order with the
     /// later sync points and transfers) instead of the GPU worker waiting for the frame. Copies and downscales of 32-bit

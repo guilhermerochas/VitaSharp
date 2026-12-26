@@ -29,13 +29,10 @@ public sealed class RendererFeatureTests(GuestMemoryFixture fx)
         }
     }
 
-    /// <summary>Three renderers with other MSAA modes, resolution scales and background compilation, on both ways of making
-    /// the SPIR-V. The GLSL compiler leaves its modules as loose files in the cache folder; the translator's own modules
-    /// go to the pack of the title.</summary>
-    [SoftwareVulkanTheory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void MsaaModesResolutionScaleAndAsyncShaders(bool direct)
+    /// <summary>Three renderers with other MSAA modes, resolution scales and background compilation; the modules go to
+    /// the pack of the title.</summary>
+    [SoftwareVulkanFact]
+    public void MsaaModesResolutionScaleAndAsyncShaders()
     {
         const string Title = "PCSA00084";
         using IDisposable driver = SoftwareVulkan.Use();
@@ -56,14 +53,9 @@ public sealed class RendererFeatureTests(GuestMemoryFixture fx)
                     AsyncShaders = async,
                     AsyncPipelines = async,
                     ShaderCacheDir = cache,
-                    SpirvDirect = direct,
                 }, r =>
                 {
-                    if (direct)
-                    {
-                        r.BeginTitle(Title);
-                    }
-
+                    r.BeginTitle(Title);
                     Assert.True(w.Run(64) > 0);
                     Assert.True(r.PresentCount > 0);
                     Assert.False(string.IsNullOrEmpty(r.DescribeForDiagnostics()));
@@ -73,11 +65,8 @@ public sealed class RendererFeatureTests(GuestMemoryFixture fx)
             }
             // the shaders went to the disk cache, which the later renderers read back
             Assert.NotEmpty(Directory.EnumerateFiles(cache, "*", SearchOption.AllDirectories));
-            if (direct)
-            {
-                Assert.True(new FileInfo(Path.Combine(cache, "titles", Title, "shaders.pack")) is { Exists: true, Length: > 0 });
-                Assert.Empty(Directory.EnumerateFiles(cache, "*.spv"));
-            }
+            Assert.True(new FileInfo(Path.Combine(cache, "titles", Title, "shaders.pack")) is { Exists: true, Length: > 0 });
+            Assert.Empty(Directory.EnumerateFiles(cache, "*.spv"));
         }
         finally
         {
@@ -136,12 +125,10 @@ public sealed class RendererFeatureTests(GuestMemoryFixture fx)
         }
     }
 
-    /// <summary>Next to each program's GLSL the capture has the SPIR-V module its draws ran: the one just written, and in the
-    /// next session the same bytes from the shader pack, whichever path made them.</summary>
-    [SoftwareVulkanTheory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public void TheCaptureHasTheModuleOfEveryProgramDrawn(bool direct)
+    /// <summary>Next to each program (.gxp) the capture has the SPIR-V module its draws ran: the one just written, and in the
+    /// next session the same bytes from the shader pack.</summary>
+    [SoftwareVulkanFact]
+    public void TheCaptureHasTheModuleOfEveryProgramDrawn()
     {
         using IDisposable driver = SoftwareVulkan.Use();
         using var h = new HleHarness(fx, "vkcapspv");
@@ -152,7 +139,7 @@ public sealed class RendererFeatureTests(GuestMemoryFixture fx)
             Dictionary<string, byte[]> Modules(string session)
             {
                 string dir = Path.Combine(h.Root, session);
-                WithRenderer(h, new VulkanRendererOptions { VSync = false, AsyncShaders = false, AsyncPipelines = false, ShaderCacheDir = cache, SpirvDirect = direct }, r =>
+                WithRenderer(h, new VulkanRendererOptions { VSync = false, AsyncShaders = false, AsyncPipelines = false, ShaderCacheDir = cache }, r =>
                 {
                     r.BeginTitle("TEST00001");
                     w.Run(4);
@@ -165,9 +152,9 @@ public sealed class RendererFeatureTests(GuestMemoryFixture fx)
                     Assert.True(done.Wait(60_000), "the trace did not complete");
                     Assert.Null(trace!.Error);
                 });
-                string[] sources = [.. Directory.GetFiles(Path.Combine(dir, "shaders")).Where(file => !file.EndsWith(".spv", StringComparison.Ordinal))];
-                Assert.True(sources.Length > 1, $"{sources.Length} programs");
-                return sources.ToDictionary(file => Path.GetFileName(file), file => File.Exists(file + ".spv") ? File.ReadAllBytes(file + ".spv") : []);
+                string[] programs = [.. Directory.GetFiles(Path.Combine(dir, "shaders"), "*.gxp").Select(file => Path.ChangeExtension(file, null))];
+                Assert.True(programs.Length > 1, $"{programs.Length} programs");
+                return programs.ToDictionary(file => Path.GetFileName(file), file => File.Exists(file + ".spv") ? File.ReadAllBytes(file + ".spv") : []);
             }
 
             Dictionary<string, byte[]> written = Modules("first");

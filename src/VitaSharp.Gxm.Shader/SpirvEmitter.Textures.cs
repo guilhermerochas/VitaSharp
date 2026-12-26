@@ -13,8 +13,8 @@ internal sealed partial class SpirvEmitter
 
     public Val Sample(ShaderOp op, UsseTranslator.SamplerUse sampler, int component, params ReadOnlySpan<Val> args)
     {
-        Val text = _glsl.Sample(op, sampler, component, args);
-        // what GLSL has no overload for stays text
+        var result = new Val(op == ShaderOp.QuerySize ? 'i' : 'f', op is ShaderOp.QueryLod or ShaderOp.QuerySize ? 2 : 4) { UnpacksHalf = AnyUnpacksHalf(args) };
+        // what no instruction reads has no operation
         int coordinates = sampler.IsCube ? 3 : 2;
         bool valid = op switch
         {
@@ -27,11 +27,11 @@ internal sealed partial class SpirvEmitter
         };
         if (!valid || Nodes(args) is not { } nodes)
         {
-            return text;
+            return result;
         }
 
         _queriesTextures |= op is ShaderOp.QueryLod or ShaderOp.QuerySize;
-        return With(text, op, nodes, sampler.Index | (sampler.IsCube ? CubeSampler : 0), component);
+        return With(result, op, nodes, sampler.Index | (sampler.IsCube ? CubeSampler : 0), component);
     }
 
     private void DeclareImageQueries()

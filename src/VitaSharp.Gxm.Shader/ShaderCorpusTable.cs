@@ -6,13 +6,13 @@ namespace VitaSharp.Core.Gxm.Shader;
 /// <summary>What the translator made of one GXP program, from the best to the worst.</summary>
 public enum ShaderVerdict
 {
-    /// <summary>Translated without a warning and the GLSL compiled to SPIR-V.</summary>
+    /// <summary>Translated without a warning into a SPIR-V module.</summary>
     Ok,
     /// <summary>Compiled, but the translator degraded something (an operand bank, a register, a sampler path).</summary>
     TranslatorWarning,
     /// <summary>Compiled, but an instruction (or an encoding of one) is not implemented: the program runs without it.</summary>
     UnsupportedInstruction,
-    /// <summary>The GLSL the translator wrote does not compile to SPIR-V: the renderer cannot draw with it.</summary>
+    /// <summary>The translator wrote no module, or one that is not valid: the renderer cannot draw with it.</summary>
     InvalidSpirv,
     /// <summary>The translation threw: the draw is dropped.</summary>
     TranslateException,
@@ -23,9 +23,9 @@ public enum ShaderVerdict
 /// <param name="Hash">the program hash (<see cref="GxpProgram.Hash"/>, the one the renderer and the F8 capture use)</param>
 /// <param name="Stage">"vert" or "frag"</param>
 /// <param name="Detail">the translator's warnings (sorted, "; "-joined) or the first error line</param>
-/// <param name="NeedsGlsl">why the direct path to SPIR-V gives the program to the GLSL compiler ("device: reason" of each
-/// device that does, when several were asked); empty when it writes the program itself</param>
-public sealed record ShaderCorpusEntry(string Title, ulong Hash, string Stage, ShaderVerdict Verdict, string Detail, string NeedsGlsl = "");
+/// <param name="NoModule">why the translator writes no module for the program ("device: reason" of each device without one,
+/// when several were asked); empty when it writes it</param>
+public sealed record ShaderCorpusEntry(string Title, ulong Hash, string Stage, ShaderVerdict Verdict, string Detail, string NoModule = "");
 
 /// <summary>
 /// The table of static shader verdicts (<see cref="ShaderVerdict"/>), one line per (title, program): written by the
@@ -36,13 +36,16 @@ public sealed record ShaderCorpusEntry(string Title, ulong Hash, string Stage, S
 public static class ShaderCorpusTable
 {
     /// <summary>The table's header line.</summary>
-    public const string Header = OldHeader + "\tneeds-glsl";
+    public const string Header = OldHeader + "\tno-module";
+
+    /// <summary>The header while the last column said which programs needed the GLSL compiler: the same reasons.</summary>
+    private const string GlslHeader = OldHeader + "\tneeds-glsl";
 
     /// <summary>The header of the tables written before the last column.</summary>
     private const string OldHeader = "title\thash\tstage\tverdict\tdetail";
 
-    /// <summary>The kinds of device whose shaders differ (<see cref="ShaderGenerator.DeviceOptions"/>): a program may need the
-    /// GLSL compiler on one of them only.</summary>
+    /// <summary>The kinds of device whose shaders differ (<see cref="ShaderGenerator.DeviceOptions"/>): a program may have no
+    /// module on one of them only.</summary>
     public static readonly IReadOnlyList<(string Name, ShaderGenerator.DeviceOptions Options)> DeviceProfiles =
     [
         ("PC", new(true, false, ShaderGenerator.FarPlaneClip.ClipDistance, true, true, false, false, false, false)),
@@ -76,47 +79,62 @@ public static class ShaderCorpusTable
     }
 
     /// <summary>
-    /// Translates one program as the renderer does with neutral hints and gives its verdict. <paramref name="compile"/>
-    /// (GLSL, is vertex) returns null when the GLSL compiled to SPIR-V, else the compiler's error; null: the SPIR-V is
-    /// not checked (no compiler at hand), the verdict is the translator's alone. <paramref name="devices"/>: the devices
-    /// asked whether the program needs the GLSL compiler; null: this process's own options.
+    /// Translates one program as the renderer does with neutral hints and gives its verdict. <paramref name="devices"/>: the
+    /// devices asked whether the translator writes a module for the program; null: this process's own options.
+    /// <paramref name="checkModule"/> (null when the module is valid, else the error) judges the module; null:
+    /// <see cref="ModuleError"/>.
     /// </summary>
-    public static ShaderCorpusEntry Evaluate(string title, GxpProgram program, Func<string, bool, string?>? compile,
-        IReadOnlyList<(string Name, ShaderGenerator.DeviceOptions Options)>? devices = null)
+    public static ShaderCorpusEntry Evaluate(string title, GxpProgram program,
+        IReadOnlyList<(string Name, ShaderGenerator.DeviceOptions Options)>? devices = null, Func<byte[], string?>? checkModule = null)
     {
         string stage = program.IsVertex ? "vert" : "frag";
         var hints = new ShaderHints(Enumerable.Repeat(0x0C000000u, 16).ToArray(), [], 0);
         GeneratedShader generated;
-        string needsGlsl;
+        string noModule;
         try
         {
-            generated = ShaderGenerator.Generate(program, hints, ShaderGenerator.CaptureDeviceOptions(), spirvDirect: devices == null);
-            needsGlsl = Clean(devices == null ? generated.GlslReason ?? "" : NeedsGlslOn(devices, program, hints));
+            generated = ShaderGenerator.Generate(program, hints, ShaderGenerator.CaptureDeviceOptions(), spirvDirect: true);
+            noModule = Clean(devices == null ? generated.NoModuleReason ?? "" : NoModuleOn(devices, program, hints));
         }
         catch (Exception ex)
         {
             return new ShaderCorpusEntry(title, program.Hash, stage, ShaderVerdict.TranslateException, Clean($"{ex.GetType().Name}: {ex.Message}"));
         }
 
-        string warnings = Clean(string.Join("; ", generated.Warnings.Order(StringComparer.Ordinal)));
-        string? error = compile?.Invoke(generated.Glsl, generated.IsVertex);
+        string? error = generated.Spirv is { } module ? (checkModule ?? ModuleError)(module) : $"not translated: {generated.NoModuleReason}";
         if (error != null)
         {
-            return new ShaderCorpusEntry(title, program.Hash, stage, ShaderVerdict.InvalidSpirv, Clean(FirstLine(error)), needsGlsl);
+            return new ShaderCorpusEntry(title, program.Hash, stage, ShaderVerdict.InvalidSpirv, Clean(FirstLine(error)), noModule);
         }
 
+        string warnings = Clean(string.Join("; ", generated.Warnings.Order(StringComparer.Ordinal)));
         ShaderVerdict verdict = generated.UnsupportedInstructions.Count > 0
             ? ShaderVerdict.UnsupportedInstruction
             : generated.Warnings.Count > 0 ? ShaderVerdict.TranslatorWarning : ShaderVerdict.Ok;
-        return new ShaderCorpusEntry(title, program.Hash, stage, verdict, warnings, needsGlsl);
+        return new ShaderCorpusEntry(title, program.Hash, stage, verdict, warnings, noModule);
     }
 
-    private static string NeedsGlslOn(IReadOnlyList<(string Name, ShaderGenerator.DeviceOptions Options)> devices, GxpProgram program, ShaderHints hints)
+    /// <summary>The check every system has: the module's structure as <see cref="SpirvReader"/> reads it (the instruction
+    /// lengths, ids defined once, operands with a definition). Null: nothing wrong.</summary>
+    public static string? ModuleError(byte[] module)
+    {
+        try
+        {
+            SpirvReader.Read(module);
+            return null;
+        }
+        catch (InvalidDataException e)
+        {
+            return $"bad module: {e.Message}";
+        }
+    }
+
+    private static string NoModuleOn(IReadOnlyList<(string Name, ShaderGenerator.DeviceOptions Options)> devices, GxpProgram program, ShaderHints hints)
     {
         var reasons = new List<string>();
         foreach ((string name, ShaderGenerator.DeviceOptions options) in devices)
         {
-            if (ShaderGenerator.Generate(program, hints, options, spirvDirect: true).GlslReason is { } reason)
+            if (ShaderGenerator.Generate(program, hints, options, spirvDirect: true).NoModuleReason is { } reason)
             {
                 reasons.Add($"{name}: {reason}");
             }
@@ -125,13 +143,13 @@ public static class ShaderCorpusTable
         return string.Join("; ", reasons);
     }
 
-    /// <summary>"need the GLSL compiler: 3 of 20 programs (reason 2, other 1)".</summary>
-    private static string NeedsGlslLine(IReadOnlyCollection<ShaderCorpusEntry> entries)
+    /// <summary>"without a module: 3 of 20 programs (reason 2, other 1)".</summary>
+    private static string NoModuleLine(IReadOnlyCollection<ShaderCorpusEntry> entries)
     {
-        var reasons = entries.Where(e => e.NeedsGlsl.Length > 0).GroupBy(e => e.NeedsGlsl)
+        var reasons = entries.Where(e => e.NoModule.Length > 0).GroupBy(e => e.NoModule)
             .OrderByDescending(g => g.Count()).ThenBy(g => g.Key, StringComparer.Ordinal).Select(g => (Reason: g.Key, Count: g.Count())).ToList();
         string list = reasons.Count == 0 ? "" : $" ({string.Join(", ", reasons.Select(r => FormattableString.Invariant($"{r.Reason} {r.Count}")))})";
-        return FormattableString.Invariant($"need the GLSL compiler: {reasons.Sum(r => r.Count)} of {entries.Count} programs{list}");
+        return FormattableString.Invariant($"without a module: {reasons.Sum(r => r.Count)} of {entries.Count} programs{list}");
     }
 
     /// <summary>The table: the header, then one line per entry.</summary>
@@ -148,7 +166,7 @@ public static class ShaderCorpusTable
         foreach (ShaderCorpusEntry e in entries)
         {
             sb.Append(e.Title).Append('\t').Append(e.Hash.ToString("x16", CultureInfo.InvariantCulture)).Append('\t')
-                .Append(e.Stage).Append('\t').Append(Name(e.Verdict)).Append('\t').Append(e.Detail).Append('\t').Append(e.NeedsGlsl).Append('\n');
+                .Append(e.Stage).Append('\t').Append(Name(e.Verdict)).Append('\t').Append(e.Detail).Append('\t').Append(e.NoModule).Append('\n');
         }
 
         File.WriteAllText(path, sb.ToString());
@@ -159,7 +177,7 @@ public static class ShaderCorpusTable
     {
         var entries = new List<ShaderCorpusEntry>();
         string[] lines = File.ReadAllLines(path);
-        if (lines.Length == 0 || (lines[0] != Header && lines[0] != OldHeader))
+        if (lines.Length == 0 || lines[0] is not (Header or GlslHeader or OldHeader))
         {
             throw new InvalidDataException($"{path}: not a shader corpus table (header '{Header}')");
         }
@@ -229,7 +247,7 @@ public static class ShaderCorpusTable
         }
 
         lines.Add(FormattableString.Invariant($"Shaders ({Path.GetFileName(table)}): {entries.Count} distinct programs: {Counts(entries)}"));
-        lines.Add("  " + NeedsGlslLine(entries));
+        lines.Add("  " + NoModuleLine(entries));
         ShaderVerdict[] verdicts = Enum.GetValues<ShaderVerdict>();
         for (int v = verdicts.Length - 1; v > 0; v--)
         {
@@ -266,7 +284,7 @@ public static class ShaderCorpusTable
         lines.Add(SummaryLine("total", entries, verdicts));
         int distinct = entries.Select(e => e.Hash).Distinct().Count();
         lines.Add($"distinct programs: {distinct}");
-        lines.Add(NeedsGlslLine(entries));
+        lines.Add(NoModuleLine(entries));
         return lines;
     }
 

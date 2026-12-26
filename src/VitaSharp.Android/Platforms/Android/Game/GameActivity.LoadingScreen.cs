@@ -163,7 +163,7 @@ public sealed partial class GameActivity
         screen.OnStep(step, default);
     }
 
-    static ActivityCounters StartingCounters() => InputWaitMonitor.Counters(VitaSharp.Renderer.Vulkan.ShaderCompiler.Built);
+    static ActivityCounters StartingCounters() => InputWaitMonitor.Counters(VitaSharp.Renderer.Vulkan.TranslatedShaders.Count);
 
     /// <summary>The game starts: its first frame ends the screen; until then, the time and what it does.</summary>
     void PollStarting()

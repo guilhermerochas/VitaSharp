@@ -1219,13 +1219,18 @@ static bool pass_vertex_program(void)
 
 bool gfx_draw_textured_clip(const float *vertices, int count, const SceGxmTexture *texture)
 {
-    if (count <= 0 || count > INDEX_COUNT || !pass_vertex_program())
+    return gfx_draw_textured_clip_with(fragment_program(FRAGMENT_TEXTURE, g_blend, g_target.msaa), vertices, count, texture);
+}
+
+bool gfx_draw_textured_clip_with(SceGxmFragmentProgram *fragment, const float *vertices, int count,
+                                 const SceGxmTexture *texture)
+{
+    if (fragment == NULL || count <= 0 || count > INDEX_COUNT || !pass_vertex_program())
     {
         return false;
     }
     float *gpuVertices = (float *)gfx_frame_alloc((size_t)count * 8 * sizeof(float), 16);
-    SceGxmFragmentProgram *fragment = fragment_program(FRAGMENT_TEXTURE, g_blend, g_target.msaa);
-    if (gpuVertices == NULL || fragment == NULL)
+    if (gpuVertices == NULL)
     {
         return false;
     }

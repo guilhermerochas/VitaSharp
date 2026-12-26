@@ -7,7 +7,7 @@
 # Usage: build/testgame-core-capture.ps1 <VitaSharpTest.vpk> [output folder]
 #   output folder: gets the test's build, its log (testgame-core-capture.log) and the trx (default a temporary folder).
 # Requirements: the .NET SDK, bash, a Vulkan device (a software one is enough: Windows SwiftShader or Mesa lavapipe,
-# Linux Mesa lavapipe, macOS MoltenVK) and shaderc; the VPK from tests/VitaSharp.TestGame/build.ps1 or the CI artifact
+# Linux Mesa lavapipe, macOS MoltenVK); the VPK from tests/VitaSharp.TestGame/build.ps1 or the CI artifact
 # testgame-vpk. A run takes a few minutes per pass.
 param(
     [Parameter(Position = 0)][string]$Vpk,

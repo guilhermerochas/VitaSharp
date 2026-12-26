@@ -100,21 +100,24 @@ public sealed class RendererNearPlaneTests(GuestMemoryFixture fx)
     [Fact]
     public void TheDepthWritingTestProgramWritesFragDepth()
     {
-        GeneratedShader shader = ShaderGenerator.Generate(new GxpProgram(DepthFragmentGxp(), 0x81000000), new ShaderHints([], [], 0x00000000, false, 0));
+        var hints = new ShaderHints([], [], 0x00000000, false, 0);
+        GeneratedShader shader = ShaderGenerator.Generate(new GxpProgram(DepthFragmentGxp(), 0x81000000), hints, ShaderGenerator.CaptureDeviceOptions(), spirvDirect: true);
         Assert.True(shader.WritesDepth);
-        Assert.Contains("gl_FragDepth = ", shader.Glsl);
+        SpirvReader module = SpirvModules.Read(shader);
+        Assert.NotEmpty(module.ValuesOf("FragDepth"));
+        Assert.True(module.HasMode(SpirvModules.DepthReplacing));
+
+        SpirvReader sampling = SpirvModules.Read(new GxpProgram(RendererTextureTests.SamplingFragmentGxp(), 0x81000000), hints);
+        Assert.DoesNotContain("FragDepth", sampling.Variables().Keys);
+        Assert.False(sampling.HasMode(SpirvModules.DepthReplacing));
     }
 
     /// <summary>The vertex shader is the same for every fragment program: the clamp is pipeline state only, so the
-    /// GLSL (and the shader caches) of every program stay byte for byte what they were.</summary>
+    /// shader (and the shader caches) of every program stays what it was.</summary>
     [Fact]
     public void TheVertexEpilogueIsUnchanged()
     {
-        string vs = ShaderGenerator.Generate(MaliDeviceTests.Program(false), new ShaderHints([], [], 0x00000000, false, 0)).Glsl;
-        Assert.Contains("gl_Position.z = vpos.z * rinfo.z_scale + rinfo.z_offset * vpos.w;", vs);
-        Assert.Contains("gl_ClipDistance[0] = gl_Position.w - gl_Position.z;", vs);
-        Assert.DoesNotContain("gl_ClipDistance[1]", vs);
-        Assert.DoesNotContain("max(gl_Position.z", vs);
+        SpirvModules.AssertOnlyTheFarPlaneIsClipped(SpirvModules.Read(MaliDeviceTests.Program(false), new ShaderHints([], [], 0x00000000, false, 0)));
     }
 
     /// <summary>Mali (depth clamp, no shaderClipDistance): both shaders of a draw whose program writes its own depth (its
@@ -123,21 +126,21 @@ public sealed class RendererNearPlaneTests(GuestMemoryFixture fx)
     [Fact]
     public void OnMaliOnlyTheDepthWritingProgramDiscardsBeyondTheFarPlane()
     {
-        const string Discard = "if (clippedFragment()) discard;";
         var plain = new ShaderHints([], [], 0x00000000, false, 0);
         ShaderHints clipping = plain with { FragmentClip = ShaderGenerator.FragmentClipFar };
         ShaderGenerator.DeviceOptions options = ShaderGenerator.CaptureDeviceOptions() with { FarPlane = ShaderGenerator.FarPlaneClip.Hardware };
-        string vertex = ShaderGenerator.Generate(MaliDeviceTests.Program(false), clipping, options).Glsl;
-        string depth = ShaderGenerator.Generate(new GxpProgram(DepthFragmentGxp(), 0x81000000), clipping, options).Glsl;
-        Assert.Contains("layout(location = 14) out float v_FarClip;", vertex);
-        Assert.Contains("v_FarClip = gl_Position.w - gl_Position.z;", vertex);
-        Assert.DoesNotContain("gl_ClipDistance", vertex);
-        Assert.Contains("layout(location = 14) in float v_FarClip;", depth);
-        Assert.Contains("bool clippedFragment() { return v_FarClip < 0.0; }", depth);
-        Assert.Contains(Discard, depth);
+        SpirvReader vertex = SpirvModules.Read(MaliDeviceTests.Program(false), clipping, options);
+        SpirvReader depth = SpirvModules.Read(new GxpProgram(DepthFragmentGxp(), 0x81000000), clipping, options);
+        Assert.Equal("float", vertex.Variables()["out14"]);
+        Assert.Equal(["0", SpirvModules.FarDistance], vertex.ValuesOf("out14"));
+        Assert.DoesNotContain("ClipDistance", vertex.Variables().Keys);
+        Assert.Equal("float", depth.Variables()["in14"]);
+        Assert.Equal("FOrdLessThan(in14, 0)", depth.ConditionOf(Assert.Single(depth.Discards())));
 
-        Assert.DoesNotContain("v_FarClip", ShaderGenerator.Generate(MaliDeviceTests.Program(false), plain, options).Glsl);
-        Assert.DoesNotContain("discard", ShaderGenerator.Generate(new GxpProgram(DepthFragmentGxp(), 0x81000000), plain, options).Glsl);
+        Assert.DoesNotContain("out14", SpirvModules.Read(MaliDeviceTests.Program(false), plain, options).Variables().Keys);
+        SpirvReader unclipped = SpirvModules.Read(new GxpProgram(DepthFragmentGxp(), 0x81000000), plain, options);
+        Assert.Empty(unclipped.Find(SpirvOp.Kill));
+        Assert.DoesNotContain("in14", unclipped.Variables().Keys);
         Assert.NotEqual(plain.Key(), clipping.Key());
     }
 

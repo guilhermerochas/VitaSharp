@@ -11,10 +11,8 @@ public static class FrameLedger
 {
     public enum Cat
     {
-        /// <summary>GXP to GLSL translation (GPU thread).</summary>
+        /// <summary>GXP to SPIR-V translation (GPU thread).</summary>
         ShaderTranslate,
-        /// <summary>shaderc GLSL to SPIR-V (GPU thread).</summary>
-        ShaderCompile,
         /// <summary>shader pack read + vkCreateShaderModule on the GPU thread.</summary>
         ShaderPackLoad,
         /// <summary>vkCreateGraphicsPipelines on the GPU thread.</summary>
@@ -41,13 +39,11 @@ public static class FrameLedger
         ShaderWait,
         /// <summary>pipeline creation on the background workers (reference).</summary>
         BgPipeline,
-        /// <summary>GXP to GLSL translation on the background workers (reference).</summary>
+        /// <summary>GXP to SPIR-V translation on the background workers (reference).</summary>
         BgShaderTranslate,
-        /// <summary>shaderc GLSL to SPIR-V on the background workers (reference).</summary>
-        BgShaderCompile,
         /// <summary>GPU worker running commands and the backend's idle work, without its fence waits, display holds and dump
         /// writer waits (Gpu.GpuWorkerMeter, filled at the snapshot); the [hitch] line shows it without the GPU-thread
-        /// causes above that run inside it (shTrans, shaderc, shPack, pipeline, texUpload, writeback, shWait).</summary>
+        /// causes above that run inside it (shTrans, shPack, pipeline, texUpload, writeback, shWait).</summary>
         GpuWorker,
         /// <summary>GPU worker held until the display released a buffer (GpuQueue.CountDisplayHold; filled at the snapshot).</summary>
         DisplayHold,
@@ -62,7 +58,7 @@ public static class FrameLedger
         Count,
     }
 
-    public static readonly string[] Names = ["shTrans", "shaderc", "shPack", "pipeline", "texUpload", "fence", "writeback", "guestGpuWait", "fileIo", "jit", "gpuIdle", "pacing", "gc", "shWait", "bgPipeline", "bgTranslate", "bgShaderc", "gpuWorker", "displayHold", "frontendAway", "dumpWait", "gcPaused"];
+    public static readonly string[] Names = ["shTrans", "shPack", "pipeline", "texUpload", "fence", "writeback", "guestGpuWait", "fileIo", "jit", "gpuIdle", "pacing", "gc", "shWait", "bgPipeline", "bgTranslate", "gpuWorker", "displayHold", "frontendAway", "dumpWait", "gcPaused"];
 
     private static readonly long[] s_totals = new long[(int)Cat.Count];
     private const int Ring = 8192;
@@ -289,7 +285,7 @@ public static class FrameLedger
         double workerMs = ms[(int)Cat.GpuWorker];
         double idleMs = detail.Threads != null ? detail.GpuIdleTicks * 1000.0 / Stopwatch.Frequency : ms[(int)Cat.GpuIdle];
         double unattributedMs = intervalMs - idleMs - ms[(int)Cat.DisplayHold] - ms[(int)Cat.FenceWait] - ms[(int)Cat.DumpWait] - workerMs;
-        ms[(int)Cat.GpuWorker] = Math.Max(0, workerMs - ms[(int)Cat.ShaderTranslate] - ms[(int)Cat.ShaderCompile] - ms[(int)Cat.ShaderPackLoad]
+        ms[(int)Cat.GpuWorker] = Math.Max(0, workerMs - ms[(int)Cat.ShaderTranslate] - ms[(int)Cat.ShaderPackLoad]
             - ms[(int)Cat.PipelineCreate] - ms[(int)Cat.TextureUpload] - ms[(int)Cat.Writeback] - ms[(int)Cat.ShaderWait]);
 
         var sb = new System.Text.StringBuilder(160);

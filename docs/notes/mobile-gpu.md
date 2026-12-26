@@ -326,7 +326,7 @@ on the Tearaway dump before and after the move, 16/16 frames).
 
 ```
 dotnet build tools/VitaSharp.PerfTools -c Release -m:2 -o <dir>
-<dir>/vitasharp-perf mali-cost <dump.vsgd> [--gpu Mali-G57] [--frames a-b] [--fp16-whatif] [--gpu-profile mali]
+<dir>/vitasharp-perf mali-cost <dump.vsgd> [--gpu Mali-G57] [--frames a-b] [--gpu-profile mali]
     [--out <dir>] [--shader-cache <dir>] [--malioc <exe>] [--mhz 950] [--cores 2] [--gbps 8] [--scale 1]
 ```
 
@@ -336,14 +336,18 @@ dotnet build tools/VitaSharp.PerfTools -c Release -m:2 -o <dir>
   install). Found through `--malioc`, `VITASHARP_MALIOC`, `PATH`, or `%ProgramFiles%\Arm\Arm Performance Studio*\mali_offline_compiler`.
 - **Per draw** (`VulkanRenderer.DrawCost.cs`): a precise occlusion query around each draw (draws with a GXM visibility
   test reuse theirs, made precise while the sink is set) gives the samples that passed depth/stencil; vertices are index
-  count x instances (an upper bound: no post-transform cache). The GLSL of both shaders is kept per (program hash, hint
-  key) as drawn (the variant actually used). Keep the default fresh `--shader-cache` (`<out>/shadercache`): shaders
-  loaded from an existing pack have no GLSL and are regenerated with the default hints, which may not be the variant drawn.
-- **malioc** (`Mali/MaliCost.cs`): `malioc -c <core> --vulkan --format json` on every shader, two processes at a time
+  count x instances (an upper bound: no post-transform cache). Both shaders are kept per (program hash, hint
+  key) as drawn (the variant actually used): the translator's SPIR-V module. Keep the default fresh
+  `--shader-cache` (`<out>/shadercache`): shaders loaded from an existing pack have none and are translated again with
+  the default hints, which may not be the variant drawn.
+- **malioc** (`Mali/MaliCost.cs`): `malioc -c <core> --vulkan --format json` on the module of every shader
+  (`.vert.spv`, `.frag.spv`: malioc takes a Vulkan SPIR-V module and finds its stage and entry point, user guide 8.2,
+  "Compiling Vulkan shaders"); a vertex shader that writes clip distances is left out (malioc crashes on them; the `mali`
+  profile has none); two processes at a time
   (each with its own TEMP: malioc writes a fixed temp file name), cached in
-  `<shader-cache>/malioc/<core>/<hash>_<hint>[_variant]_<sha1 of the GLSL>.json`. A shader's cost is the bound unit
+  `<shader-cache>/malioc/<core>/<hash>_<hint>_<sha1 of the module>.json`. A shader's cost is the bound unit
   (max of arithmetic, load/store, varying, texture) of the longest path (the total when the path is unbounded); a
-  vertex shader adds its position and varying variants. `gl_ClipDistance` writes are removed first: Mali has no clip
+  vertex shader adds its position and varying variants. `gl_ClipDistance` writes are removed from the GLSL first: Mali has no clip
   distances (the device uses `FarPlaneDiscard`) and malioc 2026.3 crashes on them. The replay uses `--gpu-profile mali`
   by default, so the fragment shaders are the device's.
 - **Estimate**: draw = fragments (samples / samples per pixel) x fragment cycles + vertices x vertex cycles, over
@@ -352,7 +356,7 @@ dotnet build tools/VitaSharp.PerfTools -c Release -m:2 -o <dir>
   removal of later-overdrawn fragments (depth-failed ones are already excluded), helper quads, tiler and rasteriser
   limits, cache misses, DVFS, CPU/GPU overlap. `--scale` is the calibration factor.
 - **Output** (`<out>/mali_cost.txt` and the console): one line per frame (draws, vertices, fragments, vertex/fragment/
-  tile ms, Mali ms, the fp16 what-if), the average, the total tile bytes, the 10 most expensive draws of the worst frame
+  tile ms, Mali ms), the average, the total tile bytes, the 10 most expensive draws of the worst frame
   (draw number, share, shader hashes, the stage and unit that bound it, fragment cycles A/LS/V/T), and the shaders that
   spill or run below 100% occupancy, weighted by their ms per frame.
 - **Per surface and per pass** (since perf/andgpu1): every scene rendering is recorded with its area, colour format,
@@ -363,7 +367,7 @@ dotnet build tools/VitaSharp.PerfTools -c Release -m:2 -o <dir>
   fragment, tile bytes, transfers during those scenes, renderings, draws, overdraw), the transfers and the renderings
   by renderer site, and one frame's renderings and transfers in recording order. Not modelled: AFBC compression of the
   attachments, texture fetch bandwidth, the fixed cost of a render pass on the tiler.
-- **fp16 what-if** (`--fp16-whatif`; the real generator is unchanged): `half` recompiles each shader with mediump on
+- **fp16 what-if** (an option of the tool until the GLSL went away; kept for its numbers): `half` recompiled each shader with mediump on
   what the GXP holds in half registers: the translator's `unpackHalf2x16` temporaries, fragment inputs whose every use
   is a copy into such a temporary (varyings the GXP loads as F16; varyings used as F32 texture coordinates stay highp)
   and an F16/U8/C10 colour output. `allmp` (`precision mediump float` in the fragment shaders) is an upper bound only:

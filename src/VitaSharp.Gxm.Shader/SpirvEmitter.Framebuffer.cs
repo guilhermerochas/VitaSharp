@@ -15,14 +15,14 @@ internal sealed partial class SpirvEmitter
 
     public Val ReadPixel(PixelImage image, Val sample)
     {
-        Val text = _glsl.ReadPixel(image, sample);
+        var pixel = new Val(image.Kind, 4) { UnpacksHalf = sample.UnpacksHalf };
         if (sample.Node is not { } node)
         {
-            return text;
+            return pixel;
         }
 
         _readsSampleId |= image.Multisampled && node.Op == ShaderOp.BuiltIn;
-        return With(text, ShaderOp.ReadPixel, [node], (uint)IndexOf(image));
+        return With(pixel, ShaderOp.ReadPixel, [node], (uint)IndexOf(image));
     }
 
     private int IndexOf(PixelImage image)
@@ -39,30 +39,24 @@ internal sealed partial class SpirvEmitter
 
     public Val Choose(Val condition, Val then, Val otherwise)
     {
-        Val text = _glsl.Choose(condition, then, otherwise);
-        return then.K == otherwise.K && then.N == otherwise.N && Nodes([condition, then, otherwise]) is { } nodes ? With(text, ShaderOp.Choose, nodes) : text;
+        var chosen = new Val(then.K, then.N) { UnpacksHalf = condition.UnpacksHalf || then.UnpacksHalf || otherwise.UnpacksHalf };
+        return then.K == otherwise.K && then.N == otherwise.N && Nodes([condition, then, otherwise]) is { } nodes ? With(chosen, ShaderOp.Choose, nodes) : chosen;
     }
 
-    public Val Global(string name, char kind, int count) => With(_glsl.Global(name, kind, count), ShaderOp.Global, []);
+    public Val Global(char kind, int count) => With(Name(kind, count), ShaderOp.Global, []);
 
     public void BeginPixelInterlock()
     {
         _pixelInterlock = true;
-        _glsl.BeginPixelInterlock();
         _statements.Add(new Statement(StatementKind.BeginPixelInterlock));
     }
 
     public void EndPixelInterlock(PixelImage image, Val colour)
     {
-        _glsl.EndPixelInterlock(image, colour);
-        if (colour.Node == null)
-        {
-            NotCovered(colour);
-        }
-
+        Use(colour);
         _readsSampleId |= image.Multisampled;
         _interlockImage = IndexOf(image);
-        _statements.Add(new Statement(StatementKind.EndPixelInterlock, Value: colour.Node));
+        _statements.Add(new Statement(StatementKind.EndPixelInterlock, Value: NodeOf(colour, colour.K, colour.N)));
     }
 
     // ------------------------------------------------------------------ SPIR-V
@@ -108,18 +102,9 @@ internal sealed partial class SpirvEmitter
         {
             PixelImageAccess.Fetch => _module.ImageType(image.Kind, TwoDimensional, image.Multisampled, ReadWithSampler, UnknownFormat),
             PixelImageAccess.Subpass => _module.ImageType(image.Kind, SubpassData, image.Multisampled, ReadWithoutSampler, UnknownFormat),
-            _ => _module.ImageType(image.Kind, TwoDimensional, image.Multisampled, ReadWithoutSampler, StorageFormat(image.Format)),
+            _ => _module.ImageType(image.Kind, TwoDimensional, image.Multisampled, ReadWithoutSampler, (uint)image.Format),
         };
     }
-
-    /// <summary>The number SPIR-V gives a GLSL storage image format.</summary>
-    private static uint StorageFormat(string format) => format switch
-    {
-        "rgba16f" => 2,
-        "rgba8" => 4,
-        "rgba16ui" => 31,
-        _ => throw new ArgumentOutOfRangeException(nameof(format), format, "not a format of the pixel interlock"),
-    };
 
     /// <summary>Loads the image, declared the first time.</summary>
     private uint LoadPixelImage(int index)
@@ -202,13 +187,19 @@ internal sealed partial class SpirvEmitter
     {
         uint condition = Evaluate(choice.Args[0]);
         uint type = _module.Type(choice.Kind, choice.Count), result = _module.LocalVariable(type);
+        Chosen(choice, condition, result);
+        return _module.Emit(SpirvOp.Load, type, result);
+    }
+
+    /// <summary>result = the choice, written in the block of the operand it gives.</summary>
+    private void Chosen(ShaderExpression choice, uint condition, uint result)
+    {
         (uint Else, uint Merge, bool InElse) branch = OpenBranch(condition);
         StoreInItsBlock(result, choice.Args[1]);
         _module.EmitStatement(SpirvOp.Branch, branch.Merge);
         _module.StartBlock(branch.Else);
         StoreInItsBlock(result, choice.Args[2]);
         CloseBranch(branch with { InElse = true });
-        return _module.Emit(SpirvOp.Load, type, result);
     }
 
     /// <summary>What is evaluated in a block is not known after it.</summary>

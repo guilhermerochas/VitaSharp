@@ -7,7 +7,7 @@ public sealed partial class UsseTranslator
     private enum VOp { VMul, VAdd, VFrc, VDsx, VDsy, VMin, VMax, VDp, VRcp, VRsq, VLog, VExp, VSub, And, Or, Xor, Shl, Shr, Asr, Rol, ISub, Invalid }
 
     /// <summary>A scalar in each of <paramref name="count"/> components (0: the program writes none of them).</summary>
-    private Val Spread(Val scalar, int count) => count == 0 ? new Val($"vec0({scalar})", 'f', 0) : _emitter.Splat(scalar, count);
+    private Val Spread(Val scalar, int count) => count == 0 ? new Val('f', 0) { UnpacksHalf = scalar.UnpacksHalf } : _emitter.Splat(scalar, count);
 
     public bool Translate(UsseInst usseInst)
     {
@@ -650,7 +650,7 @@ public sealed partial class UsseTranslator
                     return _emitter.Apply(ShaderOp.SubtractFloor, 'f', a.N, a, b);
                 }
             }
-            return new Val("0.0", 'f', 1) { IsName = true };
+            return new Val('f', 1) { IsName = true };
         }
 
         Val r1 = Bind(DoOp(op1, Srcs(l1, info1), mask1, info1));

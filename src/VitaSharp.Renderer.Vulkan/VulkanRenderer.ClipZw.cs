@@ -58,9 +58,6 @@ public sealed unsafe partial class VulkanRenderer
     private readonly HashSet<ulong> _clipZwPrograms = new();
     private readonly List<string> _clipZwNamed = new();
     private readonly List<ShaderModule> _clipZwModules = new();
-    private ShaderCompiler? _clipZwCompiler;
-    /// <summary>Tests: a position range variant of this renderer needed the GLSL compiler.</summary>
-    internal bool ClipZwUsedGlslCompiler => _clipZwCompiler != null;
     private long _clipZwWindowStart = -1, _clipZwWindowDraws;
     private bool _clipZwNoticeGiven;
 
@@ -163,29 +160,21 @@ public sealed unsafe partial class VulkanRenderer
         var entry = new VsEntry { Failed = true, ProgramHash = gxmVertexProgram.Info.Program.Hash, HintKey = hintKey, Vp = gxmVertexProgram, PositionRange = true };
         try
         {
-            GeneratedShader gen = ShaderGenerator.Generate(gxmVertexProgram.Info.Program, VertexHints(d, mask) with { PositionRange = true, FragmentClip = fragmentClip }, _generatorOptions, _spirvDirect);
+            GeneratedShader gen = ShaderGenerator.Generate(gxmVertexProgram.Info.Program, VertexHints(d, mask) with { PositionRange = true, FragmentClip = fragmentClip }, _generatorOptions, spirvDirect: true);
             if (gen.MeasuresPositionRange)
             {
-                string? error = null;
-                byte[]? spv = gen.Spirv;
-                if (spv == null)
-                {
-                    // a compiler without a disk cache: the variants exist only while a capture records
-                    _clipZwCompiler ??= new ShaderCompiler(null);
-                    spv = _clipZwCompiler.Compile(gen.Glsl, true, out error, new ShadercNeed(gxmVertexProgram.Info.Program.Hash, gen.GlslReason ?? "position range variant"));
-                }
-
-                if (spv != null)
+                if (gen.Spirv is { } spv)
                 {
                     entry.Module = CreateShaderModule(spv);
                     _clipZwModules.Add(entry.Module);
                     entry.Gen = gen;
+                    entry.Origin = ShaderOrigins.Of(gen);
                     entry.Failed = false;
                     BuildVertexInput(gxmVertexProgram, gen, entry);
                 }
                 else
                 {
-                    Log.WarnOnce($"clipzw{gxmVertexProgram.Info.Program.Hash:X16}", $"[clip-zw] vertex shader {gxmVertexProgram.Info.Program.Hash:X16}: the position range variant failed to compile: {error}");
+                    Log.WarnOnce($"clipzw{gxmVertexProgram.Info.Program.Hash:X16}", $"[clip-zw] vertex shader {gxmVertexProgram.Info.Program.Hash:X16}: the position range variant was not translated: {gen.NoModuleReason ?? "no reason given"}");
                 }
             }
         }
@@ -316,7 +305,5 @@ public sealed unsafe partial class VulkanRenderer
         }
 
         _clipZwModules.Clear();
-        _clipZwCompiler?.Dispose();
-        _clipZwCompiler = null;
     }
 }

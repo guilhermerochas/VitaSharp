@@ -1,4 +1,6 @@
+using VitaSharp.Core.Gxm;
 using VitaSharp.Core.Gxm.Shader;
+using VitaSharp.Core.Hle.Modules;
 using VitaSharp.Renderer.Vulkan;
 
 namespace VitaSharp.Tests;
@@ -162,10 +164,19 @@ public sealed partial class SpirvDirectParityTests
         }
     }
 
+    /// <summary>A field of 10 bits is taken with its sign, or a value is cut to 10 bits.</summary>
+    private static bool ReadsOrWritesC10(SpirvReader module) =>
+        module.Find(SpirvOp.BitFieldSExtract).Any(field => module.ConstantBits(field.Operands[2]) == 10)
+        || module.Find(SpirvOp.BitwiseAnd).Any(cut => module.ConstantBits(cut.Operands[0]) == 0x3FF || module.ConstantBits(cut.Operands[1]) == 0x3FF);
+
+    /// <summary>The position is divided by the resolution multiplier and taken as unsigned integers.</summary>
+    private static bool ReadsTheGuestPixel(SpirvReader module) => module.Find(SpirvOp.ConvertFToU).Select(whole => module.Describe(whole.Result))
+        .Any(text => text.Contains("FragCoord.x", StringComparison.Ordinal) && text.Contains($"rinfo[{(int)RenderInfoField.ResMultiplier}]", StringComparison.Ordinal));
+
     private static (string Name, ulong[] Code)[] AllColourPrograms() => [.. ColourPrograms(), .. C10PackPrograms(), .. PixelRegisterPrograms()];
 
     /// <summary>Every factor, operation, modifier, write mask and repeat of the colour instructions, with U8 and C10 operands,
-    /// C10 read and written by VPCK, and the pixel's position as each type: none needs GLSL.</summary>
+    /// C10 read and written by VPCK, and the pixel's position as each type: each has a module.</summary>
     [Fact]
     public void ColourInstructionsC10AndPixelRegistersAreWrittenAsValidSpirv()
     {
@@ -175,26 +186,26 @@ public sealed partial class SpirvDirectParityTests
         {
             byte[] gxp = FlowGxp(code);
             GeneratedShader shader = Direct(gxp, s_noHints, s_options);
-            string family = name.Split(' ')[0];
-            string expected = family switch
-            {
-                "SOP2" or "SOP2M" or "SOP3" => name.Contains("C10", StringComparison.Ordinal) ? "ackC10(" : "bitfieldInsert(",
-                "VPCK" => "ackC10(",
-                _ => "uvec2(gl_FragCoord.xy / rinfo.res_multiplier)",
-            };
-            Assert.Contains(expected, shader.Glsl[shader.Glsl.IndexOf("void main()", StringComparison.Ordinal)..], StringComparison.Ordinal);
             Assert.DoesNotContain(shader.Warnings, warning => warning.Contains("selector", StringComparison.Ordinal) || warning.Contains("special", StringComparison.Ordinal));
-            Assert.Equal(ShaderGenerator.Generate(new GxpProgram(gxp, 0x81000000), s_noHints, s_options).Glsl, shader.Glsl);
             modules.Add((name, shader));
             if (shader.Spirv == null)
             {
-                refused.Add($"{name}: {shader.GlslReason}");
+                refused.Add($"{name}: {shader.NoModuleReason}");
+                continue;
             }
+
+            SpirvReader module = Reader(shader);
+            Assert.True(name.Split(' ')[0] switch
+            {
+                "SOP2" or "SOP2M" or "SOP3" => name.Contains("C10", StringComparison.Ordinal) ? ReadsOrWritesC10(module) : module.Find(SpirvOp.BitFieldInsert).Any(),
+                "VPCK" => ReadsOrWritesC10(module),
+                _ => ReadsTheGuestPixel(module),
+            }, $"{name}: not the operations of its group\n{string.Join('\n', module.Lines())}");
         }
 
         // compared as F32 the registers are denormals, which a driver may flush: not drawn
         modules.AddRange(s_pixelRegisters.Select(register => ($"G{register} as F32", Direct(FlowGxp([Load(4, 0), Load(5, 0), TestPixelRegister(register, halves: false, 0), Kill(0)]), s_noHints, s_options))));
-        Assert.True(refused.Count == 0, $"{refused.Count} of {modules.Count} programs by GLSL:\n{string.Join('\n', refused)}");
+        Assert.True(refused.Count == 0, $"{refused.Count} of {modules.Count} programs not translated:\n{string.Join('\n', refused)}");
         foreach ((string name, GeneratedShader shader) in modules)
         {
             AssertValid(shader, name);
@@ -215,28 +226,90 @@ public sealed partial class SpirvDirectParityTests
         foreach (byte[] gxp in s_iteratedColourPrograms)
         {
             GeneratedShader shader = Direct(gxp, s_noHints, s_options);
-            Assert.Contains("pa[0].y = packC10(", shader.Glsl, StringComparison.Ordinal);
             AssertValid(shader);
+            Assert.Contains(Reader(shader).ValuesOf("pa[0].y"), value => value.Contains("1023u", StringComparison.Ordinal)); // packed in fields of 10 bits
         }
     }
 
+    private const string ColourScene = "colour", IteratedColourScene = "iterated colour";
+
+    /// <summary>The names of <see cref="s_iteratedColourPrograms"/>.</summary>
+    private static readonly string[] s_iteratedColourNames = ["sprite", "text"];
+
+    /// <summary>The programs whose frozen modules are the family "colour".</summary>
+    internal static FrozenShaders.Case[] ColourCases =>
+    [
+        .. AllColourPrograms().Select(program => new FrozenShaders.Case(ColourScene, program.Name, FlowGxp(program.Code))),
+        new(ColourScene, FrozenShaders.VertexCase, RendererTextureTests.VertexGxp()),
+        .. s_iteratedColourPrograms.Select((gxp, i) => new FrozenShaders.Case(IteratedColourScene, s_iteratedColourNames[i], gxp)),
+        new(IteratedColourScene, FrozenShaders.VertexCase, C10ColourOperandTests.WhiteColourVertexGxp()),
+    ];
+
+    private static FrozenShaders.Scene ColourReference(string scene) =>
+        FrozenShaders.Load("colour").SceneOf(scene, ColourCases, s_options, FrozenShaders.RecordsNow ? FrozenShaders.Compile : null);
+
+    /// <summary>A frame of each program, all created before the first is drawn, with the frozen modules and with the
+    /// translator's own, both with the generator options of the modules.</summary>
+    private (List<byte[]> Frozen, List<byte[]> Direct, string FrozenReport, string DirectReport) RenderWithFrozen(byte[][] programs, FrozenShaders.Scene scene, DrawFrame draw)
+    {
+        List<byte[]> frozen = Draw(scene, out string frozenReport), spirv = Draw(null, out string directReport);
+        return (frozen, spirv, frozenReport, directReport);
+
+        List<byte[]> Draw(FrozenShaders.Scene? reference, out string report) =>
+            RenderFrames(out report, gpuQuirks: "", programs.Length, (harness, workload, gxm) =>
+            {
+                uint texture = workload.Textures[workload.TextureFormats.IndexOf(TexBase.U8U8U8U8)];
+                uint triangle = RendererNearPlaneTests.Triangle(harness, 0.5f, [1, 1, 1]);
+                uint[] created = [.. programs.Select(program => workload.CreateFragmentProgram(program, 0))];
+                for (int i = 0; i < created.Length; i++)
+                {
+                    draw(harness, workload, gxm, created, i, triangle, texture);
+                }
+            }, scene.Pin, reference: reference);
+    }
+
+    private static void ProgramScene(HleHarness harness, RendererTextureTests.Workload workload, Gxm gxm, uint[] programs, int index, uint triangle, uint texture) =>
+        RendererNearPlaneTests.Scene(harness, workload, gxm, (programs[index], triangle, texture));
+
     [SoftwareVulkanFact]
-    public void ColourInstructionsC10AndPixelRegistersDrawThePixelsOfTheGlsl()
+    [Trait("ShaderReference", "colour")]
+    public void TheColourInstructionsDrawThePixelsOfTheFrozenModules()
     {
         using IDisposable driver = SoftwareVulkan.Use();
         (string Name, ulong[] Code)[] tested = AllColourPrograms();
         byte[][] programs = [.. tested.Select(program => FlowGxp(program.Code))];
-        List<byte[]> glsl = Render(programs, direct: false, out _), spirv = Render(programs, direct: true, out string report);
-        // the programs, their vertex program and the workload's four, none by GLSL
-        AssertShaderPath($"direct ({programs.Length + 5} direct, 0 by GLSL)", report);
-        string[] different = [.. tested.Where((_, i) => !glsl[i].SequenceEqual(spirv[i])).Select(program => program.Name)];
+        FrozenShaders.Scene scene = ColourReference(ColourScene);
+        (List<byte[]> frozen, List<byte[]> spirv, string frozenReport, string directReport) = RenderWithFrozen(programs, scene, ProgramScene);
+        Assert.Empty(scene.Problems());
+        // the programs, their vertex program and the workload's four, all translated
+        AssertShaderPath($"direct ({programs.Length + 5} direct, 0 not translated)", frozenReport);
+        AssertShaderPath($"direct ({programs.Length + 5} direct, 0 not translated)", directReport);
+        string[] different = [.. tested.Where((_, i) => !frozen[i].SequenceEqual(spirv[i])).Select(program => program.Name)];
         Assert.True(different.Length == 0, $"{different.Length} of {programs.Length} programs draw other pixels: {string.Join(", ", different)}");
-        int pictures = glsl.Select(image => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(image))).Distinct().Count();
+        int pictures = frozen.Select(image => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(image))).Distinct().Count();
         Assert.True(pictures >= programs.Length / 4, $"only {pictures} different pictures in {programs.Length} programs");
+        scene.Keep();
+    }
+
+    /// <summary>The comparison sees the module of another colour program: the two cases that swapped theirs, and only they, differ.</summary>
+    [SoftwareVulkanFact]
+    public void TheModuleOfAnotherColourProgramDrawsOtherPixels()
+    {
+        using IDisposable driver = SoftwareVulkan.Use();
+        string[] names = ["VPCK to C10, mask F, word 0", "VPCK from C10", "G23 as U32"];
+        FrozenShaders.Case[] cases = [.. ColourCases.Where(one => one.Scene == ColourScene && (one.Name == FrozenShaders.VertexCase || names.Contains(one.Name)))];
+        byte[][] programs = [.. names.Select(name => cases.Single(one => one.Name == name).Gxp)];
+        var swapped = FrozenShaders.Load("colour");
+        swapped.Swap(ColourScene, names[0], names[1]);
+        FrozenShaders.Scene scene = swapped.SceneOf(ColourScene, cases, s_options, compile: null);
+        (List<byte[]> frozen, List<byte[]> spirv, _, _) = RenderWithFrozen(programs, scene, ProgramScene);
+        Assert.DoesNotContain(scene.Problems(), problem => !problem.StartsWith("left over", StringComparison.Ordinal)); // the cases not drawn here
+        Assert.Equal([names[0], names[1]], names.Where((_, i) => !frozen[i].SequenceEqual(spirv[i])));
     }
 
     [SoftwareVulkanFact]
-    public void TheC10IteratedColourDrawsThePixelsOfTheGlsl()
+    [Trait("ShaderReference", "colour")]
+    public void TheC10IteratedColourDrawsThePixelsOfTheFrozenModules()
     {
         using IDisposable driver = SoftwareVulkan.Use();
         uint white = 0;
@@ -250,28 +323,29 @@ public sealed partial class SpirvDirectParityTests
             workload.Vp = white;
             RendererNearPlaneTests.Scene(harness, workload, gxm, (programs[index], triangle, texture));
         };
-        List<byte[]> glsl = Render(s_iteratedColourPrograms, direct: false, out _, draw: draw), spirv = Render(s_iteratedColourPrograms, direct: true, out string report, draw: draw);
-        AssertDirect(report, s_iteratedColourPrograms.Length + 1);
-        for (int i = 0; i < glsl.Count; i++)
+        FrozenShaders.Scene scene = ColourReference(IteratedColourScene);
+        (List<byte[]> frozen, List<byte[]> spirv, string frozenReport, string directReport) = RenderWithFrozen(s_iteratedColourPrograms, scene, draw);
+        Assert.Empty(scene.Problems());
+        AssertDirect(frozenReport, s_iteratedColourPrograms.Length + 1);
+        AssertDirect(directReport, s_iteratedColourPrograms.Length + 1);
+        Assert.Equal(s_iteratedColourNames.Length, frozen.Count);
+        for (int i = 0; i < frozen.Count; i++)
         {
-            Assert.True(glsl[i].Distinct().Count() > 1, $"program {i} draws one value");
-            Assert.True(glsl[i].SequenceEqual(spirv[i]), $"program {i} draws other pixels");
+            Assert.True(frozen[i].Distinct().Count() > 1, $"program {s_iteratedColourNames[i]} draws one value");
+            Assert.True(frozen[i].SequenceEqual(spirv[i]), $"program {s_iteratedColourNames[i]} draws other pixels");
         }
+
+        scene.Keep();
     }
 
-    /// <summary>The registers hold the pixel's place in its 16-pixel tile and the tile, by the numbers: both paths.</summary>
-    [SoftwareVulkanTheory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void ThePixelRegistersHoldThePixelsPosition(bool direct)
+    /// <summary>The registers hold the pixel's place in its 16-pixel tile and the tile, by the numbers.</summary>
+    [SoftwareVulkanFact]
+    public void ThePixelRegistersHoldThePixelsPosition()
     {
         using IDisposable driver = SoftwareVulkan.Use();
         byte[][] programs = [.. s_pixelRegisters.Select(register => FlowGxp(WholePixelRegister(register, signed: false)))];
-        List<byte[]> images = Render(programs, direct, out string report);
-        if (direct)
-        {
-            AssertDirect(report, programs.Length + 1); // the programs and their vertex program
-        }
+        List<byte[]> images = Render(programs, out string report);
+        AssertDirect(report, programs.Length + 1); // the programs and their vertex program
 
         int side = (int)Math.Sqrt(images[0].Length / 3);
         Assert.Equal(side * side * 3, images[0].Length);

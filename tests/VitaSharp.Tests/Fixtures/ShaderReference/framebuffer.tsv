@@ -1,0 +1,63 @@
+scene	case	stage	gxp	hints	options read	option values	sha256	origin	state	reason
+interlock with gamma of samples	fragment	fragment	F09E8C7573E1ED4A	03E86E949E1C7B7E	D	1	d8cc55922a19f79c5ba779185225e94327b6e69d05a0e50de03416e96cf3d723	glslang	active	
+interlock with gamma	fragment	fragment	F09E8C7573E1ED4A	059B6E949F8E0FFE	C	0	a50f236dce687d8c480626b8619355c082bd77777ffab7f3130dd6bf08cc15cc	glslang	active	
+copy, each sample	fragment	fragment	F09E8C7573E1ED4A	052EAE949F31AADE	D	1	4c720f4f026d1154324ea207b0e1d070b31b130ee29fb3289f5504255467604e	glslang	active	
+copy, one sample	fragment	fragment	F09E8C7573E1ED4A	052EAE949F31AADE	D	0	0e2aa0cbb5453fb515093d163024c8027cabefd6f20bacc83578ef9bfe4365ff	glslang	active	
+input, each sample	fragment	fragment	F09E8C7573E1ED4A	052B48949F2EC7B5	C	0	073edc25af9defcec1258b47ed9ed04c265f7132137a6578e19fa7b880407c5d	glslang	active	
+input, one sample	fragment	fragment	F09E8C7573E1ED4A	052B48949F2EC7B5	C	0	073edc25af9defcec1258b47ed9ed04c265f7132137a6578e19fa7b880407c5d	glslang	active	
+input of samples, each sample	fragment	fragment	F09E8C7573E1ED4A	053214949F348E07	D	1	767254d0acbcd0df7aa7d447e524e065c56eba006bb66c531dc2c9d025969d21	glslang	active	
+input of samples, one sample	fragment	fragment	F09E8C7573E1ED4A	053214949F348E07	D	0	805f118cc930d23c2159ee38be1279e38dcb584891e1ccac9100d7ff4ea3f31a	glslang	active	
+interlock, each sample	fragment	fragment	F09E8C7573E1ED4A	04C1EE949ED545BE	C	0	0d51e85eac3cf51eb2c011ea26aef52c904271414abda3c0e5d4b999dbf908dc	glslang	active	
+interlock, one sample	fragment	fragment	F09E8C7573E1ED4A	04C1EE949ED545BE	C	0	0d51e85eac3cf51eb2c011ea26aef52c904271414abda3c0e5d4b999dbf908dc	glslang	active	
+interlock and discard, each sample	fragment	fragment	2A8191DEA581E180	04C1EE949ED545BE	C	0	6fa5c08574bc8ab08e7f0f26c9cac2f1e1db777997ca80dfa56bb2c2a94da95d	glslang	active	
+interlock and discard, one sample	fragment	fragment	2A8191DEA581E180	04C1EE949ED545BE	C	0	6fa5c08574bc8ab08e7f0f26c9cac2f1e1db777997ca80dfa56bb2c2a94da95d	glslang	active	
+interlock and clip planes, each sample	fragment	fragment	F09E8C7573E1ED4A	7C84B70FCEAFEE1E	C	0	857f23d6fec0305a6c12047c73ddeb8d5f6fa1da5aa842079f7b722955253063	glslang	active	
+interlock and clip planes, one sample	fragment	fragment	F09E8C7573E1ED4A	7C84B70FCEAFEE1E	C	0	857f23d6fec0305a6c12047c73ddeb8d5f6fa1da5aa842079f7b722955253063	glslang	active	
+bytes of a copy, each sample	fragment	fragment	0DB17C2FEDA7AE59	0DD82994A419A989	4D	1	cd638709098a7c5e9c4cef89edf82f20322a20fc246f6458dcd195009ac0eea2	glslang	active	
+bytes of a copy, one sample	fragment	fragment	0DB17C2FEDA7AE59	0DD82994A419A989	4D	0	f8a062555e1db7b8610a6df7a169553b03870f196088b6092e5cdfc1c37a6040	glslang	active	
+bytes of an input, each sample	fragment	fragment	0DB17C2FEDA7AE59	0DDB8F94A41C8CB2	4C	0	a32a030366787cdd6a0ef4f9ff22fab32aaeff4d6dd1c24d50f59d0278b8c90e	glslang	active	
+bytes of an input, one sample	fragment	fragment	0DB17C2FEDA7AE59	0DDB8F94A41C8CB2	4C	0	a32a030366787cdd6a0ef4f9ff22fab32aaeff4d6dd1c24d50f59d0278b8c90e	glslang	active	
+bytes by interlock, each sample	fragment	fragment	0DB17C2FEDA7AE59	0D6B6994A3BD4469	4C	0	2a062d3958114551b9b3441d8d0962192debebc33a0861329d663f8585f5b0a2	glslang	active	
+bytes by interlock, one sample	fragment	fragment	0DB17C2FEDA7AE59	0D6B6994A3BD4469	4C	0	2a062d3958114551b9b3441d8d0962192debebc33a0861329d663f8585f5b0a2	glslang	active	
+two words, each sample	fragment	fragment	0DB17C2FEDA7AE59	B370EF8838B9A435	4D	1	5a8c71c5058abef82da6410344d1c60ce7facfbb13e7f6582b27e9a8f90449f6	glslang	active	
+two words, one sample	fragment	fragment	0DB17C2FEDA7AE59	B370EF8838B9A435	4D	0	0be5dadefce6e97545a8aebe438dc537d28ef9ebcdb9bb433766df248efa38ad	glslang	active	
+one word, each sample	fragment	fragment	0DB17C2FEDA7AE59	36545FED1F71B586	4D	1	69a79a9a121e5e950dfc39a5f00e855950834f9998d2828681859483e90dedb8	glslang	active	
+one word, one sample	fragment	fragment	0DB17C2FEDA7AE59	36545FED1F71B586	4D	0	aae31e98d3987f6c0b09f0f1acda28aa3200425e421895a62478fb7ba269fa07	glslang	active	
+words of halves, each sample	fragment	fragment	1DBF1283AF6EBDA9	0D84E4513031AADE	D	1	c44e2a6f713a19b682cea0fffd7efe2293b205ec03a415735f6bf9ea5331ca8e	glslang	active	
+words of halves, one sample	fragment	fragment	1DBF1283AF6EBDA9	0D84E4513031AADE	D	0	6138b933a07af2c25b13259ef432c357d119d2fa84a16ff825de03a495d7814d	glslang	active	
+word of halves, each sample	fragment	fragment	DC4EE4BB8DFC1646	010393B656B1AADE	D	1	3c2ea953973a93bf75fdbb732a82bc2498eff95d130fe9fae87e6e45b58cb9c7	glslang	active	
+word of halves, one sample	fragment	fragment	DC4EE4BB8DFC1646	010393B656B1AADE	D	0	3cf53dbe618b9ab165d4210a9024bfd3b0d4ce0e7479c16286c76937917a29ae	glslang	active	
+tile word of a copy, each sample	fragment	fragment	554984D1DDF30A64	0DE5C194A425362D	4D	1	e1331bc3e337f3c83f144b595e2e32135e1f2d1fad7652406a7e6142708c6353	glslang	active	
+tile word of a copy, one sample	fragment	fragment	554984D1DDF30A64	0DE5C194A425362D	4D	0	b161600c4a320e22dad0d0aec79f28abcb8cd5851c29cdda91370fdd202b298f	glslang	active	
+tile word of an input, each sample	fragment	fragment	554984D1DDF30A64	0DE25B94A4225304	4D	1	a9536d5dc5460118dcf9a28cfe8a2fd57fa4fd81fce742b7eaaf1e613cb35ab2	glslang	active	
+tile word of an input, one sample	fragment	fragment	554984D1DDF30A64	0DE25B94A4225304	4D	0	e54d384437dc8ec6b461aaf4089247dced2a2231c8b096eefb1fb6cf5ccd2521	glslang	active	
+tile word written, each sample	fragment	fragment	CE5E77719C5C4F00	0DE5C194A425362D	4D	1	cef8d605da48d22190082cb84ffa56159b7107ee810dca6c2cdc66180d543069	glslang	active	
+tile word written, one sample	fragment	fragment	CE5E77719C5C4F00	0DE5C194A425362D	4D	0	32aad649d45db36acde15f532c9b67a3fd92ecb8f13e76728d8f0d3968a1b9d9	glslang	active	
+words of an input, each sample	fragment	fragment	0DB17C2FEDA7AE59	B374558838BC875E	4C	0	d13e4888ac3ed7f0b29d0c9b4ad53c167f195c16a695b46b4c335188d7b0f001	glslang	active	
+words of an input, one sample	fragment	fragment	0DB17C2FEDA7AE59	B374558838BC875E	4C	0	d13e4888ac3ed7f0b29d0c9b4ad53c167f195c16a695b46b4c335188d7b0f001	glslang	active	
+words of halves of an input, each sample	fragment	fragment	1DBF1283AF6EBDA9	0D817E51302EC7B5	C	0	0b8ee48cfe223d4d10030488a7666a4fb723eafdc08dcca966fdf53c0af291ba	glslang	active	
+words of halves of an input, one sample	fragment	fragment	1DBF1283AF6EBDA9	0D817E51302EC7B5	C	0	0b8ee48cfe223d4d10030488a7666a4fb723eafdc08dcca966fdf53c0af291ba	glslang	active	
+halves by interlock, each sample	fragment	fragment	F09E8C7573E1ED4A	0D1824512FD545BE	C	0	6f3b7edd70d9f26558b1a8d35d8760e0d2083f7af99240759ba87460ce7e85b0	glslang	active	
+halves by interlock, one sample	fragment	fragment	F09E8C7573E1ED4A	0D1824512FD545BE	C	0	6f3b7edd70d9f26558b1a8d35d8760e0d2083f7af99240759ba87460ce7e85b0	glslang	active	
+words of halves by interlock, each sample	fragment	fragment	1DBF1283AF6EBDA9	0D1824512FD545BE	C	0	091ccb655dd7de3e049fb99c097429f8d8faaf5c89d553ee58f4a4ccdb62802e	glslang	active	
+words of halves by interlock, one sample	fragment	fragment	1DBF1283AF6EBDA9	0D1824512FD545BE	C	0	091ccb655dd7de3e049fb99c097429f8d8faaf5c89d553ee58f4a4ccdb62802e	glslang	active	
+bytes by interlock of samples, each sample	fragment	fragment	0DB17C2FEDA7AE59	0F1E6994A52ED8E9	4D	1	5d5f1b49fb0a9aebcc05067c3a893d586d7de40844e073d26c32663758351a5c	glslang	active	
+bytes by interlock of samples, one sample	fragment	fragment	0DB17C2FEDA7AE59	0F1E6994A52ED8E9	4D	0	5d5f1b49fb0a9aebcc05067c3a893d586d7de40844e073d26c32663758351a5c	glslang	active	
+halves by interlock of samples, each sample	fragment	fragment	F09E8C7573E1ED4A	0B6524512E63B13E	D	1	5676ec53d34792c4e60a956293ad69ba8a09dca1b37d4f74f07f0bb605651b4c	glslang	active	
+halves by interlock of samples, one sample	fragment	fragment	F09E8C7573E1ED4A	0B6524512E63B13E	D	0	5676ec53d34792c4e60a956293ad69ba8a09dca1b37d4f74f07f0bb605651b4c	glslang	active	
+words of halves by interlock of samples, each sample	fragment	fragment	1DBF1283AF6EBDA9	0B6524512E63B13E	D	1	7ced1efa4b37cd8613d5f2706fc20cb69de24d7b517bc78822c98eb10177349e	glslang	active	
+words of halves by interlock of samples, one sample	fragment	fragment	1DBF1283AF6EBDA9	0B6524512E63B13E	D	0	7ced1efa4b37cd8613d5f2706fc20cb69de24d7b517bc78822c98eb10177349e	glslang	active	
+raw floats, each sample	fragment	fragment	949CC5FE96219A92	882188882031AADE	C	0	0b49cb73be376660d9aaa485cd9dede652b0c74504ee0de8fa57047806e919f4	glslang	active	
+raw floats, one sample	fragment	fragment	949CC5FE96219A92	882188882031AADE	C	0	0b49cb73be376660d9aaa485cd9dede652b0c74504ee0de8fa57047806e919f4	glslang	active	
+raw halves, each sample	fragment	fragment	949CC5FE96219A92	0D84E4513031AADE	C	0	1162915e67a289f0815ab48242854aa3ef7bca390efe357264228930becfad30	glslang	active	
+raw halves, one sample	fragment	fragment	949CC5FE96219A92	0D84E4513031AADE	C	0	1162915e67a289f0815ab48242854aa3ef7bca390efe357264228930becfad30	glslang	active	
+raw bytes, each sample	fragment	fragment	83D8CBC0837AE557	052EAE949F31AADE	C	0	321801ff36811aab6212b40cd79bf9a9851c30c4b310c3dc6dfe2caa74093b5a	glslang	active	
+raw bytes, one sample	fragment	fragment	83D8CBC0837AE557	052EAE949F31AADE	C	0	321801ff36811aab6212b40cd79bf9a9851c30c4b310c3dc6dfe2caa74093b5a	glslang	active	
+float bits, each sample	fragment	fragment	3D7875D7EAB85435	8857E888205FDD6E	C	0	f3f29f2d20bbacba5c2bfcc590b50ee4fd28425236bcdb64769fe0e043ccd465	glslang	active	
+float bits, one sample	fragment	fragment	3D7875D7EAB85435	8857E888205FDD6E	C	0	f3f29f2d20bbacba5c2bfcc590b50ee4fd28425236bcdb64769fe0e043ccd465	glslang	active	
+one component, each sample	fragment	fragment	3D7875D7EAB85435	94DC5D30CE77676F	C	0	659b32fb962464f73e5e6c01189f525751bcdc7722b549f079c4d8bc24c4fe33	glslang	active	
+one component, one sample	fragment	fragment	3D7875D7EAB85435	94DC5D30CE77676F	C	0	659b32fb962464f73e5e6c01189f525751bcdc7722b549f079c4d8bc24c4fe33	glslang	active	
+one component by interlock, each sample	fragment	fragment	F09E8C7573E1ED4A	95491D30CED3CC8F	C	0	bc6e912538fcad1be3d873152896d1a2160c8db2125b818f02f22db98df5bc0c	glslang	active	
+one component by interlock, one sample	fragment	fragment	F09E8C7573E1ED4A	95491D30CED3CC8F	C	0	bc6e912538fcad1be3d873152896d1a2160c8db2125b818f02f22db98df5bc0c	glslang	active	
+no negative colour, each sample	fragment	fragment	3D7875D7EAB85435	F7F7752CF031AADE	C	0	f777af50df7c64d45b315de9f139550c093bf1b2e6765d6fb2e4c3c819848eb7	glslang	active	
+no negative colour, one sample	fragment	fragment	3D7875D7EAB85435	F7F7752CF031AADE	C	0	f777af50df7c64d45b315de9f139550c093bf1b2e6765d6fb2e4c3c819848eb7	glslang	active	

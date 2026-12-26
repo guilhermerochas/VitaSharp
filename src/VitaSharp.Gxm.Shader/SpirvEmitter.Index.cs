@@ -1,7 +1,7 @@
 namespace VitaSharp.Core.Gxm.Shader;
 
 /// <summary>
-/// The index registers (<c>int idx[2]</c>, a private array cleared at the start of main, as the GLSL does) and the register
+/// The index registers (<c>int idx[2]</c>, a private array cleared at the start of main) and the register
 /// words a program names through them: <c>bank[(word) &gt;&gt; 2][(word) &amp; 3]</c>, a dynamic index into the bank's
 /// array and into its vector, with no bounds check, as glslang writes it.
 /// </summary>
@@ -14,39 +14,36 @@ internal sealed partial class SpirvEmitter
     public Val IndexRegister(int index)
     {
         _usesIndexRegisters = true;
-        return With(_glsl.IndexRegister(index), ShaderOp.IndexRegister, [], index: index);
+        return With(Name('i', 1), ShaderOp.IndexRegister, [], index: index);
     }
 
     public Val WordAt(Bank bank, Val word)
     {
-        Val text = _glsl.WordAt(bank, word);
-        return word.Node is { Kind: 'i', Count: 1 } index ? With(text, ShaderOp.DynamicWord, [index], (uint)bank) : text;
+        var value = new Val('f', 1) { UnpacksHalf = word.UnpacksHalf };
+        return word.Node is { Kind: 'i', Count: 1 } index ? With(value, ShaderOp.DynamicWord, [index], (uint)bank) : value;
     }
 
     public Val WordBySwitch(Bank bank, Val word)
     {
-        Val text = _glsl.WordBySwitch(bank, word);
-        return word.Node is { Kind: 'i', Count: 1 } index ? With(text, ShaderOp.SwitchedWord, [index], (uint)bank) : text;
+        var value = new Val('f', 1) { UnpacksHalf = word.UnpacksHalf };
+        return word.Node is { Kind: 'i', Count: 1 } index ? With(value, ShaderOp.SwitchedWord, [index], (uint)bank) : value;
     }
 
     public void AssignBySwitch(Bank bank, Val word, Val value)
     {
-        _glsl.AssignBySwitch(bank, word, value);
-        if (word.Node is { Kind: 'i', Count: 1 } index && value.Node is { Kind: 'f', Count: 1 } stored)
+        Use(word);
+        Use(value);
+        if (word.Node is { Kind: 'i', Count: 1 } index)
         {
-            _statements.Add(new Statement(StatementKind.AssignBySwitch, new ShaderExpression(ShaderOp.SwitchedWord, 'f', 1, [index], (uint)bank), stored));
+            _statements.Add(new Statement(StatementKind.AssignBySwitch, new ShaderExpression(ShaderOp.SwitchedWord, 'f', 1, [index], (uint)bank), NodeOf(value, 'f', 1)));
         }
         else
         {
-            NotCovered(value.Node == null ? value : word);
+            LeaveOut();
         }
     }
 
-    public void ClearIndexRegisters()
-    {
-        _glsl.ClearIndexRegisters();
-        _statements.Add(new Statement(StatementKind.ClearIndexRegisters));
-    }
+    public void ClearIndexRegisters() => _statements.Add(new Statement(StatementKind.ClearIndexRegisters));
 
     // ------------------------------------------------------------------ SPIR-V
 

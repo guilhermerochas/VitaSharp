@@ -21,7 +21,6 @@ internal sealed partial class SpirvEmitter
     }
 
     private bool _usesPredicates;
-    private bool _discards;
 
     // while building
     private readonly Stack<Construct> _constructs = [];
@@ -30,72 +29,61 @@ internal sealed partial class SpirvEmitter
 
     public Val Predicate(int index)
     {
-        Val text = _glsl.Predicate(index);
+        Val predicate = Name('b', 1);
         if (index >= PredicateCount)
         {
-            return text;
+            return predicate;
         }
 
         _usesPredicates = true;
-        return With(text, ShaderOp.Predicate, [], index: index);
+        return With(predicate, ShaderOp.Predicate, [], index: index);
     }
 
     public void If(Val condition)
     {
-        _glsl.If(condition);
         RecordIf(condition);
+        Depth++;
     }
 
     private void RecordIf(Val condition)
     {
-        if (condition.Node == null)
-        {
-            NotCovered(condition);
-        }
-
-        _statements.Add(new Statement(StatementKind.If, Value: condition.Node));
+        Use(condition);
+        _statements.Add(new Statement(StatementKind.If, Value: NodeOf(condition, 'b', 1)));
     }
 
-    public void Else(bool sameLine = false)
-    {
-        _glsl.Else(sameLine);
-        _statements.Add(new Statement(StatementKind.Else));
-    }
+    public void Else() => _statements.Add(new Statement(StatementKind.Else));
 
     public void EndIf()
     {
-        _glsl.EndIf();
+        Depth--;
         _statements.Add(new Statement(StatementKind.EndIf));
     }
 
     public void Loop()
     {
-        _glsl.Loop();
+        Depth++;
         _statements.Add(new Statement(StatementKind.Loop));
     }
 
     public void EndLoop()
     {
-        _glsl.EndLoop();
+        Depth--;
         _statements.Add(new Statement(StatementKind.EndLoop));
     }
 
-    public void Break(Val? condition = null)
-    {
-        _glsl.Break(condition);
-        RecordJump(StatementKind.Break, condition);
-    }
+    public void Break(Val? condition = null) => RecordJump(StatementKind.Break, condition);
 
-    public void Continue(Val? condition = null)
-    {
-        _glsl.Continue(condition);
-        RecordJump(StatementKind.Continue, condition);
-    }
+    public void Continue(Val? condition = null) => RecordJump(StatementKind.Continue, condition);
 
     public void Discard(Val? condition = null)
     {
-        _discards = true;
-        _glsl.Discard(condition);
+        if (Vertex)
+        {
+            // SPIR-V does not have it: there is no fragment to remove
+            _leftOut.Add("KILL in a vertex program (left out)");
+            return;
+        }
+
         RecordJump(StatementKind.Discard, condition);
     }
 
@@ -115,7 +103,7 @@ internal sealed partial class SpirvEmitter
 
     // ------------------------------------------------------------------ SPIR-V
 
-    /// <summary>The GLSL has the predicates start false in their declaration.</summary>
+    /// <summary>The predicates start false.</summary>
     private void ClearPredicates()
     {
         if (!_usesPredicates)

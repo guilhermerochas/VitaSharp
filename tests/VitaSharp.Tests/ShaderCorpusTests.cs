@@ -2,7 +2,6 @@ using System.Buffers.Binary;
 using VitaSharp.Core.Gxm.Shader;
 using VitaSharp.Core.Io;
 using VitaSharp.Desktop;
-using VitaSharp.Renderer.Vulkan;
 
 namespace VitaSharp.Tests;
 
@@ -21,8 +20,6 @@ public sealed class ShaderCorpusTests
     /// <summary>An instruction of a reserved opcode group (bits 59-63 = 10110): the translator implements nothing for it.</summary>
     private const ulong IllegalOpcode = 0xB000000000000000;
     private const string UnsupportedWarning = "unhandled USSE op Illegal (B000000000000000)";
-
-    private static readonly Func<string, bool, string?> s_compiles = (_, _) => null;
 
     /// <summary>A well-formed program file ("GXP\0", its size, the stage flag, the primary program at 0x100).</summary>
     private static byte[] ProgramBytes(ulong[] code, bool fragment, int claimedInstructions = -1)
@@ -52,7 +49,7 @@ public sealed class ShaderCorpusTests
     [Fact]
     public void PlainProgramIsOk()
     {
-        ShaderCorpusEntry e = ShaderCorpusTable.Evaluate("TEST00001", Program(s_position, false), s_compiles);
+        ShaderCorpusEntry e = ShaderCorpusTable.Evaluate("TEST00001", Program(s_position, false));
         Assert.Equal(ShaderVerdict.Ok, e.Verdict);
         Assert.Equal("vert", e.Stage);
         Assert.Equal("", e.Detail);
@@ -61,7 +58,7 @@ public sealed class ShaderCorpusTests
     [Fact]
     public void DegradedOperandIsATranslatorWarning()
     {
-        ShaderCorpusEntry e = ShaderCorpusTable.Evaluate("TEST00001", Program([IndexWrite], true), s_compiles);
+        ShaderCorpusEntry e = ShaderCorpusTable.Evaluate("TEST00001", Program([IndexWrite], true));
         Assert.Equal(ShaderVerdict.TranslatorWarning, e.Verdict);
         Assert.Equal("frag", e.Stage);
         Assert.Contains("write to index register", e.Detail);
@@ -76,37 +73,41 @@ public sealed class ShaderCorpusTests
         Assert.Contains(UnsupportedWarning, generated.Warnings);
         Assert.Empty(ShaderGenerator.Generate(Program([IndexWrite], true), new ShaderHints([], [], 0x00000000, false, 0)).UnsupportedInstructions);
 
-        ShaderCorpusEntry e = ShaderCorpusTable.Evaluate("TEST00001", Program([IllegalOpcode], true), s_compiles);
+        ShaderCorpusEntry e = ShaderCorpusTable.Evaluate("TEST00001", Program([IllegalOpcode], true));
         Assert.Equal(ShaderVerdict.UnsupportedInstruction, e.Verdict);
         Assert.Contains(UnsupportedWarning, e.Detail);
     }
 
     [Fact]
-    public void GlslThatDoesNotCompileIsInvalidSpirv()
+    public void AModuleThatIsNotValidIsInvalidSpirv()
     {
         ShaderCorpusEntry e = ShaderCorpusTable.Evaluate("TEST00001", Program([IllegalOpcode], true),
-            (_, _) => "ERROR: 0:12: 'x' : undeclared identifier\r\nERROR: 1 compilation errors.");
-        // a program that does not compile is worse than one with a missing instruction: the renderer cannot draw it
+            checkModule: _ => "spirv-val: ID 7 has not been defined\r\nmore");
+        // a program without a valid module is worse than one with a missing instruction: the renderer cannot draw it
         Assert.Equal(ShaderVerdict.InvalidSpirv, e.Verdict);
-        Assert.Equal("ERROR: 0:12: 'x' : undeclared identifier", e.Detail);
+        Assert.Equal("spirv-val: ID 7 has not been defined", e.Detail);
     }
 
     [Fact]
     public void TranslationThatThrowsIsAnException()
     {
         // the header claims 1000 instructions in a program with one: the translator refuses it
-        ShaderCorpusEntry e = ShaderCorpusTable.Evaluate("TEST00001", Program(s_position, false, 1000), s_compiles);
+        ShaderCorpusEntry e = ShaderCorpusTable.Evaluate("TEST00001", Program(s_position, false, 1000));
         Assert.Equal(ShaderVerdict.TranslateException, e.Verdict);
         Assert.StartsWith("InvalidDataException", e.Detail);
     }
 
-    [ShadercFact]
-    public void RealCompilerAcceptsTheTranslation()
+    [Fact]
+    public void TheModuleOfTheTranslationIsRead()
     {
-        using var compiler = new ShaderCompiler(null);
-        ShaderCorpusEntry e = ShaderCorpusTable.Evaluate("TEST00001", Program(s_position, false),
-            (glsl, vertex) => compiler.Compile(glsl, vertex, out string? error) == null ? error ?? "no SPIR-V" : null);
+        byte[]? judged = null;
+        ShaderCorpusEntry e = ShaderCorpusTable.Evaluate("TEST00001", Program(s_position, false), checkModule: module =>
+        {
+            judged = module;
+            return ShaderCorpusTable.ModuleError(module);
+        });
         Assert.Equal(ShaderVerdict.Ok, e.Verdict);
+        Assert.NotNull(judged);
     }
 
     [Fact]
@@ -133,27 +134,40 @@ public sealed class ShaderCorpusTests
         }
     }
 
-    /// <summary>The table says which programs the direct path gives to the GLSL compiler, on which device and why. A
-    /// program with an instruction nobody implements is written all the same: the instruction is left out.</summary>
+    /// <summary>The table says which programs have no module, on which device and why. A program with an instruction nobody
+    /// implements is written all the same: the instruction is left out. So is the read of three coordinates without
+    /// symbols: a cube read.</summary>
     [Fact]
-    public void TheTableSaysWhichProgramsNeedGlslAndWhy()
+    public void TheTableSaysWhichProgramsHaveNoModule()
     {
-        ShaderCorpusEntry plain = ShaderCorpusTable.Evaluate("TEST00001", Program(s_position, false), s_compiles, ShaderCorpusTable.DeviceProfiles);
-        Assert.Equal("", plain.NeedsGlsl);
-        Assert.Equal("", ShaderCorpusTable.Evaluate("TEST00001", Program([IllegalOpcode], true), s_compiles).NeedsGlsl);
+        ShaderCorpusEntry plain = ShaderCorpusTable.Evaluate("TEST00001", Program(s_position, false), ShaderCorpusTable.DeviceProfiles);
+        Assert.Equal("", plain.NoModule);
+        Assert.Equal("", ShaderCorpusTable.Evaluate("TEST00001", Program([IllegalOpcode], true)).NoModule);
         Assert.Equal(["PC", "Mali", "Qualcomm"], ShaderCorpusTable.DeviceProfiles.Select(profile => profile.Name));
 
-        // a sampler of a 2D texture read with three coordinates: no GLSL overload, so the direct path refuses it
-        GxpProgram refused = new(TextureReadPrograms.Fragment([TextureReadPrograms.Smp(dimensions: 3)], halves: false), 0x81000000);
-        string reason = ShaderGenerator.Generate(refused, new ShaderHints(Enumerable.Repeat(0x0C000000u, 16).ToArray(), [], 0), ShaderGenerator.CaptureDeviceOptions(), spirvDirect: true).GlslReason!;
-        Assert.NotNull(reason);
-        Assert.Equal(reason, ShaderCorpusTable.Evaluate("TEST00001", refused, s_compiles).NeedsGlsl);
-        Assert.Equal($"PC: {reason}; Mali: {reason}; Qualcomm: {reason}", ShaderCorpusTable.Evaluate("TEST00001", refused, s_compiles, ShaderCorpusTable.DeviceProfiles).NeedsGlsl);
+        // three coordinates and no symbols: a cube, on every device
+        GxpProgram cube = new(TextureReadPrograms.Fragment([TextureReadPrograms.Smp(dimensions: 3)], halves: false), 0x81000000);
+        GeneratedShader written = ShaderGenerator.Generate(cube, new ShaderHints(Enumerable.Repeat(0x0C000000u, 16).ToArray(), [], 0), ShaderGenerator.CaptureDeviceOptions(), spirvDirect: true);
+        Assert.NotNull(written.Spirv);
+        Assert.Null(written.NoModuleReason);
+        ShaderCorpusEntry own = ShaderCorpusTable.Evaluate("TEST00001", cube);
+        Assert.Equal((ShaderVerdict.Ok, "", ""), (own.Verdict, own.Detail, own.NoModule));
+        ShaderCorpusEntry everywhere = ShaderCorpusTable.Evaluate("TEST00001", cube, ShaderCorpusTable.DeviceProfiles);
+        Assert.Equal((ShaderVerdict.Ok, "", ""), (everywhere.Verdict, everywhere.Detail, everywhere.NoModule));
+
+        // relaxed half precision has no module: the reason of each device that has none, and only of those
+        const string Reason = "half precision";
+        GxpProgram halves = new(TextureReadPrograms.Fragment([TextureReadPrograms.Smp()], halves: true), 0x81000000);
+        (string Name, ShaderGenerator.DeviceOptions Options)[] relaxed =
+            [.. ShaderCorpusTable.DeviceProfiles.Select(profile => (profile.Name, profile.Options with { RelaxHalfPrecision = true }))];
+        Assert.Equal($"PC: {Reason}; Mali: {Reason}; Qualcomm: {Reason}", ShaderCorpusTable.Evaluate("TEST00001", halves, relaxed).NoModule);
+        Assert.Equal($"Mali: {Reason}", ShaderCorpusTable.Evaluate("TEST00001", halves, [ShaderCorpusTable.DeviceProfiles[0], relaxed[1], ShaderCorpusTable.DeviceProfiles[2]]).NoModule);
+        Assert.Equal("", ShaderCorpusTable.Evaluate("TEST00001", halves, ShaderCorpusTable.DeviceProfiles).NoModule);
     }
 
     /// <summary>The column is counted in the summary and the report, and the tables written before it still read.</summary>
     [Fact]
-    public void TheProgramsThatNeedGlslAreCountedAndOldTablesStillRead()
+    public void TheProgramsWithoutAModuleAreCountedAndOldTablesStillRead()
     {
         ShaderCorpusEntry[] entries =
         [
@@ -162,9 +176,9 @@ public sealed class ShaderCorpusTests
             new("TEST00002", 3, "frag", ShaderVerdict.TranslatorWarning, "w", "another"),
             new("TEST00002", 2, "frag", ShaderVerdict.Ok, "", "a reason"),
         ];
-        string expected = "need the GLSL compiler: 3 of 4 programs (a reason 2, another 1)";
+        string expected = "without a module: 3 of 4 programs (a reason 2, another 1)";
         Assert.Equal(expected, ShaderCorpusTable.Summary(entries)[^1]);
-        Assert.Equal("need the GLSL compiler: 0 of 1 programs", ShaderCorpusTable.Summary(entries[..1])[^1]);
+        Assert.Equal("without a module: 0 of 1 programs", ShaderCorpusTable.Summary(entries[..1])[^1]);
 
         string path = Path.Combine(Path.GetTempPath(), "vitasharp-shadercorpus-" + Guid.NewGuid().ToString("N") + ".tsv");
         try
@@ -172,6 +186,9 @@ public sealed class ShaderCorpusTests
             ShaderCorpusTable.Write(path, entries);
             Assert.Equal(entries, ShaderCorpusTable.Read(path));
             Assert.Contains("  " + expected, ShaderCorpusTable.ReportSection(path));
+
+            File.WriteAllText(path, "title\thash\tstage\tverdict\tdetail\tneeds-glsl\nTEST00001\t0000000000000001\tvert\tok\tb\ta reason\n");
+            Assert.Equal([new ShaderCorpusEntry("TEST00001", 1, "vert", ShaderVerdict.Ok, "b", "a reason")], ShaderCorpusTable.Read(path));
 
             File.WriteAllText(path, "title\thash\tstage\tverdict\tdetail\nTEST00001\t0000000000000001\tvert\tok\tb\n");
             Assert.Equal([new ShaderCorpusEntry("TEST00001", 1, "vert", ShaderVerdict.Ok, "b")], ShaderCorpusTable.Read(path));
@@ -185,7 +202,7 @@ public sealed class ShaderCorpusTests
     [Fact]
     public void DetailWithTabsAndLineBreaksStaysInOneCell()
     {
-        ShaderCorpusEntry e = ShaderCorpusTable.Evaluate("TEST00001", Program([IllegalOpcode], true), (_, _) => "a\tb\rc");
+        ShaderCorpusEntry e = ShaderCorpusTable.Evaluate("TEST00001", Program([IllegalOpcode], true), checkModule: _ => "a\tb\rc");
         Assert.Equal("a b c", e.Detail);
     }
 
@@ -271,7 +288,7 @@ public sealed class ShaderCorpusTests
             string keep = Path.Combine(root, "kept");
             var log = new List<string>();
 
-            List<ShaderCorpusEntry> entries = ShaderCorpus.Scan(root, s_compiles, keep, log.Add);
+            List<ShaderCorpusEntry> entries = ShaderCorpus.Scan(root, keep, log.Add);
 
             Assert.Equal(4, entries.Count);
             Assert.Equal(3, entries.Count(e => e.Title == "TEST00001"));

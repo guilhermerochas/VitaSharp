@@ -635,6 +635,9 @@ public sealed unsafe partial class VulkanRenderer
         }
     }
 
+    /// <summary>The report's class of each pipeline the GPU thread built itself (F8 report.txt, in every mode).</summary>
+    private readonly GpuThreadPipelineLog<PipelineKey> _gpuThreadPipelineLog = new((built, predicted) => PipelineKeyDiff(built, predicted));
+
     private string GpuThreadPredictionReport() =>
         $"; built on the GPU thread by prediction: not reached by a worker {_statGpuNotReached} (fragment program created < {CreatedBeforeDrawMs:F0} ms before {_statGpuCreatedJustBefore}), another key predicted {_statGpuMispredicted}";
 
@@ -649,6 +652,7 @@ public sealed unsafe partial class VulkanRenderer
     private void DbgPredictedPipeline(ulong fsProgramHash, ulong fsHintKey, in PipelineKey key, bool programLoad)
     {
         _predictedFragmentPrograms.TryAdd(fsProgramHash, 0);
+        _gpuThreadPipelineLog.NotePredicted(key, fsProgramHash, System.Diagnostics.Stopwatch.GetTimestamp());
         if (!DebugMode.Enabled)
         {
             return;

@@ -1,4 +1,4 @@
-<!-- pair: developer-tools.pt-BR.md sha256=c93b1bf01d4ae0dcad83b4c80ab3dfcb79bfc578d4222c254c5352554b8fca51 -->
+<!-- pair: developer-tools.pt-BR.md sha256=1ed88a744bcd8e2e1a04a91826c2f20d99a63af521e35cf3b2747803788bef97 -->
 # Developer flavour (`-p:VitaSharpDeveloper=true`)
 
 *Português: [developer-tools.pt-BR.md](developer-tools.pt-BR.md).*
@@ -52,10 +52,12 @@ works in one of two modes:
 Timestamps around single draws inside a pass are meaningless on a tiler, so draws are measured by difference.
 
 **Variants** (`bench/variants/NAME/`, all read at run time):
-- Shaders: `HASH_HINT.frag` / `.vert` (GLSL), or the same name + `.spv` (SPIR-V), replaces the translated shader with
-  that program hash and hint key. `HASH.frag` replaces the shader for every hint of the program. The translator's
+- Shaders: `HASH_HINT.frag.spv` / `.vert.spv` (SPIR-V) replaces the translated shader with
+  that program hash and hint key. `HASH.frag.spv` replaces the shader for every hint of the program. The translator's
   interface (bindings, outputs) stays as it is. `vitasharp-perf bench shaders --root bench --fixture NAME` writes the
-  fixture's translated GLSL to `variants/_translated/NAME/`, ready to copy and edit.
+  fixture's translated shaders to `variants/_translated/NAME/`, ready to copy and edit: the translator's module (`.spv`:
+  `spirv-dis` and `spirv-as` of the Vulkan SDK turn it into text and back). A GLSL file (`.frag` or `.vert` without
+  `.spv`) is an error: compile it with the SDK's `glslc` first.
 - `params.txt`: `key=value` lines, the same keys as the bench parameters:
   - `depthload=clear|dontcare`: depth load op of the renderings that do not load depth.
   - `depthstore=store|dontcare`: depth store op of the tiled renderings.
@@ -262,7 +264,7 @@ build/bench.ps1 -Filter list                              # the benchmarks
   pinned to `-Affinity` (default 15: four logical CPUs); start the script at below-normal priority on a shared machine.
 - Benchmarks: `GpuWorkerBenchmarks` (the renderer's Execute over a whole GPU dump on the host GPU, caches warm;
   `-Variants 'K=V,K2=V2|K3=V3'` adds A/B variants of switches on the same build), `ShaderTranslationBenchmarks` (USSE
-  to GLSL of every program of the dump), `UniformArenaBenchmarks` (rent, slot copy, release), `CpuTranslatorBenchmarks`
+  to SPIR-V of every program of the dump), `UniformArenaBenchmarks` (rent, slot copy, release), `CpuTranslatorBenchmarks`
   (decode, IL and native x64 compile of a block; `-Corpus` = a corpus of `VITASHARP_NATIVE_CORPUS`),
   `CpuDispatchBenchmarks` (CpuCore.Run of a guest loop on interp/il/native), `HleSyncBenchmarks` (uncontended
   lightweight mutex, mutex and semaphore in the kernel), `Atrac9Benchmarks` (superframe decode; `-At9` = an .at9 file,

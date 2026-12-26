@@ -148,7 +148,7 @@ public sealed class GpuDumpReadableUniformTests
         Assert.Null(ShaderGenerator.ReadableSlotBytes(new GxpProgram(data, 0x81000000), info.UniformSlots));
     }
 
-    /// <summary>The recorder's limit and the translated shader agree: no uniform address in the GLSL is past it.</summary>
+    /// <summary>The recorder's limit and the translated shader agree: no uniform word the module loads is past it.</summary>
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -156,12 +156,10 @@ public sealed class GpuDumpReadableUniformTests
     {
         GxmProgramInfo info = WithoutLoads(fragment);
         Assert.Equal([PreloadedBytes], info.ReadableSlotBytes!);
-        string glsl = ShaderGenerator.Generate(info.Program, new ShaderHints([], [], 0x00000000, false, 0)).Glsl;
-        int[] addresses =
-        [
-            .. Regex.Matches(glsl, @"= fetchMemory\((\d+)\)").Select(m => int.Parse(m.Groups[1].Value)),
-            .. Regex.Matches(glsl, @"uintBitsToFloat\(ub\[(\d+)\]\)").Select(m => int.Parse(m.Groups[1].Value) * 4),
-        ];
+        SpirvReader module = RegisterModules.Read(info.Program, new ShaderHints([], [], 0x00000000, false, 0));
+        Match[] loads = [.. RegisterModules.BufferLoads(module).Select(load => Regex.Match(module.Place(load.Operands[0]), $@"^set0\.b{(fragment ? 1 : 0)}\[(\d+)\]$"))];
+        Assert.All(loads, load => Assert.True(load.Success, "a load of a computed word, or of another buffer"));
+        int[] addresses = [.. loads.Select(load => int.Parse(load.Groups[1].Value) * 4)];
         Assert.Equal(PreloadedBytes / 4, addresses.Length);
         Assert.Equal(PreloadedBytes - 4, addresses.Max());
     }

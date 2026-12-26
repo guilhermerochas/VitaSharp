@@ -1,0 +1,6 @@
+O FFmpeg, que toca os vídeos e sons dos jogos, NÃO está dentro do core deste sistema.
+Windows e Linux: copie também a pasta "ffmpeg" para a pasta "cores". macOS: brew install ffmpeg@8
+
+
+FFmpeg, which plays the games' movies and sounds, is NOT inside this system's core.
+Windows and Linux: copy the folder "ffmpeg" to the folder "cores" too. macOS: brew install ffmpeg@8

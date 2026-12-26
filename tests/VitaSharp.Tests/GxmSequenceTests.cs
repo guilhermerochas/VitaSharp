@@ -8,15 +8,15 @@ using static VitaSharp.Tests.HleHarness;
 
 namespace VitaSharp.Tests;
 
-/// <summary>[Fact] on the machine's own GPU through the system Vulkan loader: skipped without shaderc, without a Vulkan
-/// driver, or when the only device is a software one.</summary>
+/// <summary>[Fact] on the machine's own GPU through the system Vulkan loader: skipped without a Vulkan driver,
+/// or when the only device is a software one.</summary>
 public sealed class MachineVulkanFactAttribute : FactAttribute
 {
     private static readonly Lazy<string?> s_reason = new(Probe);
 
     public MachineVulkanFactAttribute()
     {
-        if ((ShadercAvailability.SkipReason ?? s_reason.Value) is { } reason)
+        if (s_reason.Value is { } reason)
         {
             Skip = reason;
         }

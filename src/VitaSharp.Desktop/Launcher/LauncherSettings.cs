@@ -54,8 +54,10 @@ public sealed class LauncherSettings
     /// targets at this multiple of the Vita's resolution (1 = native 960x544, the default; 2-4), --res-scale=
     /// (VulkanRenderer.ResScale.cs).</summary>
     public int ResScale { get; set; } = 1;
-    /// <summary>"Compilacao rapida de shaders": shaderc optimisation Zero (on) or Performance (off), --shaderc-opt=.</summary>
-    public bool FastShaderCompile { get; set; } = true;
+    /// <summary>An option that is gone ("Compilacao rapida de shaders"), still in older launcher.json files: read by
+    /// <see cref="DropFastShaderCompile"/>, no effect. Never written back.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public bool? FastShaderCompile { get; set; }
     /// <summary>"Compilar shaders e pipelines em segundo plano": shader/pipeline prefetch workers, --async-shaders=.</summary>
     public bool BackgroundShaderCompile { get; set; } = true;
     /// <summary>"Carregar o cache de shaders antes de jogar" for every game without its own choice
@@ -196,6 +198,7 @@ public sealed class LauncherSettings
 
                 s.MigrateCamera();
                 s.MigrateShaderCacheLoad();
+                s.DropFastShaderCompile();
                 return s;
             }
         }
@@ -319,6 +322,17 @@ public sealed class LauncherSettings
         }
 
         Camera = "";
+    }
+
+    /// <summary>Forgets the option that is gone; the log says so when it was turned off, which asked for something.</summary>
+    public void DropFastShaderCompile()
+    {
+        if (FastShaderCompile == false)
+        {
+            Core.Util.Log.Warn("Settings: FastShaderCompile=false has no effect: the emulator compiles no shader any more");
+        }
+
+        FastShaderCompile = null;
     }
 
     /// <summary>The option's earlier name ("PrecompileShaders", global and per game) becomes
@@ -537,7 +551,6 @@ public sealed class LauncherSettings
             yield return $"--cpu-mhz={CpuMhz}";
         }
 
-        yield return FastShaderCompile ? "--shaderc-opt=zero" : "--shaderc-opt=perf";
         yield return BackgroundShaderCompile ? "--async-shaders=on" : "--async-shaders=off";
         if (CapturePreRoll)
         {

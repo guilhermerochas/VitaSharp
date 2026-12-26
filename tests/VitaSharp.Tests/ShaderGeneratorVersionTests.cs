@@ -7,28 +7,24 @@ namespace VitaSharp.Tests;
 
 /// <summary>
 /// The persistent shader caches (shader pack, loose .spv files) are keyed by <see cref="ShaderGenerator.GeneratorVersion"/>:
-/// a change to the translator that alters the GLSL or the SPIR-V of an existing program without a bump leaves the old modules in
+/// a change to the translator that alters the SPIR-V of an existing program without a bump leaves the old modules in
 /// every user's cache, and the emulator keeps running the old translation. This guard translates a fixed set of
 /// synthetic programs (every USSE opcode group with operand fields from a fixed seed, in both stages, and the sampling
 /// programs with each texture class, surface format and shader variant) and compares the hash of the output with the
 /// one recorded for the current version.
-/// <para>When it fails: if the GLSL change is intended, bump <see cref="ShaderGenerator.GeneratorVersion"/> and record
+/// <para>When it fails: if the change is intended, bump <see cref="ShaderGenerator.GeneratorVersion"/> and record
 /// the new version and hash below (the failure message prints the hash); if it is not intended, the change altered the
 /// translation by accident.</para>
 /// </summary>
 [Collection("guest")]
 public sealed class ShaderGeneratorVersionTests
 {
-    /// <summary>The version the hash below was recorded with.</summary>
-    private const int RecordedVersion = 45;
-    /// <summary>The <see cref="TranslationHash"/> of <see cref="RecordedVersion"/>.</summary>
-    private const string RecordedHash = "B908DE7BBF52DD21";
-    /// <summary>The same programs without clip distances (<see cref="ShaderGenerator.FarPlaneClip.Hardware"/>).</summary>
-    private const string RecordedHardwareHash = "3988C94EC357DC8F";
+    /// <summary>The version the hashes below were recorded with.</summary>
+    private const int RecordedVersion = 46;
 
     /// <summary>The <see cref="SpirvHash"/> of <see cref="RecordedVersion"/>, on a PC and without clip distances.</summary>
-    private const string RecordedSpirvHash = "190CDCCA22AAA574";
-    private const string RecordedHardwareSpirvHash = "D3A347DAC9670ACE";
+    private const string RecordedSpirvHash = "EC152A11685D760C";
+    private const string RecordedHardwareSpirvHash = "FC25198F59B142BD";
 
     private static GxpProgram CodeProgram(ulong[] code, bool fragment, uint address)
     {
@@ -109,41 +105,7 @@ public sealed class ShaderGeneratorVersionTests
         }
     }
 
-    /// <summary>The GLSL and the metadata the renderer builds pipelines from, of every case (a throw counts by its type:
-    /// the translator throwing for a program is part of its output too), hashed.</summary>
-    private static string TranslationHash()
-    {
-        var all = new StringBuilder();
-        foreach ((string name, GxpProgram program, ShaderHints hints) in Cases())
-        {
-            all.Append("== ").Append(name).Append('\n');
-            try
-            {
-                GeneratedShader generated = ShaderGenerator.Generate(program, hints);
-                all.Append(generated.Glsl).Append('\n');
-                all.Append($"vertex {generated.IsVertex} fragcolor {generated.UsesFragColor} depth {generated.WritesDepth} raw {generated.RawColorBits} tile {generated.TileWord1} interlock {generated.InterlockColor}/{generated.InterlockEarlyTests} uniforms {generated.UniformBytes} textures {string.Join(",", generated.Textures)} inputs {generated.VertexInputs.Count}\n");
-            }
-            catch (Exception e)
-            {
-                all.Append("throws ").Append(e.GetType().Name).Append('\n');
-            }
-        }
-
-        return HostIndependentHash(all.ToString());
-    }
-
-    /// <summary>The hash of the translation text with every line break as '\n'. The GLSL takes its line breaks from the
-    /// host: AppendLine writes Environment.NewLine ("\r\n" on Windows) and the raw string literals of the generator
-    /// keep the line breaks of the checkout (CRLF with core.autocrlf on Windows, LF elsewhere), and neither changes
-    /// what the shader compiler builds, so the recorded hash must not see them.</summary>
-    internal static string HostIndependentHash(string translation)
-    {
-        string normalized = translation.ReplaceLineEndings("\n");
-        return System.IO.Hashing.XxHash64.HashToUInt64(Encoding.UTF8.GetBytes(normalized)).ToString("X16", CultureInfo.InvariantCulture);
-    }
-
-    /// <summary>The modules the translator writes itself for every case (a program it leaves to the GLSL compiler counts as
-    /// refused: its module comes from the GLSL, which has its own hash), hashed.</summary>
+    /// <summary>The modules the translator writes for every case (a program without one counts as refused), hashed.</summary>
     private static string SpirvHash(ShaderGenerator.FarPlaneClip farPlane)
     {
         var options = new ShaderGenerator.DeviceOptions(true, false, farPlane, true, true, false, false, false, false);
@@ -164,53 +126,16 @@ public sealed class ShaderGeneratorVersionTests
         return hash.GetCurrentHashAsUInt64().ToString("X16", CultureInfo.InvariantCulture);
     }
 
-    /// <summary>The same translation written on Windows (CRLF) and on Linux/macOS (LF) hashes the same.</summary>
-    [Fact]
-    public void HashDoesNotDependOnTheHostLineBreaks()
-    {
-        const string Lf = "== vs 0x0\nvoid main() {\n    gl_Position = vec4(0.0);\n}\n";
-        string crlf = Lf.Replace("\n", "\r\n", StringComparison.Ordinal);
-        Assert.Equal(HostIndependentHash(Lf), HostIndependentHash(crlf));
-        Assert.Equal(HostIndependentHash(Lf), HostIndependentHash(Lf.Replace("\n", Environment.NewLine, StringComparison.Ordinal)));
-    }
-
-    [Fact]
-    public void GlslChangesOnlyWithAGeneratorVersionBump()
-    {
-        Assert.False(ShaderGenerator.DebugOverridesActive, "VITASHARP_DEBUG_FS / debug overrides change the GLSL: run without them");
-        string hash = TranslationHash();
-        Assert.True(ShaderGenerator.GeneratorVersion == RecordedVersion,
-            $"GeneratorVersion is {ShaderGenerator.GeneratorVersion}, the hash was recorded for {RecordedVersion}: record RecordedVersion = {ShaderGenerator.GeneratorVersion} and RecordedHash = \"{hash}\"");
-        Assert.True(hash == RecordedHash,
-            $"the GLSL of the synthetic programs changed (hash {hash}, recorded {RecordedHash} for version {RecordedVersion}) without a GeneratorVersion bump: "
-            + $"bump ShaderGenerator.GeneratorVersion and record its new value and RecordedHash = \"{hash}\" (if the change is intended)");
-    }
-
-    /// <summary>The same guard for a device without shaderClipDistance (Mali): the shaders of every draw without clip
-    /// distances of its own stay the ones in the phone's cache.</summary>
-    [Fact]
-    public void GlslWithoutClipDistancesChangesOnlyWithAGeneratorVersionBump()
-    {
-        ShaderGenerator.FarPlaneClip saved = ShaderGenerator.FarPlane;
-        ShaderGenerator.FarPlane = ShaderGenerator.FarPlaneClip.Hardware;
-        try
-        {
-            string hash = TranslationHash();
-            Assert.True(hash == RecordedHardwareHash, $"hash {hash}, recorded {RecordedHardwareHash} for version {RecordedVersion}");
-        }
-        finally
-        {
-            ShaderGenerator.FarPlane = saved;
-        }
-    }
-
-    /// <summary>A change to the SPIR-V the translator writes, with the GLSL as it was, leaves old modules in every user's
-    /// cache as well.</summary>
+    /// <summary>A change to the SPIR-V the translator writes without a bump leaves old modules in every user's cache. On a PC, and on
+    /// a device without clip distances (Mali): the shaders of every draw without clip distances of its own stay the ones in
+    /// the phone's cache.</summary>
     [Theory]
     [InlineData(ShaderGenerator.FarPlaneClip.ClipDistance, RecordedSpirvHash)]
     [InlineData(ShaderGenerator.FarPlaneClip.Hardware, RecordedHardwareSpirvHash)]
     public void SpirvChangesOnlyWithAGeneratorVersionBump(ShaderGenerator.FarPlaneClip farPlane, string recorded)
     {
+        Assert.False(ShaderGenerator.DebugOverridesActive, "VITASHARP_DEBUG_TEX0 / debug overrides change the shaders: run without them");
+        Assert.True(ShaderGenerator.GeneratorVersion == RecordedVersion, $"GeneratorVersion is {ShaderGenerator.GeneratorVersion}, the hashes were recorded for {RecordedVersion}: record them again");
         string hash = SpirvHash(farPlane);
         Assert.True(hash == recorded, $"the SPIR-V of the synthetic programs changed ({farPlane}: hash {hash}, recorded {recorded} for version {RecordedVersion}): "
             + "if the change is intended, bump ShaderGenerator.GeneratorVersion and record its new value and the hash");
@@ -225,12 +150,12 @@ public sealed class ShaderGeneratorVersionTests
         try
         {
             CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
-            string invariant = TranslationHash();
+            string invariant = SpirvHash(ShaderGenerator.FarPlaneClip.ClipDistance);
             CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("pt-BR");
-            string portuguese = TranslationHash();
+            string portuguese = SpirvHash(ShaderGenerator.FarPlaneClip.ClipDistance);
             CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("de-DE");
             Assert.Equal(invariant, portuguese);
-            Assert.Equal(invariant, TranslationHash());
+            Assert.Equal(invariant, SpirvHash(ShaderGenerator.FarPlaneClip.ClipDistance));
         }
         finally
         {

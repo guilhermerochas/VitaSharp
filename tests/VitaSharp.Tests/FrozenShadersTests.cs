@@ -14,6 +14,14 @@ public sealed class FrozenShadersTests : IDisposable
     private static readonly Dictionary<string, (FrozenShaders.Case[] Cases, int Active)> s_families = new(StringComparer.Ordinal)
     {
         ["flow"] = (SpirvDirectParityTests.FlowCases, 25),
+        ["framebuffer"] = (SpirvDirectParityTests.FramebufferCases, 62),
+        ["profiles"] = (SpirvDirectParityTests.ProfilesCases, 58),
+        ["base"] = (SpirvDirectParityTests.BaseCases, 30),
+        ["alu"] = (SpirvDirectParityTests.AluCases, 160),
+        ["memory"] = (SpirvDirectParityTests.MemoryCases, 136),
+        ["textures"] = (SpirvDirectParityTests.TextureCases, 67),
+        ["colour"] = (SpirvDirectParityTests.ColourCases, 297),
+        ["inputs"] = (SpirvDirectParityTests.InputCases, 15), // 13 attributes in five programs, and their fragment program
     };
 
     private static readonly byte[] s_gxp = RendererTextureTests.VertexGxp();
@@ -43,7 +51,7 @@ public sealed class FrozenShadersTests : IDisposable
     [Fact]
     public void EveryFileBelongsToAFamily()
     {
-        string[] expected = [.. s_families.Keys.SelectMany(family => new[] { family + ".pack", family + ".tsv" }).Order(StringComparer.Ordinal)];
+        string[] expected = [.. s_families.Keys.SelectMany(family => new[] { family + ".pack", family + ".tsv" }).Concat(["base.programs.tsv", "alu.programs.tsv"]).Order(StringComparer.Ordinal)];
         string[] found = [.. Directory.GetFiles(FrozenShaders.Folder).Select(file => Path.GetFileName(file)).Order(StringComparer.Ordinal)];
         Assert.Equal(expected, found);
     }
@@ -57,7 +65,7 @@ public sealed class FrozenShadersTests : IDisposable
         return module;
     }
 
-    private static GeneratedShader Shader(ulong optionsRead = 0) => new() { Glsl = "", IsVertex = false, OptionsRead = optionsRead };
+    private static GeneratedShader Shader(ulong optionsRead = 0) => new() { IsVertex = false, OptionsRead = optionsRead };
 
     private static GxpProgram Program(byte[] gxp) => new(gxp, 0x81000000);
 

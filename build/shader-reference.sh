@@ -2,8 +2,8 @@
 #
 # Records the frozen shader references missing from tests/VitaSharp.Tests/Fixtures/ShaderReference: the SPIR-V glslang
 # writes for the programs of the pixel comparisons (SpirvDirectParityTests), one .pack and one .tsv per family.
-# A module already there is never replaced: one that comes out with other bytes fails. Needs shaderc and the software
-# Vulkan driver of the tests (docs/development.md, "Test requirements"); refused on the CI.
+# A module already there is never replaced. Nothing writes GLSL any more, so a program without a reference is refused and
+# told by name: check it by the value it must give (docs/development.md). Needs the software Vulkan driver of the tests.
 # Usage: build/shader-reference.sh [--help] [family...]   (same as build/shader-reference.ps1)
 #   family: the ShaderReference trait of the tests to run, e.g. flow (default: every family that has a .tsv)
 

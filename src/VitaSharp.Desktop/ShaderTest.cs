@@ -7,6 +7,31 @@ namespace VitaSharp.Desktop;
 /// <summary>Finds every GXP program inside a title's files and checks it translates to valid SPIR-V.</summary>
 static class ShaderTest
 {
+    /// <summary>One program: its shader and what is wrong with it.</summary>
+    /// <param name="Error">why there is no module, or what is wrong with it; null: nothing</param>
+    internal sealed record Outcome(ToolShader Shader, string? Error);
+
+    /// <summary>Translates a program with neutral hints and this process's options, its module written by the translator.</summary>
+    internal static GeneratedShader Translate(GxpProgram program) =>
+        ShaderGenerator.Generate(program, new ShaderHints(Enumerable.Repeat(0x0C000000u, 16).ToArray(), [], 0), ShaderGenerator.CaptureDeviceOptions(), spirvDirect: true);
+
+    /// <summary>The module of a translated program, checked with <paramref name="validate"/> (null: only its structure).</summary>
+    internal static Outcome Check(GeneratedShader generated, Func<byte[], string?>? validate)
+    {
+        var shader = ToolShader.Of(generated);
+        string? error = shader.Spirv is { } module
+            ? ShaderCorpusTable.ModuleError(module) ?? validate?.Invoke(module)
+            : $"not translated: {shader.Reason ?? "no reason given"}";
+        return new Outcome(shader, error);
+    }
+
+    /// <summary>"modules: 17 by the translator, 3 not translated (a reason 2, another 1)".</summary>
+    internal static string ModulesLine(int translated, IReadOnlyDictionary<string, int> refused)
+    {
+        string reasons = string.Join(", ", refused.OrderByDescending(r => r.Value).ThenBy(r => r.Key, StringComparer.Ordinal).Select(r => $"{r.Key} {r.Value}"));
+        return $"modules: {translated} by the translator, {refused.Values.Sum()} not translated" + (reasons.Length > 0 ? $" ({reasons})" : "");
+    }
+
     public static int Run(string appDir, string[] args)
     {
         string outDir = Path.Combine(Program.DataRoot, "shadertest");
@@ -29,8 +54,9 @@ static class ShaderTest
             klic = PkgInstaller.ReadKlicensee(work);
         }
 
-        using var compiler = new ShaderCompiler(null);
-        int ok = 0, fail = 0, total = 0, pointSize = 0;
+        Func<byte[], string?>? validate = SpirvValidator.Check();
+        int ok = 0, fail = 0, total = 0, pointSize = 0, translated = 0;
+        var refused = new Dictionary<string, int>(); // the programs without a module, by reason
         var warnings = new Dictionary<string, int>();
         List<GxpProgram> programs = GxpScanner.ScanDirectory(appDir, klic, out GxpScanner.Stats scan,
             onInvalid: (file, offset, bad) => Console.WriteLine($"{Path.GetFileName(file)} +0x{offset:X}: not a valid GXP program, skipped: {bad}"));
@@ -47,7 +73,7 @@ static class ShaderTest
             GeneratedShader gen;
             try
             {
-                gen = ShaderGenerator.Generate(prog, new ShaderHints(Enumerable.Repeat(0x0C000000u, 16).ToArray(), [], 0));
+                gen = Translate(prog);
             }
             catch (Exception ex)
             {
@@ -69,24 +95,41 @@ static class ShaderTest
                 }
             }
 
-            var spv = compiler.Compile(gen.Glsl, gen.IsVertex, out var err);
-            if (spv == null)
+            (ToolShader shader, string? err) = Check(gen, validate);
+            if (shader.Spirv != null)
+            {
+                translated++;
+            }
+            else
+            {
+                string reason = shader.Reason ?? "no reason given";
+                refused[reason] = refused.GetValueOrDefault(reason) + 1;
+            }
+
+            if (shader.Spirv is { } spv && (dumpAll || err != null))
+            {
+                File.WriteAllBytes(Path.Combine(outDir, name + ".spv"), spv);
+            }
+
+            if (err != null)
             {
                 fail++;
-                Console.WriteLine($"{name}: {err?.Split('\n').FirstOrDefault()}");
-                File.WriteAllText(Path.Combine(outDir, name), gen.Glsl + "\n/*\n" + err + "\n*/\n");
-                File.WriteAllBytes(Path.Combine(outDir, name + ".gxp"), prog.Data);
+                Console.WriteLine($"{name}: {err.Split('\n').FirstOrDefault()}");
+                File.WriteAllText(Path.Combine(outDir, name + ".txt"), string.Join('\n', gen.Warnings.Prepend(err)) + "\n");
             }
             else
             {
                 ok++;
-                if (dumpAll)
-                {
-                    File.WriteAllText(Path.Combine(outDir, name), gen.Glsl);
-                }
+            }
+
+            if (dumpAll || err != null)
+            {
+                File.WriteAllBytes(Path.Combine(outDir, name + ".gxp"), prog.Data);
             }
         }
         Console.WriteLine($"GXP programs: {total}, compiled {ok}, failed {fail}" + (invalid > 0 ? $", {invalid} invalid GXP blocks skipped" : "") + $"; {pointSize} vertex programs write the point size");
+        Console.WriteLine(ModulesLine(translated, refused));
+        Console.WriteLine(SpirvValidator.Describe(validate != null));
         foreach (var (w, n) in warnings.OrderByDescending(kv => kv.Value).Take(25))
         {
             Console.WriteLine($"  {n,5}x {w}");

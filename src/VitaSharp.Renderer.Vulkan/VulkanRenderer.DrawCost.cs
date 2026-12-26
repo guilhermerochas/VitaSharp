@@ -126,7 +126,7 @@ public struct CopyCostRecord
 
 /// <summary>
 /// Tooling for replay-gpu --mali-cost: every draw is wrapped in a precise occlusion query of its own (draws with a GXM
-/// visibility test reuse theirs), and the draw, its shaders' GLSL and the frame's tile load/store bytes are handed to
+/// visibility test reuse theirs), and the draw, its shaders and the frame's tile load/store bytes are handed to
 /// <see cref="VulkanRendererOptions.DrawCostSink"/> once the frame's GPU work completed. Off (null sink) the renderer
 /// records nothing extra; with it on, the commands and the images are the same apart from the queries.
 /// </summary>
@@ -145,7 +145,7 @@ public sealed unsafe partial class VulkanRenderer
     }
 
     private Action<IReadOnlyList<DrawCostRecord>>? CostSink => _options.DrawCostSink;
-    private readonly Dictionary<(ulong Hash, ulong Hint, bool Vertex), string> _costGlsl = new();
+    private readonly Dictionary<(ulong Hash, ulong Hint, bool Vertex), ToolShader> _costShaders = new();
     private readonly Dictionary<long, (long LoadBytes, long StoreBytes)> _costTileBytes = new();
     private readonly List<PassCostRecord> _costPasses = new();
     private readonly List<CopyCostRecord> _costCopies = new();
@@ -155,8 +155,8 @@ public sealed unsafe partial class VulkanRenderer
 
     private bool CostOn => CostSink != null;
 
-    /// <summary>GLSL of every shader the cost probe saw, by (program hash, hint key, vertex).</summary>
-    public IReadOnlyDictionary<(ulong Hash, ulong Hint, bool Vertex), string> DrawCostShaders => _costGlsl;
+    /// <summary>Every shader the cost probe saw, by (program hash, hint key, vertex): the translator's module where it wrote one.</summary>
+    public IReadOnlyDictionary<(ulong Hash, ulong Hint, bool Vertex), ToolShader> DrawCostShaders => _costShaders;
 
     /// <summary>Tile load/store bytes per present (scene renderings; colour 4 B and depth/stencil 4 B per pixel).</summary>
     public IReadOnlyDictionary<long, (long LoadBytes, long StoreBytes)> DrawCostTileBytes => _costTileBytes;
@@ -313,27 +313,27 @@ public sealed unsafe partial class VulkanRenderer
         _costDrawFirst = -1;
         _costDrawCount = 0;
         _costVis = -1;
-        if (!_costGlsl.ContainsKey((vs.ProgramHash, vs.HintKey, true)))
+        if (!_costShaders.ContainsKey((vs.ProgramHash, vs.HintKey, true)))
         {
-            _costGlsl[(vs.ProgramHash, vs.HintKey, true)] = !string.IsNullOrEmpty(vs.Gen?.Glsl) ? vs.Gen!.Glsl : TryGenerate(d.VertexProgram.Info.Program, () => VertexHints(d, VertexVaryingMask(d)) with { FragmentClip = FragmentClip(d) });
+            _costShaders[(vs.ProgramHash, vs.HintKey, true)] = ToolShader.OfTranslated(vs.Gen) ?? TryGenerate(d.VertexProgram.Info.Program, () => VertexHints(d, VertexVaryingMask(d)) with { FragmentClip = FragmentClip(d) });
         }
 
-        if (!_costGlsl.ContainsKey((fs.ProgramHash, fs.HintKey, false)))
+        if (!_costShaders.ContainsKey((fs.ProgramHash, fs.HintKey, false)))
         {
-            _costGlsl[(fs.ProgramHash, fs.HintKey, false)] = !string.IsNullOrEmpty(fs.Gen?.Glsl) ? fs.Gen!.Glsl : TryGenerate(d.FragmentProgram.Info.Program, () => FragmentHints(d, _renderTarget?.ColorFormat ?? 0) with { FragmentClip = FragmentClip(d) });
+            _costShaders[(fs.ProgramHash, fs.HintKey, false)] = ToolShader.OfTranslated(fs.Gen) ?? TryGenerate(d.FragmentProgram.Info.Program, () => FragmentHints(d, _renderTarget?.ColorFormat ?? 0) with { FragmentClip = FragmentClip(d) });
         }
     }
 
-    private string TryGenerate(GxpProgram program, Func<ShaderHints> hints)
+    private ToolShader TryGenerate(GxpProgram program, Func<ShaderHints> hints)
     {
         try
         {
-            return ShaderGenerator.Generate(program, hints(), _generatorOptions).Glsl;
+            return ToolShader.Of(ShaderGenerator.Generate(program, hints(), _generatorOptions, spirvDirect: true));
         }
         catch (Exception e)
         {
-            Log.WarnOnce($"cost-gen-{program.Hash:x16}", $"[cost] GLSL of {program.Hash:x16} not regenerated: {e.Message}");
-            return "";
+            Log.WarnOnce($"cost-gen-{program.Hash:x16}", $"[cost] shader {program.Hash:x16} not translated again: {e.Message}");
+            return new ToolShader(null, e.Message, program.IsVertex);
         }
     }
 

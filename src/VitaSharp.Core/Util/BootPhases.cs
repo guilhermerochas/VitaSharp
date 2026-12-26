@@ -188,10 +188,9 @@ public static class BootPhases
         }
 
         AppendWritten(sb, written ?? [], inv);
-        long shaders = ledger[(int)FrameLedger.Cat.ShaderTranslate] + ledger[(int)FrameLedger.Cat.ShaderCompile] + ledger[(int)FrameLedger.Cat.ShaderPackLoad];
+        long shaders = ledger[(int)FrameLedger.Cat.ShaderTranslate] + ledger[(int)FrameLedger.Cat.ShaderPackLoad];
         long translate = ledger[(int)FrameLedger.Cat.BgShaderTranslate];
-        long shaderc = ledger[(int)FrameLedger.Cat.BgShaderCompile];
-        sb.Append(inv, $"; shaders on the GPU thread {shaders * s:F2} s, pipelines {ledger[(int)FrameLedger.Cat.PipelineCreate] * s:F2} s, GPU thread waiting for a shader {ledger[(int)FrameLedger.Cat.ShaderWait] * s:F2} s, background shaders {(translate + shaderc) * s:F2} s (translation {translate * s:F2} s, shaderc {shaderc * s:F2} s) and pipelines {ledger[(int)FrameLedger.Cat.BgPipeline] * s:F2} s");
+        sb.Append(inv, $"; shaders on the GPU thread {shaders * s:F2} s, pipelines {ledger[(int)FrameLedger.Cat.PipelineCreate] * s:F2} s, GPU thread waiting for a shader {ledger[(int)FrameLedger.Cat.ShaderWait] * s:F2} s, background shaders {translate * s:F2} s and pipelines {ledger[(int)FrameLedger.Cat.BgPipeline] * s:F2} s");
         sb.Append(inv, $"; guest waits on the GPU {ledger[(int)FrameLedger.Cat.GuestGpuWait] * s:F2} s; texture uploads {ledger[(int)FrameLedger.Cat.TextureUpload] * s:F2} s");
         return sb.ToString();
     }

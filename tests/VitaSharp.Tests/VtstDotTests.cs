@@ -12,7 +12,7 @@ namespace VitaSharp.Tests;
 [Collection("guest")]
 public class VtstDotTests
 {
-    private static string Generate(ulong[] code)
+    private static SpirvReader Generate(ulong[] code)
     {
         byte[] d = new byte[0x100 + code.Length * 8];
         void W32(int o, uint v) => BinaryPrimitives.WriteUInt32LittleEndian(d.AsSpan(o), v);
@@ -25,14 +25,15 @@ public class VtstDotTests
         }
         var p = new GxpProgram(d, 0x81000000);
         Assert.True(p.IsVertex);
-        return ShaderGenerator.Generate(p, new ShaderHints([], [], 0x00000000, false, 0)).Glsl;
+        return RegisterModules.Read(p, new ShaderHints([], [], 0x00000000, false, 0));
     }
 
     [Fact]
     public void DotProductTestUsesAllFourComponents()
     {
-        string glsl = Generate([0x48C081800FB23E7D]);
-        string line = glsl.Split('\n').Single(l => l.Contains("fi[0]") && l.Contains("fi[1]") && l.Contains(" = "));
-        Assert.Contains("dot(vec4(fi[0].x, fi[0].y, fi[0].z, fi[0].w), vec4(fi[1].x, fi[1].y, fi[1].z, fi[1].w))", line);
+        SpirvReader module = Generate([0x48C081800FB23E7D]);
+        const string Product = "Dot(float4(fi[0].x, fi[0].y, fi[0].z, fi[0].w), float4(fi[1].x, fi[1].y, fi[1].z, fi[1].w))";
+        Assert.Equal(Product, module.Describe(Assert.Single(module.Find(SpirvOp.Dot)).Result));
+        Assert.Contains(Product, RegisterModules.StoredValues(module));
     }
 }

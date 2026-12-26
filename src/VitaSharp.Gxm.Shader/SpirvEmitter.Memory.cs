@@ -1,7 +1,7 @@
 namespace VitaSharp.Core.Gxm.Shader;
 
 /// <summary>
-/// Memory loads and stores (VLDST) and the thread buffer, as the GLSL helpers do them (<see cref="ShaderGenerator"/>):
+/// Memory loads and stores (VLDST) and the thread buffer:
 /// <c>fetchMemory</c> reads a word of the first of the split slots, the mapped memory or the uniform data whose flag the
 /// address has, 0 past the end of it; <c>fetch4</c> reads a 16-byte aligned quad inside one of them behind one bounds test
 /// from the binding's own word array (one variable per binding: MoltenVK refuses two on one binding), any other through
@@ -27,7 +27,7 @@ internal sealed partial class SpirvEmitter
         _storesNothing = condition.Node;
         if (condition.Node == null)
         {
-            NotCovered(condition);
+            LeaveOut();
         }
     }
 
@@ -43,25 +43,26 @@ internal sealed partial class SpirvEmitter
 
     public Val ThreadWord(Val index)
     {
-        Val text = _glsl.ThreadWord(index);
-        return _threadFloats > 0 && index.Node is { Kind: 'i', Count: 1 } node ? With(text, ShaderOp.ThreadWord, [node]) : text;
+        var value = new Val('f', 1) { UnpacksHalf = index.UnpacksHalf };
+        return _threadFloats > 0 && index.Node is { Kind: 'i', Count: 1 } node ? With(value, ShaderOp.ThreadWord, [node]) : value;
     }
 
     public Val MemoryWord(Val address)
     {
-        Val text = _glsl.MemoryWord(address);
-        return address.Node is { Kind: 'i', Count: 1 } node ? With(text, ShaderOp.MemoryWord, [node]) : text;
+        var value = new Val('f', 1) { UnpacksHalf = address.UnpacksHalf };
+        return address.Node is { Kind: 'i', Count: 1 } node ? With(value, ShaderOp.MemoryWord, [node]) : value;
     }
 
     public Val MemoryQuad(Val address)
     {
-        Val text = _glsl.MemoryQuad(address);
-        return address.Node is { Kind: 'i', Count: 1 } node ? With(text, ShaderOp.MemoryQuad, [node]) : text;
+        var value = new Val('f', 4) { UnpacksHalf = address.UnpacksHalf };
+        return address.Node is { Kind: 'i', Count: 1 } node ? With(value, ShaderOp.MemoryQuad, [node]) : value;
     }
 
     public void StoreMemory(Val address, Val value, int bits)
     {
-        _glsl.StoreMemory(address, value, bits);
+        Use(address);
+        Use(value);
         _storesMemory = true;
         if (address.Node is { Kind: 'i', Count: 1 } at && value.Node is { Count: 1 } stored && stored.Kind == (bits == 32 ? 'f' : 'i'))
         {
@@ -69,35 +70,42 @@ internal sealed partial class SpirvEmitter
         }
         else
         {
-            NotCovered(value.Node == null ? value : address);
+            LeaveOut(); // no store: a wrong value would stay in the guest's memory
         }
     }
 
-    private int _extremesBinding = -1;
+    private int _updatedBinding = -1;
 
-    public void StoreExtreme(string glsl, int binding, Val index, Val value, bool highest)
+    public void UpdateWord(int binding, Val index, Val value, WordUpdate update)
     {
-        _glsl.StoreExtreme(glsl, binding, index, value, highest);
-        _extremesBinding = binding;
+        Use(index);
+        Use(value);
+        _updatedBinding = binding;
         if (index.Node is { Kind: 'u', Count: 1 } at && value.Node is { Kind: 'u', Count: 1 } stored)
         {
-            _statements.Add(new Statement(highest ? StatementKind.StoreHighest : StatementKind.StoreLowest, at, stored));
+            _statements.Add(new Statement(StatementKind.UpdateWord, at, stored, Update: update));
         }
         else
         {
-            NotCovered(value.Node == null ? value : index);
+            LeaveOut();
         }
     }
 
     // ------------------------------------------------------------------ SPIR-V
 
-    private void BuildStoreExtreme(in Statement statement)
+    private void BuildUpdateWord(in Statement statement)
     {
         uint uintType = _module.Type('u', 1);
         uint index = Evaluate(statement.Target!), value = Evaluate(statement.Value!);
-        uint buffer = BufferAt(_extremesBinding).Variable;
+        uint buffer = BufferAt(_updatedBinding).Variable;
         uint pointer = _module.Emit(SpirvOp.AccessChain, _module.PointerType(SpirvStorage.Uniform, uintType), buffer, Index(0), index);
-        SpirvOp op = statement.Kind == StatementKind.StoreHighest ? SpirvOp.AtomicUMax : SpirvOp.AtomicUMin;
+        SpirvOp op = statement.Update switch
+        {
+            WordUpdate.Lowest => SpirvOp.AtomicUMin,
+            WordUpdate.Highest => SpirvOp.AtomicUMax,
+            WordUpdate.Add => SpirvOp.AtomicIAdd,
+            _ => SpirvOp.AtomicOr,
+        };
         _module.Emit(op, uintType, pointer, UintConstant(DeviceScope), UintConstant(RelaxedSemantics), value);
     }
 
@@ -177,6 +185,34 @@ internal sealed partial class SpirvEmitter
         return _module.Emit(SpirvOp.Load, floatType, result);
     }
 
+    /// <summary>A temporary that holds only a value built in a variable of its own (a memory read, <see cref="MemoryWord"/>,
+    /// or a choice, <see cref="Chosen"/>) is that variable: fetchMemory, fetch4 and the choice's blocks write the temporary,
+    /// with no copy into it. A word read without uniform data is the constant 0 (<see cref="FindConstantTemporaries"/>).
+    /// False for any other assignment.</summary>
+    private bool BuildInto(ShaderExpression target, ShaderExpression value)
+    {
+        if (target.Op != ShaderOp.Temporary || target.Kind != value.Kind || target.Count != value.Count)
+        {
+            return false;
+        }
+
+        switch (value.Op)
+        {
+            case ShaderOp.MemoryWord when _hasUniforms:
+                FetchWord(Regions(_hasMapped), 0, Evaluate(value.Args[0]), Pointer(target));
+                return true;
+            case ShaderOp.MemoryQuad:
+                uint address = Evaluate(value.Args[0]);
+                FetchQuad(address, Pointer(target));
+                return true;
+            case ShaderOp.Choose:
+                Chosen(value, Evaluate(value.Args[0]), Pointer(target));
+                return true;
+            default:
+                return false;
+        }
+    }
+
     private void FetchWord((uint Flag, int Binding, int Bytes)[] regions, int region, uint address, uint result)
     {
         if (region == regions.Length)
@@ -250,6 +286,13 @@ internal sealed partial class SpirvEmitter
     {
         uint vectorType = _module.Type('f', 4);
         uint result = _module.LocalVariable(vectorType);
+        FetchQuad(address, result);
+        return _module.Emit(SpirvOp.Load, vectorType, result);
+    }
+
+    /// <summary>result = fetch4(address).</summary>
+    private void FetchQuad(uint address, uint result)
+    {
         if (_hasUniforms)
         {
             uint boolType = _module.Type('b', 1), hit = _module.LocalVariable(boolType);
@@ -267,8 +310,6 @@ internal sealed partial class SpirvEmitter
         {
             FetchWords(address, result);
         }
-
-        return _module.Emit(SpirvOp.Load, vectorType, result);
     }
 
     private void FetchQuad((uint Flag, int Binding, int Bytes)[] regions, int region, uint address, uint result, uint hit)

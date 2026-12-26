@@ -41,28 +41,23 @@ public struct Operand
     }
 }
 
-/// <summary>A typed GLSL expression: kind f/i/u/b and component count 1..4.</summary>
-public readonly record struct Val(string E, char K, int N)
+/// <summary>A typed value of the shader: kind f/i/u/b and component count 1..4.</summary>
+public readonly record struct Val(char K, int N)
 {
     /// <summary>Per component (in order), where the F32 value comes from when it is statically known: an unmodified primary
     /// attribute word or a constant (<see cref="UsseTranslator.PositionSources"/>); null when not known.</summary>
     public ValueSource?[]? Sources { get; init; }
 
     /// <summary>A variable, a register word, a plain number or components of one: naming it again costs nothing, so a value
-    /// used more than once needs no variable of its own.</summary>
+    /// used more than once needs no variable of its own. It decides which local variables a module has.</summary>
     public bool IsName { get; init; }
 
-    /// <summary>The operation behind the text, or null when the value is only GLSL.</summary>
-    internal ShaderExpression? Node { get; init; }
+    /// <summary>An operand at any depth is unpacked from two halves (<see cref="ShaderOp.UnpackHalf"/>); false once the value is
+    /// in a variable.</summary>
+    internal bool UnpacksHalf { get; init; }
 
-    public string GlslType => K switch
-    {
-        'f' => N == 1 ? "float" : $"vec{N}",
-        'i' => N == 1 ? "int" : $"ivec{N}",
-        'u' => N == 1 ? "uint" : $"uvec{N}",
-        _ => N == 1 ? "bool" : $"bvec{N}",
-    };
-    public override string ToString() => E;
+    /// <summary>The operation behind the value, or null when it has none.</summary>
+    internal ShaderExpression? Node { get; init; }
 }
 
 /// <summary>One term of a <see cref="ValueSource"/>: <see cref="Factor"/> times primary attribute word
@@ -213,14 +208,13 @@ public readonly struct ValueSource : IEquatable<ValueSource>
 }
 
 /// <summary>
-/// USSE → GLSL translator. The register model follows Vita3K: every bank is an array of vec4 holding raw
+/// The translator of USSE programs. The register model follows Vita3K: every bank is an array of vec4 holding raw
 /// 32-bit words; typed loads/stores pack and unpack f16/u16/u8/c10 data inside those words.
 /// </summary>
 public sealed partial class UsseTranslator
 {
     private readonly GxpProgram _program;
     private readonly IShaderEmitter _emitter;
-    private int _tmp;
     public bool SecondProgram { get; set; }
     public int TextureBufferSaOffset { get; set; } = -1;
     public int LiteralBufferSaOffset { get; set; } = -1;
@@ -243,6 +237,10 @@ public sealed partial class UsseTranslator
     public HashSet<int> ConstantPointerWords { get; } = new();
     public readonly Dictionary<int, SamplerUse> Samplers = new(); // keyed by SA offset (dependent) or REG_SA_COUNT+index
     public readonly HashSet<string> Warnings = new();
+
+    /// <summary>A texture read no instruction makes is written without what makes it invalid, with a warning. Without this it
+    /// stays as it is (a translation asked for its facts only, no module).</summary>
+    public bool FixesInvalidReads { get; init; }
     /// <summary>The warnings that name an instruction (or an encoding of one) the translator does not implement: the
     /// program runs without it. A subset of <see cref="Warnings"/>, kept apart so tools can tell a missing instruction
     /// from a degraded operand (the shader corpus verdict).</summary>
@@ -257,8 +255,6 @@ public sealed partial class UsseTranslator
         Warnings.Add(what);
         UnsupportedInstructions.Add(what);
     }
-    /// <summary>Banks accessed at a dynamic word index through the switch helpers (<see cref="ShaderGenerator.LowerDynamicIndexing"/>).</summary>
-    public readonly SortedSet<string> DynBanks = new(StringComparer.Ordinal);
 
     // repeat state (SMLSI / SMBO can modify the increment tables)
     private readonly int[,] _repeatIncrease = new int[4, 17];
@@ -366,15 +362,15 @@ public sealed partial class UsseTranslator
         _wordType[(bank, word)] = type;
     }
 
-    /// <param name="RtFetch">fragment textures that reinterpret a render target at the internal resolution: the name of
-    /// the helper that reads them (<see cref="ShaderGenerator.RtFetchHelper"/>), else null</param>
-    public sealed record SamplerUse(string GlslName, uint Index, bool IsCube, DataType ComponentType, int ComponentCount, string? RtFetch = null);
+    /// <param name="Reinterpreted">a fragment texture that reinterprets a render target at the internal resolution: read
+    /// through <see cref="ReinterpretedTexel"/></param>
+    public sealed record SamplerUse(uint Index, bool IsCube, DataType ComponentType, int ComponentCount, bool Reinterpreted = false);
 
-    /// <param name="emitter">what the shader is written through (null: GLSL only)</param>
+    /// <param name="emitter">what the shader is written through (null: one of its own)</param>
     public UsseTranslator(GxpProgram program, IShaderEmitter? emitter = null)
     {
         _program = program;
-        _emitter = emitter ?? new GlslEmitter();
+        _emitter = emitter ?? new SpirvEmitter { Vertex = program.IsVertex };
         ResetRepeat();
     }
 
@@ -407,61 +403,15 @@ public sealed partial class UsseTranslator
     }
 
     public IShaderEmitter Emitter => _emitter;
-    public string Body => _emitter.Body;
-    public void Line(string s) => _emitter.Raw(s);
-    public void Open(string s)
-    {
-        Line(s + " {");
-        _emitter.Depth++;
-    }
-    public void Close()
-    {
-        _emitter.Depth--;
-        Line("}");
-    }
-    private string Tmp() => "t" + (_tmp++).ToString(CultureInfo.InvariantCulture);
+    public Val Literal(float value) => _emitter.Constant('f', BitConverter.SingleToUInt32Bits(value), IsPlainNumber(value));
 
-    public static string F(float f)
-    {
-        // NaN bit patterns are often packed integer data (a U16x2 clear colour 0xFFFFFFFF): keep the exact bits
-        if (float.IsNaN(f))
-        {
-            return $"uintBitsToFloat(0x{BitConverter.SingleToUInt32Bits(f):X8}u)";
-        }
-
-        if (float.IsPositiveInfinity(f))
-        {
-            return "uintBitsToFloat(0x7F800000u)";
-        }
-
-        if (float.IsNegativeInfinity(f))
-        {
-            return "uintBitsToFloat(0xFF800000u)";
-        }
-        // denormals (often packed f16/u8 data reinterpreted as f32) would be flushed by the compiler: keep exact bits
-        if (float.IsSubnormal(f) || (f == 0 && float.IsNegative(f)))
-        {
-            return $"uintBitsToFloat(0x{BitConverter.SingleToUInt32Bits(f):X8}u)";
-        }
-
-        string s = f.ToString("R", CultureInfo.InvariantCulture);
-        if (!s.Contains('.') && !s.Contains('E') && !s.Contains('e'))
-        {
-            s += ".0";
-        }
-
-        return s;
-    }
-
-    public Val Literal(float value) => _emitter.Constant(F(value), 'f', BitConverter.SingleToUInt32Bits(value), IsPlainNumber(value));
-
-    /// <summary>Whether <see cref="F"/> writes <paramref name="value"/> with digits and a point alone: no sign, no exponent (below
-    /// 0.0001 and from 1E+09 on) and not by its bits (-0, NaN, the infinities and the denormals).</summary>
+    /// <summary>Whether <paramref name="value"/> is written with digits and a point alone: no sign, no exponent (below 0.0001 and
+    /// from 1E+09 on) and not by its bits (-0, NaN, the infinities and the denormals).</summary>
     private static bool IsPlainNumber(float value) => BitConverter.SingleToUInt32Bits(value) == 0 || value is >= 0.0001f and < 1E+09f;
 
-    internal Val Literal(int value) => _emitter.Constant(value.ToString(CultureInfo.InvariantCulture), 'i', (uint)value, isName: value >= 0);
+    internal Val Literal(int value) => _emitter.Constant('i', (uint)value, isName: value >= 0);
 
-    internal Val Literal(uint value) => _emitter.Constant(value.ToString(CultureInfo.InvariantCulture) + "u", 'u', value);
+    internal Val Literal(uint value) => _emitter.Constant('u', value);
 
     private Val Zero(char kind) => kind switch
     {
@@ -473,11 +423,9 @@ public sealed partial class UsseTranslator
     /// <summary><paramref name="value"/> in each of <paramref name="count"/> float components.</summary>
     public Val SplatLiteral(float value, int count) => _emitter.Splat(Literal(value), count);
 
-    private Val Bind(Val v) => v.IsName ? v : _emitter.Declare(v, Tmp()) with { Sources = v.Sources };
+    private Val Bind(Val v) => v.IsName ? v : _emitter.Declare(v) with { Sources = v.Sources };
 
     // ------------------------------------------------------------------ register banks
-
-    private static string BankName(Bank b) => ShaderEmitterText.BankName(b);
 
     private void Track(Bank b, int word)
     {
@@ -501,8 +449,6 @@ public sealed partial class UsseTranslator
                 break;
         }
     }
-
-    private const string Comps = ShaderEmitterText.Components;
 
     /// <summary>Expression for raw 32-bit word (as float) at constant word index.</summary>
     private Val Word(Bank b, int w)
@@ -536,8 +482,7 @@ public sealed partial class UsseTranslator
         Track(b, 255);
         if (ShaderGenerator.LowerDynamicIndexing)
         {
-            // Adreno quirk: no dynamic vector component index, a switch helper instead (ShaderGenerator.DynHelpers)
-            DynBanks.Add(BankName(b));
+            // Adreno quirk: no dynamic vector component index, a switch instead
             return _emitter.WordBySwitch(b, idx);
         }
         return _emitter.WordAt(b, idx);
@@ -548,19 +493,17 @@ public sealed partial class UsseTranslator
     /// alpha test picks one of three words in a row (its result for less, equal and greater) with a 32-bit operand.</summary>
     private Val IndexedBase(in Operand operand, int shift)
     {
-        int register = operand.Bank == Bank.Indexed1 ? 0 : 1;
         int offset = IndexedOffset(operand.Num) + shift;
-        Val index = _emitter.IndexRegister(register);
-        if (!operand.IndexCountsPairs)
+        Val index = _emitter.IndexRegister(operand.Bank == Bank.Indexed1 ? 0 : 1);
+        if (operand.IndexCountsPairs)
         {
-            return _emitter.Apply(ShaderOp.Add, 'i', 1, index, Literal(offset)).As($"(idx[{register}] + {offset})");
+            index = _emitter.Apply(ShaderOp.Multiply, 'i', 1, index, Literal(2));
         }
 
-        return _emitter.Apply(ShaderOp.Add, 'i', 1, _emitter.Apply(ShaderOp.Multiply, 'i', 1, index, Literal(2)), Literal(offset))
-            .As($"(idx[{register}] * 2 + {offset})");
+        return _emitter.Apply(ShaderOp.Add, 'i', 1, index, Literal(offset));
     }
 
-    private Val DynamicWord(Val dynBase, int rel) => _emitter.Apply(ShaderOp.Add, 'i', 1, dynBase, Literal(rel)).As($"{dynBase} + {rel}");
+    private Val DynamicWord(Val dynBase, int rel) => _emitter.Apply(ShaderOp.Add, 'i', 1, dynBase, Literal(rel));
 
     /// <summary>Statement writing <paramref name="value"/> to a word: an assignment, or with
     /// <see cref="ShaderGenerator.LowerDynamicIndexing"/> a dynamically indexed word goes through its switch helper.</summary>
@@ -609,7 +552,6 @@ public sealed partial class UsseTranslator
         if (dynBase is { } switchBase && ShaderGenerator.LowerDynamicIndexing)
         {
             Track(b, 255);
-            DynBanks.Add(BankName(b));
             _emitter.AssignBySwitch(b, DynamicWord(switchBase, rel), value);
             return;
         }
@@ -693,7 +635,7 @@ public sealed partial class UsseTranslator
         {
             DataType.UInt32 => value,
             DataType.Int32 => _emitter.Convert(value, 'i'),
-            DataType.F16 => _emitter.Component(_emitter.Apply(ShaderOp.UnpackHalf, 'f', 2, value), component).As($"unpackHalf2x16({value}).{Comps[component]}"),
+            DataType.F16 => _emitter.Component(_emitter.Apply(ShaderOp.UnpackHalf, 'f', 2, value), component),
             DataType.UInt16 => Bits('u', 16),
             DataType.Int16 => Bits('i', 16),
             DataType.UInt8 or DataType.O8 => Bits('u', 8),
@@ -710,8 +652,7 @@ public sealed partial class UsseTranslator
     private Val UnpackC10(Val word, int component)
     {
         Val field = _emitter.Apply(ShaderOp.ExtractBits, 'i', 1, _emitter.Apply(ShaderOp.FloatBitsToInt, 'i', 1, word), Literal(C10Bits * component), Literal(C10Bits));
-        return _emitter.Apply(ShaderOp.Divide, 'f', 1, _emitter.Convert(field, 'f'), Literal(IntNormRange(DataType.C10)))
-            .As($"unpackC10({word}).{Comps[component]}");
+        return _emitter.Apply(ShaderOp.Divide, 'f', 1, _emitter.Convert(field, 'f'), Literal(IntNormRange(DataType.C10)));
     }
 
     /// <summary>The word of C10 data that holds the three floats of <paramref name="colour"/> (<c>packC10</c>), each kept within
@@ -727,7 +668,7 @@ public sealed partial class UsseTranslator
             word = Bitwise(ShaderOp.Or, word, Bitwise(ShaderOp.ShiftLeft, Field(component), Literal((uint)(C10Bits * component))));
         }
 
-        return _emitter.Apply(ShaderOp.UintBitsToFloat, 'f', 1, word).As($"packC10({colour})");
+        return _emitter.Apply(ShaderOp.UintBitsToFloat, 'f', 1, word);
 
         Val Field(int component) => Bitwise(ShaderOp.And, Comp(fields, component), Literal((1u << C10Bits) - 1));
     }
@@ -765,7 +706,7 @@ public sealed partial class UsseTranslator
                 {
                     uint[] table = s == 1 ? UsseConstants.F32Bank1 : UsseConstants.F32Bank0;
                     uint raw = op.Num < table.Length ? table[op.Num] : 0;
-                    cs.Add(_emitter.Constant(kind == 'f' ? $"uintBitsToFloat({raw}u)" : kind == 'u' ? $"{raw}u" : $"int({raw}u)", kind, raw, isName: kind == 'u'));
+                    cs.Add(_emitter.Constant(kind, raw, isName: kind == 'u'));
                     constSources.Add(op.Type == DataType.F32 ? ValueSource.Const(BitConverter.UInt32BitsToSingle(raw)) : null);
                 }
                 else
@@ -825,10 +766,10 @@ public sealed partial class UsseTranslator
             if (!GxpProgram.IsFloat(op.Type) && sz < 4)
             {
                 int mask = sz == 1 ? 0xFF : 0xFFFF;
-                index = _emitter.Apply(ShaderOp.And, 'i', 1, index, Literal(mask)).As($"({index} & {mask})");
+                index = _emitter.Apply(ShaderOp.And, 'i', 1, index, Literal(mask));
             }
 
-            return kind == 'u' ? _emitter.Convert(index, 'u').As($"uint({index})") : index;
+            return kind == 'u' ? _emitter.Convert(index, 'u') : index;
         }
 
         int count = BitOperations.PopCount((uint)destMask);
@@ -845,12 +786,11 @@ public sealed partial class UsseTranslator
             {
                 ShaderGenerator.FaceRegisterMode.Back => _emitter.Apply(ShaderOp.Not, 'b', 1, front),
                 ShaderGenerator.FaceRegisterMode.FrontAlways => front,
-                _ => _emitter.Apply(ShaderOp.And, 'b', 1, front, _emitter.Apply(ShaderOp.Greater, 'b', 1, _emitter.RenderInfo(RenderInfoField.FaceCull), Literal(0.5f)))
-                    .As("(gl_FrontFacing && rinfo.face_cull > 0.5)"),
+                _ => _emitter.Apply(ShaderOp.And, 'b', 1, front, _emitter.Apply(ShaderOp.Greater, 'b', 1, _emitter.RenderInfo(RenderInfoField.FaceCull), Literal(0.5f))),
             };
             (Val one, Val zero) = kind switch
             {
-                'f' => (_emitter.Constant("uintBitsToFloat(0x3C003C00u)", 'f', 0x3C003C00, isName: false), Literal(0f)), // half 1.0 in both halves, a normal float32
+                'f' => (_emitter.Constant('f', 0x3C003C00, isName: false), Literal(0f)), // half 1.0 in both halves, a normal float32
                 'i' => (Literal(1), Literal(0)),
                 _ => (Literal(1u), Literal(0u)),
             };
@@ -889,7 +829,7 @@ public sealed partial class UsseTranslator
 
             return ApplyModifiers(_emitter.Compose(pixelComponents, kind), op.Flags);
         }
-        if (op.Bank == Bank.Immediate || (!indexed && BankName(op.Bank) == ""))
+        if (op.Bank == Bank.Immediate || (!indexed && !ShaderEmitterText.IsRegisterBank(op.Bank)))
         {
             if (op.Bank != Bank.Immediate)
             {
@@ -966,7 +906,7 @@ public sealed partial class UsseTranslator
                     break;
                 case DataType.F16:
                     Val halves = _emitter.Apply(ShaderOp.UnpackHalf, 'f', 2, Bits('u', s / 2));
-                    comps.Add(_emitter.Component(halves, s % 2).As($"{halves}.{Comps[s % 2]}"));
+                    comps.Add(_emitter.Component(halves, s % 2));
                     break;
                 case DataType.UInt16:
                     comps.Add(Field('u', 16, s));
@@ -1019,7 +959,6 @@ public sealed partial class UsseTranslator
             if (v.K != 'b')
             {
                 first = _emitter.Apply(ShaderOp.NotEqual, 'b', 1, first, Zero(v.K));
-                first = first.As($"({first})");
             }
 
             _emitter.Assign(_emitter.Predicate(dest.Num), first);
@@ -1030,8 +969,8 @@ public sealed partial class UsseTranslator
             Val first = Comp(v, 0);
             Val word = v.K switch
             {
-                'f' => _emitter.Apply(ShaderOp.FloatBitsToInt, 'i', 1, first).As($"floatBitsToInt({first})"),
-                'u' => _emitter.Convert(first, 'i').As($"int({first})"),
+                'f' => _emitter.Apply(ShaderOp.FloatBitsToInt, 'i', 1, first),
+                'u' => _emitter.Convert(first, 'i'),
                 _ => first,
             };
             // the index registers are 16 bits wide: a 32-bit write keeps only the low half. Compiled programs rely on
@@ -1039,7 +978,7 @@ public sealed partial class UsseTranslator
             // moves the whole word to idx, the upper half being whatever the register held before).
             int sz = GxpProgram.TypeSize(dest.Type);
             int mask = !GxpProgram.IsFloat(dest.Type) && sz == 1 ? 0xFF : 0xFFFF;
-            Val masked = _emitter.Apply(ShaderOp.And, 'i', 1, word, Literal(mask)).As($"({word} & {mask})");
+            Val masked = _emitter.Apply(ShaderOp.And, 'i', 1, word, Literal(mask));
             // only the two index registers (1 and 2) exist: a write to another number changes nothing
             if (dest.Num is not (1 or 2))
             {
@@ -1057,7 +996,7 @@ public sealed partial class UsseTranslator
             bank = IndexedBaseBank(dest.Num);
             dynBase = IndexedBase(dest, off);
         }
-        else if (BankName(bank) == "")
+        else if (!ShaderEmitterText.IsRegisterBank(bank))
         {
             Warnings.Add($"store to unsupported bank {dest.Bank}");
             return;
@@ -1083,7 +1022,7 @@ public sealed partial class UsseTranslator
             return c;
         }
 
-        static Val OneIfTrue(Val c) => new($"({c} ? 1.0 : 0.0)", 'f', 1);
+        Val OneIfTrue(Val c) => _emitter.Apply(ShaderOp.Select, 'f', 1, c, Literal(1f), Literal(0f));
         Val AsF32Bits(Val c) => v.K switch
         {
             'f' => c,
@@ -1164,7 +1103,7 @@ public sealed partial class UsseTranslator
 
                     if (dest.Type == DataType.F16)
                     {
-                        Val t = _emitter.Declare(_emitter.Apply(ShaderOp.UnpackHalf, 'f', 2, _emitter.Apply(ShaderOp.FloatBitsToUint, 'u', 1, w)), Tmp());
+                        Val t = _emitter.Declare(_emitter.Apply(ShaderOp.UnpackHalf, 'f', 2, _emitter.Apply(ShaderOp.FloatBitsToUint, 'u', 1, w)));
                         for (int j = 0; j < 2; j++)
                         {
                             if ((destMask & (1 << (word * 2 + j))) != 0)
@@ -1178,7 +1117,7 @@ public sealed partial class UsseTranslator
                     else if (dest.Type == DataType.C10)
                     {
                         Val kept = _emitter.Compose([.. Enumerable.Range(0, C10PerWord).Select(component => UnpackC10(w, component))], 'f');
-                        Val t = _emitter.Declare(kept.As($"unpackC10({w})"), Tmp());
+                        Val t = _emitter.Declare(kept);
                         for (int j = 0; j < C10PerWord; j++)
                         {
                             if ((destMask & (1 << (word * C10PerWord + j))) != 0)
@@ -1191,7 +1130,7 @@ public sealed partial class UsseTranslator
                     }
                     else
                     {
-                        Val t = _emitter.Declare(_emitter.Apply(ShaderOp.FloatBitsToUint, 'u', 1, w), Tmp());
+                        Val t = _emitter.Declare(_emitter.Apply(ShaderOp.FloatBitsToUint, 'u', 1, w));
                         for (int j = 0; j < n; j++)
                         {
                             if ((destMask & (1 << (word * n + j))) == 0)
@@ -1334,7 +1273,7 @@ public sealed partial class UsseTranslator
         }
         // a secondary program reads the pixel-position registers too (Killzone Mercenary's luminance pass takes the tile
         // from G43 there): they stay global registers; the others keep the secondary-attribute mapping
-        bool pixelRegister = r.Bank == Bank.Global && !_program.IsVertex && GlobalRegisters.PixelPositionValue(r.Num) != null
+        bool pixelRegister = r.Bank == Bank.Global && !_program.IsVertex && GlobalRegisters.HasPixelPosition(r.Num)
             && ShaderGenerator.PixelPositionRegisters;
         if (r.Bank != Bank.FpInternal && r.Bank != Bank.FpConstant && r.Bank != Bank.Immediate && SecondProgram && !pixelRegister)
         {

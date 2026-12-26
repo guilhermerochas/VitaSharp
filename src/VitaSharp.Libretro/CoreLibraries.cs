@@ -1,18 +1,21 @@
 using SQLitePCL;
 using System.Runtime.InteropServices;
+using VitaSharp.Core.Media;
 using VitaSharp.Core.Util;
-using VitaSharp.Renderer.Vulkan;
 
 namespace VitaSharp.Libretro;
 
-/// <summary>The core's native libraries. SQLite and shaderc are inside the core when it was built so (build/Sqlite.targets,
-/// build/Shaderc.targets). The others are next to the core: .NET looks for them next to the program, which is the frontend.
-/// (shaderc has its own search: <see cref="ShadercLoader.LibraryFolder"/>.)</summary>
+/// <summary>The core's native libraries. SQLite is inside the core when it was built so (build/Sqlite.targets), and FFmpeg's
+/// decoders too (build/FFmpegInside.targets). The others are next to the core: .NET looks for them next to the program, which
+/// is the frontend.</summary>
 internal static class CoreLibraries
 {
     private static volatile string? s_folder;
     private static bool s_installed;
     private static bool s_sqliteNextToCore;
+
+    /// <summary>Where OpenAL came from, "" when there is none; null before the microphone asks for it.</summary>
+    private static volatile string? s_openAl;
 
     /// <summary>SQLite is linked into this library: .NET calls it directly and asks no resolver.</summary>
     private static bool SqliteInside => AppContext.TryGetSwitch("VitaSharp.Libretro.SqliteInside", out bool inside) && inside;
@@ -33,10 +36,10 @@ internal static class CoreLibraries
         }
     }
 
-    /// <summary>shaderc is looked for in the core's own library first, <paramref name="core"/> (0: unknown).</summary>
+    /// <summary>FFmpeg is looked for in the core's own library first, <paramref name="core"/> (0: unknown).</summary>
     public static void LookInside(nint core)
     {
-        ShadercLoader.Inside = core == 0 ? null : name => NativeLibrary.TryGetExport(core, name, out nint address) ? address : 0;
+        FFmpegLoader.Inside = core == 0 ? null : name => NativeLibrary.TryGetExport(core, name, out nint address) ? address : 0;
     }
 
     /// <summary>The library <paramref name="name"/> in the folder; 0 when it is not there, which lets .NET's own search
@@ -52,6 +55,7 @@ internal static class CoreLibraries
     public static Func<string, nint>? OpenAl()
     {
         nint library = Load(OperatingSystem.IsWindows() ? "soft_oal" : "openal");
+        string origin = library != 0 ? NextToCore : TheSystem;
         foreach (string name in OpenAlNames())
         {
             if (library != 0 || NativeLibrary.TryLoad(name, out library))
@@ -60,6 +64,7 @@ internal static class CoreLibraries
             }
         }
 
+        s_openAl = library == 0 ? "" : origin;
         return library == 0 ? null : name => NativeLibrary.TryGetExport(library, name, out nint function) ? function : 0;
     }
 
@@ -75,22 +80,50 @@ internal static class CoreLibraries
             : ["libopenal.so.1"];
     }
 
-    /// <summary>One log line for each library: its version and where it came from.</summary>
+    /// <summary>The log line of the library that every game uses: its version and where it came from.</summary>
     public static void LogOrigins()
     {
-        Log.Info(Describe("SQLite", SqliteVersion, static () => SqliteInside ? "inside the core" : s_sqliteNextToCore ? "next to the core" : "the system"));
-        Log.Info(Describe("shaderc", ShadercVersion, static () => ShadercOrigin(ShadercLoader.LoadedFrom)));
+        Log.Info(DescribeSqlite());
     }
 
-    /// <summary>Where the shaderc of <see cref="ShadercLoader.LoadedFrom"/> is.</summary>
-    internal static string ShadercOrigin(string loadedFrom)
+    /// <summary>The capture's lines, for every library: FFmpeg and OpenAL, which only some games use, are not loaded for
+    /// this.</summary>
+    public static IEnumerable<string> CaptureLines()
     {
-        if (loadedFrom == ShadercLoader.InsideVitaSharp)
+        yield return DescribeSqlite()[LogPrefix.Length..];
+        yield return "library: FFmpeg" + (FFmpegLoader.Loaded is { } ffmpeg ? $" {ffmpeg.Version}, from {FFmpegOrigin(ffmpeg.Folder)}" : Absent(FFmpegLoader.WasAskedFor));
+        yield return "library: OpenAL" + (s_openAl is { Length: > 0 } openAl ? $", from {openAl}" : Absent(s_openAl != null));
+    }
+
+    private const string LogPrefix = "libretro: ", InsideCore = "inside the core", NextToCore = "next to the core", TheSystem = "the system";
+
+    private static string Absent(bool askedFor) => askedFor ? ", missing" : ", not asked for yet";
+
+    private static string DescribeSqlite()
+    {
+        return Describe("SQLite", SqliteVersion, static () => SqliteInside ? InsideCore : s_sqliteNextToCore ? NextToCore : TheSystem);
+    }
+
+    /// <summary>Where the FFmpeg of <paramref name="folder"/> (<see cref="FFmpegLoader.Loaded"/>) is, without the path.</summary>
+    internal static string FFmpegOrigin(string folder)
+    {
+        if (folder == FFmpegLoader.InsideVitaSharp)
         {
-            return "inside the core";
+            return InsideCore;
         }
 
-        return Path.GetDirectoryName(loadedFrom) is { Length: > 0 } folder && folder == s_folder ? "next to the core" : "the system";
+        if (folder.Length > 0 && folder == Environment.GetEnvironmentVariable(EnvVars.Ffmpeg))
+        {
+            return EnvVars.Ffmpeg;
+        }
+
+        if (s_folder is { } core && (folder == core || folder == Path.Combine(core, "ffmpeg")))
+        {
+            return NextToCore;
+        }
+
+        string program = AppContext.BaseDirectory;
+        return folder == program || folder == Path.Combine(program, "ffmpeg") ? "next to the program" : TheSystem;
     }
 
     /// <summary>The line of a library. <paramref name="version"/> loads it: only then <paramref name="origin"/> knows.</summary>
@@ -99,11 +132,11 @@ internal static class CoreLibraries
         try
         {
             string loaded = version();
-            return $"libretro: library: {name} {loaded}, from {origin()}";
+            return $"{LogPrefix}library: {name} {loaded}, from {origin()}";
         }
         catch (Exception e) when (e is DllNotFoundException or FileNotFoundException or BadImageFormatException or EntryPointNotFoundException)
         {
-            return $"libretro: library: {name}, missing";
+            return $"{LogPrefix}library: {name}, missing";
         }
     }
 
@@ -111,14 +144,5 @@ internal static class CoreLibraries
     {
         ISQLite3Provider sqlite = new SQLite3Provider_e_sqlite3();
         return sqlite.sqlite3_libversion().utf8_to_string();
-    }
-
-    /// <summary>shaderc has no version of its own to ask for: the newest SPIR-V it writes.</summary>
-    private static unsafe string ShadercVersion()
-    {
-        uint version;
-        uint revision;
-        ShadercLoader.Load().GetSpvVersion(&version, &revision);
-        return $"(SPIR-V {version >> 16}.{(version >> 8) & 0xFF} revision {revision})";
     }
 }

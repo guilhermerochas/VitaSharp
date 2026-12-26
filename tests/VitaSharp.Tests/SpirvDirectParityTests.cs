@@ -12,26 +12,23 @@ using VitaSharp.Renderer.Vulkan;
 namespace VitaSharp.Tests;
 
 /// <summary>
-/// The SPIR-V the translator writes itself (<see cref="SpirvEmitter"/>) draws the same pixels as the GLSL of the same
-/// program through shaderc. The programs are single random instructions over the interpolated texture coordinate, taken
-/// until every operation the emitter covers is in one that writes the colour output.
+/// The SPIR-V the translator writes itself (<see cref="SpirvEmitter"/>) draws the same pixels as the module glslang wrote
+/// for the same program (<see cref="FrozenShaders"/>, or still shaderc in some families). The programs here are single
+/// instructions over the interpolated texture coordinate, once taken at random until every operation the emitter covers
+/// was in one that writes the colour output, and since then the list of base.programs.tsv.
 /// </summary>
 [Collection("guest")]
 public sealed partial class SpirvDirectParityTests(GuestMemoryFixture fx)
 {
-    /// <summary>GLSL of the operations that have to be drawn.</summary>
+    /// <summary>The operations that have to be in the programs.</summary>
     private static readonly string[] s_operations =
     [
-        "fma(", "dot(", "(1.0 / ", "inversesqrt(", "log2(", "exp2(", "fract(", "floor(", "min(", "max(", "dFdx(", "dFdy(", "abs(", "(-",
-        " + ", " - ", " * ", "packHalf2x16(", "unpackHalf2x16(", "bitfieldExtract(", "bitfieldInsert(", "round(clamp(",
+        "Fma", "Dot", "FDiv", "InverseSqrt", "Log2", "Exp2", "Fract", "Floor", "FMin", "FMax", "DPdx", "DPdy", "FAbs", "FNegate",
+        "FAdd", "FSub", "FMul", "PackHalf2x16", "UnpackHalf2x16", "BitFieldUExtract", "BitFieldInsert", "Round", "FClamp",
     ];
 
     private static readonly UsseOp[] s_instructions =
         [UsseOp.VMAD2, UsseOp.V32NMAD, UsseOp.V16NMAD, UsseOp.VMAD, UsseOp.VDP, UsseOp.VDUAL, UsseOp.VCOMP, UsseOp.VMOV, UsseOp.VPCK];
-
-    /// <summary>V32NMAD, the fraction of pa0-pa3: one operand twice, which random words do not give.</summary>
-    private static readonly ulong s_fraction = UsseEncoding.Encode("00001pppsrrydcbawwwwneeeemmoiittkkllffffffzzzzzzzggghhhhhhjjjjjj",
-        ('s', 1), ('r', 1), ('c', 1), ('i', 1), ('z', 8) /* XYZW */, ('w', 4) /* XYZW */, ('e', 15), ('t', 2), ('k', 2), ('l', 2), ('g', 2));
 
     private static readonly ShaderGenerator.DeviceOptions s_options =
         new(true, false, ShaderGenerator.FarPlaneClip.ClipDistance, true, true, false, false, false, false);
@@ -71,75 +68,135 @@ public sealed partial class SpirvDirectParityTests(GuestMemoryFixture fx)
 
     private const ushort UniformBuffer = 4;
 
-    private static List<(ulong Code, GeneratedShader Shader)> CoveredPrograms(out HashSet<string> seen)
+    private const string DefinedPixels = "defined", UndefinedPixels = "reads o[]";
+
+    /// <summary>A program of a frozen list.</summary>
+    /// <param name="Defined">its pixels do not depend on what the driver leaves in an uninitialised variable</param>
+    private sealed record FrozenProgram(string Name, bool Defined, ulong[] Code);
+
+    private static readonly FrozenProgram[] s_basePrograms = FrozenPrograms("base"), s_aluPrograms = FrozenPrograms("alu");
+
+    /// <summary>The instruction words of the programs of a family, from family.programs.tsv: what is tested does not depend
+    /// on what the translator writes today.</summary>
+    private static FrozenProgram[] FrozenPrograms(string family)
     {
-        var programs = new List<(ulong, GeneratedShader)>();
-        seen = new HashSet<string>(StringComparer.Ordinal);
-        var random = new Random(20261217);
-        for (int n = 0; n < 60_000; n++)
+        string[] lines = File.ReadAllLines(Path.Combine(FrozenShaders.Folder, family + ".programs.tsv"));
+        Assert.Equal("case\tpixels\twords", lines[0]);
+        return [.. lines.Skip(1).Select(line =>
         {
-            // opcodes 0 to 8, no predicate
-            ulong code = n == 0 ? s_fraction : ((ulong)random.Next(0, 9) << 59) | (uint)random.Next() | ((ulong)(uint)random.Next(1 << 24) << 32);
-            UsseOp op = UsseDecoder.Decode(code).Op;
-            if (!s_instructions.Contains(op))
-            {
-                continue;
-            }
+            string[] cells = line.Split('\t');
+            Assert.True(cells.Length == 3 && cells[1] is DefinedPixels or UndefinedPixels, line);
+            ulong[] code = [.. cells[2].Split(' ').Select(word => ulong.Parse(word, NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture))];
+            return new FrozenProgram(cells[0], cells[1] == DefinedPixels, code);
+        })];
+    }
 
-            GeneratedShader shader;
-            try
-            {
-                shader = ShaderGenerator.Generate(new GxpProgram(FragmentGxp(code), 0x81000000), new ShaderHints([], [], 0, false, 0), s_options, spirvDirect: true);
-            }
-            catch (Exception e) when (e is not OutOfMemoryException)
-            {
-                continue;
-            }
+    private static GeneratedShader BaseShader(FrozenProgram program) => Direct(FragmentGxp(program.Code[0]), new ShaderHints([], [], 0, false, 0), s_options);
 
-            string body = shader.Glsl[(shader.Glsl.IndexOf("// 0: ", StringComparison.Ordinal) + 1)..];
-            if (shader.Spirv == null || !body.Contains("pa[0].", StringComparison.Ordinal) || !body.Split('\n').Any(line => line.TrimStart().StartsWith("pa[0].", StringComparison.Ordinal)))
+    /// <summary>How often a module has each operation that calculates a value, by name ("FMul") and by name and result
+    /// ("FMul f4").</summary>
+    private static Dictionary<string, int> Operations(byte[] module)
+    {
+        var types = new Dictionary<uint, string>();
+        var operations = new Dictionary<string, int>(StringComparer.Ordinal);
+        ReadOnlySpan<uint> words = System.Runtime.InteropServices.MemoryMarshal.Cast<byte, uint>(module);
+        for (int at = 5; at < words.Length; at += (int)(words[at] >> 16))
+        {
+            var op = (SpirvOp)(words[at] & 0xFFFF);
+            switch (op)
             {
-                continue;
-            }
-
-            bool adds = seen.Add(op.ToString());
-            foreach (string operation in s_operations)
-            {
-                if (body.Contains(operation, StringComparison.Ordinal))
-                {
-                    adds |= seen.Add(operation);
-                    adds |= seen.Add($"{op} {operation}");
-                }
-            }
-
-            if (adds)
-            {
-                programs.Add((code, shader));
+                case SpirvOp.TypeBool:
+                    types[words[at + 1]] = "b1";
+                    break;
+                case SpirvOp.TypeInt:
+                    types[words[at + 1]] = words[at + 3] == 0 ? "u1" : "i1";
+                    break;
+                case SpirvOp.TypeFloat:
+                    types[words[at + 1]] = "f1";
+                    break;
+                case SpirvOp.TypeVector:
+                    types[words[at + 1]] = types[words[at + 2]][..1] + words[at + 3];
+                    break;
+                case SpirvOp.ExtInst:
+                case >= SpirvOp.ConvertFToU and <= SpirvOp.DPdy:
+                    string name = op == SpirvOp.ExtInst ? ((GlslStd450)words[at + 4]).ToString() : op.ToString();
+                    operations[name] = operations.GetValueOrDefault(name) + 1;
+                    string typed = $"{name} {types[words[at + 1]]}";
+                    operations[typed] = operations.GetValueOrDefault(typed) + 1;
+                    break;
             }
         }
 
-        return programs;
+        return operations;
+    }
+
+    /// <summary>The operations a module has more often than the one of the program without the instruction under test: what
+    /// every program calculates (its inputs, its output) proves nothing about the instruction.</summary>
+    private static string[] AddedOperations(byte[] module, byte[] without)
+    {
+        Dictionary<string, int> always = Operations(without);
+        return [.. Operations(module).Where(operation => operation.Value > always.GetValueOrDefault(operation.Key)).Select(operation => operation.Key)];
+    }
+
+    private static void AssertCovered(IEnumerable<string> needed, HashSet<string> seen)
+    {
+        string[] missing = [.. needed.Where(one => !seen.Contains(one))];
+        Assert.True(missing.Length == 0, "not in any program: " + string.Join(", ", missing));
+    }
+
+    /// <summary>Every instruction and operation is in a program of its own list, and in one whose pixels are compared: Log2 and
+    /// FMax only in the other arithmetic, the single instructions that have them read o[].</summary>
+    [Fact]
+    public void TheFrozenProgramsStillCoverEveryOperation()
+    {
+        byte[] empty = Direct(FlowGxp([]), new ShaderHints([], [], 0, false, 0), s_options).Spirv!;
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var drawn = new HashSet<string>(StringComparer.Ordinal);
+        foreach (FrozenProgram program in s_basePrograms)
+        {
+            string[] added = [UsseDecoder.Decode(program.Code[0]).Op.ToString(), .. AddedOperations(BaseShader(program).Spirv!, empty)];
+            seen.UnionWith(added);
+            if (program.Defined)
+            {
+                drawn.UnionWith(added);
+            }
+        }
+
+        string[] needed = [.. s_instructions.Select(op => op.ToString()), .. s_operations];
+        AssertCovered(needed, seen);
+
+        seen.Clear();
+        foreach (FrozenProgram program in s_aluPrograms)
+        {
+            seen.Add(program.Name[..program.Name.IndexOf(" #", StringComparison.Ordinal)]);
+            string[] added = AddedOperations(AluShader(program.Code).Spirv!, AluShader([.. program.Code[..4], program.Code[5]]).Spirv!);
+            seen.UnionWith(added);
+            Assert.True(program.Defined, program.Name); // every one is drawn and compared
+            drawn.UnionWith(added);
+        }
+
+        AssertCovered(s_testedInstructions.Concat(s_testedOperations), seen);
+        AssertCovered(needed, drawn);
+    }
+
+    /// <summary>The instruction that shows a result calculates too: it only counts where the one under test adds some.</summary>
+    [Fact]
+    public void WhatEveryProgramCalculatesCoversNothing()
+    {
+        GeneratedShader shown = AluShader([ShowBytes(Result)]);
+        Assert.NotEmpty(Operations(shown.Spirv!));
+        Assert.Empty(AddedOperations(shown.Spirv!, shown.Spirv!));
     }
 
     [Fact]
     public void EveryCoveredOperationIsWrittenAsValidSpirv()
     {
-        List<(ulong Code, GeneratedShader Shader)> programs = CoveredPrograms(out HashSet<string> seen);
-        string[] missing = [.. s_instructions.Select(op => op.ToString()).Concat(s_operations).Where(needed => !seen.Contains(needed))];
-        Assert.True(missing.Length == 0, "not in any program: " + string.Join(", ", missing));
-        GeneratedShader vertex = ShaderGenerator.Generate(new GxpProgram(RendererTextureTests.VertexGxp(), 0x81000000), new ShaderHints([], [(0, 4, 9)], 0, false, 0), s_options, spirvDirect: true);
-        Assert.True(vertex.Spirv != null, vertex.GlslReason);
-        string? validator = Validator();
-        foreach ((ulong code, GeneratedShader shader) in programs.Append((0ul, vertex)))
+        foreach (FrozenProgram program in s_basePrograms)
         {
-            byte[] module = shader.Spirv!;
-            Assert.Equal(0x07230203u, BinaryPrimitives.ReadUInt32LittleEndian(module));
-            if (validator != null)
-            {
-                string error = Validate(validator, module);
-                Assert.True(error.Length == 0, $"{code:X16}: {error}\n{shader.Glsl}");
-            }
+            AssertValid(BaseShader(program), program.Name);
         }
+
+        AssertValid(Direct(RendererTextureTests.VertexGxp(), new ShaderHints([], [(0, 4, 9)], 0, false, 0), s_options), "vertex program");
     }
 
     /// <summary>Uniform words read with and without the check of the buffer's length.</summary>
@@ -150,85 +207,139 @@ public sealed partial class SpirvDirectParityTests(GuestMemoryFixture fx)
     {
         GxpProgram program = new(UniformFragmentGxp(), 0x81000000);
         GeneratedShader shader = ShaderGenerator.Generate(program, new ShaderHints([], [], 0, false, 0), s_options with { UncheckedUniformLoads = uncheckedLoads }, spirvDirect: true);
-        Assert.Contains(uncheckedLoads ? "sa[0].x = uintBitsToFloat(ub[0]);" : "sa[0].x = fetchMemory(0);", shader.Glsl);
-        Assert.True(shader.Spirv != null, shader.GlslReason);
-        if (Validator() is { } validator)
-        {
-            Assert.Equal("", Validate(validator, shader.Spirv!));
-        }
+        AssertValid(shader);
+        Assert.Equal(!uncheckedLoads, Opcodes(shader.Spirv!).Contains((uint)SpirvOp.ArrayLength));
     }
 
-    /// <summary>What is not covered keeps the GLSL and says why; without the option there is neither.</summary>
+    /// <summary>What has no module (the relaxed half precision) says why; a translation that was not asked for one has neither.
+    /// The read of three coordinates without symbols is a cube read with a module.</summary>
     [Fact]
-    public void AnythingElseStaysGlslWithItsReason()
+    public void AnythingElseHasNoModuleAndSaysWhy()
     {
-        // three coordinates into a 2D texture: GLSL has no such read
+        const uint Cube = 3;
+        // three coordinates and no name
         GxpProgram sampling = new(TextureReadPrograms.Fragment([TextureReadPrograms.Smp(dimensions: 3)], halves: false), 0x81000000);
         ShaderHints hints = TextureReadPrograms.Hints((uint)TexBase.U8U8U8U8);
         GeneratedShader direct = ShaderGenerator.Generate(sampling, hints, s_options, spirvDirect: true);
-        Assert.Null(direct.Spirv);
-        Assert.Equal("instruction SMP", direct.GlslReason);
+        AssertValid(direct);
+        Assert.Null(direct.NoModuleReason);
+        Assert.Empty(direct.Warnings);
+        SpirvReader cube = Reader(direct);
+        Assert.Equal(Cube, Assert.Single(cube.Find(SpirvOp.TypeImage)).Operands[1]); // its dimensionality
+        SpirvInstruction read = Assert.Single(cube.Find(SpirvOp.ImageSampleImplicitLod));
+        Assert.Equal("float3", cube.TypeName(cube.Definition(read.Operands[1]).Type));
         GeneratedShader plain = ShaderGenerator.Generate(sampling, hints, s_options);
-        Assert.Null(plain.GlslReason);
-        Assert.Equal(plain.Glsl, direct.Glsl);
-        Assert.NotEqual(VulkanRenderer.CompilerKey(0, false), VulkanRenderer.CompilerKey(0, true));
+        Assert.Null(plain.Spirv);
+        Assert.Null(plain.NoModuleReason);
+
+        GxpProgram halves = new(TextureReadPrograms.Fragment([TextureReadPrograms.Smp()], halves: true), 0x81000000);
+        ShaderGenerator.DeviceOptions relaxed = s_options with { RelaxHalfPrecision = true };
+        GeneratedShader kept = ShaderGenerator.Generate(halves, hints, relaxed, spirvDirect: true);
+        Assert.Null(kept.Spirv);
+        Assert.Equal("half precision", kept.NoModuleReason);
+        GeneratedShader plainHalves = ShaderGenerator.Generate(halves, hints, relaxed);
+        Assert.Null(plainHalves.NoModuleReason);
+    }
+
+    /// <summary>The part of the shader pack's key that says what wrote the module: the value that the direct path has always had,
+    /// so that the packs players have stay valid, and never one of the modules compiled from GLSL (bit 8 clear).</summary>
+    [Fact]
+    public void TheShaderPacksOfTheDirectPathStayValid()
+    {
+        Assert.Equal([0x100u, 0x101u, 0x102u], BuiltinShaders.Levels.Select(VulkanRenderer.CompilerKey));
+        // the level is no longer a choice: the one that was the default stays in use
+        Assert.Equal(0x100u, VulkanRenderer.CompilerKey(BuiltinShaders.UsedLevel));
+        Assert.Equal("--shaderc-opt=fast", RetiredShaderSwitches.OptionNote(["--vulkan", "--shaderc-opt=fast"])?.Split(' ')[0]);
+        Assert.Null(RetiredShaderSwitches.OptionNote(["--vulkan", "--shaderc-optimum=1"]));
     }
 
     /// <summary>
-    /// The programs whose pixels are defined: a fragment program's output registers start uncleared (they may hold the
-    /// word an earlier program left in the tile, ShaderGenerator), so a program that reads one it never wrote draws
-    /// whatever the driver leaves in an uninitialised variable, which differs between two pipelines on MoltenVK.
+    /// Whether the code of a module of ours names the output bank. The pixels of such a program are not defined: a fragment
+    /// program's output registers start uncleared (they may hold the word an earlier program left in the tile,
+    /// ShaderGenerator), so a program that reads one it never wrote draws whatever the driver leaves in an uninitialised
+    /// variable, which differs between two pipelines on MoltenVK.
     /// </summary>
-    private static List<(ulong Code, GeneratedShader Shader)> DefinedPrograms(List<(ulong Code, GeneratedShader Shader)> programs)
+    private static bool NamesTheOutputBank(byte[] module)
     {
-        return programs.FindAll(program => !ReadsTheOutputBank(program.Shader));
-    }
+        const int OutputBank = 3; // the private variables are the banks: pa, sa, r, o, the internal ones
+        var banks = new List<uint>();
+        ReadOnlySpan<uint> words = System.Runtime.InteropServices.MemoryMarshal.Cast<byte, uint>(module);
+        for (int at = 5; at < words.Length; at += (int)(words[at] >> 16))
+        {
+            switch ((SpirvOp)(words[at] & 0xFFFF))
+            {
+                case SpirvOp.Variable when words[at + 3] == (uint)SpirvStorage.Private:
+                    banks.Add(words[at + 2]);
+                    break;
+                case SpirvOp.AccessChain when words[at + 3] == banks[OutputBank]:
+                    return true;
+            }
+        }
 
-    private static bool ReadsTheOutputBank(GeneratedShader shader)
-    {
-        string body = shader.Glsl[(shader.Glsl.IndexOf("// 0: ", StringComparison.Ordinal) + 1)..];
-        return s_outputBankRead.IsMatch(body);
+        return false;
     }
-
-    private static readonly Regex s_outputBankRead = new(@"(?<![A-Za-z0-9_])o\[", RegexOptions.CultureInvariant);
 
     [Fact]
     public void ThePixelComparisonLeavesOutTheProgramsThatReadUnwrittenOutputs()
     {
-        List<(ulong Code, GeneratedShader Shader)> programs = CoveredPrograms(out _);
-        List<(ulong Code, GeneratedShader Shader)> defined = DefinedPrograms(programs);
-        int reading = programs.Count(program => ReadsTheOutputBank(program.Shader));
-        Assert.True(reading > 0, "no covered program reads the output bank: the case is gone");
-        Assert.Equal(programs.Count - reading, defined.Count);
-        Assert.DoesNotContain(defined, program => ReadsTheOutputBank(program.Shader));
+        Assert.Contains(s_basePrograms, program => !program.Defined);
+        foreach (FrozenProgram program in s_basePrograms)
+        {
+            Assert.True(program.Defined != NamesTheOutputBank(BaseShader(program).Spirv!), $"{program.Name}: {(program.Defined ? "compared, but it names" : "left out, but it does not name")} the output bank");
+        }
+
         // the programs the macOS run saw drawing other pixels read o[] (CI 50212789350, 50214124549)
         foreach (ulong code in new ulong[] { 0x28722AF650499056, 0x20934E5A50346883, 0x3010024A70389803, 0x0841BF1640323F65 })
         {
-            (ulong Code, GeneratedShader Shader) program = programs.Find(candidate => candidate.Code == code);
-            if (program.Shader != null)
-            {
-                Assert.True(ReadsTheOutputBank(program.Shader), $"{code:X16} does not read the output bank");
-                Assert.DoesNotContain(defined, candidate => candidate.Code == code);
-            }
+            Assert.DoesNotContain(s_basePrograms, program => program.Defined && program.Code[0] == code);
         }
     }
 
+    private const string BaseScene = "one instruction", UniformCase = "uniform words";
+
+    /// <summary>The programs whose frozen modules are the family "base".</summary>
+    internal static FrozenShaders.Case[] BaseCases =>
+    [
+        .. s_basePrograms.Where(program => program.Defined).Select(program => new FrozenShaders.Case(BaseScene, program.Name, FragmentGxp(program.Code[0]))),
+        new(BaseScene, UniformCase, UniformFragmentGxp()),
+        new(BaseScene, FrozenShaders.VertexCase, RendererTextureTests.VertexGxp()),
+    ];
+
     [SoftwareVulkanFact]
-    public void TheDirectModulesDrawThePixelsOfTheGlsl()
+    [Trait("ShaderReference", "base")]
+    public void TheSingleInstructionsDrawThePixelsOfTheFrozenModules()
     {
         using IDisposable driver = SoftwareVulkan.Use();
-        ulong[] codes = [.. DefinedPrograms(CoveredPrograms(out _)).Select(program => program.Code)];
-        Assert.NotEmpty(codes);
-        Drawing[] drawings = [.. codes.Select(code => Drawing.Of(FragmentGxp(code))), Drawing.Of(UniformFragmentGxp())];
-        List<byte[]> glsl = Render(drawings, direct: false, out string glslReport), spirv = Render(drawings, direct: true, out string directReport);
-        Assert.Contains("shader path: glsl;", glslReport);
-        AssertDirect(directReport, drawings.Length + 1); // the programs and their vertex program
-        string[] different = [.. codes.Where((_, i) => !glsl[i].SequenceEqual(spirv[i])).Select(code => $"{UsseDecoder.Decode(code).Op} {code:X16}")];
-        Assert.True(glsl[^1].SequenceEqual(spirv[^1]), "the uniform program draws other pixels");
-        Assert.True(glsl[^1].Distinct().Count() > 2, "the uniform program draws one colour: its uniforms were not read");
-        Assert.True(different.Length == 0, $"{different.Length} of {codes.Length} programs draw other pixels: {string.Join(", ", different)}");
-        int pictures = glsl.Select(image => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(image))).Distinct().Count();
-        Assert.True(pictures > codes.Length / 4, $"only {pictures} different pictures in {codes.Length} programs");
+        FrozenShaders.Case[] programs = [.. BaseCases.Where(one => one.Name != FrozenShaders.VertexCase)];
+        FrozenShaders.Scene scene = FrozenShaders.Load("base").SceneOf(BaseScene, BaseCases, s_options, FrozenShaders.RecordsNow ? FrozenShaders.Compile : null);
+        (List<byte[]> frozen, List<byte[]> spirv) = RenderBoth([.. programs.Select(one => Drawing.Of(one.Gxp))], scene);
+        Assert.Empty(scene.Problems());
+        Assert.Equal(UniformCase, programs[^1].Name);
+        Assert.True(frozen[^1].Distinct().Count() > 2, "the uniform program draws one colour: its uniforms were not read");
+        string[] different = [.. programs.Where((_, i) => !frozen[i].SequenceEqual(spirv[i])).Select(one => one.Name)];
+        Assert.True(different.Length == 0, $"{different.Length} of {programs.Length} programs draw other pixels: {string.Join(", ", different)}");
+        int pictures = frozen.Select(image => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(image))).Distinct().Count();
+        Assert.True(pictures > (programs.Length - 1) / 4, $"only {pictures} different pictures in {programs.Length} programs");
+        scene.Keep();
+    }
+
+    /// <summary>The comparison sees a module in the place of another in these families too (<see cref="TheModuleOfAnotherCaseDrawsOtherPixels"/>).</summary>
+    [SoftwareVulkanTheory]
+    [InlineData("base", BaseScene)]
+    [InlineData("alu", AluScene)]
+    public void TheModuleOfAnotherInstructionDrawsOtherPixels(string family, string sceneName)
+    {
+        using IDisposable driver = SoftwareVulkan.Use();
+        string[] names = family == "base" ? [s_basePrograms[0].Name, s_basePrograms.Last(program => program.Defined).Name, UniformCase] : ["VBW 2 #1", "VBW 4 #1", "I32MAD #1"];
+        FrozenShaders.Case[] all = family == "base" ? BaseCases : AluCases;
+        FrozenShaders.Case[] programs = [.. names.Select(name => all.Single(one => one.Scene == sceneName && one.Name == name))];
+        var swapped = FrozenShaders.Load(family);
+        swapped.Swap(sceneName, names[0], names[2]);
+        FrozenShaders.Case[] cases = [.. programs, new(sceneName, FrozenShaders.VertexCase, RendererTextureTests.VertexGxp())];
+        FrozenShaders.Scene scene = swapped.SceneOf(sceneName, cases, s_options, compile: null);
+        (List<byte[]> frozen, List<byte[]> spirv) = RenderBoth([.. programs.Select(one => Drawing.Of(one.Gxp))], scene);
+        Assert.DoesNotContain(scene.Problems(), problem => !problem.StartsWith("left over", StringComparison.Ordinal)); // the cases not drawn here
+        Assert.Equal([names[0], names[2]], names.Where((_, i) => !frozen[i].SequenceEqual(spirv[i])));
     }
 
     /// <summary>One scene: a triangle over the whole surface whose position is also its texture coordinate 0.</summary>
@@ -239,22 +350,22 @@ public sealed partial class SpirvDirectParityTests(GuestMemoryFixture fx)
     }
 
     /// <summary>The renderer took at least <paramref name="shaders"/> shaders from the translator's own SPIR-V (the scenes
-    /// have others: the workload's own programs), and these needed GLSL.</summary>
-    private static void AssertDirect(string report, int shaders, string byGlsl = "0 by GLSL")
+    /// have others: the workload's own programs), and these have no module.</summary>
+    private static void AssertDirect(string report, int shaders, string refused = "0 not translated")
     {
-        Match path = Regex.Match(report, @"shader path: direct \((\d+) direct, (\d+ by GLSL[^)]*)\)");
-        Assert.True(path.Success && int.Parse(path.Groups[1].Value, CultureInfo.InvariantCulture) >= shaders && path.Groups[2].Value == byGlsl, path.Success ? path.Value : report);
+        Match path = Regex.Match(report, @"shader path: direct \((\d+) direct, (\d+ not translated[^)]*)\)");
+        Assert.True(path.Success && int.Parse(path.Groups[1].Value, CultureInfo.InvariantCulture) >= shaders && path.Groups[2].Value == refused, path.Success ? path.Value : report);
     }
 
-    /// <summary>Draws and presents one frame of <see cref="Render(byte[][], bool, out string, string, float, DrawFrame?)"/>.</summary>
+    /// <summary>Draws and presents one frame of <see cref="Render(byte[][], out string, string, float, DrawFrame?)"/>.</summary>
     private delegate void DrawFrame(HleHarness harness, RendererTextureTests.Workload workload, Gxm gxm, uint[] programs, int index, uint triangle, uint texture);
 
     /// <summary>Draws every scene of <paramref name="drawings"/>, one frame each.</summary>
     /// <param name="adjust">changes the generator options of the device</param>
     /// <param name="reference">the frozen modules to draw with instead of the renderer's own</param>
-    private List<byte[]> Render(Drawing[] drawings, bool direct, out string report, string gpuQuirks = "",
+    private List<byte[]> Render(Drawing[] drawings, out string report, string gpuQuirks = "",
         Func<ShaderGenerator.DeviceOptions, ShaderGenerator.DeviceOptions>? adjust = null, FrozenShaders.Scene? reference = null) =>
-        RenderFrames(direct, out report, gpuQuirks, drawings.Length, (harness, workload, gxm) =>
+        RenderFrames(out report, gpuQuirks, drawings.Length, (harness, workload, gxm) =>
         {
             uint passThrough = workload.Vp;
             var textures = new Dictionary<(TexBase, bool), uint>();
@@ -277,20 +388,32 @@ public sealed partial class SpirvDirectParityTests(GuestMemoryFixture fx)
     /// the modules and neither with a GLSL compiler (but for a recording).</summary>
     private (List<byte[]> Frozen, List<byte[]> Direct) RenderBoth(Drawing[] drawings, FrozenShaders.Scene scene, string gpuQuirks = "")
     {
-        List<byte[]> frozen = Render(drawings, direct: true, out string frozenReport, gpuQuirks, scene.Pin, scene);
-        List<byte[]> spirv = Render(drawings, direct: true, out string report, gpuQuirks, scene.Pin);
+        List<byte[]> frozen = Render(drawings, out string frozenReport, gpuQuirks, scene.Pin, scene);
+        List<byte[]> spirv = Render(drawings, out string report, gpuQuirks, scene.Pin);
         int shaders = drawings.Select(drawing => drawing.Gxp).Distinct().Count() + 1; // the programs and their vertex program
         AssertDirect(frozenReport, shaders);
         AssertDirect(report, shaders);
         return (frozen, spirv);
     }
 
+    /// <summary>The same for fragment programs created before the first frame. The shaders of both sides are counted exactly:
+    /// the programs, their vertex program and the four of the workload (texture reads).</summary>
+    private (List<byte[]> Frozen, List<byte[]> Direct) RenderProgramsBoth(byte[][] programs, FrozenShaders.Scene scene, DrawFrame? draw = null)
+    {
+        List<byte[]> frozen = Render(programs, out string frozenReport, draw: draw, adjust: scene.Pin, reference: scene);
+        List<byte[]> spirv = Render(programs, out string report, draw: draw, adjust: scene.Pin);
+        AssertShaderPath($"direct ({programs.Length + 5} direct, 0 not translated)", frozenReport);
+        AssertShaderPath($"direct ({programs.Length + 5} direct, 0 not translated)", report);
+        return (frozen, spirv);
+    }
+
     /// <summary>Draws one frame for each of the fragment <paramref name="programs"/>.</summary>
     /// <param name="draw">the frame of each program (null: a triangle with it)</param>
     /// <param name="adjust">changes the generator options of the device</param>
-    private List<byte[]> Render(byte[][] programs, bool direct, out string report, string gpuQuirks = "", float firstW = 1, DrawFrame? draw = null,
-        Func<ShaderGenerator.DeviceOptions, ShaderGenerator.DeviceOptions>? adjust = null, ManualResetEventSlim? workersHeld = null) =>
-        RenderFrames(direct, out report, gpuQuirks, programs.Length, (harness, workload, gxm) =>
+    /// <param name="reference">the frozen modules to draw with instead of the renderer's own</param>
+    private List<byte[]> Render(byte[][] programs, out string report, string gpuQuirks = "", float firstW = 1, DrawFrame? draw = null,
+        Func<ShaderGenerator.DeviceOptions, ShaderGenerator.DeviceOptions>? adjust = null, ManualResetEventSlim? workersHeld = null, FrozenShaders.Scene? reference = null) =>
+        RenderFrames(out report, gpuQuirks, programs.Length, (harness, workload, gxm) =>
         {
             uint texture = workload.Textures[workload.TextureFormats.IndexOf(TexBase.U8U8U8U8)];
             uint triangle = RendererNearPlaneTests.Triangle(harness, 0.5f, [firstW, 1, 1]);
@@ -306,7 +429,7 @@ public sealed partial class SpirvDirectParityTests(GuestMemoryFixture fx)
                     RendererNearPlaneTests.Scene(harness, workload, gxm, (created[i], triangle, texture));
                 }
             }
-        }, adjust, workersHeld);
+        }, adjust, workersHeld, reference: reference);
 
     /// <summary>The pixels of the <paramref name="frames"/> frames that <paramref name="drawAll"/> presents, the fragment
     /// uniform buffer holding four factors.</summary>
@@ -315,7 +438,7 @@ public sealed partial class SpirvDirectParityTests(GuestMemoryFixture fx)
     /// <param name="gpuProfile">the device profile (null: the software GPU as it is)</param>
     /// <param name="resScale">the internal resolution (0: native)</param>
     /// <param name="reference">the frozen modules to draw with instead of the renderer's own</param>
-    private List<byte[]> RenderFrames(bool direct, out string report, string gpuQuirks, int frames, Action<HleHarness, RendererTextureTests.Workload, Gxm> drawAll,
+    private List<byte[]> RenderFrames(out string report, string gpuQuirks, int frames, Action<HleHarness, RendererTextureTests.Workload, Gxm> drawAll,
         Func<ShaderGenerator.DeviceOptions, ShaderGenerator.DeviceOptions>? adjust = null, ManualResetEventSlim? workersHeld = null, string? gpuProfile = null,
         float resScale = 0, FrozenShaders.Scene? reference = null)
     {
@@ -327,7 +450,6 @@ public sealed partial class SpirvDirectParityTests(GuestMemoryFixture fx)
                 VSync = false,
                 AsyncShaders = false,
                 AsyncPipelines = false,
-                SpirvDirect = direct,
                 GpuQuirks = gpuQuirks,
                 GpuProfile = gpuProfile,
                 ResScale = resScale,

@@ -157,19 +157,6 @@ public sealed class FrameCorpusTests(GuestMemoryFixture fx)
         string capture = Path.Combine(corpus, "PCSA00000_20261130_000001_tudo");
         FlashScene.CaptureFolder(h, capture, Steady());
         CaptureAnalyzer.Analyze(capture, quiet: true); // frames.tsv: the as_recorded column
-        ulong fragmentHash = 0;
-        using (var reader = new GpuDumpReader(Path.Combine(capture, "gpu.vsgd")))
-        {
-            while (fragmentHash == 0 && reader.Next())
-            {
-                if (reader.Command is DrawCommand { FragmentProgram.Info: { } info })
-                {
-                    fragmentHash = info.Program.Hash;
-                }
-            }
-        }
-
-        Assert.NotEqual(0UL, fragmentHash);
         string[] common = ["framecorpus", $"--corpus={corpus}", $"--out={tables}"];
         DesktopProcess.Result first = DesktopProcess.Run(h.Root, [.. common, "--runs=2"], timeoutMs: 300_000);
         Assert.True(first.ExitCode == 0, first.Output);
@@ -184,7 +171,7 @@ public sealed class FrameCorpusTests(GuestMemoryFixture fx)
         Assert.True(again.ExitCode == 0, again.Output);
         Assert.Contains("0 changed, 0 missing, 0 new", again.Output, StringComparison.Ordinal);
 
-        string solid = $"--env={VitaSharp.Core.Util.EnvVars.DebugFs}={fragmentHash:X16}:vec4(0.0, 1.0, 0.0, 1.0)";
+        string solid = $"--env={VitaSharp.Core.Util.EnvVars.DebugTex0}=hash";
         DesktopProcess.Result changed = DesktopProcess.Run(h.Root, [.. common, "--runs=1", solid], timeoutMs: 300_000);
         Assert.True(changed.ExitCode == 1, changed.Output);
         Assert.Contains("-> CHANGED", changed.Output, StringComparison.Ordinal);

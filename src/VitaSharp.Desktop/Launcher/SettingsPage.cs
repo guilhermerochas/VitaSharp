@@ -423,7 +423,6 @@ public sealed class SettingsPage : UserControl
                 Math.Max(0, Array.FindIndex(resScales, c => c.Factor == _settings.ResScale)), i => Set(() => _settings.ResScale = resScales[i].Factor), 180),
                 tip: S.InternalResolutionTip),
             _k.Row("gauge", S.VSync, S.VSyncDetail, _k.Switch(_settings.VSync, v => Set(() => _settings.VSync = v))),
-            _k.Row("zap", S.FastShaders, S.FastShadersDetail, _k.Switch(_settings.FastShaderCompile, v => Set(() => _settings.FastShaderCompile = v))),
             _k.Row("layers", S.AsyncShaders, S.AsyncShadersDetail, _k.Switch(_settings.BackgroundShaderCompile, v => Set(() => _settings.BackgroundShaderCompile = v))),
             _k.Row("layers", S.LoadShaderCache, S.LoadShaderCacheGlobalDetail, _k.Switch(_settings.LoadShaderCacheBeforePlaying, v => Set(() => _settings.LoadShaderCacheBeforePlaying = v)),
                 tip: S.LoadShaderCacheTip),

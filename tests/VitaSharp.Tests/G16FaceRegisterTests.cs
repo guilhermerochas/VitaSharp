@@ -26,15 +26,16 @@ public sealed class G16FaceRegisterTests(GuestMemoryFixture fx)
     internal const ulong VbwOrG16 = (1ul << 62) | (2ul << 59) | (1ul << 50) | (1ul << 49) | (1ul << 48) | (3ul << 36) | (1ul << 35)
         | (1ul << 32) | (1ul << 30) | (2ul << 28) | (0x7Eul << 14) | (0x50ul << 7);
 
-    private const string FaceExpression = "((gl_FrontFacing && rinfo.face_cull > 0.5) ? 1u : 0u)";
+    private const string FaceExpression = "Select(LogicalAnd(FrontFacing, FOrdGreaterThan(rinfo[8], 0.5)), 1u, 0u)"; // 8: face_cull
 
     [Fact]
     public void TheFacingIsReadFromG16InAFragmentProgram()
     {
-        GeneratedShader gen = ShaderGenerator.Generate(FaceProgram(), new ShaderHints([], [], 0x00000000, false, 0));
-        Assert.Contains(FaceExpression, gen.Glsl);
-        Assert.Contains("65280u", gen.Glsl);
-        Assert.Contains("rinfo.face_cull", gen.Glsl);
+        GeneratedShader gen = RegisterModules.Translate(FaceProgram(), new ShaderHints([], [], 0x00000000, false, 0));
+        SpirvReader module = RegisterModules.Read(gen);
+        Assert.Contains($"BitwiseOr({FaceExpression}, 65280u)", RegisterModules.StoredValues(module));
+        // the facing never counts without the draw's culling
+        Assert.Single(module.Find(SpirvOp.Load), load => module.Place(load.Operands[0]) == "FrontFacing");
         Assert.Empty(gen.Warnings);
     }
 

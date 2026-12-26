@@ -15,13 +15,12 @@ public sealed class CanonicalHintsTests
     private static readonly GxpProgram s_sampling = new(RendererTextureTests.SamplingFragmentGxp(), 0x81000100);
     private static readonly GxpProgram s_samplingFetch = new(RendererTextureTests.SamplingFragmentGxp(fragColor: true), 0x81000101);
 
-    /// <summary>The GLSL without its header comment (which names the exact surface format for debugging), and the module
-    /// the translator writes itself.</summary>
-    private static string Body(GxpProgram program, ShaderHints hints)
+    /// <summary>The module of a program (or why it has none), and what else its translation says of it.</summary>
+    private static string Translation(GxpProgram program, ShaderHints hints)
     {
         GeneratedShader generated = ShaderGenerator.Generate(program, hints, ShaderGenerator.CaptureDeviceOptions(), spirvDirect: true);
-        string module = generated.Spirv is { } spirv ? Convert.ToHexString(spirv) : "refused: " + generated.GlslReason;
-        return string.Join('\n', generated.Glsl.Split('\n').Where(line => !line.StartsWith("// gxp ", StringComparison.Ordinal))) + module;
+        string module = generated.Spirv is { } spirv ? Convert.ToHexString(spirv) : "refused: " + generated.NoModuleReason;
+        return $"{module} {string.Join('|', generated.Warnings)} {generated.OptionsRead:X} {generated.RawColorBits} {generated.TileWord1}";
     }
 
     private static ShaderHints Hints(uint textureFormat, uint colorFormat, bool fetch = false)
@@ -46,20 +45,20 @@ public sealed class CanonicalHintsTests
     [Fact]
     public void TextureFormatsWithTheSameCanonicalKeyTranslateAlike()
     {
-        var byKey = new Dictionary<ulong, (uint Format, string Glsl)>();
+        var byKey = new Dictionary<ulong, (uint Format, string Translation)>();
         int shared = 0;
         foreach (uint format in TextureFormats())
         {
             ShaderHints hints = Hints(format, 0);
-            string glsl = Body(s_sampling, hints);
-            if (byKey.TryGetValue(hints.CanonicalKey(), out (uint Format, string Glsl) first))
+            string translation = Translation(s_sampling, hints);
+            if (byKey.TryGetValue(hints.CanonicalKey(), out (uint Format, string Translation) first))
             {
-                Assert.True(first.Glsl == glsl, $"texture formats 0x{first.Format:X8} and 0x{format:X8} share a canonical key but translate differently");
+                Assert.True(first.Translation == translation, $"texture formats 0x{first.Format:X8} and 0x{format:X8} share a canonical key but translate differently");
                 shared++;
             }
             else
             {
-                byKey[hints.CanonicalKey()] = (format, glsl);
+                byKey[hints.CanonicalKey()] = (format, translation);
             }
         }
 
@@ -75,7 +74,7 @@ public sealed class CanonicalHintsTests
     {
         foreach (GxpProgram program in new[] { s_sampling, s_samplingFetch })
         {
-            var byKey = new Dictionary<ulong, (uint Format, string Glsl)>();
+            var byKey = new Dictionary<ulong, (uint Format, string Translation)>();
             for (uint baseFormat = 0; baseFormat < 32; baseFormat++)
             {
                 for (uint swizzle = 0; swizzle < 4; swizzle++)
@@ -83,14 +82,14 @@ public sealed class CanonicalHintsTests
                     // the base format sits in bits 23-24 and 28-31 (SceGxmColorBaseFormat), the swizzle in 20-21
                     uint format = (baseFormat & 3) << 23 | (baseFormat >> 2) << 28 | swizzle << 20;
                     ShaderHints hints = Hints(0x0C000000, format, fetch: program == s_samplingFetch);
-                    string glsl = Body(program, hints);
-                    if (byKey.TryGetValue(hints.CanonicalKey(), out (uint Format, string Glsl) first))
+                    string translation = Translation(program, hints);
+                    if (byKey.TryGetValue(hints.CanonicalKey(), out (uint Format, string Translation) first))
                     {
-                        Assert.True(first.Glsl == glsl, $"colour formats 0x{first.Format:X8} and 0x{format:X8} share a canonical key but translate differently");
+                        Assert.True(first.Translation == translation, $"colour formats 0x{first.Format:X8} and 0x{format:X8} share a canonical key but translate differently");
                     }
                     else
                     {
-                        byKey[hints.CanonicalKey()] = (format, glsl);
+                        byKey[hints.CanonicalKey()] = (format, translation);
                     }
                 }
             }

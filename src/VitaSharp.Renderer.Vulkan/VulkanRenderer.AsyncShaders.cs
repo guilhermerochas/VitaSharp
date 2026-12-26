@@ -57,7 +57,7 @@ public sealed unsafe partial class VulkanRenderer
         }
 
         _shaderWorkerCount = _workerBudget.Stall;
-        Log.Info($"[gpu] shaders: shaderc optimisation {_compiler.OptLevel}, background compilation "
+        Log.Info($"[gpu] shaders: built-in level {BuiltinShaders.UsedLevel}, background compilation "
             + (_asyncShaders
                 ? $"on ({_workerBudget.Steady} workers, {_workerBudget.Stall} while the GPU thread waits for them, the {_workerBudget.Spare} above {_workerBudget.Steady} at below-normal priority; {Environment.ProcessorCount} logical processors; pipelines {(_asyncPipelines ? "on" : "off")})"
                 : "off"));
@@ -567,9 +567,9 @@ public sealed unsafe partial class VulkanRenderer
             }
         }
 
-        var vs = new VsEntry { Module = vsM.Module, Gen = vsM.Gen, ProgramHash = j.Vp.Info.Program.Hash, HintKey = j.Vk };
+        var vs = new VsEntry { Module = vsM.Module, Gen = vsM.Gen, Origin = vsM.Origin, ProgramHash = j.Vp.Info.Program.Hash, HintKey = j.Vk };
         BuildVertexInput(j.Vp, vsM.Gen, vs);
-        var fs = new FsEntry { Module = fsM.Module, Gen = fsM.Gen, ProgramHash = j.Fs.Hash, HintKey = fsKey };
+        var fs = new FsEntry { Module = fsM.Module, Gen = fsM.Gen, Origin = fsM.Origin, ProgramHash = j.Fs.Hash, HintKey = fsKey };
         PrimitiveTopology topology = Formats.Topology(j.PrimitiveType, _core.TriangleFansAsLists);
         byte mask = !j.FragEnabled || j.Fs.IsOutputUndefined ? (byte)0 : j.Blend?.ColorMask ?? 0xF; // see Draw
         bool blendOn = j.Blend is { } bi && !fsM.Gen.UsesFragColor && fsM.Gen.RawColorBits == 0 && !(bi.ColorFunc == 0 && bi.AlphaFunc == 0)

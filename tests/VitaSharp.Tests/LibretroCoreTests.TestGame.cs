@@ -246,8 +246,8 @@ public sealed unsafe partial class LibretroCoreTests
     }
 }
 
-/// <summary>[Fact] of a test game run: skipped without the test game's package (VITASHARP_TESTGAME_VPK), a Vulkan driver,
-/// shaderc or bash, each with what is missing.</summary>
+/// <summary>[Fact] of a test game run: skipped without the test game's package (VITASHARP_TESTGAME_VPK), a Vulkan driver
+/// or bash, each with what is missing.</summary>
 public sealed class TestGameFactAttribute : FactAttribute
 {
     public TestGameFactAttribute()
@@ -257,7 +257,7 @@ public sealed class TestGameFactAttribute : FactAttribute
         {
             Skip = $"no test game package: set {EnvVars.TestGameVpk} to VitaSharpTest.vpk (tests/VitaSharp.TestGame/build.sh, or the CI artifact testgame-vpk)";
         }
-        else if ((SoftwareVulkan.SkipReason ?? ShadercAvailability.SkipReason) is { } reason)
+        else if (SoftwareVulkan.SkipReason is { } reason)
         {
             Skip = reason;
         }

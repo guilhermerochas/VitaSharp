@@ -27,19 +27,18 @@ public sealed class AndroidOptionParityTests : IDisposable
     {
         var android = new AppPreferences();
         var desktop = new LauncherSettings().RunOptions().ToList();
-        Assert.True(android.FastShaderCompile);
         Assert.True(android.BackgroundShaderCompile);
-        Assert.Contains($"--shaderc-opt={android.ShaderOptimization}", desktop);
+        Assert.DoesNotContain(desktop, option => option.StartsWith("--shaderc-opt", StringComparison.Ordinal));
         Assert.Contains("--async-shaders=on", desktop);
     }
 
     [Fact]
     public void ShaderOptionsTurnedOffMeanTheSameOnBothSides()
     {
-        var android = new AppPreferences { FastShaderCompile = false, BackgroundShaderCompile = false };
-        var desktop = new LauncherSettings { FastShaderCompile = false, BackgroundShaderCompile = false }.RunOptions().ToList();
-        Assert.Equal("perf", android.ShaderOptimization);
-        Assert.Contains($"--shaderc-opt={android.ShaderOptimization}", desktop);
+        var android = new AppPreferences { BackgroundShaderCompile = false };
+        var desktop = new LauncherSettings { BackgroundShaderCompile = false }.RunOptions().ToList();
+        Assert.False(android.BackgroundShaderCompile);
+        Assert.DoesNotContain(desktop, option => option.StartsWith("--shaderc-opt", StringComparison.Ordinal));
         Assert.Contains("--async-shaders=off", desktop);
     }
 
@@ -49,14 +48,13 @@ public sealed class AndroidOptionParityTests : IDisposable
         string path = Path.Combine(_folder, "app.json");
         File.WriteAllText(path, "{\"VSync\":true}"); // a settings file from before these options
         var old = AppPreferences.Load(path);
-        Assert.True(old.FastShaderCompile);
         Assert.True(old.BackgroundShaderCompile);
 
-        new AppPreferences { FastShaderCompile = false, BackgroundShaderCompile = false }.Save(path);
+        new AppPreferences { BackgroundShaderCompile = false }.Save(path);
         var saved = AppPreferences.Load(path);
-        Assert.False(saved.FastShaderCompile);
         Assert.False(saved.BackgroundShaderCompile);
         Assert.DoesNotContain("ShaderOptimization", File.ReadAllText(path));
+        Assert.DoesNotContain("FastShaderCompile", File.ReadAllText(path)); // the option that is gone (RetiredShadercOptionTests)
     }
 
     [Fact]
@@ -130,7 +128,7 @@ public sealed class AndroidOptionParityTests : IDisposable
         nameof(LauncherSettings.BluetoothKeyboardMouse), nameof(LauncherSettings.AdhocLan),
         nameof(LauncherSettings.VSync), nameof(LauncherSettings.CameraFront), nameof(LauncherSettings.CameraBack),
         nameof(LauncherSettings.CpuBackend), nameof(LauncherSettings.CpuMhz), nameof(LauncherSettings.FastLoading), nameof(LauncherSettings.ResScale),
-        nameof(LauncherSettings.FastShaderCompile), nameof(LauncherSettings.BackgroundShaderCompile),
+        nameof(LauncherSettings.BackgroundShaderCompile),
         nameof(LauncherSettings.LoadShaderCacheBeforePlaying), nameof(LauncherSettings.PrecompileCode),
         nameof(LauncherSettings.KernelPlugins), nameof(LauncherSettings.PspKernel), nameof(LauncherSettings.StartupView), nameof(LauncherSettings.TrophySound), nameof(LauncherSettings.ArCards), nameof(LauncherSettings.ArCardsBackground),
         nameof(LauncherSettings.Language),
@@ -160,6 +158,7 @@ public sealed class AndroidOptionParityTests : IDisposable
         [nameof(LauncherSettings.ShowLog)] = "the launcher's log panel (Android: Ajustes > Depuracao shares the log)",
         [nameof(LauncherSettings.Camera)] = "an old launcher.json key, migrated to CameraFront/CameraBack",
         [nameof(LauncherSettings.PrecompileShaders)] = "an old launcher.json key, migrated to LoadShaderCacheBeforePlaying",
+        [nameof(LauncherSettings.FastShaderCompile)] = "an old launcher.json key (app.json has it too): read, never written back, no effect",
         [nameof(LauncherSettings.HleModules)] = "a PC developer option (--hle-modules)",
         [nameof(LauncherSettings.View)] = "the launcher's library views (grid/list/recreated home)",
         [nameof(LauncherSettings.RecreatedHome)] = "the launcher's provisional recreated home screen",

@@ -256,7 +256,6 @@ public sealed unsafe class GeVulkanRasterizer : IGeRasterizer, IDisposable
     private readonly int _depthTexelBytes;   // a depth texel in a buffer copy of the depth aspect
 
     // the merge of draws with a partial bit mask: made at the first one
-    private readonly ShaderCompiler _compiler;
     private DescriptorSetLayout _mergeSetLayout;
     private PipelineLayout _mergeLayout;
     private ShaderModule _mergeVertexModule;
@@ -316,7 +315,7 @@ public sealed unsafe class GeVulkanRasterizer : IGeRasterizer, IDisposable
     /// <param name="queueLock">Held around its submits (default: the device's second-queue lock).</param>
     /// <param name="reclaim">Out-of-memory asks the device's renderer to free memory: only for a device of its own
     /// (the renderer's reclaim runs on the renderer's threads).</param>
-    public GeVulkanRasterizer(VkCore core, ShaderCompiler compiler, Queue queue = default, object? queueLock = null, bool reclaim = true)
+    public GeVulkanRasterizer(VkCore core, Queue queue = default, object? queueLock = null, bool reclaim = true)
     {
         _core = core;
         _vk = core.Vk;
@@ -324,7 +323,6 @@ public sealed unsafe class GeVulkanRasterizer : IGeRasterizer, IDisposable
         _queue = queue.Handle != 0 ? queue : core.Queue;
         _queueLock = queueLock ?? core.SecondaryQueueLock;
         _reclaim = reclaim;
-        _compiler = compiler;
 
         CommandPoolCreateInfo poolInfo = new()
         {
@@ -2077,7 +2075,7 @@ public sealed unsafe class GeVulkanRasterizer : IGeRasterizer, IDisposable
 
     private ShaderModule CreateModule(BuiltinShader shader)
     {
-        byte[] spirv = BuiltinShaders.Load(shader, _compiler.OptLevel);
+        byte[] spirv = BuiltinShaders.Load(shader, BuiltinShaderLevel.Zero);
         fixed (byte* code = spirv)
         {
             ShaderModuleCreateInfo info = new() { SType = StructureType.ShaderModuleCreateInfo, CodeSize = (nuint)spirv.Length, PCode = (uint*)code };

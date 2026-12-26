@@ -1,6 +1,5 @@
 using System.Buffers.Binary;
 using VitaSharp.Core.Gxm.Shader;
-using VitaSharp.Renderer.Vulkan;
 
 namespace VitaSharp.Tests;
 
@@ -15,19 +14,11 @@ public sealed class FetchInterlockTests
 {
     private const uint U8U8U8U8 = 0x00000000;
 
-    // SPIR-V: OpCapability FragmentShaderPixelInterlockEXT, OpExecutionMode PixelInterlockOrderedEXT,
-    // OpBeginInvocationInterlockEXT, OpEndInvocationInterlockEXT, OpImageRead / OpImageWrite
-    private const uint CapabilityPixelInterlock = 5378, ModePixelInterlockOrdered = 5366;
-    private const uint OpBeginInterlock = 5364, OpEndInterlock = 5365, OpImageRead = 98, OpImageWrite = 99;
-    private const uint OpCapability = 17, OpExecutionMode = 16;
-
-    // per-sample variant: OpCapability FragmentShaderSampleInterlockEXT / StorageImageMultisample, OpExecutionMode
-    // SampleInterlockOrderedEXT
-    private const uint CapabilitySampleInterlock = 5363, CapabilityStorageImageMultisample = 27, ModeSampleInterlockOrdered = 5368;
-
     private static GxpProgram FetchProgram() => new(RendererTextureTests.SamplingFragmentGxp(fragColor: true), 0x82000300);
 
     private static ShaderHints Hints(bool interlock) => new(PlainTextures(), [], U8U8U8U8, FetchInterlock: interlock);
+
+    private static PixelModule Module(ShaderHints hints) => PixelModule.Of(FetchProgram(), hints);
 
     private static uint[] PlainTextures()
     {
@@ -39,26 +30,32 @@ public sealed class FetchInterlockTests
     [Fact]
     public void TheColourIsLoadedAndStoredInsideTheCriticalSection()
     {
-        GeneratedShader gen = ShaderGenerator.Generate(FetchProgram(), Hints(interlock: true));
-        string glsl = gen.Glsl;
+        PixelModule module = Module(Hints(interlock: true));
 
-        Assert.True(gen.InterlockColor);
-        Assert.True(gen.UsesFragColor);
-        Assert.Contains("#extension GL_ARB_fragment_shader_interlock : require", glsl);
-        Assert.Contains("layout(pixel_interlock_ordered) in;", glsl);
-        Assert.Contains($"layout(set = 3, binding = {ShaderGenerator.InterlockColorBinding}, rgba8) uniform coherent image2D last_frag_img;", glsl);
+        Assert.True(module.Shader.InterlockColor);
+        Assert.True(module.Shader.UsesFragColor);
+        Assert.Contains(PixelModule.InterlockExtension, module.Extensions);
+        Assert.True(module.HasMode(PixelModule.PixelInterlockOrdered));
+        // no copy and no input attachment: the storage image is the only read of the colour
+        Assert.Equal([$"set3.b{ShaderGenerator.InterlockColorBinding}: coherent float 2D, rgba8"], module.Images);
         // no colour attachment output: the storage image is the only write of the colour
-        Assert.DoesNotContain("layout(location = 0) out", glsl);
-        Assert.DoesNotContain("subpassLoad", glsl);
-        int main = glsl.IndexOf("void main() {", StringComparison.Ordinal);
-        int begin = glsl.IndexOf("beginInvocationInterlockARB();", StringComparison.Ordinal);
-        int load = glsl.IndexOf("imageLoad(last_frag_img, ivec2(gl_FragCoord.xy))", StringComparison.Ordinal);
-        int colour = glsl.LastIndexOf("out_color = ", StringComparison.Ordinal);
-        int store = glsl.IndexOf("imageStore(last_frag_img, ivec2(gl_FragCoord.xy), out_color);", StringComparison.Ordinal);
-        int end = glsl.IndexOf("endInvocationInterlockARB();", StringComparison.Ordinal);
-        Assert.True(main > 0 && begin == glsl.IndexOf('\n', main) + 1, "the critical section starts the program");
-        Assert.True(load > begin && colour > load && store > colour && end > store, glsl);
-        Assert.Equal("}", glsl[(end + "endInvocationInterlockARB();".Length)..].Trim());
+        Assert.Empty(module.Outputs);
+        AssertCriticalSection(module);
+    }
+
+    /// <summary>The critical section is the whole program: nothing is loaded before it, the pixel is read, the colour
+    /// is computed and stored to the image, in this order, and the program ends with it.</summary>
+    private static void AssertCriticalSection(PixelModule module)
+    {
+        SpirvReader reader = module.Reader;
+        SpirvInstruction begin = Assert.Single(reader.Find(SpirvOp.BeginInvocationInterlock)), end = Assert.Single(reader.Find(SpirvOp.EndInvocationInterlock));
+        SpirvInstruction read = Assert.Single(reader.Find(SpirvOp.ImageRead)), write = Assert.Single(reader.Find(SpirvOp.ImageWrite));
+        SpirvInstruction colour = reader.StoresTo("private0").Last();
+        Assert.All(reader.Find(SpirvOp.Load), load => Assert.True(reader.RunsBefore(begin, load), "the critical section starts the program"));
+        Assert.True(reader.InsideInterlock(read) && reader.InsideInterlock(colour) && reader.InsideInterlock(write), "outside the critical section");
+        Assert.True(reader.RunsBefore(read, colour) && reader.RunsBefore(colour, write) && reader.RunsBefore(write, end), "read, colour, store, end");
+        Assert.Equal($"ImageRead(set3.b6, {PixelModule.Here}{(module.HasMode(PixelModule.SampleInterlockOrdered) ? ", 64, SampleId" : "")})", reader.Describe(read.Result));
+        Assert.Equal(SpirvOp.Return, reader.Instructions[end.Position + 1].Op);
     }
 
     /// <summary>The colour store is a side effect: without early fragment tests Vulkan tests depth/stencil after the
@@ -68,12 +65,10 @@ public sealed class FetchInterlockTests
     [Fact]
     public void TheDepthAndStencilTestsRunBeforeTheColourStore()
     {
-        GeneratedShader gen = ShaderGenerator.Generate(FetchProgram(), Hints(interlock: true));
-        string glsl = gen.Glsl;
+        PixelModule module = Module(Hints(interlock: true));
 
-        Assert.True(gen.InterlockEarlyTests);
-        int early = glsl.IndexOf("layout(early_fragment_tests) in;", StringComparison.Ordinal);
-        Assert.True(early > 0 && early < glsl.IndexOf("void main() {", StringComparison.Ordinal), glsl);
+        Assert.True(module.Shader.InterlockEarlyTests);
+        Assert.True(module.HasMode(PixelModule.EarlyFragmentTests));
     }
 
     /// <summary>A program that kills fragments keeps the late tests: an early depth write would land for the fragments
@@ -82,12 +77,12 @@ public sealed class FetchInterlockTests
     public void AProgramThatDiscardsKeepsTheLateTests()
     {
         const string KillPattern = "11111001--11000000000pp0000001101111----------------------------";
-        GeneratedShader gen = ShaderGenerator.Generate(new GxpProgram(FetchGxpWithCode(UsseEncoding.Encode(KillPattern)), 0x82000400), Hints(interlock: true));
+        var module = PixelModule.Of(new GxpProgram(FetchGxpWithCode(UsseEncoding.Encode(KillPattern)), 0x82000400), Hints(interlock: true));
 
-        Assert.True(gen.InterlockColor);
-        Assert.Contains("discard;", gen.Glsl);
-        Assert.False(gen.InterlockEarlyTests);
-        Assert.DoesNotContain("early_fragment_tests", gen.Glsl);
+        Assert.True(module.Shader.InterlockColor);
+        Assert.NotEmpty(module.Reader.Find(SpirvOp.Kill));
+        Assert.False(module.Shader.InterlockEarlyTests);
+        Assert.False(module.HasMode(PixelModule.EarlyFragmentTests));
     }
 
     /// <summary>A program that writes its depth (DEPTHF: gl_FragDepth) keeps the late tests: the test must see the
@@ -96,13 +91,13 @@ public sealed class FetchInterlockTests
     public void AProgramThatWritesItsDepthKeepsTheLateTests()
     {
         const string DepthfPattern = "11111011s-11recb----npp---tffa--kkddggggggghhhhhhhiiiiiiijjjjjjj";
-        GeneratedShader gen = ShaderGenerator.Generate(new GxpProgram(FetchGxpWithCode(UsseEncoding.Encode(DepthfPattern)), 0x82000500), Hints(interlock: true));
+        var module = PixelModule.Of(new GxpProgram(FetchGxpWithCode(UsseEncoding.Encode(DepthfPattern)), 0x82000500), Hints(interlock: true));
 
-        Assert.True(gen.InterlockColor);
-        Assert.True(gen.WritesDepth);
-        Assert.Contains("gl_FragDepth = ", gen.Glsl);
-        Assert.False(gen.InterlockEarlyTests);
-        Assert.DoesNotContain("early_fragment_tests", gen.Glsl);
+        Assert.True(module.Shader.InterlockColor);
+        Assert.True(module.Shader.WritesDepth);
+        Assert.NotEmpty(module.Reader.StoresTo("FragDepth"));
+        Assert.False(module.Shader.InterlockEarlyTests);
+        Assert.False(module.HasMode(PixelModule.EarlyFragmentTests));
     }
 
     /// <summary>The programmable-blending program with one instruction, <paramref name="instruction"/>, in its primary
@@ -123,15 +118,20 @@ public sealed class FetchInterlockTests
     [Fact]
     public void WithoutTheHintNothingChanges()
     {
-        GeneratedShader plain = ShaderGenerator.Generate(FetchProgram(), Hints(interlock: false));
-        GeneratedShader input = ShaderGenerator.Generate(FetchProgram(), new ShaderHints(PlainTextures(), [], U8U8U8U8, FetchInputAttachment: true, FetchInputSingleSample: true));
+        PixelModule plain = Module(Hints(interlock: false));
+        PixelModule input = Module(new ShaderHints(PlainTextures(), [], U8U8U8U8, FetchInputAttachment: true, FetchInputSingleSample: true));
 
-        foreach (GeneratedShader gen in new[] { plain, input })
+        foreach (PixelModule module in new[] { plain, input })
         {
-            Assert.False(gen.InterlockColor);
-            Assert.DoesNotContain("Interlock", gen.Glsl);
-            Assert.DoesNotContain("early_fragment_tests", gen.Glsl);
-            Assert.Contains("layout(location = 0) out vec4 out_color;", gen.Glsl);
+            Assert.False(module.Shader.InterlockColor);
+            Assert.Empty(module.Extensions);
+            Assert.False(module.HasMode(PixelModule.PixelInterlockOrdered) || module.HasMode(PixelModule.SampleInterlockOrdered));
+            Assert.False(module.HasCapability(PixelModule.FragmentShaderPixelInterlock) || module.HasCapability(PixelModule.FragmentShaderSampleInterlock));
+            Assert.Empty(module.Reader.Find(SpirvOp.BeginInvocationInterlock));
+            Assert.Empty(module.Reader.Find(SpirvOp.EndInvocationInterlock));
+            Assert.Empty(module.Reader.Find(SpirvOp.ImageWrite));
+            Assert.False(module.HasMode(PixelModule.EarlyFragmentTests));
+            Assert.Equal(["float4 out0"], module.Outputs);
         }
     }
 
@@ -162,16 +162,26 @@ public sealed class FetchInterlockTests
         ShaderHints srgb = interlock with { InterlockSrgb = true };
         ShaderHints samples = interlock with { InterlockSamples = true };
 
-        string srgbGlsl = ShaderGenerator.Generate(FetchProgram(), srgb).Glsl;
-        Assert.Contains("interlockSrgbToLinear(imageLoad(last_frag_img, ivec2(gl_FragCoord.xy)))", srgbGlsl);
-        Assert.Contains("imageStore(last_frag_img, ivec2(gl_FragCoord.xy), interlockLinearToSrgb(out_color));", srgbGlsl);
-        Assert.Contains("layout(pixel_interlock_ordered) in;", srgbGlsl);
-        string samplesGlsl = ShaderGenerator.Generate(FetchProgram(), samples).Glsl;
-        Assert.Contains("layout(sample_interlock_ordered) in;", samplesGlsl);
-        Assert.Contains("rgba8) uniform coherent image2DMS last_frag_img;", samplesGlsl);
-        Assert.Contains("imageLoad(last_frag_img, ivec2(gl_FragCoord.xy), gl_SampleID)", samplesGlsl);
-        Assert.Contains("imageStore(last_frag_img, ivec2(gl_FragCoord.xy), gl_SampleID, out_color);", samplesGlsl);
-        Assert.DoesNotContain("interlockSrgbToLinear", ShaderGenerator.Generate(FetchProgram(), interlock).Glsl);
+        // the curves: decoded when read, encoded when stored, the alpha as it is
+        PixelModule srgbModule = Module(srgb);
+        string decoded = srgbModule.Fetched("o[0].x"), encoded = srgbModule.PixelWrite;
+        string red = $"ImageRead(set3.b6, {PixelModule.Here}).x";
+        Assert.Contains($"Pow(FDiv(FAdd({red}, 0.055), 1.055), 2.4)", decoded, StringComparison.Ordinal);
+        Assert.Contains($"FDiv({red}, 12.92)", decoded, StringComparison.Ordinal);
+        Assert.StartsWith($"set3.b6, {PixelModule.Here}, float4(", encoded, StringComparison.Ordinal);
+        Assert.Contains("Pow(FClamp(private0.x, 0, 1), 0.41666666)", encoded, StringComparison.Ordinal);
+        Assert.EndsWith(", private0.w)", encoded, StringComparison.Ordinal);
+        Assert.True(srgbModule.HasMode(PixelModule.PixelInterlockOrdered));
+        AssertCriticalSection(srgbModule);
+        PixelModule samplesModule = Module(samples);
+        Assert.True(samplesModule.HasMode(PixelModule.SampleInterlockOrdered));
+        Assert.Equal(["set3.b6: coherent float 2D of samples, rgba8"], samplesModule.Images);
+        AssertCriticalSection(samplesModule);
+        Assert.Equal($"set3.b6, {PixelModule.Here}, private0, 64, SampleId", samplesModule.PixelWrite);
+        // the neighbour: without gamma the pixel is read and stored without the curves
+        PixelModule plainModule = Module(interlock);
+        Assert.False(plainModule.Uses(GlslStd450.Pow));
+        Assert.Equal($"set3.b6, {PixelModule.Here}, private0", plainModule.PixelWrite);
 
         Assert.Equal(ShaderHints.Fnv.Mix(interlock.Key(), ShaderHints.InterlockSrgbKey), srgb.Key());
         Assert.Equal(ShaderHints.Fnv.Mix(interlock.Key(), ShaderHints.InterlockSamplesKey), samples.Key());
@@ -184,73 +194,34 @@ public sealed class FetchInterlockTests
 
     /// <summary>The storage format follows the surface: RGBA8, F16F16F16F16 as floats or as its 16-bit halves.</summary>
     [Theory]
-    [InlineData(0x00000000u, false, "rgba8")]
-    [InlineData(0x01000000u, false, "rgba16f")]
-    [InlineData(0x01000000u, true, "rgba16ui")]
-    public void TheStorageImageFormatFollowsTheSurface(uint colorFormat, bool rawHalves, string format)
+    [InlineData(0x00000000u, false, PixelImageFormat.Rgba8)]
+    [InlineData(0x01000000u, false, PixelImageFormat.Rgba16Float)]
+    [InlineData(0x01000000u, true, PixelImageFormat.Rgba16Uint)]
+    public void TheStorageImageFormatFollowsTheSurface(uint colorFormat, bool rawHalves, PixelImageFormat format)
     {
-        Assert.Equal(format, ShaderGenerator.InterlockStorageFormat(colorFormat, rawHalves));
+        Assert.Equal(format, ShaderGenerator.InterlockImageFormat(colorFormat, rawHalves));
     }
 
-    [ShadercFact]
+    [Fact]
     public void ThePerSampleVariantCompilesToSampleInterlockSpirv()
     {
-        List<(uint Op, uint First)> ops = CompileOps(Hints(interlock: true) with { InterlockSamples = true });
-        Assert.Contains((OpCapability, CapabilitySampleInterlock), ops);
-        Assert.Contains((OpCapability, CapabilityStorageImageMultisample), ops);
-        Assert.Contains((OpExecutionMode, ModeSampleInterlockOrdered), ops);
-        Assert.DoesNotContain((OpExecutionMode, ModePixelInterlockOrdered), ops);
+        PixelModule module = Module(Hints(interlock: true) with { InterlockSamples = true });
+
+        Assert.True(module.HasCapability(PixelModule.FragmentShaderSampleInterlock));
+        Assert.True(module.HasCapability(PixelModule.StorageImageMultisample));
+        Assert.True(module.HasMode(PixelModule.SampleInterlockOrdered));
+        Assert.False(module.HasMode(PixelModule.PixelInterlockOrdered));
+        SpirvDirectParityTests.AssertValidModule(module.Shader);
     }
 
-    private static List<(uint Op, uint First)> CompileOps(ShaderHints hints)
-    {
-        using var compiler = new ShaderCompiler(null);
-        byte[]? spirv = compiler.Compile(ShaderGenerator.Generate(FetchProgram(), hints).Glsl, false, out string? error);
-        Assert.Null(error);
-        Assert.NotNull(spirv);
-        var ops = new List<(uint Op, uint First)>();
-        for (int i = 20; i + 4 <= spirv!.Length;)
-        {
-            uint word = BinaryPrimitives.ReadUInt32LittleEndian(spirv.AsSpan(i));
-            uint count = word >> 16;
-            Assert.True(count > 0, "malformed SPIR-V");
-            uint first = i + 8 <= spirv.Length ? BinaryPrimitives.ReadUInt32LittleEndian(spirv.AsSpan(i + 4)) : 0;
-            uint second = i + 12 <= spirv.Length ? BinaryPrimitives.ReadUInt32LittleEndian(spirv.AsSpan(i + 8)) : 0;
-            ops.Add((word & 0xFFFF, (word & 0xFFFF) == OpExecutionMode ? second : first));
-            i += (int)count * 4;
-        }
-
-        return ops;
-    }
-
-    [ShadercFact]
+    [Fact]
     public void TheVariantCompilesToPixelInterlockSpirv()
     {
-        using var compiler = new ShaderCompiler(null);
-        byte[]? spirv = compiler.Compile(ShaderGenerator.Generate(FetchProgram(), Hints(interlock: true)).Glsl, false, out string? error);
+        PixelModule module = Module(Hints(interlock: true));
 
-        Assert.Null(error);
-        Assert.NotNull(spirv);
-        var ops = new List<(uint Op, uint First)>();
-        for (int i = 20; i + 4 <= spirv!.Length;)
-        {
-            uint word = BinaryPrimitives.ReadUInt32LittleEndian(spirv.AsSpan(i));
-            uint count = word >> 16;
-            Assert.True(count > 0, "malformed SPIR-V");
-            uint first = i + 8 <= spirv.Length ? BinaryPrimitives.ReadUInt32LittleEndian(spirv.AsSpan(i + 4)) : 0;
-            uint second = i + 12 <= spirv.Length ? BinaryPrimitives.ReadUInt32LittleEndian(spirv.AsSpan(i + 8)) : 0;
-            ops.Add((word & 0xFFFF, (word & 0xFFFF) == OpExecutionMode ? second : first));
-            i += (int)count * 4;
-        }
-
-        Assert.Contains((OpCapability, CapabilityPixelInterlock), ops);
-        Assert.Contains((OpExecutionMode, ModePixelInterlockOrdered), ops);
-        Assert.Single(ops, o => o.Op == OpBeginInterlock);
-        Assert.Single(ops, o => o.Op == OpEndInterlock);
-        int begin = ops.FindIndex(o => o.Op == OpBeginInterlock);
-        int end = ops.FindIndex(o => o.Op == OpEndInterlock);
-        int read = ops.FindIndex(o => o.Op == OpImageRead);
-        int write = ops.FindLastIndex(o => o.Op == OpImageWrite);
-        Assert.True(begin < read && read < write && write < end, "image read and write inside the critical section");
+        Assert.True(module.HasCapability(PixelModule.FragmentShaderPixelInterlock));
+        Assert.True(module.HasMode(PixelModule.PixelInterlockOrdered));
+        AssertCriticalSection(module);
+        SpirvDirectParityTests.AssertValidModule(module.Shader);
     }
 }

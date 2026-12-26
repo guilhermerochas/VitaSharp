@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 #
 # Builds the Android app's Release APK for arm64 phones the way the CI does (.github/workflows/ci.yml, job
-# android-arm64): -r android-arm64 with the Release default runtime, Native AOT. Builds libshaderc
-# (build/build-android-shaderc.sh arm64-v8a) and libadrenotools first when third_party has not got them, then checks
-# the APK (build/AndroidApkCheck: Native AOT, lib/arm64-v8a/libshaderc_shared.so, libadrenotools and its hooks,
+# android-arm64): -r android-arm64 with the Release default runtime, Native AOT. Builds libadrenotools
+# (build/build-android-adrenotools.sh) first when third_party has not got it, then checks
+# the APK (build/AndroidApkCheck: Native AOT, libadrenotools and its hooks, no GLSL compiler,
 # arm64-v8a only; and build/check-dev-gating.sh: no developer tooling). Signed with ANDROID_KEYSTORE when it is set,
 # else with the .NET debug keystore (made on the fly when missing): installable with adb, not a store release. Android
 # updates an installed app only with an APK of the same key; another key means uninstalling, which deletes the app's
@@ -84,9 +84,6 @@ main() {
   # the native library scripts and the app's Native AOT link use the same NDK
   export ANDROID_NDK_HOME="${ndk}"
 
-  if [[ ! -f "${ROOT}/third_party/android-shaderc/libs/${ABI}/libshaderc_shared.so" ]]; then
-    JOBS="${jobs}" bash "${ROOT}/build/build-android-shaderc.sh" "${ABI}"
-  fi
   if [[ ! -f "${ROOT}/third_party/android-adrenotools/libs/${ABI}/libadrenotools.so" ]]; then
     JOBS="${jobs}" bash "${ROOT}/build/build-android-adrenotools.sh"
   fi

@@ -1,13 +1,12 @@
 using System.Buffers.Binary;
 using VitaSharp.Core.Gxm.Shader;
-using VitaSharp.Renderer.Vulkan;
 
 namespace VitaSharp.Tests;
 
 /// <summary>
 /// The USSE translator over every opcode group with pseudo-random operand fields, in vertex and fragment programs: a
 /// game can hand the GPU any program, so the translation must never throw (a throw on the GPU worker drops the
-/// draw), and the GLSL it writes must compile with shaderc, which the renderer feeds it to.
+/// draw), and the module it writes must be valid SPIR-V, which the renderer gives to the driver.
 /// </summary>
 [Collection("guest")]
 public sealed class ShaderFuzzTests
@@ -31,9 +30,9 @@ public sealed class ShaderFuzzTests
         return new GxpProgram(d, 0x81000000);
     }
 
-    /// <summary>12 programs per opcode (bits 59-63) and stage, from a fixed seed: (name, instruction word, GLSL or the
+    /// <summary>12 programs per opcode (bits 59-63) and stage, from a fixed seed: (name, instruction word, shader or the
     /// exception the translation threw).</summary>
-    internal static IEnumerable<(string Name, ulong Word, bool Fragment, string? Glsl, Exception? Error)> Programs()
+    internal static IEnumerable<(string Name, ulong Word, bool Fragment, GeneratedShader? Shader, Exception? Error)> Programs()
     {
         var rng = new Random(20261110);
         for (uint opcode = 0; opcode < 32; opcode++)
@@ -46,17 +45,17 @@ public sealed class ShaderFuzzTests
                 {
                     // the instruction, then the plain moves that write the position (vertex) as in the other tests
                     ulong[] code = fragment ? [word] : [word, 0x6081000460600003, 0x50C9000A20200180];
-                    string? glsl = null;
+                    GeneratedShader? shader = null;
                     Exception? error = null;
                     try
                     {
-                        glsl = ShaderGenerator.Generate(Program(code, fragment), new ShaderHints([], [], 0x00000000, false, 0)).Glsl;
+                        shader = RegisterModules.Translate(Program(code, fragment), new ShaderHints([], [], 0x00000000, false, 0));
                     }
                     catch (Exception e)
                     {
                         error = e;
                     }
-                    yield return ($"{(fragment ? "fs" : "vs")} 0x{word:X16}", word, fragment, glsl, error);
+                    yield return ($"{(fragment ? "fs" : "vs")} 0x{word:X16}", word, fragment, shader, error);
                 }
             }
         }
@@ -71,7 +70,7 @@ public sealed class ShaderFuzzTests
     }
 
     private static GeneratedShader Translate(ulong word, bool fragment) =>
-        ShaderGenerator.Generate(Program(fragment ? [word] : [word, 0x6081000460600003, 0x50C9000A20200180], fragment),
+        RegisterModules.Translate(Program(fragment ? [word] : [word, 0x6081000460600003, 0x50C9000A20200180], fragment),
             new ShaderHints([], [], 0x00000000, false, 0));
 
     /// <summary>The fuzz programs that did not compile: a derivative in a vertex program (the USSE takes it across the
@@ -81,31 +80,42 @@ public sealed class ShaderFuzzTests
     public void StageAndRegisterLimitsFollowTheHardware()
     {
         const ulong Dsx = 0x0DBA30DF384131F5, Depthf = 0xFB7092E470237659, Index = 0x1A3B247670E1028A;
-        Assert.DoesNotContain("dFd", Translate(Dsx, false).Glsl);
-        Assert.Contains("dFd", Translate(Dsx, true).Glsl);
+        Assert.False(TakesDerivatives(Translate(Dsx, false)));
+        Assert.True(TakesDerivatives(Translate(Dsx, true)));
         GeneratedShader v = Translate(Depthf, false);
-        Assert.DoesNotContain("gl_FragDepth", v.Glsl);
+        Assert.DoesNotContain("FragDepth", RegisterModules.VariableNames(RegisterModules.Read(v)));
         Assert.Contains("DEPTHF in a vertex program (ignored)", v.Warnings);
-        Assert.Contains("gl_FragDepth", Translate(Depthf, true).Glsl);
+        Assert.NotEmpty(RegisterModules.Read(Translate(Depthf, true)).StoresTo("FragDepth"));
         GeneratedShader i = Translate(Index, true);
         Assert.Contains(i.Warnings, w => w.StartsWith("write to index register", StringComparison.Ordinal));
-        Assert.DoesNotContain("idx[5]", i.Glsl);
+        Assert.DoesNotContain(RegisterModules.Places(RegisterModules.Read(i)), place => place.StartsWith("idx[", StringComparison.Ordinal) && place is not ("idx[0]" or "idx[1]"));
+
+        static bool TakesDerivatives(GeneratedShader shader) =>
+            RegisterModules.Read(shader).Instructions.Any(instruction => instruction.Op is SpirvOp.DPdx or SpirvOp.DPdy);
     }
 
-    [ShadercFact]
-    public void EveryTranslationCompiles()
+    /// <summary>Every program has a whole module, valid for spirv-val where it is installed.</summary>
+    [Fact]
+    public void EveryTranslationGivesAWholeModule()
     {
-        using var compiler = new ShaderCompiler(null);
-        var all = Programs().Where(p => p.Glsl != null).ToList();
-        var errors = new List<string>();
-        foreach ((string Name, ulong Word, bool Fragment, string? Glsl, Exception? Error) p in all)
-        {
-            if (compiler.Compile(p.Glsl!, !p.Fragment, out string? error) == null)
-            {
-                errors.Add($"{p.Name}: {error?.Split('\n').FirstOrDefault()}");
-            }
-        }
+        var all = Programs().Where(p => p.Shader != null).ToList();
+        string[] missing = [.. all.Where(p => p.Shader!.Spirv == null).Select(p => $"{p.Name}: {p.Shader!.NoModuleReason}")];
+        Assert.True(missing.Length == 0, $"{missing.Length} of {all.Count} programs were not translated: " + string.Join(" | ", missing.Take(15)));
 
-        Assert.True(errors.Count == 0, $"{errors.Count} of {all.Count} programs did not compile: " + string.Join(" | ", errors.Take(15)));
+        string?[] checkedModules = ModuleCheck.Errors([.. all.Select(p => p.Shader!.Spirv!)]);
+        string[] errors = [.. all.Zip(checkedModules).Where(pair => pair.Second != null).Select(pair => $"{pair.First.Name}: {pair.Second}")];
+        Assert.True(errors.Length == 0, $"{errors.Length} of {all.Count} programs have no valid module: " + string.Join(" | ", errors.Take(15)));
+    }
+
+    /// <summary>A whole module with a value of the wrong type is told, alone and among the others.</summary>
+    [SpirvValidatorFact]
+    public void AWholeModuleWithAnInvalidOperandIsTold()
+    {
+        byte[] valid = Programs().First(p => p.Shader?.Spirv != null).Shader!.Spirv!;
+        byte[] invalid = ModuleCheck.WithAStoreOfTheWrongType(valid);
+
+        Assert.Null(ShaderCorpusTable.ModuleError(invalid));
+        Assert.StartsWith("spirv-val: ", ModuleCheck.Error(invalid));
+        Assert.Equal([true, false, true], ModuleCheck.Errors([valid, invalid, valid]).Select(error => error == null));
     }
 }

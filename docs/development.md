@@ -1,4 +1,4 @@
-<!-- pair: development.pt-BR.md sha256=623b4d852bd89cb74fb2345e3c40870109a79d658d68d496e9558b03e584eb78 -->
+<!-- pair: development.pt-BR.md sha256=7cea6b8a9ef4e0ea2627547cd7736af82a76945013acca888d3c3c4bdadfca8c -->
 # Development
 
 **English** | [Português](development.pt-BR.md)
@@ -45,28 +45,30 @@ build/testgame-compare.ps1 <results.txt> <recording>          # a test game run 
 
 The renderer's own shaders are embedded as SPIR-V (`src/VitaSharp.Renderer.Vulkan/Shaders/*.spv`). After a change to the
 GLSL of one, or a new one in `BuiltinShaders.All`, write the files again (same command on Windows, Linux and macOS) and
-commit them; `BuiltinShadersTests` fails until then, and that shader goes through shaderc meanwhile:
+commit them; `BuiltinShadersTests` fails until then:
 
 ```sh
-dotnet run --project src/VitaSharp.Desktop -c Release -- builtin-shaders src/VitaSharp.Renderer.Vulkan/Shaders
+dotnet run --project tests/VitaSharp.Tests -c Release -- builtin-shaders src/VitaSharp.Renderer.Vulkan/Shaders
 ```
 
 The tests that compare the pixels of the translator's own SPIR-V read their reference from
 `tests/VitaSharp.Tests/Fixtures/ShaderReference`: modules glslang wrote once, one `<family>.pack` (Brotli) and one
 `<family>.tsv` per family (the list to review: program, hints, options, SHA-256). `FrozenShadersTests` fails when a module
-is missing, left over, of an older program, or damaged. For a new case or family, record what is missing and commit it
-(needs shaderc and the software Vulkan driver of the [test requirements](#test-requirements); never on the CI):
+is missing, left over, of an older program, or damaged. The same tests compare what the two modules declare (blocks,
+bindings, locations and types: `ModuleInterface`). The references are from when the translator still wrote GLSL and nothing
+can be added to them: a new case is checked by the value it must give. `build/shader-reference.ps1 flow` (also `.sh`;
+without a family: all of them) names the programs that have no reference.
 
-```sh
-build/shader-reference.ps1 flow      # also .sh; without a family: all of them
-```
+The families `base` and `alu` also have a `<family>.programs.tsv`: the instruction words of each program, and whether its
+pixels are defined (a program that reads `o[]` before writing it is translated but not compared). It is as
+frozen as the references: a new program is a test of its own. `TheFrozenProgramsStillCoverEveryOperation` fails when an operation is in no program
+whose pixels are compared.
 
-The recording (`VITASHARP_SHADER_REFERENCE=record`) only adds: a module already there that comes out with other bytes is
-an error. A case whose behaviour is corrected on purpose stays in the `.tsv` as `retired`, with the reason
+A case whose behaviour is corrected on purpose stays in the `.tsv` as `retired`, with the reason
 `generator N; Class.Test: why`, where that test checks the calculated value.
 
 Projects in `src/`: `VitaSharp.Core` (CPU, HLE, kernel, memory; no window or graphics API), `VitaSharp.Gxm.Shader`
-(the shader translator: Vita GXP/USSE programs to the GLSL compiled to SPIR-V, with no emulator state; used by the
+(the shader translator: Vita GXP/USSE programs to SPIR-V written directly, with no GLSL and no shader compiler, and no emulator state; used by the
 core, the Vulkan renderer, the Desktop `shadercorpus` command and Android, and buildable on its own with `dotnet build
 src/VitaSharp.Gxm.Shader`), `VitaSharp.Renderer.Vulkan`, `VitaSharp.HostDevices`, `VitaSharp.Desktop`, `VitaSharp.Mobile.Core`,
 `VitaSharp.Android`, `VitaSharp.Libretro` (the libretro core: [build and design](notes/libretro.md)),
@@ -201,8 +203,8 @@ What `dotnet test tests/VitaSharp.Tests` needs per system; a test whose requirem
 |---|---|---|---|
 | SDK | .NET 10 SDK | .NET 10 SDK | .NET 10 SDK |
 | Vulkan device (renderer, GPU dump and game-run tests) | Mesa lavapipe (Vulkan 1.4, the Linux CI's driver): unpack the `x64` folder of a [mesa-dist-win](https://github.com/pal1000/mesa-dist-win/releases) release (`vulkan_lvp.dll` + `lvp_icd.x86_64.json`) into `%LOCALAPPDATA%\VitaSharpTools\mesa\<version>\x64`; without it, or when the system loader `vulkan-1.dll` cannot take it, SwiftShader as Microsoft Edge or Google Chrome ship it (both found by themselves) | Mesa lavapipe newer than 22.3 (the CI has 25.2): `sudo apt install mesa-vulkan-drivers libvulkan1` (Fedora: `mesa-vulkan-drivers vulkan-loader`; Debian 12: `sudo apt install -t bookworm-backports mesa-vulkan-drivers`, its own 22.3 crashes the texture tests) | MoltenVK: the LunarG Vulkan SDK, or `brew install molten-vk vulkan-loader` |
-| shaderc (renderer and shader-compile tests; the renderer needs it too) | from the Silk.NET.Shaderc.Native package | from the package (found under `runtimes/linux-x64` also where Silk.NET's search misses it, as on Ubuntu); when that copy does not load: `sudo apt install libshaderc-dev` (Fedora, Arch: `shaderc`; loaded as `libshaderc.so.1`) | from the package, else Homebrew's `brew install shaderc` |
-| spirv-val (`SpirvDirectParityTests` checks the modules the shader translator writes; without it only their pixels are compared) | the [Vulkan SDK](https://vulkan.lunarg.com/) (`VULKAN_SDK`) or `spirv-val.exe` on the PATH | `sudo apt install spirv-tools` | `brew install spirv-tools` |
+| shaderc (development only: the test project's GLSL compiler, `tests/VitaSharp.Tests/GlslCompiler.cs`, writes the renderer's own shader modules; the emulator, the apps and the other tests need none) | from the Silk.NET.Shaderc.Native package | from the package (found under `runtimes/linux-x64` also where Silk.NET's search misses it, as on Ubuntu); when that copy does not load: `sudo apt install libshaderc-dev` (Fedora, Arch: `shaderc`; loaded as `libshaderc.so.1`) | from the package, else Homebrew's `brew install shaderc` |
+| spirv-val (`SpirvDirectParityTests` checks the modules the shader translator writes; without it only their pixels are compared; `shadertest` and `shadercorpus` use it too) | the [Vulkan SDK](https://vulkan.lunarg.com/) (`VULKAN_SDK`) or `spirv-val.exe` on the PATH | `sudo apt install spirv-tools` | `brew install spirv-tools` |
 | A desktop window (game overlay tests) | always | an X11 or Wayland display; headless: `xvfb-run dotnet test tests/VitaSharp.Tests` (`sudo apt install xvfb`) | skipped: AppKit creates windows only on the main thread, and the tests run on worker threads |
 | CJK text in the desktop text entry (the IME overlay's font fallback; `ImeTextInputTests` CJK cases) | the system fonts (Microsoft YaHei, Meiryo, Malgun Gothic) | `sudo apt install fonts-noto-cjk` | the system fonts (PingFang, Hiragino, Apple SD Gothic Neo) |
 | OCR (`screen-text`, `ScreenTextTests`, the F8 report's screen text) | the system's Windows.Media.Ocr (Windows 10/11, through Windows PowerShell 5.1) with an OCR language installed (Settings > Time & language > Language; Japanese for Japanese menus) | `sudo apt install tesseract-ocr` (`tesseract-ocr-jpn` for Japanese) | `brew install tesseract` (`tesseract-lang` for Japanese) |
@@ -309,7 +311,8 @@ counting trampoline, `Arm64Runner.CountBlocksOnArm64Hosts`). `/Blame` names the 
   for Windows, Linux and macOS, the Android APK (`VitaSharp-<version>-android-arm64.apk`) and the `SHA256SUMS.txt`.
 - **libretro**: `vitasharp-libretro.zip` has the libretro core and the games' installer of every system. Each system's runner
   builds its own files (`build/publish.sh --libretro`, `build/publish.ps1 -Libretro`) and `build/libretro-zip` packs them. A
-  system whose core fails to build is left out, with a warning.
+  system whose core fails to build is left out, with a warning. `build/check-libretro-zip` then refuses a zip with a file
+  missing, empty or that does not belong there; a release also has its version in the core's `.info` and the zip's sum checked.
 - **Automatic builds**: every push to `main` whose CI passed becomes a `build-<commit>` prerelease with that CI run's
   packages (the 10 newest stay).
 - The automatic update the packages run is described in the [user guide](user-guide.md#updates).

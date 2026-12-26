@@ -1,4 +1,3 @@
-using Silk.NET.Shaderc;
 using System.Globalization;
 using System.IO.Hashing;
 using System.Reflection;
@@ -12,6 +11,15 @@ public enum BuiltinShaderStage
     Vertex,
     Fragment,
     Compute,
+}
+
+/// <summary>The optimisation the modules of the renderer's own shaders were compiled with. The value is part of every shader
+/// pack key: never change one.</summary>
+public enum BuiltinShaderLevel
+{
+    Zero = 0,
+    Size = 1,
+    Performance = 2,
 }
 
 /// <summary>One of the renderer's own shaders (not translated from a game's program): its name and stage find its module.
@@ -65,8 +73,13 @@ public static class BuiltinShaders
 
     internal static BuiltinShader BenchDiscard { get; } = new("bench-discard", BuiltinShaderStage.Fragment, DiscardFs);
 
-    /// <summary>The optimisation levels the files are made for: every one a setting can ask for.</summary>
-    public static IReadOnlyList<OptimizationLevel> Levels { get; } = [OptimizationLevel.Zero, OptimizationLevel.Size, OptimizationLevel.Performance];
+    /// <summary>The level the renderer uses. It was the default of a setting that is gone, and it is in the key of the shader
+    /// packs players have (VulkanRenderer.CompilerKey): another value would make them all be built again.</summary>
+    internal const BuiltinShaderLevel UsedLevel = BuiltinShaderLevel.Zero;
+
+    /// <summary>The optimisation levels the files are made for: <see cref="UsedLevel"/>, and the two others that the setting
+    /// could ask for.</summary>
+    public static IReadOnlyList<BuiltinShaderLevel> Levels { get; } = [BuiltinShaderLevel.Zero, BuiltinShaderLevel.Size, BuiltinShaderLevel.Performance];
 
     /// <summary>Built-in shaders this process took from the embedded SPIR-V.</summary>
     public static long Embedded => Interlocked.Read(ref s_embedded);
@@ -131,7 +144,7 @@ public static class BuiltinShaders
 
     /// <summary>The embedded SPIR-V of a built-in shader at <paramref name="level"/>, found by its name and stage.</summary>
     /// <exception cref="InvalidOperationException">No module has that name.</exception>
-    public static byte[] Load(BuiltinShader shader, OptimizationLevel level)
+    public static byte[] Load(BuiltinShader shader, BuiltinShaderLevel level)
     {
         string file = FileName(shader, level);
         using Stream? stream = s_assembly.GetManifestResourceStream(ResourcePrefix + file);
@@ -148,58 +161,15 @@ public static class BuiltinShaders
     }
 
     /// <summary>The name of a shader's file.</summary>
-    public static string FileName(BuiltinShader shader, OptimizationLevel level)
+    public static string FileName(BuiltinShader shader, BuiltinShaderLevel level)
     {
         string optimization = level switch
         {
-            OptimizationLevel.Zero => "o0",
-            OptimizationLevel.Size => "os",
+            BuiltinShaderLevel.Zero => "o0",
+            BuiltinShaderLevel.Size => "os",
             _ => "o3",
         };
         return $"{FileStem(shader)}.{optimization}.spv";
-    }
-
-    /// <summary>Compiles every built-in shader into <paramref name="folder"/>, in place of the .spv files there, and writes
-    /// the hashes of their sources; returns how many modules it wrote. A shader that does not compile leaves the folder as
-    /// it was.</summary>
-    public static int Write(string folder)
-    {
-        IReadOnlyList<BuiltinShader> shaders = All();
-        Dictionary<string, byte[]> modules = [];
-        foreach (OptimizationLevel level in Levels)
-        {
-            using ShaderCompiler compiler = new(null, level);
-            foreach (BuiltinShader shader in shaders)
-            {
-                modules[FileName(shader, level)] = Compile(compiler, shader);
-            }
-        }
-
-        Directory.CreateDirectory(folder);
-        foreach (string old in Directory.GetFiles(folder, "*.spv"))
-        {
-            File.Delete(old);
-        }
-
-        foreach ((string file, byte[] spirv) in modules)
-        {
-            File.WriteAllBytes(Path.Combine(folder, file), spirv);
-        }
-
-        File.WriteAllText(Path.Combine(folder, SourcesFile), DescribeSources(shaders));
-        return modules.Count;
-    }
-
-    /// <summary>The module a compiler makes of a built-in shader's GLSL (development only: <see cref="Write"/> and its test).</summary>
-    internal static byte[] Compile(ShaderCompiler compiler, BuiltinShader shader)
-    {
-        ShaderKind kind = shader.Stage switch
-        {
-            BuiltinShaderStage.Vertex => ShaderKind.VertexShader,
-            BuiltinShaderStage.Compute => ShaderKind.ComputeShader,
-            _ => ShaderKind.FragmentShader,
-        };
-        return compiler.Compile(shader.Glsl, kind, out string? error) ?? throw new InvalidOperationException($"{shader.Name}: {error}");
     }
 
     /// <summary>The text of <see cref="SourcesFile"/>: a line per shader, its file name without the level and its GLSL's hash.</summary>

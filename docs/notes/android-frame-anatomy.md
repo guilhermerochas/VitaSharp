@@ -314,7 +314,7 @@ from 33.9 to 49.5 ms between sessions (phone temperature).
 - At 0.75 or without MSAA the GPU drops to ~34.5 ms but the frame stays at ~62 ms (median 15 fps): the CPU side is
   next (game thread + its GPU waits, the three JobSched threads, the worker). Neither quality switch reaches 30 fps
   alone; they are candidates for a per-game quality option on Android (native by default), not a default.
-- `VITASHARP_SHADERC_OPT=perf` (optimised SPIR-V) changes nothing on the Mali in the bench (35.6 vs 33.9 ms, same
+- `VITASHARP_SHADERC_OPT=perf` (optimised SPIR-V; historical, the switch is gone with the shader compiler) changes nothing on the Mali in the bench (35.6 vs 33.9 ms, same
   picture); `VITASHARP_MSAA=off` in the bench: s1 15.5 -> 12.1 ms but s4/s5 slower, frame +3 ms (the bench replays a
   frame whose MSAA scenes are set up differently from the live game; the live runs are the reference here).
 - RENDER_AREA_TRIM (VulkanRenderer.Tiler.cs `ChainRenderArea`) is pixel-identical on 21 desktop replays (the user's

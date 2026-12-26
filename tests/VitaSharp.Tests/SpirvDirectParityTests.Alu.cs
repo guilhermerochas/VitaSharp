@@ -17,8 +17,6 @@ public sealed partial class SpirvDirectParityTests
     private const string VpckPattern = "01000pppsnuydercaaaaffftttmmmmbbkkllgggggggoohiijjqqqqqqvwwwwwwx";
     private const string VbwPattern = "01ooopppsnrydecxaaaaittttthhbwkkffggjjjjjjjlllllllmmmmmmmqqqqqqq";
     private const string DepthfPattern = "11111011s-11recb----npp---tffa--kkddggggggghhhhhhhiiiiiiijjjjjjj";
-    private const string VtstmskPattern = "01111ppps-oydtrcevuuiizzm-aa--bbnnkkfffffffwllgggghhhhhhhjjjjjjj";
-    private const string VmovPattern = "00111pppstrydecbmmaanoooiwwwwkllffgghhhhjjjjjjqqqqqquuuuuuvvvvvv";
 
     /// <summary>The register the instructions under test write (a number of 32-bit words).</summary>
     private const uint Result = 8;
@@ -31,24 +29,6 @@ public sealed partial class SpirvDirectParityTests
         0x80FF7F01, 0x7FC00000, 0xFFC12345, 0x7F800000, 0xFF800000, 0x00000400, 0x3C00BC00, 0x7E00FC00, 0x80000001, 0x3F800000, 0xBF800000,
     ];
 
-    /// <summary>
-    /// The edge value a program loads. The float mask tests draw only ordinary floats (zero, or normal and far
-    /// from both ends): without float controls Vulkan leaves NaN, infinities and denormals undefined, and
-    /// MoltenVK's fast maths compares them differently in two pipelines of the same instructions (macOS CI).
-    /// Which comparison treats NaN as true stays checked against shaderc's instructions (ordered or unordered).
-    /// </summary>
-    private static uint Edge(Tested instruction, int index)
-    {
-        uint edge = s_edges[index];
-        if (!instruction.Name.StartsWith("VTSTMSK of floats", StringComparison.Ordinal) || IsOrdinaryFloat(edge))
-        {
-            return edge;
-        }
-
-        uint[] ordinary = [.. s_edges.Where(IsOrdinaryFloat)];
-        return ordinary[index % ordinary.Length];
-    }
-
     private static bool IsOrdinaryFloat(uint bits)
     {
         uint exponent = (bits >> 23) & 0xFF;
@@ -56,68 +36,55 @@ public sealed partial class SpirvDirectParityTests
         return (bits & 0x7FFFFFFF) == 0 || (exponent >= 0x40 && exponent <= 0xBF);
     }
 
+    /// <summary>
+    /// The float mask tests load only ordinary floats (zero, or normal and far from both ends): without float controls
+    /// Vulkan leaves NaN, infinities and denormals undefined, and MoltenVK's fast maths compares them differently in two
+    /// pipelines of the same instructions (macOS CI). Which comparison treats NaN as true stays checked against glslang's
+    /// instructions (ordered or unordered). The other instructions load every edge value.
+    /// </summary>
     [Fact]
     public void TheFloatMaskProgramsLoadOnlyOrdinaryFloats()
     {
-        var floatMask = new Tested("VTSTMSK of floats 0", VtstmskPattern, [], "", []);
-        var integerMask = new Tested("VTSTMSK of integers 0", VtstmskPattern, [], "", []);
-        Assert.Contains(s_edges, edge => !IsOrdinaryFloat(edge));
-        for (int index = 0; index < s_edges.Length; index++)
+        var loadedByOthers = new HashSet<uint>();
+        foreach (FrozenProgram program in s_aluPrograms)
         {
-            Assert.True(IsOrdinaryFloat(Edge(floatMask, index)), $"edge {index}: {Edge(floatMask, index):X8}");
-            Assert.Equal(s_edges[index], Edge(integerMask, index));
+            for (uint register = 0; register < 4; register++)
+            {
+                uint edge = s_edges.Single(value => Load(register, value) == program.Code[register]);
+                if (IsFloatMaskTest(program))
+                {
+                    Assert.True(IsOrdinaryFloat(edge), $"{program.Name}: {edge:X8}");
+                }
+                else
+                {
+                    loadedByOthers.Add(edge);
+                }
+            }
         }
+
+        Assert.Equal(s_edges.Order(), loadedByOthers.Order());
     }
 
-    /// <summary>An instruction to test.</summary>
-    /// <param name="Free">the fields that get random values</param>
-    /// <param name="Sources">bank and number field of each source that names its bank as 0 (temporary) or 2 (primary attribute)</param>
-    /// <param name="First">the same of source 0, whose bank is 0 or 1</param>
-    /// <param name="Double">the registers are numbered in pairs</param>
-    private sealed record Tested(string Name, string Pattern, (char Field, uint Value)[] Fixed, string Free, string[] Sources, string First = "", bool Double = false)
-    {
-        public ulong Encode(Random random)
-        {
-            var fields = new List<(char, uint)>(Fixed);
-            foreach (char field in Free)
-            {
-                fields.Add((field, (uint)random.Next(1 << Pattern.Count(letter => letter == field))));
-            }
+    private static bool IsFloatMaskTest(FrozenProgram program) => program.Name.StartsWith("VTSTMSK of floats", StringComparison.Ordinal);
 
-            foreach (string source in First.Length == 0 ? Sources : Sources.Append(First))
-            {
-                fields.Add((source[0], (uint)random.Next(2) * (source == First ? 1 : PrimaryAttribute)));
-                fields.Add((source[1], (uint)random.Next(Double ? 2 : 4)));
-            }
-
-            return UsseEncoding.Encode(Pattern, [.. fields]);
-        }
-    }
-
-    private static readonly Tested[] s_tested =
+    /// <summary>The instructions of alu.programs.tsv: what its cases are named after.</summary>
+    private static readonly string[] s_testedInstructions =
     [
-        .. new uint[] { 2, 3, 4, 5 }.SelectMany(operation => new Tested[]
-        {
-            new($"VBW {operation}", VbwPattern, [('o', operation), ('j', Result)], "itbw", ["fm", "gq"]),
-            new($"VBW {operation} immediate", VbwPattern, [('o', operation), ('j', Result), ('x', 1), ('g', 2)], "itbwhlq", ["fm"]),
-        }),
-        new("I32MAD", "10101pps-nrcdeba0tttif00yy000kgghhjjlllllllmmmmmmmoooooooqqqqqqq", [('l', Result)], "iyrcs", ["ho", "jq"], "km"),
-        new("I16MAD", "10100ppasnredbck-tttmmffoolhhgiijjqquuuuuuuvvvvvvvwwwwwwwxxxxxxx", [('u', Result)], "mfoel", ["jw", "qx"], "gv"),
-        new("I32MAD2", "11010ppp-nssdercbooo00iga0000kttffhhjjjjjjjlllllllmmmmmmmqqqqqqq", [('j', Result)], "iga", ["fm", "hq"], "kl"),
-        new("I8MAD", "10011ppcsneedarbmtttuolfghijkqvvwwxxyyyyyyyzzzzzzzAAAAAAABBBBBBB", [('y', Result)], "ijk", ["wA", "xB"], "qz"),
-        .. new uint[] { 0, 1, 2 }.Select(mask => new Tested($"VTSTMSK of floats {mask}", VtstmskPattern, [('w', 1), ('f', Result / 2), ('a', mask)], "egzivt", ["nh", "kj"], Double: true)),
-        .. new uint[] { 1, 2, 3 }.Select(kind => new Tested($"VTSTMSK of integers {kind}", VtstmskPattern, [('w', 1), ('f', Result), ('l', kind)], "gzi", ["nh", "kj"])),
-        .. new uint[] { 4, 5 }.SelectMany(type => new uint[] { 1, 2 }.Select(test =>
-            new Tested($"VMOV of floats {type} {test}", VmovPattern, [('o', type), ('m', test), ('j', Result / 2), ('h', 15)], "wtir", ["fu", "gv"], "kq", Double: true))),
-        .. new uint[] { 0, 1, 2, 6, 7 }.SelectMany(type => new uint[] { 1, 2 }.Select(test =>
-            new Tested($"VMOV of integers {type} {test}", VmovPattern, [('o', type), ('m', test), ('j', Result), ('h', 15)], "ti", ["fu", "gv"], "kq"))),
+        .. new[] { 2, 3, 4, 5 }.SelectMany(operation => new[] { $"VBW {operation}", $"VBW {operation} immediate" }),
+        "I32MAD", "I16MAD", "I32MAD2", "I8MAD",
+        .. new[] { 0, 1, 2 }.Select(mask => $"VTSTMSK of floats {mask}"),
+        .. new[] { 1, 2, 3 }.Select(kind => $"VTSTMSK of integers {kind}"),
+        .. new[] { 4, 5 }.SelectMany(type => new[] { $"VMOV of floats {type} 1", $"VMOV of floats {type} 2" }),
+        .. new[] { 0, 1, 2, 6, 7 }.SelectMany(type => new[] { $"VMOV of integers {type} 1", $"VMOV of integers {type} 2" }),
+        "VCOMP log2", "V32NMAD max",
     ];
 
-    /// <summary>GLSL of the operations that have to be in the instructions drawn.</summary>
+    /// <summary>The operations that have to be in the instructions drawn.</summary>
     private static readonly string[] s_testedOperations =
     [
-        "(~", " ^ ", " & ", " | ", " << ", " >> ", "uint(int(", " & 31u)) | (", "(int(", "(uint(", "bitfieldExtract(int(", " * ", "equal(", "notEqual(",
-        "lessThan(", "lessThanEqual(", "greaterThan(", "greaterThanEqual(", "mix(vec4(0.0), vec4(1.0), ", "mix(vec2(", " <= 0) ? ", " < 0u) ? ",
+        "Not", "BitwiseXor", "BitwiseAnd", "BitwiseOr", "ShiftLeftLogical", "ShiftRightLogical", "ShiftRightArithmetic", "BitFieldSExtract", "IMul",
+        "FOrdEqual", "FUnordNotEqual", "FOrdLessThan", "FOrdLessThanEqual", "FOrdGreaterThan", "FOrdGreaterThanEqual", "Select f4", "Select f2",
+        "SLessThanEqual", "ULessThan", "Log2", "FMax",
     ];
 
     /// <summary>LIMM: temporary <paramref name="register"/> = <paramref name="value"/>.</summary>
@@ -128,109 +95,113 @@ public sealed partial class SpirvDirectParityTests
     private static ulong ShowBytes(uint register) => UsseEncoding.Encode(VpckPattern,
         ('t', 6) /* F32 */, ('m', 15), ('b', PrimaryAttribute), ('h', 1), ('q', register / 2), ('v', register % 2), ('i', 1), ('j', 2), ('o', 3));
 
-    /// <summary>Per instruction, a few programs and every other one whose GLSL has something new.</summary>
-    private static List<(string Name, ulong[] Code, GeneratedShader Shader)> TestedPrograms(out HashSet<string> seen)
-    {
-        var programs = new List<(string, ulong[], GeneratedShader)>();
-        seen = new HashSet<string>(StringComparer.Ordinal);
-        var random = new Random(20261217);
-        foreach (Tested instruction in s_tested)
-        {
-            int plain = 4;
-            for (int n = 0; n < 200; n++)
-            {
-                ulong[] code = [.. Enumerable.Range(0, 4).Select(register => Load((uint)register, Edge(instruction, random.Next(s_edges.Length)))), instruction.Encode(random), ShowBytes(Result)];
-                GeneratedShader shader = Direct(FlowGxp(code), new ShaderHints([], [], 0, false, 0), s_options);
-                string body = shader.Glsl[shader.Glsl.IndexOf("// 4: ", StringComparison.Ordinal)..shader.Glsl.IndexOf("// 5: ", StringComparison.Ordinal)];
-                if (shader.Spirv == null || !body.Contains("r[2].x = ", StringComparison.Ordinal))
-                {
-                    continue;
-                }
-
-                bool adds = seen.Add(instruction.Name) | plain-- > 0;
-                foreach (string operation in s_testedOperations)
-                {
-                    if (body.Contains(operation, StringComparison.Ordinal))
-                    {
-                        adds |= seen.Add(operation) | seen.Add($"{instruction.Name} {operation}");
-                    }
-                }
-
-                if (adds)
-                {
-                    programs.Add(($"{instruction.Name} {string.Join(' ', code.Select(word => word.ToString("X16")))}", code, shader));
-                }
-            }
-        }
-
-        return programs;
-    }
+    private static GeneratedShader AluShader(ulong[] code) => Direct(FlowGxp(code), new ShaderHints([], [], 0, false, 0), s_options);
 
     [Fact]
     public void TheOtherArithmeticIsWrittenAsValidSpirv()
     {
-        List<(string Name, ulong[] Code, GeneratedShader Shader)> programs = TestedPrograms(out HashSet<string> seen);
-        string[] missing = [.. s_tested.Select(instruction => instruction.Name).Concat(s_testedOperations).Where(needed => !seen.Contains(needed))];
-        Assert.True(missing.Length == 0, "not in any program: " + string.Join(", ", missing));
-        foreach ((string name, ulong[] _, GeneratedShader shader) in programs)
+        foreach (FrozenProgram program in s_aluPrograms)
         {
-            AssertValid(shader, name);
+            AssertValid(AluShader(program.Code), program.Name);
         }
     }
 
-    /// <summary>A float comparison with a NaN depends on whether it is an ordered one: the same as shaderc's (the integer
+    /// <summary>A float comparison with a NaN depends on whether it is an ordered one: the same as glslang's (the integer
     /// ones are also in its loops).</summary>
     [Fact]
-    public void TheMaskTestsCompareWithTheInstructionsOfShaderc()
+    public void TheMaskTestsCompareWithTheInstructionsOfTheFrozenModules()
     {
         uint[] comparisons = [.. Enumerable.Range(180, 12).Select(opcode => (uint)opcode)]; // OpFOrdEqual to OpFUnordGreaterThanEqual
-        using var compiler = new ShaderCompiler(null);
+        var frozen = FrozenShaders.Load("alu");
         var compared = new HashSet<uint>();
-        foreach ((string name, ulong[] _, GeneratedShader shader) in TestedPrograms(out _).Where(program => program.Name.StartsWith("VTSTMSK of floats", StringComparison.Ordinal)))
+        foreach (FrozenProgram program in s_aluPrograms.Where(IsFloatMaskTest))
         {
-            byte[]? compiled = compiler.Compile(shader.Glsl, vertex: false, out string? error);
-            Assert.True(compiled != null, error);
-            uint[] expected = [.. comparisons.Where(Opcodes(compiled!).Contains)];
-            Assert.True(expected.SequenceEqual(comparisons.Where(Opcodes(shader.Spirv!).Contains)), $"{name}: {string.Join(' ', expected)} x {string.Join(' ', comparisons.Where(Opcodes(shader.Spirv!).Contains))}");
+            uint[] expected = [.. comparisons.Where(Opcodes(frozen.Module(AluScene, program.Name)).Contains)];
+            uint[] written = [.. comparisons.Where(Opcodes(AluShader(program.Code).Spirv!).Contains)];
+            Assert.True(expected.SequenceEqual(written), $"{program.Name}: {string.Join(' ', expected)} x {string.Join(' ', written)}");
             compared.UnionWith(expected);
         }
 
         Assert.True(compared.Count >= 4, $"only {compared.Count} comparisons");
     }
 
+    private const string AluScene = "other arithmetic", DepthSceneName = "fragment depth";
+    private const string DepthCase = "depth from the coordinate", NoDepthCase = "no depth";
+
+    private static byte[] DepthGxp =>
+        FlowGxp([s_colourIsCoordinate, UsseEncoding.Encode(DepthfPattern, ('a', 1)), Nmad(Multiply, PrimaryAttribute, 0, "0101", Temporary, Colour)]);
+
+    /// <summary>The programs whose frozen modules are the family "alu".</summary>
+    internal static FrozenShaders.Case[] AluCases =>
+    [
+        .. s_aluPrograms.Select(program => new FrozenShaders.Case(AluScene, program.Name, FlowGxp(program.Code))),
+        new(AluScene, FrozenShaders.VertexCase, RendererTextureTests.VertexGxp()),
+        new(DepthSceneName, DepthCase, DepthGxp),
+        new(DepthSceneName, NoDepthCase, FlowGxp([s_colourIsCoordinate, s_output])),
+        new(DepthSceneName, FrozenShaders.VertexCase, RendererTextureTests.VertexGxp()),
+    ];
+
+    private static FrozenShaders.Scene AluReference(string scene) =>
+        FrozenShaders.Load("alu").SceneOf(scene, AluCases, s_options, FrozenShaders.RecordsNow ? FrozenShaders.Compile : null);
+
     [SoftwareVulkanFact]
-    public void TheOtherArithmeticDrawsThePixelsOfTheGlsl()
+    [Trait("ShaderReference", "alu")]
+    public void TheOtherArithmeticDrawsThePixelsOfTheFrozenModules()
     {
         using IDisposable driver = SoftwareVulkan.Use();
-        List<(string Name, ulong[] Code, GeneratedShader Shader)> tested = TestedPrograms(out _);
-        Assert.NotEmpty(tested);
-        byte[][] programs = [.. tested.Select(program => FlowGxp(program.Code))];
-        List<byte[]> glsl = Render(programs, direct: false, out _), spirv = Render(programs, direct: true, out string report);
-        // the programs, their vertex program and the four of the workload (texture reads), none by GLSL
-        AssertShaderPath($"direct ({programs.Length + 5} direct, 0 by GLSL)", report);
-        string[] different = [.. tested.Where((_, i) => !glsl[i].SequenceEqual(spirv[i])).Select(program => program.Name)];
+        Assert.NotEmpty(s_aluPrograms);
+        byte[][] programs = [.. s_aluPrograms.Select(program => FlowGxp(program.Code))];
+        FrozenShaders.Scene scene = AluReference(AluScene);
+        (List<byte[]> frozen, List<byte[]> spirv) = RenderProgramsBoth(programs, scene);
+        Assert.Empty(scene.Problems());
+        string[] different = [.. s_aluPrograms.Where((_, i) => !frozen[i].SequenceEqual(spirv[i])).Select(program => program.Name)];
         Assert.True(different.Length == 0, $"{different.Length} of {programs.Length} programs draw other pixels: {string.Join(", ", different)}");
-        int pictures = glsl.Select(image => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(image))).Distinct().Count();
+        int pictures = frozen.Select(image => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(image))).Distinct().Count();
         Assert.True(pictures >= programs.Length / 4, $"only {pictures} different pictures in {programs.Length} programs");
+        scene.Keep();
     }
 
     /// <summary>DEPTHF: the depth is pa0.x, so the second draw (at depth 0.5) only passes where the coordinate is larger.</summary>
     [SoftwareVulkanFact]
-    public void TheFragmentDepthIsTheOneOfTheGlsl()
+    [Trait("ShaderReference", "alu")]
+    public void TheFragmentDepthIsTheOneOfTheFrozenModule()
     {
         using IDisposable driver = SoftwareVulkan.Use();
-        byte[][] programs =
-        [
-            FlowGxp([s_colourIsCoordinate, UsseEncoding.Encode(DepthfPattern, ('a', 1)), Nmad(Multiply, PrimaryAttribute, 0, "0101", Temporary, Colour)]),
-            FlowGxp([s_colourIsCoordinate, s_output]),
-        ];
-        GeneratedShader shader = Direct(programs[0], new ShaderHints([], [], 0, false, 0), s_options);
-        Assert.Contains("gl_FragDepth = pa[0].x;", shader.Glsl, StringComparison.Ordinal);
+        GeneratedShader shader = Direct(DepthGxp, new ShaderHints([], [], 0, false, 0), s_options);
+        Assert.True(shader.WritesDepth);
         AssertValid(shader);
-        List<byte[]> glsl = Render(programs, direct: false, out _, draw: DepthScene), spirv = Render(programs, direct: true, out string report, draw: DepthScene);
-        Assert.Contains("shader path: direct (7 direct, 0 by GLSL)", report); // the two, the vertex program, the workload's four
-        Assert.False(glsl[0].SequenceEqual(glsl[1]), "the second draw covers the first: the depth was not written");
-        Assert.True(glsl[0].SequenceEqual(spirv[0]), "other pixels");
+        FrozenShaders.Scene scene = AluReference(DepthSceneName);
+        byte[][] programs = [.. AluCases.Where(one => one.Scene == DepthSceneName && one.Name != FrozenShaders.VertexCase).Select(one => one.Gxp)];
+        (List<byte[]> frozen, List<byte[]> spirv) = RenderProgramsBoth(programs, scene, DepthScene);
+        Assert.Empty(scene.Problems());
+        Assert.False(frozen[0].SequenceEqual(frozen[1]), "the second draw covers the first: the depth was not written");
+        Assert.True(frozen[0].SequenceEqual(spirv[0]), "other pixels");
+        scene.Keep();
+        Assert.Equal(1, DepthStores(FrozenShaders.Load("alu").Module(DepthSceneName, DepthCase)));
+        Assert.Equal(1, DepthStores(shader.Spirv!));
+    }
+
+    /// <summary>How often a module writes the fragment's depth.</summary>
+    private static int DepthStores(byte[] module)
+    {
+        const uint BuiltIn = 11, FragDepth = 22;
+        ReadOnlySpan<uint> words = System.Runtime.InteropServices.MemoryMarshal.Cast<byte, uint>(module);
+        uint depth = 0;
+        int stores = 0;
+        for (int at = 5; at < words.Length; at += (int)(words[at] >> 16))
+        {
+            var op = (SpirvOp)(words[at] & 0xFFFF);
+            if (op == SpirvOp.Decorate && words[at + 2] == BuiltIn && words[at + 3] == FragDepth)
+            {
+                depth = words[at + 1];
+            }
+            else if (op == SpirvOp.Store && words[at + 1] == depth)
+            {
+                stores++;
+            }
+        }
+
+        return stores;
     }
 
     /// <summary>Frame 0: the first program, then the second where its depth passes; frame 1: the second alone.</summary>
@@ -257,8 +228,9 @@ public sealed partial class SpirvDirectParityTests
         Assert.Equal(0, HleHarness.Call(gxm, "sceGxmFinish", workload.Ctx));
     }
 
-    /// <summary>A shader with two things that are not covered names both, whatever the order they come in (a 2D
-    /// texture read with three coordinates, which GLSL does not have either, and the relaxed half precision).</summary>
+    /// <summary>A shader with two things that are not covered names both, whatever the order they come in. A 2D texture read
+    /// with three coordinates is no longer one of them: it is a warning, with the same two orders, and the relaxed half
+    /// precision is the only reason left; without it the shader has its module.</summary>
     [Fact]
     public void EveryReasonForTheGlslIsReported()
     {
@@ -268,7 +240,24 @@ public sealed partial class SpirvDirectParityTests
         {
             GeneratedShader shader = Direct(TextureReadPrograms.Fragment(code, halves: true), TextureReadPrograms.Hints((uint)TexBase.U8U8U8U8), options);
             Assert.Null(shader.Spirv);
-            Assert.Equal("half precision + instruction SMP", shader.GlslReason);
+            Assert.Equal("half precision", shader.NoModuleReason);
+            Assert.Equal("SMP: 2D texture read with 3 coordinates (the third is not used)", string.Join("; ", shader.Warnings));
+            GeneratedShader full = Direct(TextureReadPrograms.Fragment(code, halves: true), TextureReadPrograms.Hints((uint)TexBase.U8U8U8U8), s_options);
+            AssertValid(full);
+            Assert.Null(full.NoModuleReason);
+            Assert.Equal(string.Join("; ", shader.Warnings), string.Join("; ", full.Warnings));
+        }
+
+        foreach (string[] reasons in new[] { new[] { "a debug output", "half precision" }, ["half precision", "a debug output"] })
+        {
+            var emitter = new SpirvEmitter();
+            foreach (string reason in reasons)
+            {
+                emitter.NotCovered(reason);
+            }
+
+            Assert.Equal("a debug output + half precision", emitter.Unsupported);
+            Assert.Null(emitter.Build(vertex: false, new Dictionary<Bank, int>()));
         }
     }
 }

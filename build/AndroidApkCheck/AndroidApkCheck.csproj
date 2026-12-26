@@ -2,7 +2,7 @@
 
   <!--
     Checks the arm64 APK the CI builds (ApkContents.cs, shared with tests/VitaSharp.Tests/AndroidApkContentsTests):
-    Native AOT, libshaderc and libadrenotools inside, arm64-v8a only. Run by build/build-android-apk.ps1 /
+    Native AOT, libadrenotools inside, no shaderc, arm64-v8a only. Run by build/build-android-apk.ps1 /
     build/build-android-apk.sh. Not part of VitaSharp.sln: a build tool.
   -->
   <PropertyGroup>

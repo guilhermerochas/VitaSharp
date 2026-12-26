@@ -103,7 +103,7 @@
   </ItemGroup>
 
   <!-- self-contained single-file release (dotnet publish -r <rid> -p:VitaSharpRelease=true): the managed code is
-       bundled into one ReadyToRun executable; native libraries (GLFW, OpenAL Soft, shaderc, Skia) stay next to it,
+       bundled into one ReadyToRun executable; native libraries (GLFW, OpenAL Soft, Skia) stay next to it,
        with FFmpeg in ffmpeg/ -->
   <PropertyGroup Condition="'$(VitaSharpRelease)' == 'true' and '$(VitaSharpAot)' != 'true'">
     <SelfContained>true</SelfContained>

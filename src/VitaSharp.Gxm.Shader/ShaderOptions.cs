@@ -3,7 +3,7 @@ using System.Text;
 namespace VitaSharp.Core.Gxm.Shader;
 
 /// <summary>
-/// The process-wide generator options (set by the renderer from its device and switches) that change the GLSL of some
+/// The process-wide generator options (set by the renderer from its device and switches) that change the module of some
 /// shaders, as fields of one option word. <see cref="ShaderGenerator.Generate"/> records which of them the translation
 /// of a program actually read (<see cref="GeneratedShader.OptionsRead"/>): a shader cache keys each shader by the
 /// values of those options only, so a new or changed option that a shader never reads keeps its cached SPIR-V (the

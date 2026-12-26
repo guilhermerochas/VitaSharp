@@ -129,15 +129,32 @@ public sealed class RendererMemoryStoreTests(GuestMemoryFixture fx)
     public void StoresOfEverySizeAreTranslated()
     {
         var program = new GxpProgram(StoringGxp(), 0x81000000);
-        GeneratedShader gen = ShaderGenerator.Generate(program, new ShaderHints([], [], 0, false, 0));
-        Assert.True(gen.WritesMemory, gen.Glsl);
+        GeneratedShader gen = RegisterModules.Translate(program, new ShaderHints([], [], 0, false, 0));
+        Assert.True(gen.WritesMemory);
         Assert.DoesNotContain(gen.Warnings, w => w.Contains("store", StringComparison.OrdinalIgnoreCase));
-        Assert.Contains("storeMemory(", gen.Glsl.Split("void main")[1]);
-        Assert.Contains("storeMemory8(", gen.Glsl.Split("void main")[1]);
-        Assert.Contains("storeMemory16(", gen.Glsl.Split("void main")[1]);
-        // the narrow stores keep the other bytes of their word
-        Assert.Contains("atomicAnd(mem[j], ~(0xFFu << sh))", gen.Glsl);
-        Assert.Contains("atomicAnd(mem[j], ~(0xFFFFu << sh))", gen.Glsl);
+        SpirvReader module = RegisterModules.Read(gen);
+        // the float takes its whole word; the narrow stores clear their bytes of a word and put the value there, so they
+        // keep its other bytes
+        Assert.Equal("Bitcast<uint>(7)", module.Describe(Assert.Single(module.StoresTo("set0.b3")).Operands[1]));
+        SpirvInstruction[] clears = [.. module.Find(SpirvOp.AtomicAnd)], puts = [.. module.Find(SpirvOp.AtomicOr)];
+        Assert.Equal(2, clears.Length);
+        Assert.Equal(2, puts.Length);
+        AssertNarrowStore(clears[0], puts[0], value: 0x2A, mask: 0xFF, lane: 3);
+        AssertNarrowStore(clears[1], puts[1], value: 0x15, mask: 0xFFFF, lane: 2);
+
+        void AssertNarrowStore(SpirvInstruction clear, SpirvInstruction put, uint value, uint mask, uint lane)
+        {
+            // the operands: the word, the scope, the semantics, the value
+            string word = module.Place(clear.Operands[0]), others = module.Describe(clear.Operands[3]);
+            Assert.StartsWith("set0.b3[", word, StringComparison.Ordinal);
+            Assert.Equal(word, module.Place(put.Operands[0]));
+            string opening = $"Not(ShiftLeftLogical({mask}u, ";
+            Assert.StartsWith($"{opening}IMul(BitwiseAnd(Bitcast<uint>(", others, StringComparison.Ordinal);
+            Assert.EndsWith($", {lane}u), 8u)))", others, StringComparison.Ordinal);
+            string shift = others[opening.Length..^2];
+            Assert.Equal($"ShiftLeftLogical(BitwiseAnd(Bitcast<uint>({value}), {mask}u), {shift})", module.Describe(put.Operands[3]));
+            Assert.True(module.RunsBefore(clear, put));
+        }
     }
 
     /// <summary>The RGB of every pixel of each presented frame: frame 0 stores then reads, frame 1 only reads, frame 2

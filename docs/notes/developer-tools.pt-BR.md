@@ -1,4 +1,4 @@
-<!-- pair: developer-tools.md sha256=6067e7104aefa0afe4605954a3a05e3401af9aeb8732036ef1ca021222325bed -->
+<!-- pair: developer-tools.md sha256=c93b1d11185ebfd8603d525aa66dc17de968b4b8fc3bb05528467bc024c96ba3 -->
 # Versão de desenvolvedor (`-p:VitaSharpDeveloper=true`)
 
 *English: [developer-tools.md](developer-tools.md).*
@@ -54,10 +54,12 @@ Timestamps em volta de draws isolados dentro de um pass não significam nada num
 diferença.
 
 **Variantes** (`bench/variants/NOME/`, tudo lido em tempo de execução):
-- Shaders: `HASH_HINT.frag` / `.vert` (GLSL), ou o mesmo nome + `.spv` (SPIR-V), substitui o shader traduzido que tem
-  aquele hash de programa e chave de hint. `HASH.frag` substitui o shader para todos os hints do programa. A interface do
-  tradutor (bindings, saídas) continua a mesma. `vitasharp-perf bench shaders --root bench --fixture NOME` grava o GLSL
-  traduzido da fixture em `variants/_translated/NOME/`, pronto para copiar e editar.
+- Shaders: `HASH_HINT.frag.spv` / `.vert.spv` (SPIR-V) substitui o shader traduzido que tem
+  aquele hash de programa e chave de hint. `HASH.frag.spv` substitui o shader para todos os hints do programa. A interface do
+  tradutor (bindings, saídas) continua a mesma. `vitasharp-perf bench shaders --root bench --fixture NOME` grava os
+  shaders traduzidos da fixture em `variants/_translated/NOME/`, prontos para copiar e editar: o módulo do tradutor
+  (`.spv`: o `spirv-dis` e o `spirv-as` do Vulkan SDK o transformam em texto e de volta). Um arquivo
+  GLSL (`.frag` ou `.vert` sem `.spv`) é um erro: compile-o antes com o `glslc` do SDK.
 - `params.txt`: linhas `chave=valor`, as mesmas chaves dos parâmetros do bench:
   - `depthload=clear|dontcare`: load op de profundidade dos renderings que não carregam profundidade.
   - `depthstore=store|dontcare`: store op de profundidade dos renderings em tiles.
@@ -269,7 +271,7 @@ build/bench.ps1 -Filter list                              # os benchmarks
   máquina compartilhada.
 - Benchmarks: `GpuWorkerBenchmarks` (o Execute do renderizador sobre um dump de GPU inteiro na GPU do host, caches
   quentes; `-Variants 'K=V,K2=V2|K3=V3'` adiciona variantes A/B de chaves no mesmo build), `ShaderTranslationBenchmarks`
-  (USSE para GLSL de todos os programas do dump), `UniformArenaBenchmarks` (alugar, cópia de slot, liberar),
+  (USSE para SPIR-V de todos os programas do dump), `UniformArenaBenchmarks` (alugar, cópia de slot, liberar),
   `CpuTranslatorBenchmarks` (decode, IL e compilação x64 nativa de um bloco; `-Corpus` = um corpus de
   `VITASHARP_NATIVE_CORPUS`), `CpuDispatchBenchmarks` (CpuCore.Run de um loop do guest em interp/il/native),
   `HleSyncBenchmarks` (mutex leve sem disputa, mutex e semáforo no kernel), `Atrac9Benchmarks` (decodificação de

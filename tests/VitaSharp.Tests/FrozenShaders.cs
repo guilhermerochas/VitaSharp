@@ -14,13 +14,17 @@ namespace VitaSharp.Tests;
 /// reference the translator's own SPIR-V is drawn against, without a GLSL compiler. <c>family.tsv</c> has one line per
 /// module and is what a review reads; <c>family.pack</c> has the modules, without names, under Brotli.
 /// </summary>
-/// <remarks>Recorded by build/shader-reference (<see cref="EnvVars.ShaderReference"/>), which only adds what is missing: a
-/// module already there that comes out different is an error, never an update.</remarks>
+/// <remarks>Recorded by build/shader-reference (<see cref="EnvVars.ShaderReference"/>), while the translator
+/// still wrote GLSL: since then nothing can be added, a module of the translator's own is refused (<see cref="NotGlslang"/>), and a
+/// new case is checked by the value it must give.</remarks>
 internal sealed partial class FrozenShaders
 {
     /// <summary>The case of the vertex program every scene shares.</summary>
     internal const string VertexCase = "vertex";
     internal const string Glslang = "glslang", Active = "active", Retired = "retired";
+
+    /// <summary>How a scene starts the note of a module whose blocks, bindings, locations or types are not the reference's.</summary>
+    internal const string OtherInterface = "declares something else than its reference: ";
 
     private const string Header = "scene\tcase\tstage\tgxp\thints\toptions read\toption values\tsha256\torigin\tstate\treason";
     private const int HeaderBytes = 5 * sizeof(uint);
@@ -45,6 +49,7 @@ internal sealed partial class FrozenShaders
     private readonly List<Row> _rows = [];
     private readonly Dictionary<string, byte[]> _modules = new(StringComparer.Ordinal);
     private readonly List<string> _damage = [];
+    private bool _swapped; // the references are of other programs on purpose
 
     private FrozenShaders(string family, string folder)
     {
@@ -252,6 +257,7 @@ internal sealed partial class FrozenShaders
     /// <summary>Makes each of two cases draw the module of the other (the test that the comparison sees it).</summary>
     internal void Swap(string scene, string first, string second)
     {
+        _swapped = true;
         int a = _rows.FindIndex(row => row.Key.Scene == scene && row.Case == first);
         int b = _rows.FindIndex(row => row.Key.Scene == scene && row.Case == second);
         (_rows[a], _rows[b]) = (_rows[a] with { Sha256 = _rows[b].Sha256 }, _rows[b] with { Sha256 = _rows[a].Sha256 });
@@ -307,16 +313,14 @@ internal sealed partial class FrozenShaders
         return kept.ToArray();
     }
 
-    /// <summary>The compiler of a recording.</summary>
-    internal static byte[] Compile(GeneratedShader shader)
-    {
-        using var compiler = ShaderCompiler.ForChecks();
-        return compiler.Compile(shader.Glsl, shader.IsVertex, out string? error) ?? throw new InvalidOperationException(error ?? "no SPIR-V");
-    }
+    /// <summary>What a recording is offered: there is no GLSL any more, so only the translator's own module, which a recording
+    /// refuses (<see cref="NotGlslang"/>). A reference that is missing is told, and the ones recorded stay.</summary>
+    internal static byte[] Compile(GeneratedShader shader) =>
+        shader.Spirv ?? throw new InvalidOperationException(shader.NoModuleReason ?? "no SPIR-V");
 
     /// <summary>The reference of one scene, for <see cref="VulkanRendererOptions.ReferenceSpirv"/>.</summary>
     /// <param name="options">the generator options of both sides of the comparison, whatever the GPU of the run has</param>
-    /// <param name="compile">null: the modules are only read; else the GLSL compiler of a recording</param>
+    /// <param name="compile">null: the modules are only read; else what a recording is offered</param>
     internal Scene SceneOf(string name, IReadOnlyCollection<Case> cases, ShaderGenerator.DeviceOptions options, Func<GeneratedShader, byte[]>? compile) =>
         new(this, name, cases, options, compile);
 
@@ -381,6 +385,11 @@ internal sealed partial class FrozenShaders
             {
                 _notes.Add($"no module ({row.State}): {row}");
                 return null;
+            }
+
+            if (!_served.ContainsKey(key) && !_frozen._swapped && shader.Spirv != null && ModuleInterface.Difference(module, shader.Spirv) is { } difference)
+            {
+                _notes.Add($"{OtherInterface}{row}: {difference}");
             }
 
             _served[key] = row;

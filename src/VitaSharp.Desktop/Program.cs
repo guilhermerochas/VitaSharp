@@ -271,11 +271,6 @@ public static class Program
                 // shadercorpus [--out=<table.tsv>] [--keep-gxp] | shadercorpus compare <old.tsv> <new.tsv>: every GXP program of
                 // every installed title with a static verdict, in a local table (docs/notes/shader-corpus.md)
                 return ShaderCorpus.Run(args.Skip(1).ToArray());
-            case "builtin-shaders" when args.Length >= 2:
-                // builtin-shaders <folder>: writes the renderer's own shaders as SPIR-V (src/VitaSharp.Renderer.Vulkan/Shaders),
-                // after a change to the GLSL of one of them
-                Console.WriteLine($"{VitaSharp.Renderer.Vulkan.BuiltinShaders.Write(args[1])} files written");
-                return 0;
             case "shadertest" when args.Length >= 2:
                 return ShaderTest.Run(ResolveApp(args[1]), args.Skip(2).ToArray());
             case "disasm" when args.Length >= 3:
@@ -1256,7 +1251,6 @@ public static class Program
         Console.WriteLine("               --start-paused  pause the emulation right after the boot (P, or the key set in Controles, resumes)");
         Console.WriteLine("               --trophy-sound=on|off  chime with the trophy notification in the window (default on)");
         Console.WriteLine("               --video-decoder=auto|sw|hw|d3d11va|vaapi|videotoolbox  H.264 decoding (default auto: software; hw: the platform's hardware decoder)");
-        Console.WriteLine("               --shaderc-opt=zero|size|perf  shader optimisation (default zero: fast compiles, less stutter)");
         Console.WriteLine("               --async-shaders=on|off  compile new shaders and pipelines on worker threads (default on)");
         Console.WriteLine("               --load-shader-cache=on|off  load the shader cache (the shaders and pipelines recorded in earlier sessions) before the game starts (default on; \"cancel-shader-cache-load\" on stdin stops the wait; --precompile-shaders is its earlier name)");
         Console.WriteLine("               --precompile-code=on|off  translate the ARM code before the game starts: the blocks earlier sessions ran, or the code reached from the modules' entry points (default on; \"cancel-code-precompile\" on stdin stops the wait)");

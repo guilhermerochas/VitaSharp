@@ -56,15 +56,12 @@ public sealed unsafe partial class LibretroCoreTests : IDisposable
 
     private readonly string _root = Path.Combine(Path.GetTempPath(), "vitasharp-libretro-" + Guid.NewGuid().ToString("N"));
     private readonly nint _systemDirectory;
-    private readonly GuestMemoryFixture _fixture;
-    private readonly string? _shadercFolder = ShadercLoader.LibraryFolder;
     private readonly Func<Action<string>, ITouchpadSource?> _startTouchpad = CoreTouchpad.StartSource;
     // no Vulkan driver is found while it lives: these tests never use the GPU of the computer
     private readonly IDisposable _noVulkan = SoftwareVulkan.Without();
 
     public LibretroCoreTests(GuestMemoryFixture fixture)
     {
-        _fixture = fixture;
         // the title's segment is fixed at the start of user memory: blocks other tests of the shared memory left there
         SyntheticTitle.FreeLeftoverBlocks(fixture.Memory, SyntheticTitle.GxmMemorySize);
 
@@ -97,7 +94,6 @@ public sealed unsafe partial class LibretroCoreTests : IDisposable
     {
         Call("retro_deinit");
         ((delegate* unmanaged[Cdecl]<nint, void>)Function("retro_set_environment"))(0);
-        ShadercLoader.LibraryFolder = _shadercFolder;
         CoreTouchpad.StartSource = _startTouchpad;
         _noVulkan.Dispose();
         Marshal.FreeCoTaskMem(_systemDirectory);
@@ -129,6 +125,25 @@ public sealed unsafe partial class LibretroCoreTests : IDisposable
         Assert.Equal((960u, 544u), (avInfo.Geometry.MaxWidth, avInfo.Geometry.MaxHeight));
         Assert.Equal(59.94, avInfo.Timing.FramesPerSecond, 3);
         Assert.Equal(48000, avInfo.Timing.SampleRate);
+    }
+
+    /// <summary>retro_init itself gives the core's library to the FFmpeg loader: without it a core with FFmpeg inside takes the
+    /// folder's, or none. Here the core is in no native library, so what was there before is gone.</summary>
+    [Fact]
+    public void StartingTheCoreLooksForFFmpegInsideIt()
+    {
+        Func<string, nint>? before = FFmpegLoader.Inside;
+        Func<string, nint> another = static _ => 0;
+        FFmpegLoader.Inside = another;
+        try
+        {
+            Call("retro_init");
+            Assert.NotSame(another, FFmpegLoader.Inside);
+        }
+        finally
+        {
+            FFmpegLoader.Inside = before;
+        }
     }
 
     /// <summary>The sizes the C compiler gives the structures on a 64-bit host.</summary>

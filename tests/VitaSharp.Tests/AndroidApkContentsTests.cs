@@ -5,8 +5,8 @@ namespace VitaSharp.Tests;
 
 /// <summary>
 /// The CI's arm64 APK check (build/AndroidApkCheck, run by build/build-android-apk.sh / .ps1): synthetic zips with the
-/// entry layout of a .NET for Android APK. The app packages libshaderc and libadrenotools only when they were built, so
-/// the build alone never fails without them; the check must.
+/// entry layout of a .NET for Android APK. The app packages libadrenotools only when it was built, so the build alone never
+/// fails without it; the check must. shaderc must not be there: the app writes its shaders as SPIR-V itself.
 /// </summary>
 public sealed class AndroidApkContentsTests : IDisposable
 {
@@ -32,7 +32,6 @@ public sealed class AndroidApkContentsTests : IDisposable
         "META-INF/MANIFEST.MF",
         "lib/arm64-v8a/libVitaSharp.Android.so",
         "lib/arm64-v8a/libe_sqlite3.so",
-        "lib/arm64-v8a/libshaderc_shared.so",
         "lib/arm64-v8a/libadrenotools.so",
         "lib/arm64-v8a/libfile_redirect_hook.so",
         "lib/arm64-v8a/libgsl_alloc_hook.so",
@@ -61,15 +60,16 @@ public sealed class AndroidApkContentsTests : IDisposable
         Assert.Empty(ApkContents.Problems(WriteZip(GoodApk())));
     }
 
-    [Fact]
-    public void ApkWithoutShadercFails()
+    /// <summary>A shaderc left over from an older checkout (third_party) or brought by a package, for any ABI.</summary>
+    [Theory]
+    [InlineData("arm64-v8a")]
+    [InlineData("x86_64")]
+    public void ApkWithShadercIsRefused(string abi)
     {
         List<string> entries = GoodApk();
-        entries.Remove("lib/arm64-v8a/libshaderc_shared.so");
+        entries.Add($"lib/{abi}/libshaderc_shared.so");
 
-        List<string> problems = ApkContents.Problems(WriteZip(entries));
-
-        Assert.Equal(["missing lib/arm64-v8a/libshaderc_shared.so"], problems);
+        Assert.Contains($"lib/{abi}/libshaderc_shared.so is there: the app compiles no GLSL", ApkContents.Problems(WriteZip(entries)));
     }
 
     [Theory]
@@ -85,20 +85,6 @@ public sealed class AndroidApkContentsTests : IDisposable
         entries.Remove($"lib/arm64-v8a/{library}");
 
         Assert.Equal([$"missing lib/arm64-v8a/{library}"], ApkContents.Problems(WriteZip(entries)));
-    }
-
-    /// <summary>shaderc built for another ABI only (build-android-shaderc x86_64) is still a missing arm64 one.</summary>
-    [Fact]
-    public void ShadercOfAnotherAbiDoesNotCount()
-    {
-        List<string> entries = GoodApk();
-        entries.Remove("lib/arm64-v8a/libshaderc_shared.so");
-        entries.Add("lib/x86_64/libshaderc_shared.so");
-
-        List<string> problems = ApkContents.Problems(WriteZip(entries));
-
-        Assert.Contains("missing lib/arm64-v8a/libshaderc_shared.so", problems);
-        Assert.Contains("native libraries for x86_64: the CI APK is arm64-v8a only", problems);
     }
 
     /// <summary>A Mono (or CoreCLR) APK: the Release default is Native AOT, so the CI artifact must be one.</summary>

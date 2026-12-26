@@ -9,6 +9,10 @@
  *   mem_load_mapped      the same of a 256 KB buffer (read in place)
  *   mem_load_quad        the third of four words loaded at once from +16 (16-byte aligned): 58 59 5A 5B
  *   mem_store_load       a program stores the float 7 (00 00 E0 40) at +8 of the 256 KB buffer; a later scene reads it
+ *   mem_store_small      a program stores at +8 of the 64-byte buffer, then shows 12 34 56 78 of a temporary: what
+ *                        follows the store runs. The emulator drops the store (it keeps only those into a buffer read in
+ *                        place), a Vita does it: the check does not look at the 64-byte buffer. Drawn before the program
+ *                        of mem_store_load, whose store must still land
  *   idx_write_read       idx1 = 0x10001 (its low 16 bits: 1), 0x12345678 written to the temporary word idx1 + 1 and
  *                        read back from there
  *   idx_write_word       the same write, read back as r0.z, the word idx1 + 1, without the index register
@@ -40,7 +44,7 @@
 #define GXP_FLAG_FRAGMENT 1u
 #define GXP_PARAM_TYPE_F32 0u
 #define GXP_CATEGORY_UNIFORM_BUFFER 4u
-#define CHECK_COUNT 7
+#define CHECK_COUNT 8
 
 typedef struct MemoryProgram
 {
@@ -136,6 +140,9 @@ static void run_checks(Offscreen *target, uint8_t *copied, uint8_t *mapped, cons
     /* LIMM r0.y = 0xA1B2C3D4; LIMM r0.z = 0x12345678; LIMM idx1 = 0x10001; VBW r8 = r[idx1 + 0] | 0; the bytes of r8 */
     static const uint64_t INDEX_READ_CODE[] = {0xFC2280D00032C3D4ull, 0xFC20411000545678ull, 0xFC28000200210001ull,
                                                0x5003000821000000ull, 0x400001BE001D8400ull};
+    /* the store of STORE_CODE, then INDEX_WRITE_CODE */
+    static const uint64_t STORE_SMALL_CODE[] = {0xF0270004A0000107ull, 0xFC28000200210001ull, 0xFC20411300345678ull,
+                                                0x5001000821000100ull, 0x400001BE001D8400ull};
     MemoryProgram *programs = g_programs;
     if (!build_program(&programs[0], checks[0], 0, COPIED_BYTES, LOAD_CODE, 2) ||
         !build_program(&programs[1], checks[1], 1, MAPPED_BYTES, LOAD_CODE, 2) ||
@@ -143,7 +150,8 @@ static void run_checks(Offscreen *target, uint8_t *copied, uint8_t *mapped, cons
         !build_program(&programs[3], checks[3], 3, MAPPED_BYTES, STORE_CODE, 1) ||
         !build_program(&programs[4], checks[4], 4, COPIED_BYTES, INDEX_CODE, 4) ||
         !build_program(&programs[5], checks[5], 5, COPIED_BYTES, INDEX_WRITE_CODE, 4) ||
-        !build_program(&programs[6], checks[6], 6, COPIED_BYTES, INDEX_READ_CODE, 5))
+        !build_program(&programs[6], checks[6], 6, COPIED_BYTES, INDEX_READ_CODE, 5) ||
+        !build_program(&programs[7], checks[7], 7, COPIED_BYTES, STORE_SMALL_CODE, 5))
     {
         for (int index = 0; index < CHECK_COUNT; index++)
         {
@@ -156,6 +164,7 @@ static void run_checks(Offscreen *target, uint8_t *copied, uint8_t *mapped, cons
     check(checks[0], draw(target, &programs[0], copied), 0x4B4A4948u);
     check(checks[1], draw(target, &programs[1], mapped), 0x4B4A4948u);
     check(checks[2], draw(target, &programs[2], mapped), 0x5B5A5958u);
+    check(checks[7], draw(target, &programs[7], copied), 0x12345678u);
     draw(target, &programs[3], mapped);
     check(checks[3], draw(target, &programs[1], mapped), 0x40E00000u);
     check(checks[4], draw(target, &programs[4], copied), 0x12345678u);
@@ -167,7 +176,7 @@ void test_graphics_memory_run(void)
 {
     static const char *const CHECKS[CHECK_COUNT] = {"mem_load_copied", "mem_load_mapped", "mem_load_quad",
                                                     "mem_store_load",  "idx_write_read",  "idx_write_word",
-                                                    "idx_read"};
+                                                    "idx_read",        "mem_store_small"};
     Offscreen target;
     SceUID copiedUid = -1;
     /* The 256 KB buffer, which a program stores into, is freed at the end on purpose: the vertex buffers of the held

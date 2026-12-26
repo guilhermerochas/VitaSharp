@@ -521,7 +521,7 @@ public static class SoftwareVulkan
 
 /// <summary>[Fact] of a hidden-window run in a child process (<see cref="DesktopProcess"/> with <c>systemLoader</c>):
 /// skipped when the child cannot get the software Vulkan driver through the system loader
-/// (<see cref="SoftwareVulkan.SystemLoaderSkipReason"/>), shaderc does not load, no desktop window can be created
+/// (<see cref="SoftwareVulkan.SystemLoaderSkipReason"/>), no desktop window can be created
 /// (<see cref="WindowAvailability"/>: Linux without a display), or on macOS, where the window and its MoltenVK surface
 /// are not covered by the tests.</summary>
 public sealed class HiddenWindowVulkanFactAttribute : FactAttribute
@@ -538,20 +538,20 @@ public sealed class HiddenWindowVulkanFactAttribute : FactAttribute
             display = "the window run is tested on Windows and on Linux with a display, not on this OS";
         }
 
-        if ((display ?? SoftwareVulkan.SystemLoaderSkipReason ?? ShadercAvailability.SkipReason) is { } reason)
+        if ((display ?? SoftwareVulkan.SystemLoaderSkipReason) is { } reason)
         {
             Skip = reason;
         }
     }
 }
 
-/// <summary>[Fact] skipped when no software Vulkan driver is installed, or shaderc (which the renderer compiles every
-/// shader with) cannot be loaded.</summary>
+/// <summary>[Fact] skipped when no software Vulkan driver is installed. The renderer writes its shaders as SPIR-V itself, so
+/// shaderc is not needed.</summary>
 public sealed class SoftwareVulkanFactAttribute : FactAttribute
 {
     public SoftwareVulkanFactAttribute()
     {
-        if ((SoftwareVulkan.SkipReason ?? ShadercAvailability.SkipReason) is { } r)
+        if (SoftwareVulkan.SkipReason is { } r)
         {
             Skip = r;
         }
@@ -564,7 +564,7 @@ public sealed class SoftwareVulkanHeadlessFactAttribute : FactAttribute
 {
     public SoftwareVulkanHeadlessFactAttribute()
     {
-        if ((SoftwareVulkan.SkipReason ?? ShadercAvailability.SkipReason ?? SoftwareVulkan.HeadlessSurfaceSkipReason) is { } r)
+        if ((SoftwareVulkan.SkipReason ?? SoftwareVulkan.HeadlessSurfaceSkipReason) is { } r)
         {
             Skip = r;
         }
@@ -577,19 +577,19 @@ public sealed class SoftwareVulkanInterlockFactAttribute : FactAttribute
 {
     public SoftwareVulkanInterlockFactAttribute()
     {
-        if ((SoftwareVulkan.SkipReason ?? ShadercAvailability.SkipReason ?? SoftwareVulkan.PixelInterlockSkipReason) is { } r)
+        if ((SoftwareVulkan.SkipReason ?? SoftwareVulkan.PixelInterlockSkipReason) is { } r)
         {
             Skip = r;
         }
     }
 }
 
-/// <summary>[Theory] skipped when no software Vulkan driver is installed, or shaderc cannot be loaded.</summary>
+/// <summary>[Theory] skipped when no software Vulkan driver is installed.</summary>
 public sealed class SoftwareVulkanTheoryAttribute : TheoryAttribute
 {
     public SoftwareVulkanTheoryAttribute()
     {
-        if ((SoftwareVulkan.SkipReason ?? ShadercAvailability.SkipReason) is { } r)
+        if (SoftwareVulkan.SkipReason is { } r)
         {
             Skip = r;
         }

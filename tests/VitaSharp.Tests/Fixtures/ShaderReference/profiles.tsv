@@ -1,0 +1,59 @@
+scene	case	stage	gxp	hints	options read	option values	sha256	origin	state	reason
+scaled target read as bytes	halves	fragment	BDB993887C120473	D763C2B0D0C4037E	4C	0	e295739ec50d7f3d99c4ba76edf43da22ba4889801a57c41482bebba51a39ec4	glslang	active	
+scaled target read as bytes	halves	fragment	BDB993887C120473	DFB9F86D61C4037E	4C	0	e295739ec50d7f3d99c4ba76edf43da22ba4889801a57c41482bebba51a39ec4	glslang	active	
+scaled target read as bytes	input	fragment	E315F65E0CC10660	3DC8FFA3BDA47CF8	C	0	28b4a7b86821f6b880d148e0348d8bdaa0516a71992408747656ca3b9ddf18d5	glslang	active	
+scaled target read as bytes	input	fragment	E315F65E0CC10660	DFB9F86D61C4037E	C	0	f136449b59a3471a5c94732971cf971a863a199a029c6c1eb3f65365582f8cb1	glslang	active	
+scaled target read as bytes	input over w	fragment	0C4A14F0052E4014	3DC8FFA3BDA47CF8	C	0	d0e518484f33912b23489ae15eb4b9fdf23708d7e982743fb050416f73f4a813	glslang	active	
+scaled target read as bytes	input over w	fragment	0C4A14F0052E4014	DFB9F86D61C4037E	C	0	07b472546edf43ea1980bc91dbbc06d129e423a8b4d13bcb4f337b7842de9975	glslang	active	
+scaled target read as bytes	instruction	fragment	AEBC3D61B49B3FBD	3DC8FFA3BDA47CF8	C	0	d6f096e711917a61cc797d452062ebd1380f4b2b538dd3735be9675f3afcb5cf	glslang	active	
+scaled target read as bytes	instruction	fragment	AEBC3D61B49B3FBD	DFB9F86D61C4037E	C	0	0c896f6e46197c18cb134ba55359acc4fdb1dd5231c0b4d34ee9e22b5c1f1c20	glslang	active	
+scaled target read as bytes	vertex	vertex	DE68F538C54D5CBB	5B5CA4A032B28959	C	0	cbefcaa32e1a5e8ff48388f8ea6b210b08db52c13c89c0428b5e2cee5d7cea7a	glslang	active	
+registers picked by a switch	index 0x0: read	fragment	5CAAEAED9ED4FBD9	DFB9F86D61C4037E	E	2	278bbef196c69ad7d130bf0f605a2612ac1a3e589d7827b8b4cc5d9369b33465	glslang	active	
+registers picked by a switch	index 0x0: written and read	fragment	56324B64A312BC23	DFB9F86D61C4037E	E	2	25327de4defd796e3adfcfdd53dd25f7e1f67bab1158263f8e16fa14be1300ab	glslang	active	
+registers picked by a switch	index 0x10002: read	fragment	F667825A560ECBBF	DFB9F86D61C4037E	E	2	876c1a70bbfc4bbbcaaf07c39c89483a6e7b8d47b710b5c36a56db37f03b8c44	glslang	active	
+registers picked by a switch	index 0x10002: written and read	fragment	450555F508604C7E	DFB9F86D61C4037E	E	2	1a56294341ab8c3288e9142745cdb30e86661c33b75bfc462d4dd5116d92905a	glslang	active	
+registers picked by a switch	index 0x1: read	fragment	FEC016989A1748B1	DFB9F86D61C4037E	E	2	7924808f8e3d3d6ee2b7639ddaeb93e4abd09e6de81b10b51915c1f97e65e456	glslang	active	
+registers picked by a switch	index 0x1: written and read	fragment	286C44D456DC1B93	DFB9F86D61C4037E	E	2	18e429ea748143c26c8b7a0fd1017a0ee6c669b4451175c8e7bd7f1eb4fa32e2	glslang	active	
+registers picked by a switch	index 0x3: read	fragment	E88BAB7F7FA07CF7	DFB9F86D61C4037E	E	2	0f1b626c1a296c24e1b669e7f0ee9867185d68b29dfc3f27dd262c98d65e4584	glslang	active	
+registers picked by a switch	index 0x3: written and read	fragment	86B4C0349E1940FA	DFB9F86D61C4037E	E	2	40a2175a15425a5aad69adbe52f4a79ee738412e97f10394e34b136308f666bc	glslang	active	
+registers picked by a switch	vertex	vertex	DE68F538C54D5CBB	5B5CA4A032B28959	C	0	cbefcaa32e1a5e8ff48388f8ea6b210b08db52c13c89c0428b5e2cee5d7cea7a	glslang	active	
+texture at the point coordinate	points	vertex	ABF8428A9161AFBC	5B77D4A032C9A2A1	C	0	a5740bc2e9f1612a9f37becff4b9d3a325bf06d18e931c77e2ac2041ea1eba74	glslang	active	
+texture at the point coordinate	texture	fragment	46D859BC464EDA10	DFB9F86D61C4037E	C	0	7a7d9e1346e95824124934b797476f61bb0623a64b8750e5c432402e01bb2dba	glslang	active	
+clip planes, far plane discard	own depth	fragment	EDA0D9600A29EA00	DFB9F86D61C4037E	C	4	904c4f11ef972dcfeb93cd04bcd9ed591cefb34076d00bcccff086f9fc8fb47d	glslang	active	
+clip planes, far plane discard	planes 00	vertex	9A6B6620B6E5489B	5B5CA4A032B28959	C	4	58c11a9b37de5b4a9c4ab3d4b46fa7bbedd5f4e61c4af156fecc83f7e3ef6c2a	glslang	active	
+clip planes, far plane discard	planes 01	vertex	2333D0C5936713F6	5B5CA4A032B28959	C	4	58c11a9b37de5b4a9c4ab3d4b46fa7bbedd5f4e61c4af156fecc83f7e3ef6c2a	glslang	active	
+clip planes, far plane discard	planes 01	vertex	2333D0C5936713F6	B4AE2448A68187BE	C	4	424bf88d91d09b8e9fad4d9d8c5f18875f9124623ecc8d70f7d9af77dbafcd96	glslang	active	
+clip planes, far plane discard	planes 05	vertex	019A3B70421431D3	5B5CA4A032B28959	C	4	58c11a9b37de5b4a9c4ab3d4b46fa7bbedd5f4e61c4af156fecc83f7e3ef6c2a	glslang	active	
+clip planes, far plane discard	planes 05	vertex	019A3B70421431D3	B4AE2248A6818458	C	4	4250d5fa3e92ac3185a28f50c7841d54b9ce3bac1a0da628068a42ffa0950ea8	glslang	active	
+clip planes, far plane discard	planes 08	vertex	1DC7899AF77B34A2	5B5CA4A032B28959	C	4	58c11a9b37de5b4a9c4ab3d4b46fa7bbedd5f4e61c4af156fecc83f7e3ef6c2a	glslang	active	
+clip planes, far plane discard	planes 08	vertex	1DC7899AF77B34A2	B4AE2448A68187BE	C	4	424bf88d91d09b8e9fad4d9d8c5f18875f9124623ecc8d70f7d9af77dbafcd96	glslang	active	
+clip planes, far plane discard	planes 7F	vertex	97E4470F108A2EF6	5B5CA4A032B28959	C	4	58c11a9b37de5b4a9c4ab3d4b46fa7bbedd5f4e61c4af156fecc83f7e3ef6c2a	glslang	active	
+clip planes, far plane discard	planes 7F	vertex	97E4470F108A2EF6	B4AE0E48A681625C	C	4	33e5b9984b6f6bcbb05413be92c00f877621d41452c14a03edf4f919d0a8e41e	glslang	active	
+clip planes, far plane discard	planes FF	vertex	A05EFA517CBEC73B	5B5CA4A032B28959	C	4	58c11a9b37de5b4a9c4ab3d4b46fa7bbedd5f4e61c4af156fecc83f7e3ef6c2a	glslang	active	
+clip planes, far plane discard	planes FF	vertex	A05EFA517CBEC73B	B4AE8E48A6823BDC	C	4	590d1d888be190994cf6a4e825dc60eaa30facee93022b8c783dfd54aa717dad	glslang	active	
+clip planes, far plane discard	texture	fragment	3D7875D7EAB85435	84023596EE3D76AB	C	4	56fa480ac75ad9144268461bc1bc8802c5fd588974262ae2a0cb4fbe936a1ab5	glslang	active	
+clip planes, far plane discard	texture	fragment	3D7875D7EAB85435	84023796EE3D7A11	C	4	58d8251a9062c431480b9ac032ab3d5757bf46c955f1a61bca3841512f269341	glslang	active	
+clip planes, far plane discard	texture	fragment	3D7875D7EAB85435	84026196EE3DC16F	C	4	44e6c0bff98a6c721b38b25cd86f8571a40b2e442efd3d6e65f0cbcdafb08820	glslang	active	
+clip planes, far plane discard	texture	fragment	3D7875D7EAB85435	8402E196EE3E9AEF	C	4	3824c6be888a67beda31fbf5b4a1f613c926328051898e776c939d307834a982	glslang	active	
+clip planes, far plane discard	texture	fragment	3D7875D7EAB85435	DFB9F86D61C4037E	C	4	f7343676703b99d4d2e1b247229800982288c0bd1e696ef1ad69b2fc74c45183	glslang	active	
+clip planes, far plane discard	vertex	vertex	DE68F538C54D5CBB	5B5CA4A032B28959	C	4	14fdf2a33f6a1977af1e24ae7078aca471a459b2c695b30a04e3a3e5e3dee162	glslang	active	
+clip planes, Mali	own depth	fragment	EDA0D9600A29EA00	84013696EE3BC55E	C	8	a9b0c0f1b89d46478437316f60e832dce6a59960092315ef8cffc04a963fe6a8	glslang	active	
+clip planes, Mali	own depth	fragment	EDA0D9600A29EA00	DFB9F86D61C4037E	C	8	c2b7561b9eccbb46e94433422b6722cdca315610d2e356f6b0b01e2e46539bc6	glslang	active	
+clip planes, Mali	planes 00	vertex	9A6B6620B6E5489B	5B5CA4A032B28959	C	8	8675700ea3550f472a1f1f8e2b49f3d018ce1589c46be863ad7000799d98f873	glslang	active	
+clip planes, Mali	planes 01	vertex	2333D0C5936713F6	5B5CA4A032B28959	C	8	8675700ea3550f472a1f1f8e2b49f3d018ce1589c46be863ad7000799d98f873	glslang	active	
+clip planes, Mali	planes 01	vertex	2333D0C5936713F6	B4AE2448A68187BE	C	8	a98714bb5eb405c5504f6d460e9b905aeb966e67f2e08d1cdf9a31da4ec0f4bd	glslang	active	
+clip planes, Mali	planes 05	vertex	019A3B70421431D3	5B5CA4A032B28959	C	8	8675700ea3550f472a1f1f8e2b49f3d018ce1589c46be863ad7000799d98f873	glslang	active	
+clip planes, Mali	planes 05	vertex	019A3B70421431D3	B4AE2248A6818458	C	8	5c973f8b36101361e8b991f64caf2bf0145f07d002b575b9ebb40b1f49538e37	glslang	active	
+clip planes, Mali	planes 08	vertex	1DC7899AF77B34A2	5B5CA4A032B28959	C	8	8675700ea3550f472a1f1f8e2b49f3d018ce1589c46be863ad7000799d98f873	glslang	active	
+clip planes, Mali	planes 08	vertex	1DC7899AF77B34A2	B4AE2448A68187BE	C	8	a98714bb5eb405c5504f6d460e9b905aeb966e67f2e08d1cdf9a31da4ec0f4bd	glslang	active	
+clip planes, Mali	planes 7F	vertex	97E4470F108A2EF6	5B5CA4A032B28959	C	8	8675700ea3550f472a1f1f8e2b49f3d018ce1589c46be863ad7000799d98f873	glslang	active	
+clip planes, Mali	planes 7F	vertex	97E4470F108A2EF6	B4AE0E48A681625C	C	8	9fd03efdf08ec3b46147a66f43980d055eb2037d46ac58b3a7fd5942d149f055	glslang	active	
+clip planes, Mali	planes FF	vertex	A05EFA517CBEC73B	5B5CA4A032B28959	C	8	8675700ea3550f472a1f1f8e2b49f3d018ce1589c46be863ad7000799d98f873	glslang	active	
+clip planes, Mali	planes FF	vertex	A05EFA517CBEC73B	B4AE8E48A6823BDC	C	8	cbe3481c2010ce3740dc645fdf691e71eb0d9d08c06c31faa0e8f31cd24a6780	glslang	active	
+clip planes, Mali	texture	fragment	3D7875D7EAB85435	84023596EE3D76AB	C	8	e42ce58c2ed5250c30b3a78ea06c605dda56a5be04df274dadb0d5b782b8d8fd	glslang	active	
+clip planes, Mali	texture	fragment	3D7875D7EAB85435	84023796EE3D7A11	C	8	2209dd181d04608377afc082fe4aaac1ccf13ca5285989252e1483dfada23cd8	glslang	active	
+clip planes, Mali	texture	fragment	3D7875D7EAB85435	84026196EE3DC16F	C	8	142a1e19dabdb6542a66040efb124e7c92a4d2353c727fffd73cb04571adc61d	glslang	active	
+clip planes, Mali	texture	fragment	3D7875D7EAB85435	8402E196EE3E9AEF	C	8	b081ce5a7fc0844c08e27ac27f382153c3917938f8b55aff8318b59a835fda41	glslang	active	
+clip planes, Mali	texture	fragment	3D7875D7EAB85435	DFB9F86D61C4037E	C	8	f136449b59a3471a5c94732971cf971a863a199a029c6c1eb3f65365582f8cb1	glslang	active	
+clip planes, Mali	vertex	vertex	DE68F538C54D5CBB	5B5CA4A032B28959	C	8	07275204d58061457344795368a4dfe596b9e131bacb75e8f829e332bae72c2c	glslang	active	
+clip planes, Mali	vertex	vertex	DE68F538C54D5CBB	B4AF2548A6833C71	C	8	14fdf2a33f6a1977af1e24ae7078aca471a459b2c695b30a04e3a3e5e3dee162	glslang	active	

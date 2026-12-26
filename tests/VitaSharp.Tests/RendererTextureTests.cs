@@ -343,10 +343,11 @@ public sealed class RendererTextureTests(GuestMemoryFixture fx)
     /// <summary>A fragment program without code: its only input is a non-dependent texture read of texture coordinate 0
     /// through unit 3 (a fragment varying descriptor, as stripped programs have), stored as F32 in pa0-pa3, and its
     /// output is pa0-pa3 as F32x4: the draw shows the texture.</summary>
+    /// <param name="unit">the texture unit of the read (3 by default)</param>
     /// <param name="fragColor">the program also reads the surface colour (programmable blending)</param>
     /// <param name="output">the declared output type (an integer type: raw bits through the surface's integer view)</param>
     /// <param name="outputComponents">the declared output components</param>
-    internal static byte[] SamplingFragmentGxp(bool cube = false, bool fragColor = false, ParamType output = ParamType.F32, byte outputComponents = 4)
+    internal static byte[] SamplingFragmentGxp(bool cube = false, bool fragColor = false, ParamType output = ParamType.F32, byte outputComponents = 4, uint unit = 3)
     {
         byte[] d = new byte[0x200];
         void W32(int o, uint v) => System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(d.AsSpan(o), v);
@@ -359,7 +360,7 @@ public sealed class RendererTextureTests(GuestMemoryFixture fx)
         d[0x100 + 12] = 1;          // one varying descriptor
         W32(0x110, 0x20);           // descriptors at 0x130
         W32(0x130, 0xF000);         // no attribute input, texture coordinate 0
-        W32(0x134, 3);              // texture unit 3
+        W32(0x134, unit);           // texture unit 3 by default
         W32(0x138, 3 << 6);         // four registers
         W32(0x13C, 3 << 4);         // stored as F32
         if (cube)
@@ -370,7 +371,7 @@ public sealed class RendererTextureTests(GuestMemoryFixture fx)
             W32(0x60, 0x70 - 0x60); // its name at 0x70
             d[0x64] = 2;            // sampler
             d[0x67] = 1 << 4;       // cube
-            W32(0x6C, 3);           // unit 3
+            W32(0x6C, unit);        // unit 3 by default
             "env"u8.CopyTo(d.AsSpan(0x70));
         }
         return d;

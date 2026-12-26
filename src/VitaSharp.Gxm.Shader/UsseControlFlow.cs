@@ -411,7 +411,7 @@ public sealed partial class UsseTranslator
         return doNeg ? _emitter.Apply(ShaderOp.Not, 'b', 1, predicate) : predicate;
     }
 
-    /// <summary>Translates a complete USSE program (primary or secondary phase) into GLSL statements.</summary>
+    /// <summary>Translates a complete USSE program (primary or secondary phase) into the emitter's statements.</summary>
     public void TranslateProgram(ulong[] code, bool secondary)
     {
         SecondProgram = secondary;
@@ -447,7 +447,7 @@ public sealed partial class UsseTranslator
                     EmitBlock(cd.IfBlock);
                     if (cd.ElseBlock != null)
                     {
-                        _emitter.Else(sameLine: true);
+                        _emitter.Else();
                         EmitBlock(cd.ElseBlock);
                     }
                     _emitter.EndIf();
@@ -478,7 +478,6 @@ public sealed partial class UsseTranslator
         for (uint pc = cfCode.Offset; pc < cfCode.Offset + cfCode.Size && pc < _code.Length; pc++)
         {
             UsseInst usseInst = UsseDecoder.Decode(_code[pc]);
-            _emitter.Comment($"{pc}: {usseInst.Op} {_code[pc]:X16}");
             _emitter.Context = $"instruction {usseInst.Op}";
             Translate(usseInst);
         }

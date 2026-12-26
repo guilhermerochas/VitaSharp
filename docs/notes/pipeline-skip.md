@@ -1,5 +1,7 @@
 # Skipping draws while their pipeline compiles (perf/pipeline-skip): analysed, NOT implemented
 
+> Historical: the shaderc times and `--shaderc-opt` below are from when the emulator compiled GLSL. The library and the option are gone; the translator writes the SPIR-V itself.
+
 Work-plan item: "Opção de pular o desenho enquanto o pipeline não fica pronto (tira os últimos engasgos da primeira
 vez)". Decision: **not implemented**. Draws that are safe to skip account for almost none of the remaining
 first-run stalls in the 3D games, and the draws that do stall are the ones a game depends on. This note records the

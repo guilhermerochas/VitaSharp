@@ -48,13 +48,13 @@ public class MaliDeviceTests
         return new GxpProgram(d, 0x81000000);
     }
 
-    private static string Glsl(bool fragment, ShaderGenerator.FarPlaneClip mode)
+    private static SpirvReader Module(bool fragment, ShaderGenerator.FarPlaneClip mode)
     {
         ShaderGenerator.FarPlaneClip saved = ShaderGenerator.FarPlane;
         ShaderGenerator.FarPlane = mode;
         try
         {
-            return ShaderGenerator.Generate(Program(fragment), new ShaderHints([], [], 0x00000000, false, 0)).Glsl;
+            return SpirvModules.Read(Program(fragment), new ShaderHints([], [], 0x00000000, false, 0));
         }
         finally
         {
@@ -77,32 +77,37 @@ public class MaliDeviceTests
     public void ClipDistanceIsTheDefaultAndUnchanged()
     {
         Assert.Equal(ShaderGenerator.FarPlaneClip.ClipDistance, ShaderGenerator.FarPlane);
-        string vs = Glsl(false, ShaderGenerator.FarPlaneClip.ClipDistance);
-        Assert.Contains("gl_ClipDistance[0] = gl_Position.w - gl_Position.z;", vs);
-        Assert.DoesNotContain("v_FarClip", vs);
-        Assert.DoesNotContain("v_FarClip", Glsl(true, ShaderGenerator.FarPlaneClip.ClipDistance));
+        SpirvReader vertex = Module(false, ShaderGenerator.FarPlaneClip.ClipDistance);
+        Assert.Equal([SpirvModules.FarDistance], vertex.ValuesOf("ClipDistance[0]"));
+        Assert.DoesNotContain("out14", vertex.Variables().Keys);
+        SpirvReader fragment = Module(true, ShaderGenerator.FarPlaneClip.ClipDistance);
+        Assert.DoesNotContain("in14", fragment.Variables().Keys);
+        Assert.Empty(fragment.Find(SpirvOp.Kill));
     }
 
     [Fact]
     public void DiscardPassesTheDistanceAndDiscardsLast()
     {
-        string vs = Glsl(false, ShaderGenerator.FarPlaneClip.Discard);
-        Assert.DoesNotContain("gl_ClipDistance", vs);
-        Assert.Contains("layout(location = 14) out float v_FarClip;", vs);
-        Assert.Contains("v_FarClip = gl_Position.w - gl_Position.z;", vs);
-        string fs = Glsl(true, ShaderGenerator.FarPlaneClip.Discard);
-        Assert.Contains("layout(location = 14) in float v_FarClip;", fs);
+        SpirvReader vertex = Module(false, ShaderGenerator.FarPlaneClip.Discard);
+        Assert.DoesNotContain("ClipDistance", vertex.Variables().Keys);
+        Assert.Equal("float", vertex.Variables()["out14"]);
+        Assert.Equal(["0", SpirvModules.FarDistance], vertex.ValuesOf("out14"));
+        SpirvReader fragment = Module(true, ShaderGenerator.FarPlaneClip.Discard);
+        Assert.Equal("float", fragment.Variables()["in14"]);
         // after the colour output: texture derivatives stay in uniform control flow
-        int discard = fs.IndexOf("if (v_FarClip < 0.0) discard;", StringComparison.Ordinal);
-        Assert.True(discard > fs.IndexOf("out_color = ", StringComparison.Ordinal));
+        SpirvInstruction discard = Assert.Single(fragment.Discards());
+        Assert.Equal("FOrdLessThan(in14, 0)", fragment.ConditionOf(discard));
+        SpirvInstruction[] colours = [.. fragment.StoresTo("out0")];
+        Assert.NotEmpty(colours);
+        Assert.All(colours, colour => Assert.True(fragment.RunsBefore(colour, discard)));
     }
 
     [Fact]
     public void HardwareClipWritesNoDistance()
     {
-        string vs = Glsl(false, ShaderGenerator.FarPlaneClip.Hardware);
-        Assert.DoesNotContain("gl_ClipDistance", vs);
-        Assert.DoesNotContain("v_FarClip", vs);
+        Dictionary<string, string> variables = Module(false, ShaderGenerator.FarPlaneClip.Hardware).Variables();
+        Assert.DoesNotContain("ClipDistance", variables.Keys);
+        Assert.DoesNotContain("out14", variables.Keys);
     }
 
     [Fact]

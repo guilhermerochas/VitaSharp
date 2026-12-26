@@ -185,7 +185,7 @@ Folder contents:
 | `replay/` | debug mode only: `frame_<present>.png` for each of the last ~128 presented frames (480x272), `sheet_<first>-<last>.png` contact sheets of 30 frames (6 per row, oldest top left; red border = the trigger frame, yellow = a frame over a per-frame threshold), `replay.txt` (below) |
 | `drawring/` | debug mode only: `frame_<present>.txt`, the draw list of each of the last 128 presented frames (one per `replay/` image, same format as draws.txt), `index.txt` and `diff.txt` (see "Draw ring" below) |
 | `draws.txt` | every `[scene] begin` (render target, GXM MSAA mode, downscale, depth surface) and `[draw]` of the frame, in order |
-| `shaders/` | GLSL of every program drawn, `<gxp hash>_<hint key>.vert/.frag` (shaders loaded from the shader pack are re-translated for this, nothing is recompiled), and the SPIR-V module the draw ran next to it, `.vert.spv/.frag.spv` (`spirv-dis` reads it) |
+| `shaders/` | every program drawn, named `<gxp hash>_<hint key>`, in three files: `.gxp` (the game's program as the game gave it: keep it local, it is the game's content), `.usse.txt` (where the module came from, the translator's warnings, the program's inputs with the texture reads made before it runs, its parameters and literals, and its USSE instructions) and `.spv` (the SPIR-V module the draw ran; `spirv-dis` reads it). A shader loaded from the pack and one that failed have the `.gxp` and the `.usse.txt` too; one that failed has no `.spv`, and its `.usse.txt` says why. There is no GLSL: the translator writes the SPIR-V directly |
 | `targets/` | every render target as `rt_<addr>_<w>x<h>.png` (replaced targets with `_<fmt>`), plus `targets.txt` |
 | `textures/` | every texture sampled in the frame as PNG plus `textures.txt` |
 | `frames.txt` | the last 120 presented frames (rolling summary, below) |
@@ -193,6 +193,11 @@ Folder contents:
 | `state.txt` | guest threads (status, wait object, pc/lr/backtrace; last 16 HLE calls each in debug mode), held mutexes with waiters, GPU queue (submitted/completed, command executing), last 30 frames |
 | `audio.txt` | audio device and buffering, open and released ports (outputs/s, gaps, underruns, silent grains, host queue), NGS systems and decoder streams (see Audio below) |
 | `log.txt` | the session log up to the capture |
+
+To read a shader of a capture: the `.usse.txt` lists the game's USSE instructions; the `.spv` is what the draw ran (`spirv-dis`, from SPIRV-Tools, turns it into text, `spirv-val` checks it); the `.gxp` is the program itself.
+An instruction of a `.usse.txt` reads `12: VMAD 18A0...  if !p0 a=1 d=3`: its index, the opcode, the 64-bit word, `-> N` = the target of a branch, its predicate, and the fields that
+are not zero by the letter they have in the patterns of `UsseDecoder.cs`. `origin:` is `translated, SPIR-V written
+directly`, `from the shader pack` or `FAILED`.
 
 If no frame is presented within 15 s after the request (a hang), the GPU part is skipped and `info.txt` says
 `NOTE: no frame was presented within 15 s (hang?)`; `state.txt`, `frames.txt` and the log are still written, which is
@@ -212,7 +217,7 @@ exactly what a hang needs.
 
 To find the draw that produced a glitch: look at `screenshot.png`, find the target in `targets/` that shows it first
 (the HDR scene, a quarter-res buffer, the post atlas...), then the draws whose `rt=` is that address; their `fs=` hash
-names the GLSL in `shaders/`, their `tN=` the textures in `textures/`. `targets.txt` has, per target, its guest format, host format and memory path (`load .. store ..`: a store
+names the files in `shaders/`, their `tN=` the textures in `textures/`. `targets.txt` has, per target, its guest format, host format and memory path (`load .. store ..`: a store
 that is not the inverse of the load changes the bytes of a surface no draw wrote) and numeric per-channel
 min/max/mean and NaN/Inf counts, so NaN-propagation or a saturated channel shows up without looking at the PNGs.
 A target whose memory the CPU rewrote after the GPU rendered it adds `(memory written by the CPU after the GPU:
@@ -237,7 +242,7 @@ also keeps a compact record of every draw and scene of the last 128 presented fr
   (it was still on the GPU when the capture was armed; replay/ ends one present earlier).
 - Lines use the draws.txt format (`[scene] begin ...`, `[draw] id= f= rt= ds= vs= fs= prim= n= blend= ... tN= ... msaa=`)
   without the vertex data and uniforms (`a[]`, `st[]`, `v0/v1`, `vu/fu`, `fub`, `vuf/fuh`, `fu0`), which are not
-  recorded. Added fields: `vh=`/`fh=` hint keys (the `shaders/<hash>_<hint>` names; GLSL exists only for programs of
+  recorded. Added fields: `vh=`/`fh=` hint keys (the `shaders/<hash>_<hint>` names; those files exist only for programs of
   the traced frame), `scene=` (index in the file), `rtsize=`, failed shaders as `FAILED=vs|fs`; on textures `:Z<swizzle>`
   and `:K<source>`; vertex textures as `vtN=`; scenes add `fmt= rtsize= st= dsfmt= store= bgStencil= gamma= path=
   scale=` (the internal resolution of the scene's attachments).
@@ -316,7 +321,7 @@ p4301 f4301 33.4ms draws=812 scenes=9 newSh=0 newPipe=2 newRT=0 newTex=1 hitch=f
 
 `intervalMs` = host time since the previous present; `newSh/newPipe/newRT/newTex` = shaders, pipelines, render targets,
 textures first used in that frame; `hitch` = the biggest stall cause of the frame from the FrameLedger (shTrans,
-shaderc, shPack, pipeline, texUpload, fence, writeback, guestGpuWait, fileIo, shWait) with its milliseconds.
+shPack, pipeline, texUpload, fence, writeback, guestGpuWait, fileIo, shWait) with its milliseconds.
 
 **GPU worker split (every build, Gpu/GpuWorkerMeter.cs).** The worker's host time per kind of command (draw, beginScene, endScene,
 present, callback, other, and idleWork = the backend's work while the queue is empty), each without the fence waits, display holds
@@ -722,7 +727,7 @@ presented-image anomalies it arms at the **next** present (no 1 s post-roll), so
 
 **Layer 2, "which draw produced it": `VITASHARP_DEBUG_NAN=draws`** (environment, chosen at launch; heavier, works with
 or without debug mode, use both for captures). Every generated fragment shader gets, after its output (and after
-the `VITASHARP_DEBUG_FS`/`DEBUG_TEX0` overrides):
+the `VITASHARP_DEBUG_TEX0` override):
 
 ```glsl
 if (any(isnan(out_color)) || any(isinf(out_color))) { atomics into nan_hits[draw_id]: fragments, NaN/Inf flags, first pixel }
@@ -751,16 +756,16 @@ its draws (40 lines per submission at most); the per-submission summary at most 
   65504 depending on the host GPU (the GTX 1650 clamps, so its scans show `huge` rather than `Inf`). Programs that
   blend in the shader (they read the destination) repeat the huge values of earlier draws, so the first draw of the
   present in the list is the one to look at.
-- the instrumented GLSL counts as a debug override (`ShaderGenerator.DebugOverridesActive`): `shaders.pack`,
-  `programs.pack` and `pipelines.list` are bypassed exactly as for `VITASHARP_DEBUG_FS`, the SPIR-V is not written to
+- the instrumented module counts as a debug override (`ShaderGenerator.DebugOverridesActive`): `shaders.pack`,
+  `programs.pack` and `pipelines.list` are bypassed exactly as for `VITASHARP_DEBUG_TEX0`, the SPIR-V is not written to
   the loose `.spv` cache and the driver pipeline cache file is loaded but not saved, so the normal caches never
   see an instrumented shader. The normal generator output is unchanged (no `GeneratorVersion` bump), and with the
   variable unset the set 0 layout keeps its 4 bindings.
 - it is a launch switch rather than a runtime toggle (Shift+F9) because switching would need a second variant of
   every shader and pipeline at runtime.
 
-**Test injection.** `VITASHARP_DEBUG_FS=<fragment program hash>:vec4(uintBitsToFloat(0x7FC00000u))` forces a NaN
-output in one fragment program (all its draws). With `--debug-mode` the scan reports the target and auto-captures;
+**Test injection.** `VITASHARP_DEBUG_FS=<fragment program hash>:<GLSL expression>` forced a NaN output in one fragment
+program (all its draws); it went with the GLSL path and is accepted without effect. With `--debug-mode` the scan reports the target and auto-captures;
 with `VITASHARP_DEBUG_NAN=draws` as well, the `[nan-draw]` lines name exactly that program's draws.
 
 Verified on Killzone kz_skin with `91AB29A92F527931` (vs 8029D59D2F677BE2, 30-index sprites into the HDR scene): the
@@ -856,7 +861,7 @@ the zip was 68 MB), 0.3 s for a menu frame.
 - Debug mode off: per present a few counter reads and field writes (frame summary ring) and one null check for a
   pending capture; per HLE call one static flag read; per GPU command two field writes; the watchdog wakes once per
   second. The shader/pipeline cache is not touched (only `--trace-draws` still bypasses it, as before: it is chosen at
-  launch and needs freshly generated GLSL for every shader).
+  launch and needs every shader translated again).
 - Debug mode on: per present a 960x544 -> 480x272 blit and a 510 KB copy into the replay ring (GPU, no wait) and, when
   the frame retires, an ~8K-sample scan plus the anomaly rules on the GPU worker; 64 MB of host memory for the ring; a
   16-entry HLE call ring per thread; the rate-limited lines above. Measured cost: see "Replay ring cost" below.
@@ -906,7 +911,7 @@ GPU work is one full-resolution read of each float target per scene (960x544 F16
 the noise above. Memory: 2 KB host-visible buffer per frame slot (66 KB in draws mode). Debug off: one static flag
 test per scene end and one null test per retire. Draws mode costs mostly through the cache bypass (every shader
 and pipeline translated/compiled in the session: ~1 s of GPU-thread compile time over the route, same as
-`VITASHARP_DEBUG_FS`) and late depth testing of every instrumented fragment shader.
+`VITASHARP_DEBUG_TEX0`) and late depth testing of every instrumented fragment shader.
 ### Draw ring cost
 
 Same route and machine (2026-10-23), branch `feat/diag-drawring` against main 0836830; other agents' emulators were

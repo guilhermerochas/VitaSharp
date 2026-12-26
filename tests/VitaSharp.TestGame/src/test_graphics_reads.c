@@ -6,6 +6,11 @@
  *                           TESTGAME_RES_SCALE=2)
  *   read_target_same_format neighbour: the same target read as an A8B8G8R8 texture
  *   point_coord_texture     a point whose texture coordinate is the point coordinate: the whole texture on the point
+ *   three_coords_of_2d      a texture read instruction with three coordinates over a 2D texture: the first two pick the
+ *                           texel, the draw is not lost (no compiler writes this read; not recorded on a console).
+ *                           VitaSharp draws it only where it writes the SPIR-V itself, the default on a computer
+ *                           (VITASHARP_SHADER_SPIRV_DIRECT=1): GLSL has no such read
+ *   three_coords_neighbour  an ordinary textured draw in the same scene, right after it: it does not change
  *
  * The fragment program of the point is the precompiled vita2d texture_f program with the input of its texture read
  * changed from texture coordinate 0 to the point coordinate (no shader compiler is available to homebrew).
@@ -31,6 +36,12 @@ static const uint32_t LEFT_COLOR = RGBA(10, 60, 130, 220);
 static const uint32_t RIGHT_COLOR = RGBA(240, 25, 90, 170);
 
 static uint8_t g_pointProgram[POINT_PROGRAM_MAX] __attribute__((aligned(16)));
+
+/* The program of three_coords_of_2d: no compiler writes it, so it is a minimal GXP built here, with the 2D sampler
+ * "tex" of unit 0 (its state in sa0), texture coordinate 0 in pa0-pa3 and the colour, F16x4, in pa0-pa1. */
+#define THREE_COORDS_GXP_SIZE 0x190u
+#define THREE_COORDS_CODE 0x180u
+static uint32_t g_threeCoordsProgram[THREE_COORDS_GXP_SIZE / 4] __attribute__((aligned(16)));
 
 /* The whole target covered by the whole texture. */
 static bool draw_whole(const SceGxmTexture *texture)
@@ -196,9 +207,122 @@ static void check_point_coordinate(void)
     }
 }
 
+static void three_coords_word(uint32_t offset, uint32_t value)
+{
+    g_threeCoordsProgram[offset / 4] = value;
+}
+
+static SceGxmFragmentProgram *three_coords_fragment_program(void)
+{
+    /* SMP.F16 pa0-pa1 = the texture of sa0 at pa0-pa2 (three coordinates) */
+    static const uint64_t READ_CODE = 0xE0808884E0000000ull;
+    static SceGxmFragmentProgram *fragment = NULL;
+    if (fragment != NULL)
+    {
+        return fragment;
+    }
+    uint8_t *bytes = (uint8_t *)g_threeCoordsProgram;
+    memset(g_threeCoordsProgram, 0, sizeof(g_threeCoordsProgram));
+    three_coords_word(0x00, 0x00505847u); /* "GXP" */
+    three_coords_word(0x08, THREE_COORDS_GXP_SIZE);
+    three_coords_word(0x14, 1u);             /* a fragment program */
+    three_coords_word(0x24, 1u);             /* one parameter at 0xB0 */
+    three_coords_word(0x28, 0xB0u - 0x28u);
+    three_coords_word(0x2C, 0x100u - 0x2Cu); /* varyings at 0x100 */
+    three_coords_word(0x3C, 1u);             /* instruction count */
+    three_coords_word(0x40, THREE_COORDS_CODE - 0x40u);
+    three_coords_word(0x80, 1u);             /* one dependent sampler at 0xE0: unit 0, word 0 */
+    three_coords_word(0x84, 0xE0u - 0x84u);
+    three_coords_word(0x90, 1u);             /* one container at 0xE8: number 19, from sa0, four words */
+    three_coords_word(0x94, 0xE8u - 0x94u);
+    three_coords_word(0xB0, 0xC0u - 0xB0u);  /* "tex" */
+    bytes[0xB4] = 2;                         /* a sampler, 2D, of unit 0 */
+    memcpy(bytes + 0xC0, "tex", 4);
+    three_coords_word(0xE8, 19u);
+    three_coords_word(0xEC, 4u << 16);
+    bytes[0x10A] = 1;                        /* output: F16, four components */
+    bytes[0x10B] = 4;
+    bytes[0x10C] = 1;                        /* one input descriptor at 0x130 */
+    three_coords_word(0x110, 0x20u);
+    three_coords_word(0x130, 0xFu | 3u << 22); /* texture coordinate 0, four components, no texture */
+    three_coords_word(0x138, 3u << 4);         /* in four registers */
+    three_coords_word(THREE_COORDS_CODE, (uint32_t)READ_CODE);
+    three_coords_word(THREE_COORDS_CODE + 4u, (uint32_t)(READ_CODE >> 32));
+    fragment = gfx_custom_fragment_program((const SceGxmProgram *)g_threeCoordsProgram, "three_coords_f",
+                                           SCE_GXM_OUTPUT_REGISTER_FORMAT_DECLARED);
+    return fragment;
+}
+
+/* Half of the target, from clip x "left" to "left" + 1, covered by the whole texture. */
+static bool draw_half(SceGxmFragmentProgram *fragment, float left, const SceGxmTexture *texture)
+{
+    const float right = left + 1.0f;
+    const float vertices[6 * 8] = {
+        left,  1.0f,  0.5f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f, /* top left */
+        right, 1.0f,  0.5f, 1.0f, 1.0f, 0.0f, 0.0f, 1.0f, /* top right */
+        left,  -1.0f, 0.5f, 1.0f, 0.0f, 1.0f, 0.0f, 1.0f, /* bottom left */
+        right, 1.0f,  0.5f, 1.0f, 1.0f, 0.0f, 0.0f, 1.0f, /* top right */
+        right, -1.0f, 0.5f, 1.0f, 1.0f, 1.0f, 0.0f, 1.0f, /* bottom right */
+        left,  -1.0f, 0.5f, 1.0f, 0.0f, 1.0f, 0.0f, 1.0f, /* bottom left */
+    };
+    return fragment == NULL ? gfx_draw_textured_clip(vertices, 6, texture)
+                            : gfx_draw_textured_clip_with(fragment, vertices, 6, texture);
+}
+
+static void check_half(const Offscreen *target, const char *check, bool drawn, int x)
+{
+    uint32_t left = gfx_offscreen_pixel(target, x + READ_SIZE / 8, READ_SIZE / 2);
+    uint32_t right = gfx_offscreen_pixel(target, x + READ_SIZE * 3 / 8, READ_SIZE / 2);
+    result_check(AREA, check, drawn && left == LEFT_COLOR && right == RIGHT_COLOR,
+                 "drawn %d: %08X %08X want %08X %08X", drawn, (unsigned int)left, (unsigned int)right,
+                 (unsigned int)LEFT_COLOR, (unsigned int)RIGHT_COLOR);
+}
+
+static void check_three_coordinates(void)
+{
+    static const char *const CHECK = "three_coords_of_2d";
+    static const char *const NEIGHBOUR = "three_coords_neighbour";
+    SceUID uid = -1;
+    uint32_t *data = (uint32_t *)gfx_alloc_gpu(POINT_TEXTURE_SIZE * POINT_TEXTURE_SIZE * 4, false, &uid);
+    SceGxmFragmentProgram *fragment = three_coords_fragment_program();
+    Offscreen target;
+    bool created = gfx_offscreen_create(&target, READ_SIZE, READ_SIZE, false);
+    if (data != NULL && fragment != NULL && created)
+    {
+        for (int index = 0; index < POINT_TEXTURE_SIZE * POINT_TEXTURE_SIZE; index++)
+        {
+            data[index] = index % POINT_TEXTURE_SIZE < POINT_TEXTURE_SIZE / 2 ? LEFT_COLOR : RIGHT_COLOR;
+        }
+        SceGxmTexture texture;
+        point_sampled(&texture, data, SCE_GXM_TEXTURE_FORMAT_U8U8U8U8_ABGR, POINT_TEXTURE_SIZE, POINT_TEXTURE_SIZE);
+        gfx_offscreen_begin(&target);
+        gfx_clear(RGBA(0, 0, 0, 255));
+        gfx_set_blend(BLEND_NONE);
+        bool drawn = draw_half(fragment, -1.0f, &texture);
+        bool neighbourDrawn = draw_half(NULL, 0.0f, &texture);
+        gfx_offscreen_end(&target);
+        check_half(&target, CHECK, drawn, 0);
+        check_half(&target, NEIGHBOUR, neighbourDrawn, READ_SIZE / 2);
+    }
+    else
+    {
+        result_check(AREA, CHECK, false, "texture %d program %d target %d", data != NULL, fragment != NULL, created);
+        result_check(AREA, NEIGHBOUR, false, "not drawn");
+    }
+    if (created)
+    {
+        gfx_offscreen_destroy(&target);
+    }
+    if (data != NULL)
+    {
+        gfx_free_gpu(uid, data);
+    }
+}
+
 void test_graphics_reads_run(void)
 {
     check_target_read("read_target_as_bytes", SCE_GXM_TEXTURE_FORMAT_U8_RRRR, PIXEL_BYTES);
     check_target_read("read_target_same_format", SCE_GXM_TEXTURE_FORMAT_U8U8U8U8_ABGR, 1);
     check_point_coordinate();
+    check_three_coordinates();
 }
