@@ -1,4 +1,4 @@
-<!-- pair: development.md sha256=5963bc42b474b6c97db056ec0c8c44c45d89c19cbe2214b52e2e81ed94767f38 -->
+<!-- pair: development.md sha256=1163bbcbe2070327e3d515afcf35d3b0866af04deb45fb2df130dd08a5ee64ab -->
 # Desenvolvimento
 
 [English](development.md) | **Português**
@@ -329,7 +329,14 @@ parou.
   Um sistema cujo core não compila fica de fora, com um aviso. Depois o `build/check-libretro-zip` recusa um zip com arquivo
   faltando, vazio ou que não é dele; numa release confere também a versão no `.info` do core e a soma do zip.
 - **Builds automáticos**: todo push na `main` cujo CI passou vira uma prerelease `build-<commit>` com os pacotes
-  daquele CI (as 10 mais novas ficam).
+  daquele CI (as 10 mais novas ficam). Os pacotes são compilados ao mesmo tempo que os testes; uma execução com
+  qualquer job reprovado não publica nada.
+- **A suíte no CI**: o Windows, o macOS e a cobertura a rodam em três partes, uma máquina para cada uma
+  (`VITASHARP_TEST_SHARD=0/3` a `2/3`); o job **Coverage** soma as três partes
+  (`build/coverage.ps1 <saída> --merge=<pasta>`) e falha quando falta uma.
+- **Jobs sem máquina**: quando todo job que não passou foi cancelado porque o GitHub não tinha um runner livre, o
+  `.github/workflows/retry-ci.yml` os repete, no máximo duas vezes, e depois garante que a release comece. Um teste
+  reprovado ou uma execução cancelada por alguém nunca é repetida.
 - A atualização automática que os pacotes fazem está no [guia do usuário](user-guide.pt-BR.md#atualizações).
 - Os pacotes do desktop não são assinados (o Windows SmartScreen avisa) e nunca incluem firmware. O APK é assinado
   com o keystore fixo do repositório (secrets `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASS`, `ANDROID_KEY_ALIAS`;

@@ -1,0 +1,100 @@
+# Repeats the jobs of a CI run of main that never got a machine. GitHub gives up on a job after about 15 minutes without a
+# free runner (macOS, mostly) and cancels it with the message below, and the run ends without a release.
+# - only when that message explains every job that did not pass: a failed test, or a run a person cancelled, is never repeated;
+# - at most twice for each CI run (attempts 2 and 3), counting the repeats a person asked for;
+# - it runs no code of the repository or of a pull request: this file, from the default branch, and GitHub's API.
+# GitHub may not start release.yml when a run repeated with the workflow's own token ends (events of GITHUB_TOKEN start
+# nothing but dispatches), so this job waits for the result and, when no release appeared, starts release.yml itself.
+name: Retry CI without a runner
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  actions: write # repeat the jobs, start release.yml
+  contents: read # the build-* tags
+
+concurrency:
+  group: retry-ci-${{ github.event.workflow_run.id }}
+  cancel-in-progress: false
+
+jobs:
+  retry:
+    name: Repeat the jobs that got no machine
+    if: >-
+      github.event.workflow_run.conclusion != 'success' && github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.run_attempt < 3
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - name: Repeat the jobs without a runner
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ github.event.workflow_run.id }}
+          ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          COMMIT: ${{ github.event.workflow_run.head_sha }}
+          POLL_SECONDS: 60
+        run: |
+          max_attempts=3 # the first one and two repeats
+          no_runner='The job was not acquired by Runner of type hosted even after multiple attempts'
+          api="repos/$GITHUB_REPOSITORY"
+
+          # the messages of a job; the public API answers without the token too, which has no "checks" permission here
+          messages() {
+            gh api "$api/check-runs/$1/annotations" --jq '.[].message' 2>/dev/null ||
+              curl -fsS "$GITHUB_API_URL/$api/check-runs/$1/annotations"
+          }
+
+          # whether attempt $1 has jobs that did not pass and every one of them was cancelled for lack of a runner
+          only_without_runner() {
+            local jobs id conclusion runner name text
+            jobs="$(gh api --paginate "$api/actions/runs/$RUN/attempts/$1/jobs?per_page=100" \
+              --jq '.jobs[] | select(.conclusion != "success" and .conclusion != "skipped") | [.id, .conclusion, .runner_id // 0, .name] | @tsv')" || return 2
+            [ -n "$jobs" ] || { echo "no job to repeat"; return 1; }
+            while IFS=$'\t' read -r id conclusion runner name; do
+              if [ "$conclusion" != cancelled ] || [ "$runner" != 0 ]; then
+                echo "$name: $conclusion, not for lack of a runner: nothing is repeated"; return 1
+              fi
+              text="$(messages "$id")" || { echo "::error::cannot read the messages of $name"; return 2; }
+              if ! grep -qF "$no_runner" <<< "$text"; then
+                echo "$name: cancelled for another reason: nothing is repeated"; return 1
+              fi
+              echo "$name: got no runner"
+            done <<< "$jobs"
+          }
+
+          attempt="$ATTEMPT"
+          current="$(gh api "$api/actions/runs/$RUN" --jq '"\(.run_attempt) \(.status)"')"
+          if [ "$current" != "$attempt completed" ]; then echo "the run went on (attempt $current)"; exit 0; fi
+          state=""
+          while [ "$attempt" -lt "$max_attempts" ]; do
+            code=0; only_without_runner "$attempt" || code=$?
+            if [ "$code" = 1 ]; then break; fi
+            if [ "$code" != 0 ]; then exit 1; fi
+            gh api --method POST "$api/actions/runs/$RUN/rerun-failed-jobs" > /dev/null
+            attempt=$((attempt + 1))
+            echo "attempt $attempt started" | tee -a "$GITHUB_STEP_SUMMARY"
+            state=""
+            until [[ "$state" == "$attempt completed "* ]]; do
+              sleep "$POLL_SECONDS"
+              state="$(gh api "$api/actions/runs/$RUN" --jq '"\(.run_attempt) \(.status) \(.conclusion)"' || true)"
+              # a person repeated it meanwhile: that attempt is theirs
+              if [[ "$state" =~ ^([0-9]+)\  ]] && [ "${BASH_REMATCH[1]}" -gt "$attempt" ]; then echo "another repeat: $state"; exit 0; fi
+            done
+            echo "attempt $state" | tee -a "$GITHUB_STEP_SUMMARY"
+            if [ "$state" = "$attempt completed success" ]; then break; fi
+          done
+          if [ "$state" != "$attempt completed success" ]; then exit 0; fi
+
+          # the release of the commit: started by the end of the run, or else from here (release.yml checks the run again)
+          for _ in 1 2 3 4 5; do
+            sleep "$POLL_SECONDS"
+            tags="$(gh api "$api/git/matching-refs/tags/build-${COMMIT:0:7}" --jq '.[].ref')"
+            if [ -n "$tags" ]; then echo "released: $tags"; exit 0; fi
+          done
+          gh api --method POST "$api/actions/workflows/release.yml/dispatches" \
+            -f ref=main -f "inputs[version]=automatic" -f "inputs[ci_run]=$RUN"
+          echo "started the release of CI run $RUN" | tee -a "$GITHUB_STEP_SUMMARY"

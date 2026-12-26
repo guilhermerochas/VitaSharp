@@ -29,6 +29,10 @@ on:
         description: Mark as a prerelease (versions with a suffix always are)
         type: boolean
         default: false
+      ci_run:
+        description: Set by retry-ci.yml only - the id of a passed CI run of main to publish as an automatic build (version is ignored)
+        type: string
+        default: ''
 
 # read-only for everything except the release job below
 permissions:
@@ -49,6 +53,9 @@ jobs:
     if: github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read # the CI run of ci_run
     outputs:
       version: ${{ steps.version.outputs.version }}
       tag: ${{ steps.version.outputs.tag }}
@@ -57,10 +64,44 @@ jobs:
       automatic: ${{ steps.version.outputs.automatic }}
       commit: ${{ steps.version.outputs.commit }}
       source_version: ${{ steps.version.outputs.source_version }}
+      ci_run: ${{ steps.source.outputs.run }}
+      ci_url: ${{ steps.source.outputs.url }}
+      published: ${{ steps.source.outputs.published }}
     steps:
+      # the commit to publish and, for an automatic build, its CI run: the one that just passed (checked by the "if" above),
+      # or ci_run, which must be a CI run of a push to main of this repository that passed as a whole
+      - name: Find the CI run
+        id: source
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_CI_RUN: ${{ inputs.ci_run }}
+          COMMIT: ${{ github.event.workflow_run.head_sha || github.sha }}
+          EVENT_RUN: ${{ github.event.workflow_run.id }}
+          EVENT_NUMBER: ${{ github.event.workflow_run.run_number }}
+          EVENT_URL: ${{ github.event.workflow_run.html_url }}
+        run: |
+          run="$EVENT_RUN"; number="$EVENT_NUMBER"; url="$EVENT_URL"; published=false
+          if [ -n "$INPUT_CI_RUN" ]; then
+            [[ "$INPUT_CI_RUN" =~ ^[0-9]+$ ]] || { echo "::error::'$INPUT_CI_RUN' is not a run id"; exit 1; }
+            run="$INPUT_CI_RUN"
+            state="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" \
+              --jq '[.path, .event, .head_branch, .head_repository.full_name, .status, .conclusion] | join(" ")')"
+            if [ "$state" != ".github/workflows/ci.yml push main $GITHUB_REPOSITORY completed success" ]; then
+              echo "::error::run $run is not a CI run of main that passed: $state"; exit 1
+            fi
+            COMMIT="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" --jq .head_sha)"
+            number="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" --jq .run_number)"
+            url="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" --jq .html_url)"
+            # the end of a repeated CI run may have started this workflow by itself
+            tags="$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/build-${COMMIT:0:7}" --jq '.[].ref')"
+            if [ -n "$tags" ]; then published=true; echo "already published: $tags"; fi
+          fi
+          {
+            echo "commit=$COMMIT"; echo "run=$run"; echo "number=$number"; echo "url=$url"; echo "published=$published"
+          } >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v5
         with:
-          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          ref: ${{ steps.source.outputs.commit }}
           fetch-depth: 0 # the v* tags: the base version of an automatic build, the tag check of manual runs
       - name: Work out the version
         id: version
@@ -68,11 +109,11 @@ jobs:
           INPUT_VERSION: ${{ inputs.version }}
           INPUT_PRERELEASE: ${{ inputs.prerelease }}
           REF_NAME: ${{ github.ref_name }}
-          COMMIT: ${{ github.event.workflow_run.head_sha || github.sha }}
-          CI_RUN_NUMBER: ${{ github.event.workflow_run.run_number }}
+          COMMIT: ${{ steps.source.outputs.commit }}
+          CI_RUN_NUMBER: ${{ steps.source.outputs.number }}
         run: |
           short="$(git rev-parse --short=7 "$COMMIT")"
-          if [ "$GITHUB_EVENT_NAME" = workflow_run ]; then
+          if [ -n "$CI_RUN_NUMBER" ]; then
             # the last v* release before this commit (0.0.0 before the first one) plus -build.g<commit>: a valid
             # prerelease version that sorts below the next v* release
             base="$(git describe --tags --abbrev=0 --match 'v[0-9]*' "$COMMIT" 2>/dev/null || true)"
@@ -98,7 +139,7 @@ jobs:
           } >> "$GITHUB_OUTPUT"
           echo "Release v$v (prerelease: $pre)" >> "$GITHUB_STEP_SUMMARY"
       - name: Check the tag (manual runs)
-        if: github.event_name == 'workflow_dispatch'
+        if: github.event_name == 'workflow_dispatch' && inputs.ci_run == ''
         env:
           TAG: ${{ steps.version.outputs.tag }}
         run: |
@@ -123,7 +164,7 @@ jobs:
     name: Publish release
     needs: [prepare, build]
     # the build job is skipped for automatic builds
-    if: always() && needs.prepare.result == 'success' && (needs.build.result == 'success' || needs.build.result == 'skipped')
+    if: always() && needs.prepare.result == 'success' && (needs.build.result == 'success' || needs.build.result == 'skipped') && needs.prepare.outputs.published != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -136,7 +177,7 @@ jobs:
       AUTOMATIC: ${{ needs.prepare.outputs.automatic }}
       # the version in the packages' file names; packages named with another one are renamed to VERSION
       SOURCE_VERSION: ${{ needs.prepare.outputs.source_version }}
-      CI_RUN_URL: ${{ github.event.workflow_run.html_url }}
+      CI_RUN_URL: ${{ needs.prepare.outputs.ci_url }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -154,7 +195,7 @@ jobs:
         with:
           pattern: VitaSharp-*-packages
           path: packages
-          run-id: ${{ github.event.workflow_run.id }}
+          run-id: ${{ needs.prepare.outputs.ci_run }}
           github-token: ${{ github.token }}
 
       # one artifact per platform: VitaSharp-aot-<rid>-packages for the desktop, VitaSharp-android-arm64-packages for

@@ -1,4 +1,4 @@
-<!-- pair: development.pt-BR.md sha256=1a331d11fd4b0ae216666066842bc2f4de2823443d0847175c257a8b3c9e8c26 -->
+<!-- pair: development.pt-BR.md sha256=5a718f8470b1ab5dad3a4139921ed8487b1b6f8454d072e11ed77ab416ee5bf3 -->
 # Development
 
 **English** | [Português](development.pt-BR.md)
@@ -314,7 +314,14 @@ counting trampoline, `Arm64Runner.CountBlocksOnArm64Hosts`). `/Blame` names the 
   system whose core fails to build is left out, with a warning. `build/check-libretro-zip` then refuses a zip with a file
   missing, empty or that does not belong there; a release also has its version in the core's `.info` and the zip's sum checked.
 - **Automatic builds**: every push to `main` whose CI passed becomes a `build-<commit>` prerelease with that CI run's
-  packages (the 10 newest stay).
+  packages (the 10 newest stay). The packages build at the same time as the tests; a run with any failed job publishes
+  nothing.
+- **The suite in the CI**: Windows, macOS and the coverage run it in three parts, one machine each
+  (`VITASHARP_TEST_SHARD=0/3` to `2/3`); the job **Coverage** adds the three parts up
+  (`build/coverage.ps1 <out> --merge=<folder>`) and fails when one is missing.
+- **Jobs without a machine**: when every job that did not pass was cancelled because GitHub had no free runner,
+  `.github/workflows/retry-ci.yml` repeats them, at most twice, and then makes sure the release starts. A failed test or a
+  run somebody cancelled is never repeated.
 - The automatic update the packages run is described in the [user guide](user-guide.md#updates).
 - The desktop packages are not signed (Windows SmartScreen warns) and never include firmware. The APK is signed with
   the repository's fixed keystore (secrets `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASS`, `ANDROID_KEY_ALIAS`;
