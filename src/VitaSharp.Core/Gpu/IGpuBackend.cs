@@ -129,6 +129,11 @@ public interface IGpuBackend : IDisposable
     /// contents), opaque to the core; the replaying backend gets it back before the first command. Null: none.</summary>
     byte[]? ExportDumpState() => null;
 
+    /// <summary>GPU dump start (GPU worker, frame boundary): the guest ranges whose newest content is on the GPU. The
+    /// recorder must not mark their pages as written: the backend would take that for a write by the CPU and replace
+    /// what the GPU rendered with the older memory.</summary>
+    IReadOnlyList<(uint Address, uint Length)> GpuNewerRanges() => [];
+
     /// <summary>Called on the worker thread right before a <see cref="CallbackCommand"/>'s CPU action runs: content the
     /// backend holds only on the GPU (rendered surfaces) inside the range the action reads
     /// (<see cref="CallbackCommand.ReadAddress"/>) must be in guest memory when this returns.</summary>

@@ -20,6 +20,7 @@ public sealed class SessionCaptureFlowTests(GuestMemoryFixture fixture) : IDispo
         string root = Path.Combine(_harness.Root, "captures");
         IPresentTap? tap = null;
         var status = new List<string>();
+        ThreadPriority? savedAt = null;
         var cap = new SessionCapture(_harness.Emu, new SessionCaptureOptions
         {
             Root = root,
@@ -27,6 +28,7 @@ public sealed class SessionCaptureFlowTests(GuestMemoryFixture fixture) : IDispo
             StartState = false,
             GpuDump = false,
             Zip = true,
+            RecordingChanged = recording => savedAt = recording ? null : Thread.CurrentThread.Priority,
             Status = s =>
             {
                 lock (status)
@@ -59,6 +61,8 @@ public sealed class SessionCaptureFlowTests(GuestMemoryFixture fixture) : IDispo
         Assert.True(cap.Stop("test end"));
         Assert.True(cap.Idle.Wait(120_000), "the recording was not saved");
         Assert.False(cap.IsRecording);
+        // the player goes on while the files are written: that work is below the game's threads
+        Assert.Equal(ThreadPriority.BelowNormal, savedAt);
         Assert.NotNull(cap.Dir);
         Assert.True(File.Exists(Path.Combine(cap.Dir!, "frames.vsfr")));
         Assert.True(new FileInfo(Path.Combine(cap.Dir!, "frames.vsfr")).Length > 0);

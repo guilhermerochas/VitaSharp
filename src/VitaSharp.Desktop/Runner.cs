@@ -526,6 +526,9 @@ public static class Runner
             // --msaa=native|ss|off: MSAA scenes (VITASHARP_MSAA; F3 changes it while the game runs)
             Msaa = Opt(options, "--msaa"),
         };
+        // before the window, which may load Vulkan, and with it the driver, on its own
+        rendererOptions.DriverDiskCacheDir = DriverDiskCache.TitleFolder(rendererOptions.ShaderCacheDir, LogFiles.TitleOf(appPath), DriverDiskCache.HasNvidiaDriver());
+        DriverDiskCache.Use(rendererOptions.DriverDiskCacheDir);
         // --flicker-check[=threshold]: every presented frame is read back small and run, at the end, through the capture
         // report's picture rules (FrameFindings: [flash] of the whole picture or a 4x4 cell, black flashes, frozen
         // pictures; test scenarios turn it on): FLICKER lines in the log and the report, and findings.txt

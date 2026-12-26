@@ -13,6 +13,9 @@ public sealed class VulkanRendererOptions
     public IPresentationSurface? Surface;
     public bool Validation;
     public string? ShaderCacheDir;
+    /// <summary>The game's, a replay's or a test's folder for the NVIDIA driver's own disk cache (<see cref="DriverDiskCache"/>); null:
+    /// the driver's.</summary>
+    public string? DriverDiskCacheDir;
     /// <summary>Headless debugging: write every Nth presented frame as PNG into this folder.</summary>
     public string? DumpFramesDir;
     public int DumpEvery = 60;
@@ -347,6 +350,7 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
                 unused.Core.Dispose();
             }
 
+            DriverDiskCache.Use(options.DriverDiskCacheDir);
             _core = new VkCore(options.Surface, options.Validation || Environment.GetEnvironmentVariable(EnvVars.VkValidation) is "1" or "sync", options.GpuProfile, options.GpuQuirks, options.GpuDevice);
         }
         options._handoff = null;
@@ -3308,6 +3312,7 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
     public void Dispose()
     {
         StopShaderWorkers();
+        StopClipZwBuilder();
         // no shader of this renderer is generated from here on
         Core.Gxm.Shader.ShaderGenerator.SplitUniformSlots = _savedSplitUniformSlots;
         CloseTitleCaches();

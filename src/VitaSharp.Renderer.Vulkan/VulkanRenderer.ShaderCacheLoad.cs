@@ -51,6 +51,7 @@ public sealed unsafe partial class VulkanRenderer
         long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
         // the game waits for the workers: the whole pool may run (ShaderWorkerBudget)
         BeginWaitForWorkers();
+        _driverCacheSaver?.BeginBootLoad(); // its file is written once, at the end
         try
         {
             while (!boot.Join(ShaderCacheLoadReportMs))
@@ -66,6 +67,7 @@ public sealed unsafe partial class VulkanRenderer
         finally
         {
             EndWaitForWorkers();
+            _driverCacheSaver?.EndBootLoad();
         }
 
         progress?.Invoke(new ShaderCacheLoadProgress(Volatile.Read(ref _bootItemsDone), Volatile.Read(ref _bootItemsQueued), true));

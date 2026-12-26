@@ -633,7 +633,7 @@ public sealed unsafe partial class VulkanRenderer
             }
 
             long t0 = FrameLedger.Now();
-            Pipeline p = CreatePipeline(key, vs.Module, fsModule, vs.Bindings, vs.Attributes, topology);
+            Pipeline p = CreatePipeline(key, vs.Module, fsModule, vs.Bindings, vs.Attributes, topology, out DriverCacheAnswer cacheAnswer);
             long buildTicks = FrameLedger.Now() - t0;
             FrameLedger.Add(FrameLedger.Cat.BgPipeline, buildTicks);
             if (p.Handle != 0)
@@ -648,7 +648,7 @@ public sealed unsafe partial class VulkanRenderer
 
             if (_sharedPipelines.TryAdd(key, p))
             {
-                NotePipelineCreated();
+                NotePipelineCreated(cacheAnswer);
                 return SharedBuild.Built;
             }
             _vk.DestroyPipeline(_dev, p, null); // another thread got there first
