@@ -39,7 +39,7 @@ public sealed class ReleaseWorkflowTests : IDisposable
     }
 
     /// <summary>Git's bash on Windows (never the WSL bash.exe of System32), the system one elsewhere; null when absent.</summary>
-    private static string? Bash()
+    internal static string? Bash()
     {
         if (!OperatingSystem.IsWindows())
         {
@@ -69,7 +69,7 @@ public sealed class ReleaseWorkflowTests : IDisposable
     }
 
     /// <summary>The body of the "run: |" of the step named <paramref name="step"/>, unindented.</summary>
-    private static string StepScript(string workflow, string step)
+    internal static string StepScript(string workflow, string step)
     {
         string[] lines = File.ReadAllLines(workflow);
         int at = Array.FindIndex(lines, l => l.Trim() == $"- name: {step}");

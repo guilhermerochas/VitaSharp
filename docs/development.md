@@ -1,4 +1,4 @@
-<!-- pair: development.pt-BR.md sha256=7cea6b8a9ef4e0ea2627547cd7736af82a76945013acca888d3c3c4bdadfca8c -->
+<!-- pair: development.pt-BR.md sha256=8b306e1c08ece3b970bd45c415dc0dff28cc1119e12a3fd73d64c6243fd7b7d6 -->
 # Development
 
 **English** | [Português](development.pt-BR.md)
@@ -43,8 +43,8 @@ build/testgame-run.ps1 <VitaSharp.Desktop> <vpk> <out>         # the test game h
 build/testgame-compare.ps1 <results.txt> <recording>          # a test game run against a real PS Vita's results (also .sh; -Record)
 ```
 
-The renderer's own shaders are embedded as SPIR-V (`src/VitaSharp.Renderer.Vulkan/Shaders/*.spv`). After a change to the
-GLSL of one, or a new one in `BuiltinShaders.All`, write the files again (same command on Windows, Linux and macOS) and
+The renderer's own shaders are embedded as SPIR-V (`src/VitaSharp.Renderer.Vulkan/Shaders/*.spv`), with their
+GLSL in the same folder. After a change to the GLSL of one, or a new one in `BuiltinShaders.All`, write the files again (same command on Windows, Linux and macOS) and
 commit them; `BuiltinShadersTests` fails until then:
 
 ```sh
@@ -228,8 +228,10 @@ What `dotnet test tests/VitaSharp.Tests` needs per system; a test whose requirem
   It sets `VITASHARP_TEST_CONTENT_MANAGER_RUN`, without which the suite skips this run.
 - Shards: `build/test-shards.ps1` / `build/test-shards.sh` (bash 3.2 or newer; Windows: Git Bash or Windows
   PowerShell; Linux/macOS: bash or pwsh) runs the suite as N processes in parallel (`VITASHARP_TEST_SHARD=i/N`: the
-  test classes whose FNV-1a hash of the full name modulo N is i, so each process has its own static state and the
-  serial "guest" collection becomes N queues). It fails when a shard fails or aborts, prints no summary, runs fewer
+  test classes divided so that the processes take about the same time, by the times in
+  `tests/VitaSharp.Tests/test-weights.txt`; a class that is not there goes by the FNV-1a hash of its full name modulo N,
+  so the file never needs a new class. Each process has its own static state and the serial "guest" collection becomes
+  N queues). It fails when a shard fails or aborts, prints no summary, runs fewer
   tests than it lists, or when the shards' `--list-tests` do not add up to the whole suite's (`TestShardTests`,
   `TestShardsShTests`, `TestShardsPs1Tests`). Each shard's test host needs its own memory (up to ~10 GB today).
 - The microphone tests (`MicrophoneTests`) use a scripted tone on a clock the test moves: no capture device, no
@@ -314,7 +316,14 @@ counting trampoline, `Arm64Runner.CountBlocksOnArm64Hosts`). `/Blame` names the 
   system whose core fails to build is left out, with a warning. `build/check-libretro-zip` then refuses a zip with a file
   missing, empty or that does not belong there; a release also has its version in the core's `.info` and the zip's sum checked.
 - **Automatic builds**: every push to `main` whose CI passed becomes a `build-<commit>` prerelease with that CI run's
-  packages (the 10 newest stay).
+  packages (the 10 newest stay). The packages build at the same time as the tests; a run with any failed job publishes
+  nothing.
+- **The suite in the CI**: Windows, macOS and the coverage run it in three parts, one machine each
+  (`VITASHARP_TEST_SHARD=0/3` to `2/3`); the job **Coverage** adds the three parts up
+  (`build/coverage.ps1 <out> --merge=<folder>`) and fails when one is missing.
+- **Jobs without a machine**: when every job that did not pass was cancelled because GitHub had no free runner,
+  `.github/workflows/retry-ci.yml` repeats them, at most twice, and then makes sure the release starts. A failed test or a
+  run somebody cancelled is never repeated.
 - The automatic update the packages run is described in the [user guide](user-guide.md#updates).
 - The desktop packages are not signed (Windows SmartScreen warns) and never include firmware. The APK is signed with
   the repository's fixed keystore (secrets `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASS`, `ANDROID_KEY_ALIAS`;

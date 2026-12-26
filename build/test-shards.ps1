@@ -1,5 +1,5 @@
 # Runs the test suite (tests/VitaSharp.Tests) as N shards in parallel, one test process per shard
-# (VITASHARP_TEST_SHARD=i/N: the test classes whose hash of the full name modulo N is i), joins their results and
+# (VITASHARP_TEST_SHARD=i/N: the test classes divided by their time, TestShardPlan), joins their results and
 # fails when a shard fails, when a run was aborted, or when the shards do not add up to the whole suite. Each shard is
 # a process of its own, with its own static state, so the serial "guest" collection becomes N queues. Same as
 # build/test-shards.sh.

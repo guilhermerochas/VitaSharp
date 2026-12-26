@@ -13,18 +13,10 @@ public enum BuiltinShaderStage
     Compute,
 }
 
-/// <summary>The optimisation the modules of the renderer's own shaders were compiled with. The value is part of every shader
-/// pack key: never change one.</summary>
-public enum BuiltinShaderLevel
-{
-    Zero = 0,
-    Size = 1,
-    Performance = 2,
-}
-
 /// <summary>One of the renderer's own shaders (not translated from a game's program): its name and stage find its module.
-/// <paramref name="Glsl"/> is the source the module was made from, read only when the modules are written again.</summary>
-public sealed record BuiltinShader(string Name, BuiltinShaderStage Stage, string Glsl);
+/// <paramref name="Glsl"/> is the source of the ones assembled from parameters (<see cref="DepthShaders"/>); the others have none
+/// here, theirs is the text file next to the module (<see cref="BuiltinShaders.SourceFileName"/>), which no build carries.</summary>
+public sealed record BuiltinShader(string Name, BuiltinShaderStage Stage, string? Glsl = null);
 
 /// <summary>
 /// The renderer's own shaders as SPIR-V made ahead of time (Shaders/*.spv, embedded in this assembly) and found by name:
@@ -40,9 +32,6 @@ public static class BuiltinShaders
 
     private const string ResourcePrefix = "builtin-shaders/";
 
-    /// <summary>The GPU bench's fragment shader that draws nothing (here because a normal build has no bench).</summary>
-    private const string DiscardFs = "#version 450\nvoid main() { discard; }\n";
-
     // the sample layouts of VulkanRenderer.UnpackLayout: 4X, 2X, and 2X in a 4-sample image
     private static readonly int[] s_layoutSamples = [4, 2, 4];
 
@@ -51,35 +40,36 @@ public static class BuiltinShaders
     private static long s_embedded;
     private static long s_missing;
 
-    internal static BuiltinShader MsaaLoadVertex { get; } = new("msaa-load", BuiltinShaderStage.Vertex, VulkanRenderer.LoadVs);
+    internal static BuiltinShader MsaaLoadVertex { get; } = new("msaa-load", BuiltinShaderStage.Vertex);
 
-    internal static BuiltinShader MsaaLoadFloat { get; } = new("msaa-load-float", BuiltinShaderStage.Fragment, VulkanRenderer.LoadFsFloat);
+    internal static BuiltinShader MsaaLoadFloat { get; } = new("msaa-load-float", BuiltinShaderStage.Fragment);
 
-    internal static BuiltinShader MsaaLoadUint { get; } = new("msaa-load-uint", BuiltinShaderStage.Fragment, VulkanRenderer.LoadFsUint);
+    internal static BuiltinShader MsaaLoadUint { get; } = new("msaa-load-uint", BuiltinShaderStage.Fragment);
 
-    internal static BuiltinShader PresentRotated { get; } = new("present-rotated", BuiltinShaderStage.Fragment, VulkanRenderer.RotatedPresentFs);
+    internal static BuiltinShader PresentRotated { get; } = new("present-rotated", BuiltinShaderStage.Fragment);
 
-    internal static BuiltinShader NanScan { get; } = new("nan-scan", BuiltinShaderStage.Compute, VulkanRenderer.NanScanGlsl);
+    internal static BuiltinShader NanScan { get; } = new("nan-scan", BuiltinShaderStage.Compute);
 
-    internal static BuiltinShader StencilScale { get; } = new("stencil-scale", BuiltinShaderStage.Compute, VulkanRenderer.StencilScaleGlsl);
+    /// <summary>Each destination sample takes the source sample under its centre (nearest); four samples per word, the bytes
+    /// past the region's width keep theirs.</summary>
+    internal static BuiltinShader StencilScale { get; } = new("stencil-scale", BuiltinShaderStage.Compute);
 
-    internal static BuiltinShader GeDrawVertex { get; } = new("ge-draw", BuiltinShaderStage.Vertex, GeVulkanRasterizer.VertexShader);
+    internal static BuiltinShader GeDrawVertex { get; } = new("ge-draw", BuiltinShaderStage.Vertex);
 
-    internal static BuiltinShader GeDrawFragment { get; } = new("ge-draw", BuiltinShaderStage.Fragment, GeVulkanRasterizer.FragmentShader);
+    internal static BuiltinShader GeDrawFragment { get; } = new("ge-draw", BuiltinShaderStage.Fragment);
 
-    internal static BuiltinShader GeMergeVertex { get; } = new("ge-merge", BuiltinShaderStage.Vertex, GeVulkanRasterizer.MergeVertexShader);
+    /// <summary>The merge of a draw with a partial bit mask (MASKRGB bits of a channel): a full-screen triangle.</summary>
+    internal static BuiltinShader GeMergeVertex { get; } = new("ge-merge", BuiltinShaderStage.Vertex);
 
-    internal static BuiltinShader GeMergeFragment { get; } = new("ge-merge", BuiltinShaderStage.Fragment, GeVulkanRasterizer.MergeFragmentShader);
+    /// <summary>The masked bits from the framebuffer before the draw, the others from the draw.</summary>
+    internal static BuiltinShader GeMergeFragment { get; } = new("ge-merge", BuiltinShaderStage.Fragment);
 
-    internal static BuiltinShader BenchDiscard { get; } = new("bench-discard", BuiltinShaderStage.Fragment, DiscardFs);
+    /// <summary>The GPU bench's fragment shader that draws nothing.</summary>
+    internal static BuiltinShader BenchDiscard { get; } = new("bench-discard", BuiltinShaderStage.Fragment);
 
-    /// <summary>The level the renderer uses. It was the default of a setting that is gone, and it is in the key of the shader
-    /// packs players have (VulkanRenderer.CompilerKey): another value would make them all be built again.</summary>
-    internal const BuiltinShaderLevel UsedLevel = BuiltinShaderLevel.Zero;
-
-    /// <summary>The optimisation levels the files are made for: <see cref="UsedLevel"/>, and the two others that the setting
-    /// could ask for.</summary>
-    public static IReadOnlyList<BuiltinShaderLevel> Levels { get; } = [BuiltinShaderLevel.Zero, BuiltinShaderLevel.Size, BuiltinShaderLevel.Performance];
+    /// <summary>The optimisation level the modules were made with, for the log and the F8 report. There is one: it was
+    /// the default of a setting that is gone.</summary>
+    internal const string UsedLevel = "Zero";
 
     /// <summary>Built-in shaders this process took from the embedded SPIR-V.</summary>
     public static long Embedded => Interlocked.Read(ref s_embedded);
@@ -89,7 +79,7 @@ public static class BuiltinShaders
 
     /// <summary>The depth unpack pass of a VulkanRenderer.UnpackLayout layout.</summary>
     internal static BuiltinShader DepthUnpack(int layout) =>
-        new($"depth-unpack-{layout}", BuiltinShaderStage.Fragment, VulkanRenderer.DepthUnpackFs(layout));
+        new($"depth-unpack-{layout}", BuiltinShaderStage.Fragment, DepthShaders.Unpack(layout));
 
     /// <summary>The depth pack pass for one sample of a VulkanRenderer.UnpackLayout layout.</summary>
     internal static BuiltinShader DepthPack(int layout, int sample)
@@ -97,15 +87,15 @@ public static class BuiltinShaders
         // 2X in a 4-sample image reads the texels of a 2-sample image: samples 0 and 1 the upper one (its sample 1),
         // 2 and 3 the lower one (its sample 0)
         (int namedLayout, int namedSample) = layout == 2 ? (1, sample < 2 ? 1 : 0) : (layout, sample);
-        return new($"depth-pack-{namedLayout}-{namedSample}", BuiltinShaderStage.Fragment, VulkanRenderer.DepthPackFs(layout, sample));
+        return new($"depth-pack-{namedLayout}-{namedSample}", BuiltinShaderStage.Fragment, DepthShaders.Pack(layout, sample));
     }
 
     /// <summary>The depth resample pass for a number of source texels per destination texel.</summary>
     internal static BuiltinShader DepthResample(float ratioX, float ratioY) =>
-        new(string.Create(CultureInfo.InvariantCulture, $"depth-resample-{ratioX}x{ratioY}"), BuiltinShaderStage.Fragment, VulkanRenderer.DepthResampleFs(ratioX, ratioY));
+        new(string.Create(CultureInfo.InvariantCulture, $"depth-resample-{ratioX}x{ratioY}"), BuiltinShaderStage.Fragment, DepthShaders.Resample(ratioX, ratioY));
 
     /// <summary>Every built-in shader, with every variant of the ones assembled from parameters, each module once.</summary>
-    public static IReadOnlyList<BuiltinShader> All() => [.. Variants().DistinctBy(FileStem)];
+    public static IReadOnlyList<BuiltinShader> All() => [.. Variants().DistinctBy(SourceFileName)];
 
     /// <summary>Every shader the renderer can ask for; two parameter sets may share a module.</summary>
     internal static IEnumerable<BuiltinShader> Variants()
@@ -142,11 +132,11 @@ public static class BuiltinShaders
         return shaders;
     }
 
-    /// <summary>The embedded SPIR-V of a built-in shader at <paramref name="level"/>, found by its name and stage.</summary>
+    /// <summary>The embedded SPIR-V of a built-in shader, found by its name and stage.</summary>
     /// <exception cref="InvalidOperationException">No module has that name.</exception>
-    public static byte[] Load(BuiltinShader shader, BuiltinShaderLevel level)
+    public static byte[] Load(BuiltinShader shader)
     {
-        string file = FileName(shader, level);
+        string file = FileName(shader);
         using Stream? stream = s_assembly.GetManifestResourceStream(ResourcePrefix + file);
         if (stream == null)
         {
@@ -160,21 +150,12 @@ public static class BuiltinShaders
         return spirv;
     }
 
-    /// <summary>The name of a shader's file.</summary>
-    public static string FileName(BuiltinShader shader, BuiltinShaderLevel level)
-    {
-        string optimization = level switch
-        {
-            BuiltinShaderLevel.Zero => "o0",
-            BuiltinShaderLevel.Size => "os",
-            _ => "o3",
-        };
-        return $"{FileStem(shader)}.{optimization}.spv";
-    }
+    /// <summary>The name of a shader's file (o0: <see cref="UsedLevel"/>).</summary>
+    public static string FileName(BuiltinShader shader) => $"{SourceFileName(shader)}.o0.spv";
 
     /// <summary>The text of <see cref="SourcesFile"/>: a line per shader, its file name without the level and its GLSL's hash.</summary>
     internal static string DescribeSources(IEnumerable<BuiltinShader> shaders) =>
-        string.Concat(shaders.Select(shader => $"{FileStem(shader)}\t{SourceHash(shader)}\n").Order(StringComparer.Ordinal));
+        string.Concat(shaders.Select(shader => $"{SourceFileName(shader)}\t{SourceHash(shader)}\n").Order(StringComparer.Ordinal));
 
     /// <summary>The shaders whose GLSL is not the one <paramref name="recorded"/> (the text of <see cref="SourcesFile"/>) was
     /// written from, the ones it does not have, and the ones it has and no longer exist.</summary>
@@ -204,7 +185,8 @@ public static class BuiltinShaders
         return (from source in mappings from target in mappings select (source.X / target.X, source.Y / target.Y)).Distinct();
     }
 
-    private static string FileStem(BuiltinShader shader)
+    /// <summary>The name of the text file with a shader's GLSL, which is also the start of its module's.</summary>
+    internal static string SourceFileName(BuiltinShader shader)
     {
         string stage = shader.Stage switch
         {
@@ -217,8 +199,9 @@ public static class BuiltinShaders
 
     private static string SourceHash(BuiltinShader shader)
     {
-        // a checkout with CRLF line ends has them inside the raw strings too; the SPIR-V is the same
-        ulong hash = XxHash64.HashToUInt64(Encoding.UTF8.GetBytes(shader.Glsl.ReplaceLineEndings("\n")));
+        // a checkout with CRLF line ends has them in the text too; the SPIR-V is the same
+        string glsl = shader.Glsl ?? throw new InvalidOperationException($"the GLSL of {SourceFileName(shader)} was not read");
+        ulong hash = XxHash64.HashToUInt64(Encoding.UTF8.GetBytes(glsl.ReplaceLineEndings("\n")));
         return hash.ToString("x16", CultureInfo.InvariantCulture);
     }
 }

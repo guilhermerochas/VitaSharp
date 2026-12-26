@@ -1,4 +1,4 @@
-<!-- pair: development.md sha256=eee23ded65b65362a5199602af7b613658d7923da1bb2bc591fa490ccc565fd8 -->
+<!-- pair: development.md sha256=e01ab967eb3bd2b5bd8fb2aae78e6ca504fe6ce02fe3216a28dd754e92ac9041 -->
 # Desenvolvimento
 
 [English](development.md) | **Português**
@@ -45,8 +45,8 @@ build/testgame-run.ps1 <VitaSharp.Desktop> <vpk> <saída>       # o jogo de test
 build/testgame-compare.ps1 <results.txt> <gravação>           # uma rodada do jogo de teste contra a de um PS Vita de verdade (também .sh; -Record)
 ```
 
-Os shaders do próprio renderizador vão embutidos em SPIR-V (`src/VitaSharp.Renderer.Vulkan/Shaders/*.spv`). Depois de
-mudar o GLSL de um deles, ou de acrescentar um a `BuiltinShaders.All`, gere os arquivos de novo (o mesmo comando no
+Os shaders do próprio renderizador vão embutidos em SPIR-V (`src/VitaSharp.Renderer.Vulkan/Shaders/*.spv`), com o
+GLSL deles na mesma pasta. Depois de mudar o GLSL de um deles, ou de acrescentar um a `BuiltinShaders.All`, gere os arquivos de novo (o mesmo comando no
 Windows, Linux e macOS) e faça o commit deles; o `BuiltinShadersTests` falha até lá:
 
 ```sh
@@ -239,8 +239,10 @@ O que o `dotnet test tests/VitaSharp.Tests` precisa em cada sistema; um teste se
   Ele define `VITASHARP_TEST_CONTENT_MANAGER_RUN`, sem a qual a suíte pula esta execução.
 - Shards: `build/test-shards.ps1` / `build/test-shards.sh` (bash 3.2 ou mais novo; Windows: Git Bash ou Windows
   PowerShell; Linux/macOS: bash ou pwsh) roda a suíte em N processos paralelos (`VITASHARP_TEST_SHARD=i/N`: as classes
-  de teste cujo hash FNV-1a do nome completo módulo N é i, então cada processo tem o seu estado estático e a coleção
-  serial "guest" vira N filas). Falha quando um shard falha ou é abortado, não imprime resumo, roda menos testes do
+  de teste divididas para que os processos levem um tempo parecido, pelos tempos de
+  `tests/VitaSharp.Tests/test-weights.txt`; uma classe que não está lá vai pelo hash FNV-1a do nome completo módulo N,
+  então o arquivo nunca precisa de uma classe nova. Cada processo tem o seu estado estático e a coleção serial "guest"
+  vira N filas). Falha quando um shard falha ou é abortado, não imprime resumo, roda menos testes do
   que lista, ou quando os `--list-tests` dos shards não somam os da suíte inteira (`TestShardTests`,
   `TestShardsShTests`, `TestShardsPs1Tests`). O test host de cada shard precisa da sua própria memória (hoje até ~10 GB).
 - Os testes do microfone (`MicrophoneTests`) usam um tom roteirizado num relógio que o próprio teste avança: nenhum
@@ -329,7 +331,14 @@ parou.
   Um sistema cujo core não compila fica de fora, com um aviso. Depois o `build/check-libretro-zip` recusa um zip com arquivo
   faltando, vazio ou que não é dele; numa release confere também a versão no `.info` do core e a soma do zip.
 - **Builds automáticos**: todo push na `main` cujo CI passou vira uma prerelease `build-<commit>` com os pacotes
-  daquele CI (as 10 mais novas ficam).
+  daquele CI (as 10 mais novas ficam). Os pacotes são compilados ao mesmo tempo que os testes; uma execução com
+  qualquer job reprovado não publica nada.
+- **A suíte no CI**: o Windows, o macOS e a cobertura a rodam em três partes, uma máquina para cada uma
+  (`VITASHARP_TEST_SHARD=0/3` a `2/3`); o job **Coverage** soma as três partes
+  (`build/coverage.ps1 <saída> --merge=<pasta>`) e falha quando falta uma.
+- **Jobs sem máquina**: quando todo job que não passou foi cancelado porque o GitHub não tinha um runner livre, o
+  `.github/workflows/retry-ci.yml` os repete, no máximo duas vezes, e depois garante que a release comece. Um teste
+  reprovado ou uma execução cancelada por alguém nunca é repetida.
 - A atualização automática que os pacotes fazem está no [guia do usuário](user-guide.pt-BR.md#atualizações).
 - Os pacotes do desktop não são assinados (o Windows SmartScreen avisa) e nunca incluem firmware. O APK é assinado
   com o keystore fixo do repositório (secrets `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASS`, `ANDROID_KEY_ALIAS`;

@@ -73,16 +73,20 @@ jobs:
       - name: Every script parses and prints its usage
         run: /bin/bash build/check-scripts-help.sh   # the system bash 3.2, not a newer one on PATH
 
-  # macOS runs the suite in three parts, each on a runner of its own (VITASHARP_TEST_SHARD: the same tests, divided by
-  # class; TestShardTests checks that the parts add up to the suite). In one process everything after the renderer tests
-  # became 2 to 5 times slower once they had made a few hundred Vulkan devices, and the job passed its 60 minutes.
+  # macOS and Windows run the suite in three parts, each on a runner of its own (VITASHARP_TEST_SHARD: the same tests,
+  # divided by class; TestShardTests checks that the parts add up to the suite, CiWorkflowTests that no part is missing
+  # here). On macOS, in one process everything after the renderer tests became 2 to 5 times slower once they had made a
+  # few hundred Vulkan devices, and the job passed its 60 minutes; on Windows one process took half an hour.
   build-test:
     name: Build and test (${{ matrix.os }}${{ matrix.part && format(', part {0}', matrix.part) }})
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-latest]
+        os: [ubuntu-latest]
         include:
+          - { os: windows-latest, part: 1, shard: 0/3 }
+          - { os: windows-latest, part: 2, shard: 1/3 }
+          - { os: windows-latest, part: 3, shard: 2/3 }
           - { os: macos-latest, part: 1, shard: 0/3 }
           - { os: macos-latest, part: 2, shard: 1/3 }
           - { os: macos-latest, part: 3, shard: 2/3 }
@@ -302,9 +306,17 @@ jobs:
 
   # Line coverage of the Category!=Slow suite (build/coverage.ps1), reported only: no minimum fails the job (the
   # minimums in build/coverage-gate.txt are for a local run with --gate). Windows, where the measured values come from:
-  # the runner's Microsoft Edge ships SwiftShader, the software Vulkan device the renderer tests use.
+  # the runner's Microsoft Edge ships SwiftShader, the software Vulkan device the renderer tests use. In three parts, as
+  # build-test; the job coverage-report adds them up.
   coverage:
-    name: Coverage
+    name: Coverage (part ${{ matrix.part }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { part: 1, shard: 0/3 }
+          - { part: 2, shard: 1/3 }
+          - { part: 3, shard: 2/3 }
     runs-on: windows-latest
     timeout-minutes: 90
     steps:
@@ -336,12 +348,44 @@ jobs:
           }
       - name: Coverage
         shell: pwsh
+        env:
+          VITASHARP_TEST_SHARD: ${{ matrix.shard }}
         run: ./build/coverage.ps1 coverage
+      - name: Upload the part
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: coverage-part-${{ matrix.part }}
+          path: coverage/parts
+
+  # The report of the whole suite: the parts above added up. build/coverage.ps1 fails when a part is missing or empty. On
+  # Windows, where the parts' source paths (D:\a\...) exist. After a part with a failed test too: its numbers are there,
+  # and that part's own job fails the run.
+  coverage-report:
+    name: Coverage
+    needs: coverage
+    if: ${{ !cancelled() }}
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: coverage-part-*
+          path: coverage-parts
+          merge-multiple: true
+      - name: Add up the parts
+        shell: pwsh
+        run: ./build/coverage.ps1 coverage --merge=coverage-parts
       # the numbers on the run's page (ReportGenerator's Markdown summary: overall and per assembly)
       - name: Coverage summary
         if: always()
         shell: pwsh
         run: |
+          if (Test-Path coverage/tests.txt) { Get-Content coverage/tests.txt | Add-Content $env:GITHUB_STEP_SUMMARY }
           $summary = 'coverage/report/Summary.md'
           if (Test-Path $summary) { Get-Content $summary | Add-Content $env:GITHUB_STEP_SUMMARY }
       - name: Upload coverage report
@@ -354,10 +398,10 @@ jobs:
   # The packages: Native AOT only, for win-x64, linux-x64 and osx-arm64 (ReadyToRun builds and the other platforms are
   # still available locally through build/publish.sh / build/publish.ps1). Native AOT cannot cross-compile between
   # operating systems, so every platform is built on its own runner: MSVC (preinstalled on windows-latest), clang +
-  # zlib on Linux, Xcode command-line tools on macOS.
+  # zlib on Linux, Xcode command-line tools on macOS. They start with the tests instead of after them (no "needs"): what
+  # keeps an untested build from being published is release.yml, which publishes only when the whole run passed.
   publish-aot:
     name: Publish Native AOT (${{ matrix.rid }})
-    needs: build-test
     if: github.event_name != 'pull_request'
     strategy:
       fail-fast: false

@@ -234,8 +234,49 @@ public sealed unsafe partial class NativeJitTests
         CheckHostFaultAborts(sandbox, thumb, words, r0, r0Offset, sp, spOffset, abortAt);
     }
 
+    /// <summary>The pages the tests protect are in small regions of the emulator (cutting a page out of a 4 GB one takes
+    /// 0.7 s), and the regions leave no address of the guest out.</summary>
+    [Arm64SandboxFact]
+    public void TheSandboxProtectsPagesOfSmallRegions()
+    {
+        if (Arm64Runner.Native)
+        {
+            return; // no emulator
+        }
+
+        using var sandbox = new Arm64Sandbox();
+        // the first and the last page of each kind: Arm64FaultMarks, Arm64StaticRegs
+        uint[] pages = [DataBase + 0x3000, DataBase + DataSize, DataBase + DataSize + 3 * GuestMemory.PageSize, AbortTestAddress, AbortTestAddress + 15 * 0x8000];
+        List<(ulong Start, ulong End)> regions = sandbox.GuestRegions();
+        foreach (uint page in pages)
+        {
+            (ulong start, ulong end) = regions.Single(region => page >= region.Start && page < region.End);
+            Assert.True(end - start <= Arm64Sandbox.ProtectedWindowSize, $"{page:X8} is in a region of {end - start:X} bytes");
+        }
+
+        AssertWhole(regions);
+        foreach (uint page in pages)
+        {
+            sandbox.ProtectGuestPage(page);
+        }
+
+        AssertWhole(sandbox.GuestRegions());
+
+        static void AssertWhole(List<(ulong Start, ulong End)> regions)
+        {
+            ulong next = 0;
+            foreach ((ulong start, ulong end) in regions)
+            {
+                Assert.Equal(next, start);
+                next = end;
+            }
+
+            Assert.Equal(0x1_0001_0000UL, next);
+        }
+    }
+
     /// <summary>One case of <see cref="NativeArm64HostFaultDataAbortsMatchTheInterpreter"/> in a sandbox whose unmapped test
-    /// pages are protected (making a sandbox takes far longer than a case).</summary>
+    /// pages are protected.</summary>
     private void CheckHostFaultAborts(Arm64Sandbox sandbox, bool thumb, string words, AbortBase r0, int r0Offset, AbortBase sp, int spOffset, int abortAt)
     {
         bool was = HostFaultAborts.Arm64FaultExits;

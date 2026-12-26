@@ -12,7 +12,7 @@ public class DepthUnpackTests
     [Fact]
     public void FourXUnpacksTwoByTwo()
     {
-        string fs = VulkanRenderer.DepthUnpackFs(0);
+        string fs = DepthShaders.Unpack(0);
         Assert.Contains("texelFetch(src, p >> 1, (p.y & 1) * 2 + (p.x & 1))", fs);
     }
 
@@ -20,9 +20,9 @@ public class DepthUnpackTests
     public void TwoXUnpacksOneAboveTheOther()
     {
         // full width, every row pair is one pixel row: the upper texel is the upper sample
-        Assert.Contains("texelFetch(src, ivec2(p.x, p.y >> 1), 1 - (p.y & 1))", VulkanRenderer.DepthUnpackFs(1));
+        Assert.Contains("texelFetch(src, ivec2(p.x, p.y >> 1), 1 - (p.y & 1))", DepthShaders.Unpack(1));
         // emulated with 4 samples (no 2-sample framebuffers): samples 0 (top) and 3 (bottom)
-        Assert.Contains("texelFetch(src, ivec2(p.x, p.y >> 1), (p.y & 1) * 3)", VulkanRenderer.DepthUnpackFs(2));
-        Assert.Contains("gl_FragDepth", VulkanRenderer.DepthUnpackFs(1));
+        Assert.Contains("texelFetch(src, ivec2(p.x, p.y >> 1), (p.y & 1) * 3)", DepthShaders.Unpack(2));
+        Assert.Contains("gl_FragDepth", DepthShaders.Unpack(1));
     }
 }

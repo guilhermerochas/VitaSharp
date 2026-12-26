@@ -95,6 +95,12 @@ public sealed partial class FirmwareLayoutTests : IDisposable
     /// resource file's texts, all of it) that name a folder of the layout.</summary>
     internal static IEnumerable<string> Hits(string line, bool text = false)
     {
+        // code names a folder inside a string literal only: most lines have none
+        return text || line.Contains('"') ? Search(line, text) : [];
+    }
+
+    private static IEnumerable<string> Search(string line, bool text)
+    {
         string code = text ? line : Code(line);
         if (!text && code.TrimStart().StartsWith("///", StringComparison.Ordinal) || code.Trim().Length == 0)
         {
@@ -161,6 +167,25 @@ public sealed partial class FirmwareLayoutTests : IDisposable
     [InlineData("    <value>Save data (ux0:user/00/savedata/{0})</value>", true)]
     [InlineData("    <value>{0} ({1}) installed in {2}.</value>", false)]
     public void TheScanFindsFoldersInTexts(string line, bool hit) => Assert.Equal(hit, Hits(line, text: true).Any());
+
+    /// <summary>Every spelling of every folder is found in a literal, and a line without quotes has nothing to find: the
+    /// scan may leave it out.</summary>
+    [Fact]
+    public void OnlyALineWithQuotesNamesAFolder()
+    {
+        foreach (FirmwareFolder folder in FirmwareLayout.All)
+        {
+            foreach (string spelling in Spellings(folder))
+            {
+                Assert.Contains(spelling, Hits($"Open(\"{spelling}\");"));
+                Assert.Empty(Search($"Open({spelling});", text: false));
+                Assert.Empty(Search($"Open('{spelling}');", text: false));
+            }
+
+            Assert.NotEmpty(Hits($"Path.Combine({folder.Device}, \"{folder.Folder}\")"));
+            Assert.Empty(Search($"Path.Combine({folder.Device}, {folder.Folder})", text: false));
+        }
+    }
 
     [Fact]
     public void NoCodeOutsideTheLayoutNamesTheFirmwareFolders()

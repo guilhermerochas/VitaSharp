@@ -7,7 +7,8 @@ namespace VitaSharp.Tests;
 /// build/coverage.sh and build/coverage.ps1 with a fake dotnet and a fake ReportGenerator: the test build gets an empty
 /// global PathMap (Release otherwise writes /_/ in the PDBs, coverlet finds no sources and drops every module, which left
 /// the CI coverage at "Assemblies: 0" from 05/12), the tests are told it is a coverage run, and a summary without any
-/// assembly fails the script (exit 4) instead of passing silently.
+/// assembly fails the script (exit 4) instead of passing silently. One part of the suite (VITASHARP_TEST_SHARD) leaves its
+/// raw coverage and its number of tests, and --merge adds up the parts only when every one of them is there.
 /// </summary>
 public abstract class CoverageScriptTests : IDisposable
 {
@@ -37,6 +38,9 @@ public abstract class CoverageScriptTests : IDisposable
         done
         mkdir -p "${results}/run1"
         echo "<coverage/>" > "${results}/run1/coverage.cobertura.xml"
+        if [[ -n "${FAKE_TESTS:-}" ]]; then
+          echo "<Counters total=\"${FAKE_TESTS}\" executed=\"1\" passed=\"1\" failed=\"2\" error=\"0\" />" > "${results}/coverage.trx"
+        fi
         exit 0
 
         """;
@@ -51,6 +55,7 @@ public abstract class CoverageScriptTests : IDisposable
             -targetdir:*) target="${argument#-targetdir:}" ;;
           esac
         done
+        echo "$*" >> "${dir}/reports.txt"
         mkdir -p "${target}"
         cp "${dir}/summary.txt" "${target}/Summary.txt"
         exit 0
@@ -64,12 +69,17 @@ public abstract class CoverageScriptTests : IDisposable
         $results = Join-Path $args[$index + 1] 'run1'
         New-Item -ItemType Directory -Force $results | Out-Null
         Set-Content -Path (Join-Path $results 'coverage.cobertura.xml') -Value '<coverage/>'
+        if ($env:FAKE_TESTS) {
+            $counters = '<Counters total="' + $env:FAKE_TESTS + '" executed="1" passed="1" failed="2" error="0" />'
+            Set-Content -Path (Join-Path $args[$index + 1] 'coverage.trx') -Value $counters
+        }
         exit 0
 
         """;
 
     private const string FakeReportGeneratorPs1 = """
         $target = ($args | Where-Object { $_ -like '-targetdir:*' }).Substring('-targetdir:'.Length)
+        Add-Content -Path (Join-Path $PSScriptRoot 'reports.txt') -Value ($args -join ' ')
         New-Item -ItemType Directory -Force $target | Out-Null
         Copy-Item (Join-Path $PSScriptRoot 'summary.txt') (Join-Path $target 'Summary.txt')
         exit 0
@@ -87,8 +97,18 @@ public abstract class CoverageScriptTests : IDisposable
         }
     }
 
-    /// <summary>Runs the real script with the fakes; <paramref name="assemblies"/> is the "Assemblies:" line of the summary.</summary>
-    protected void Check(string script, int assemblies)
+    private string Output => Path.Combine(_root, "out");
+
+    /// <summary>What the fakes of <paramref name="script"/> logged ("calls.txt": dotnet, "reports.txt": ReportGenerator); empty when not called.</summary>
+    private string Log(string script, string name)
+    {
+        string log = Path.Combine(script == "ps1" ? Path.Combine(_root, "fakeps") : Lib, name);
+        return File.Exists(log) ? File.ReadAllText(log) : "";
+    }
+
+    /// <summary>Runs the real script with the fakes; <paramref name="assemblies"/> is the "Assemblies:" line of the summary,
+    /// <paramref name="shard"/> and <paramref name="tests"/> the part of the suite and the tests its results count.</summary>
+    private (int ExitCode, string Text) RunScript(string script, int assemblies, string? shard = null, string? tests = null, string? merge = null)
     {
         string bash = PrepushCheckTests.Bash() ?? throw new InvalidOperationException("no bash");
         Directory.CreateDirectory(Lib);
@@ -108,13 +128,12 @@ public abstract class CoverageScriptTests : IDisposable
             WriteScript(Path.Combine(bin, "dotnet.ps1"), FakeDotnetPs1);
             reportGenerator = Path.Combine(bin, "reportgenerator.ps1");
             WriteScript(reportGenerator, FakeReportGeneratorPs1);
-            File.Copy(Path.Combine(Lib, "summary.txt"), Path.Combine(bin, "summary.txt"));
+            File.Copy(Path.Combine(Lib, "summary.txt"), Path.Combine(bin, "summary.txt"), overwrite: true);
             pathDirectory = bin;
         }
 
         string shell = script == "sh" ? bash : PrepushCheckTests.PowerShell() ?? throw new InvalidOperationException("no PowerShell");
         string path = Path.Combine(TestRepoRoot.Get(), "build", "coverage." + script);
-        string output = Path.Combine(_root, "out");
         var psi = new ProcessStartInfo(shell)
         {
             RedirectStandardOutput = true,
@@ -134,29 +153,95 @@ public abstract class CoverageScriptTests : IDisposable
             }
         }
 
-        psi.ArgumentList.Add(output);
+        psi.ArgumentList.Add(Output);
+        if (merge != null)
+        {
+            psi.ArgumentList.Add("--merge=" + merge);
+        }
+
         psi.Environment["PATH"] = pathDirectory + Path.PathSeparator + Environment.GetEnvironmentVariable("PATH");
         psi.Environment["REPORTGENERATOR"] = reportGenerator;
         psi.Environment.Remove("VITASHARP_COVERAGE");
+        // the suite's own part must not reach the script
+        psi.Environment["VITASHARP_TEST_SHARD"] = shard ?? "";
+        psi.Environment["FAKE_TESTS"] = tests ?? "";
 
         using Process process = Process.Start(psi)!;
         Task<string> error = process.StandardError.ReadToEndAsync();
         string text = process.StandardOutput.ReadToEnd();
         process.WaitForExit();
-        text = (text + error.Result).ReplaceLineEndings("\n");
+        return (process.ExitCode, (text + error.Result).ReplaceLineEndings("\n"));
+    }
 
-        string calls = File.ReadAllText(Path.Combine(script == "ps1" ? Path.Combine(_root, "fakeps") : Lib, "calls.txt"));
+    protected void Check(string script, int assemblies)
+    {
+        (int exitCode, string text) = RunScript(script, assemblies);
+        string calls = Log(script, "calls.txt");
         Assert.True(calls.Contains(" -p:PathMap= ", StringComparison.Ordinal), calls);
         Assert.True(calls.Contains("COVERAGE=1", StringComparison.Ordinal), calls);
         if (assemblies == 0)
         {
-            Assert.True(process.ExitCode == 4, $"exit {process.ExitCode}\n{text}");
+            Assert.True(exitCode == 4, $"exit {exitCode}\n{text}");
             Assert.Contains("coverage is EMPTY", text, StringComparison.Ordinal);
         }
         else
         {
-            Assert.True(process.ExitCode == 0, $"exit {process.ExitCode}\n{text}");
+            Assert.True(exitCode == 0, $"exit {exitCode}\n{text}");
             Assert.DoesNotContain("coverage is EMPTY", text, StringComparison.Ordinal);
+        }
+    }
+
+    /// <summary>A part leaves its files; one that ran no test (or whose results are missing) fails.</summary>
+    protected void CheckPart(string script, string tests, bool good)
+    {
+        (int exitCode, string text) = RunScript(script, 7, "1/3", tests);
+        string part = Path.Combine(Output, "parts", "coverage-part-1-of-3");
+        if (!good)
+        {
+            Assert.True(exitCode == 5, $"exit {exitCode}\n{text}");
+            Assert.Contains("no test ran", text, StringComparison.Ordinal);
+            Assert.False(File.Exists(part + ".txt"));
+            return;
+        }
+
+        Assert.True(exitCode == 0, $"exit {exitCode}\n{text}");
+        Assert.True(File.Exists(part + ".cobertura.xml"), text);
+        Assert.Equal(["tests=" + tests, "failed=2", "assemblies=7"], File.ReadAllLines(part + ".txt"));
+    }
+
+    /// <summary>The merge: every part given to the report and the tests added up, or exit 5 and no report at all.</summary>
+    protected void CheckMerge(string script, string parts, string? error)
+    {
+        string folder = Path.Combine(_root, "all parts");
+        Directory.CreateDirectory(folder);
+        // "0/3:100:7" = part 0 of 3 with 100 tests and 7 assemblies; "0/3" = its raw coverage without the numbers
+        foreach (string part in parts.Split(' ', StringSplitOptions.RemoveEmptyEntries))
+        {
+            string[] fields = part.Split(':');
+            string name = Path.Combine(folder, "coverage-part-" + fields[0].Replace("/", "-of-", StringComparison.Ordinal));
+            File.WriteAllText(name + ".cobertura.xml", "<coverage/>");
+            if (fields.Length > 1)
+            {
+                File.WriteAllText(name + ".txt", $"tests={fields[1]}\nfailed=0\nassemblies={fields[2]}\n");
+            }
+        }
+
+        (int exitCode, string text) = RunScript(script, 7, merge: folder);
+        string reports = Log(script, "reports.txt");
+        Assert.Equal("", Log(script, "calls.txt")); // no test runs in a merge
+        if (error != null)
+        {
+            Assert.True(exitCode == 5, $"exit {exitCode}\n{text}");
+            Assert.Contains(error, text, StringComparison.Ordinal);
+            Assert.Equal("", reports);
+            return;
+        }
+
+        Assert.True(exitCode == 0, $"exit {exitCode}\n{text}");
+        Assert.Equal("Tests: 600 (100 + 200 + 300), failed 0", File.ReadAllText(Path.Combine(Output, "tests.txt")).Trim());
+        for (int index = 0; index < 3; index++)
+        {
+            Assert.Contains($"coverage-part-{index}-of-3.cobertura.xml", reports, StringComparison.Ordinal);
         }
     }
 }
@@ -171,6 +256,29 @@ public sealed class CoverageShTests : CoverageScriptTests
     {
         Check("sh", assemblies);
     }
+
+    [PrepushTheory("sh")]
+    [InlineData("4773", true)]
+    [InlineData("0", false)]
+    [InlineData("", false)]
+    public void APartLeavesItsCoverageAndItsNumberOfTests(string tests, bool good)
+    {
+        CheckPart("sh", tests, good);
+    }
+
+    [PrepushTheory("sh")]
+    [InlineData("0/3:100:7 1/3:200:7 2/3:300:7", null)]
+    [InlineData("0/3:100:7 2/3:300:7", "part 1/3 is missing")]
+    [InlineData("0/3:100:7 1/3:200:7", "part 2/3 is missing")]
+    [InlineData("0/3:100:7 1/3 2/3:300:7", "part 1/3 is missing")]
+    [InlineData("0/3:100:7 1/3:0:7 2/3:300:7", "part 1/3 has no tests")]
+    [InlineData("0/3:100:7 1/3:200:0 2/3:300:7", "part 1/3 has no tests or no assemblies")]
+    [InlineData("0/3:100:7 1/2:200:7 2/3:300:7", "another division")]
+    [InlineData("", "no parts")]
+    public void TheMergeNeedsEveryPart(string parts, string? error)
+    {
+        CheckMerge("sh", parts, error);
+    }
 }
 
 /// <summary>build/coverage.ps1 (Windows PowerShell on Windows, pwsh on Linux and macOS).</summary>
@@ -182,5 +290,28 @@ public sealed class CoveragePs1Tests : CoverageScriptTests
     public void AnEmptyCoverageReportFailsTheScript(int assemblies)
     {
         Check("ps1", assemblies);
+    }
+
+    [PrepushTheory("ps1")]
+    [InlineData("4773", true)]
+    [InlineData("0", false)]
+    [InlineData("", false)]
+    public void APartLeavesItsCoverageAndItsNumberOfTests(string tests, bool good)
+    {
+        CheckPart("ps1", tests, good);
+    }
+
+    [PrepushTheory("ps1")]
+    [InlineData("0/3:100:7 1/3:200:7 2/3:300:7", null)]
+    [InlineData("0/3:100:7 2/3:300:7", "part 1/3 is missing")]
+    [InlineData("0/3:100:7 1/3:200:7", "part 2/3 is missing")]
+    [InlineData("0/3:100:7 1/3 2/3:300:7", "part 1/3 is missing")]
+    [InlineData("0/3:100:7 1/3:0:7 2/3:300:7", "part 1/3 has no tests")]
+    [InlineData("0/3:100:7 1/3:200:0 2/3:300:7", "part 1/3 has no tests or no assemblies")]
+    [InlineData("0/3:100:7 1/2:200:7 2/3:300:7", "another division")]
+    [InlineData("", "no parts")]
+    public void TheMergeNeedsEveryPart(string parts, string? error)
+    {
+        CheckMerge("ps1", parts, error);
     }
 }

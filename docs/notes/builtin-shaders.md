@@ -2,14 +2,17 @@
 
 The shaders that are not translated from a game (MSAA load, depth pack/unpack/resample, rotated present, NaN scan,
 stencil scale, the GE rasterizer, the GPU bench's discard) are SPIR-V files embedded in `VitaSharp.Renderer.Vulkan`
-(`Shaders/<name>.<stage>.<level>.spv`; level `o0`, `os` or `o3`). The renderer uses `o0`; the two others were for
-`--shaderc-opt`, which is accepted with a warning in the log and does nothing.
+(`Shaders/<name>.<stage>.o0.spv`; `o0`: written without optimisation, the only level there is).
 
 - The renderer finds a module by its name and stage (`BuiltinShaders.Load`). A name without a module is an error that
   gives the file's name; nothing is compiled at run time (the emulator has no shader compiler).
 - Two sets of parameters with the same GLSL share a name: the 2X depth pack in a 4-sample image uses the modules of the
   2-sample one.
 - The session line and the F8 report say `built-in shaders: N from the embedded SPIR-V, M missing`.
+
+The GLSL is in the same folder, and only there: a text file per shader with the start of its module's name
+(`Shaders/<name>.<stage>`), and `DepthShaders.cs` for the depth passes, whose text depends on the sample layout or on a ratio.
+No build carries the text files. `BuiltinShadersTests` fails for a `.spv`, or GLSL of the emulator's own, anywhere else.
 
 After a change to the GLSL of one, or a new one in `BuiltinShaders.Variants`, write the files again and commit them:
 

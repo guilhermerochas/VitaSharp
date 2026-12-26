@@ -21,10 +21,17 @@ refuse() {
 }
 
 #######################################
-# Tells whether the zip has a file of this name, with something in it.
+# Tells whether the zip has a file of this name, with something in it. In the shell alone: it is asked some thirty
+# times, and each process is slow to start on Windows.
 #######################################
 has() {
-  grep -qxE "[1-9][0-9]* ${FOLDER}/$(printf '%s' "$1" | sed 's/[.]/\\./g')" <<< "${FILES}"
+  local size name
+  while read -r size name; do
+    if [[ "${size}" != 0 && "${name}" == "${FOLDER}/$1" ]]; then
+      return 0
+    fi
+  done <<< "${FILES}"
+  return 1
 }
 
 need() {

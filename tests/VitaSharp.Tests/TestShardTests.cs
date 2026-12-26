@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Reflection;
 using Xunit.Abstractions;
 using Xunit.Sdk;
@@ -15,8 +16,10 @@ public sealed class TestShardTests
     private static readonly Lazy<List<string>> s_whole = new(() => Discover(TestShard.All));
 
     [Theory]
+    [InlineData(1)]
     [InlineData(2)]
     [InlineData(3)]
+    [InlineData(4)]
     public void TheShardsTogetherDiscoverEveryTestOfTheSuiteExactlyOnce(int count)
     {
         List<string> whole = s_whole.Value;
@@ -35,6 +38,113 @@ public sealed class TestShardTests
 
         Assert.Equal(whole.Count, seen.Count);
         Assert.True(seen.SetEquals(whole), $"the {count} shards do not discover the tests of the whole suite");
+    }
+
+    /// <summary>The estimated time of the longest shard is at most 10% over the shortest possible one: the suite's time divided
+    /// equally, or its longest class.</summary>
+    [Theory]
+    [InlineData(2)]
+    [InlineData(3)]
+    [InlineData(4)]
+    public void TheShardsTakeAboutTheSameTime(int count)
+    {
+        IReadOnlyList<TestWeight> weights = TestShardPlan.SuiteWeights;
+        Assert.True(weights.Count > 100, $"{weights.Count} classes with a time");
+        var loads = new TestShardLoad[count];
+        var whole = new TestShardLoad();
+        foreach (TestWeight weight in weights)
+        {
+            int shard = Enumerable.Range(0, count).Single(index => new TestShard(index, count).Includes(weight.ClassName));
+            loads[shard] = loads[shard].With(weight.Queue, weight.Milliseconds);
+            whole = whole.With(weight.Queue, weight.Milliseconds);
+        }
+
+        long longest = loads.Max(load => load.Milliseconds);
+        long best = Math.Max(whole.Milliseconds / count, weights.Max(weight => weight.Queue == TestQueue.Parallel ? 0 : weight.Milliseconds));
+        Assert.True(longest <= best * 1.1, $"{count} shards take {string.Join(", ", loads.Select(load => load.Milliseconds / 1000))} s; about {best / 1000} s each is possible");
+    }
+
+    /// <summary>A new class, the time of a class that is gone and no times at all: every class still has one shard.</summary>
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(3)]
+    [InlineData(4)]
+    public void ClassesWithoutATimeAndTimesWithoutAClassLoseNoTest(int count)
+    {
+        string known = typeof(TestShardTests).FullName!, gone = "VitaSharp.Tests.AClassThatIsGone";
+        Dictionary<string, long> times = TestShardPlan.ParseWeights($"# times\r\n\r\n{gone} 900\r\n{known} 30.5\r\n");
+        Assert.Equal(30_500, times[known]);
+        TestWeight[] weights = TestShardPlan.WeightsOf(typeof(TestShardTests).Assembly, times);
+        Assert.Equal(new TestWeight(known, TestQueue.Parallel, 30_500), Assert.Single(weights));
+
+        // the class that is gone does not take the first shard's time either
+        Assert.Equal(0, TestShardPlan.Create(weights, count).ShardOf(known));
+        foreach (string file in new[] { "", $"{gone} 900", $"{known} 30.5" })
+        {
+            var plan = TestShardPlan.Create(TestShardPlan.WeightsOf(typeof(TestShardTests).Assembly, TestShardPlan.ParseWeights(file)), count);
+            foreach (Type type in typeof(TestShardTests).Assembly.GetTypes())
+            {
+                int shard = plan.ShardOf(type.FullName!);
+                Assert.InRange(shard, 0, count - 1);
+                if (type.FullName != known || file.Length == 0)
+                {
+                    Assert.Equal((int)(TestShard.Hash(type.FullName!) % (uint)count), shard);
+                }
+            }
+        }
+    }
+
+    /// <summary>The same division whatever the order of the classes and the machine's culture.</summary>
+    [Fact]
+    public void TheDivisionDependsOnTheTimesOnly()
+    {
+        TestWeight[] weights =
+        [
+            new("G.Long", TestQueue.Guest, 100), new("G.Short", TestQueue.Guest, 40), new("G.Other", TestQueue.Guest, 40),
+            new("A.One", TestQueue.Alone, 30), new("P.a", TestQueue.Parallel, 50), new("P.B", TestQueue.Parallel, 50),
+        ];
+        int[] expected = [0, 1, 1, 1, 0, 0];
+        CultureInfo before = CultureInfo.CurrentCulture;
+        try
+        {
+            foreach (string culture in new[] { "", "pt-BR", "tr-TR" })
+            {
+                CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo(culture);
+                Assert.Equal(1_500, TestShardPlan.ParseWeights("I.i 1.5")["I.i"]);
+                Assert.Equal(expected, Shards(TestShardPlan.Create(weights, 2)));
+                Assert.Equal(expected, Shards(TestShardPlan.Create(Enumerable.Reverse(weights), 2)));
+            }
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = before;
+        }
+
+        IEnumerable<int> Shards(TestShardPlan plan)
+        {
+            return weights.Select(weight => plan.ShardOf(weight.ClassName));
+        }
+    }
+
+    [Theory]
+    [InlineData("A.Class")]
+    [InlineData("A.Class 1,5")]
+    [InlineData("A.Class -1")]
+    [InlineData("A.Class 1 guest")]
+    [InlineData("A.Class 1\nA.Class 2")]
+    public void RejectsAMalformedTime(string text)
+    {
+        Assert.Throws<FormatException>(() => TestShardPlan.ParseWeights(text));
+    }
+
+    /// <summary>The queue a class runs in, from its collection.</summary>
+    [Fact]
+    public void ATimeKnowsTheQueueOfItsClass()
+    {
+        Type[] types = [typeof(CpuFuzzTests), typeof(GcPacerTests), typeof(TestShardTests)];
+        TestWeight[] weights = TestShardPlan.WeightsOf(typeof(TestShardTests).Assembly, types.ToDictionary(type => type.FullName!, _ => 1L));
+        Assert.Equal([TestQueue.Guest, TestQueue.Alone, TestQueue.Parallel], weights.Select(weight => weight.Queue));
     }
 
     [Fact]

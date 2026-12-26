@@ -47,6 +47,16 @@ public sealed unsafe partial class Arm64Sandbox : IArm64Runner
     [SuppressMessage("Style", "IDE1006", Justification = "[ThreadStatic]: t_camelCase; .editorconfig cannot select the attribute")]
     [ThreadStatic] private static Arm64Sandbox? t_current;
 
+    /// <summary>The guest address space and the 64 KB after it.</summary>
+    private const ulong GuestSize = 0x1_0001_0000;
+
+    /// <summary>The parts of the guest address space whose pages the tests protect (<see cref="ProtectGuestPage"/>): the test
+    /// data with the pages after it, and the data abort tests' unmapped pages. Each is a region of its own in the emulator,
+    /// in ascending order: protecting a page cuts it out of its region, and Unicorn then flushes every page of that region,
+    /// which takes 0.7 s when it is the whole 4 GB.</summary>
+    private static readonly uint[] s_protectedWindows = [0x0020_0000, 0xFFD0_0000];
+    public const uint ProtectedWindowSize = 0x0010_0000;
+
     public static string? SkipReason =>
         UnicornAvailability.SkipReason ?? (OperatingSystem.IsWindows() ? null : "the ARM64 sandbox maps host memory with VirtualQuery checks (Windows only)");
 
@@ -67,8 +77,15 @@ public sealed unsafe partial class Arm64Sandbox : IArm64Runner
         Check(uc_mem_write(_unicorn, ReturnStub, &brk, 4), "write stub");
         Check(uc_mem_write(_unicorn, FakeStub, &ret, 4), "write stub");
         // guest address space incl. the dirty-page and page mapping tables right below it
-        ulong gb = (ulong)GuestMemory.Base - GuestMemory.MappedTableOffset;
-        MapRange(gb, 0x1_0001_0000UL + GuestMemory.MappedTableOffset, UC_PROT_ALL);
+        ulong guest = (ulong)GuestMemory.Base, from = guest - GuestMemory.MappedTableOffset;
+        foreach (uint window in s_protectedWindows)
+        {
+            MapRange(from, guest + window - from, UC_PROT_ALL);
+            MapRange(guest + window, ProtectedWindowSize, UC_PROT_ALL);
+            from = guest + window + ProtectedWindowSize;
+        }
+
+        MapRange(from, guest + GuestSize - from, UC_PROT_ALL);
         ExecutableMemory code = NativeRuntime.Instance.Code;
         MapRange((ulong)code.ExecBase, ExecutableMemory.ReserveSize, UC_PROT_READ | UC_PROT_EXEC);
         _stack = (byte*)NativeMemory.AlignedAlloc(StackSize, 4096);
@@ -378,6 +395,35 @@ public sealed unsafe partial class Arm64Sandbox : IArm64Runner
         }
     }
 
+    /// <summary>The emulator's regions of the guest address space (guest addresses, the end not included), in ascending
+    /// order.</summary>
+    public List<(ulong Start, ulong End)> GuestRegions()
+    {
+        MemoryRegion* found;
+        uint count;
+        Check(uc_mem_regions(_unicorn, &found, &count), "regions");
+        var regions = new List<(ulong Start, ulong End)>();
+        ulong guest = (ulong)GuestMemory.Base;
+        for (uint i = 0; i < count; i++)
+        {
+            if (found[i].Last >= guest && found[i].First < guest + GuestSize)
+            {
+                regions.Add((Math.Max(found[i].First, guest) - guest, found[i].Last + 1 - guest));
+            }
+        }
+
+        Check(uc_free(found), "free regions");
+        regions.Sort();
+        return regions;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MemoryRegion
+    {
+        public ulong First, Last;
+        public uint Permissions;
+    }
+
     private bool _trackPc;
     private ulong _lastPc;
 
@@ -560,6 +606,8 @@ public sealed unsafe partial class Arm64Sandbox : IArm64Runner
     [LibraryImport("unicorn")] private static partial int uc_mem_map(nint uc, ulong address, nuint size, uint perms);
     [LibraryImport("unicorn")] private static partial int uc_mem_map_ptr(nint uc, ulong address, nuint size, uint perms, void* ptr);
     [LibraryImport("unicorn")] private static partial int uc_mem_protect(nint uc, ulong address, nuint size, uint perms);
+    [LibraryImport("unicorn")] private static partial int uc_mem_regions(nint uc, MemoryRegion** regions, uint* count);
+    [LibraryImport("unicorn")] private static partial int uc_free(void* memory);
     [LibraryImport("unicorn")] private static partial int uc_mem_write(nint uc, ulong address, void* bytes, nuint size);
     [LibraryImport("unicorn")] private static partial int uc_reg_write(nint uc, int regid, void* value);
     [LibraryImport("unicorn")] private static partial int uc_reg_read(nint uc, int regid, void* value);

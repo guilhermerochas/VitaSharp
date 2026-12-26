@@ -539,11 +539,6 @@ public static class Runner
             FrameFindings findings = _flicker = new FrameFindings();
             rendererOptions.FrameSink = (n, px, w, h) => findings.Add(FlickerFrame(n), px, w, h);
         }
-        if (RetiredShaderSwitches.OptionNote(options) is { } retiredOption)
-        {
-            Log.Warn(retiredOption);
-        }
-
         if (headless)
         {
             return RunHeadless(emu, appPath, options, rendererOptions, fatal);

@@ -320,11 +320,6 @@ static class ReplayGpu
         }
 
         var thumbs = new List<(long Frame, byte[] Rgba)>();
-        if (RetiredShaderSwitches.OptionNote(options) is { } retiredOption)
-        {
-            Log.Warn(retiredOption);
-        }
-
         var ro = new VulkanRendererOptions
         {
             ShaderCacheDir = ShaderCacheDir(options, out bool temporaryCache),

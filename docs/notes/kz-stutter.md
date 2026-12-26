@@ -33,14 +33,14 @@ loading frames that are present warm too (boot, menu transitions, level load: gp
 
 ## What the branch changes
 - The translator writes the SPIR-V of every shader itself; there is no GLSL and no shader compiler in the emulator (shaderc,
-  with its spirv-opt, was most of the time of a new shader when this was measured). `VITASHARP_SHADER_SPIRV_DIRECT=0`,
-  `VITASHARP_SHADER_FP16=half` and `VITASHARP_SHADERC_WARM=0` are accepted with a warning in the log and do nothing.
+  with its spirv-opt, was most of the time of a new shader when this was measured). `VITASHARP_SHADER_SPIRV_DIRECT=0`
+  and `VITASHARP_SHADER_FP16=half` are accepted with a warning in the log and do nothing.
 - A read or a value with no valid form (SMP with a reserved number of coordinates, a third coordinate over a 2D texture,
   KILL in a vertex program) is left out of the module, with a warning in the log and in the F8 table. Three coordinates over a
   sampler without a name (a program without symbols) are a cube read. A shader that cannot be translated at all is not drawn:
   the `shader path` line counts it under its reason.
-- `VITASHARP_SHADERC_OPT` and `--shaderc-opt` are accepted with a warning in the log and do nothing. The level that was the
-  default (`zero`) is always used; it is still part of the shader pack's key, so that older packs stay valid.
+- `VITASHARP_SHADERC_OPT`, `VITASHARP_SHADERC_WARM` and `--shaderc-opt` are gone: nothing reads one left in a script. The level that
+  was the default (`zero`) is still part of the shader pack's key, so that older packs stay valid.
 - Prefetch (`VulkanRenderer.AsyncShaders.cs`): `IGpuBackend.Prefetch` runs on the submitting thread for every
   command. Draws with unknown modules queue translation+compile jobs to 4 workers; each new draw signature queues a
   pipeline job that predicts the pipeline key from the last BeginScene (format, gamma view, native MSAA samples)
