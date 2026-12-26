@@ -269,8 +269,9 @@ public sealed class LauncherSettings
     }
 
     /// <summary>Values and labels of the global "GPU" dropdown: automatic (""), then each usable Vulkan device
-    /// (name and kind); the current value is kept, marked not found, while its device is missing.</summary>
-    public static (string Value, string Label)[] GpuDeviceChoices(IReadOnlyList<Core.Gpu.GpuDeviceSummary> devices, string current)
+    /// (name and kind); the current value is kept, marked not found, while its device is missing (its plain name while
+    /// the list is still on its way: <paramref name="answered"/> false).</summary>
+    public static (string Value, string Label)[] GpuDeviceChoices(IReadOnlyList<Core.Gpu.GpuDeviceSummary> devices, string current, bool answered = true)
     {
         var choices = new List<(string Value, string Label)> { ("", Core.Localization.Loc.Get("GpuAutomatic")) };
         foreach (Core.Gpu.GpuDeviceSummary device in devices)
@@ -284,7 +285,7 @@ public sealed class LauncherSettings
         string saved = current.Trim();
         if (saved.Length > 0 && !choices.Exists(c => string.Equals(c.Value, saved, StringComparison.OrdinalIgnoreCase)))
         {
-            choices.Add((saved, Core.Localization.Loc.Format("GpuNotFound", saved)));
+            choices.Add((saved, answered ? Core.Localization.Loc.Format("GpuNotFound", saved) : saved));
         }
 
         return choices.ToArray();
@@ -586,16 +587,16 @@ public sealed class LauncherSettings
     }
 }
 
-/// <summary>The Vulkan devices the launcher's "GPU" dropdowns offer: listed once per launcher process (a Vulkan
-/// instance of its own, no device opened), empty without a Vulkan driver.</summary>
+/// <summary>The Vulkan devices the launcher's "GPU" dropdowns offer (a Vulkan instance of its own, no device opened),
+/// empty without a Vulkan driver. Slow the first time: asked through <see cref="LauncherDeviceLists.Gpus"/>.</summary>
 public static class LauncherGpuDevices
 {
-    static Lazy<IReadOnlyList<Core.Gpu.GpuDeviceSummary>> s_devices = new(Renderer.Vulkan.VkCore.ListDevices);
+    static Func<IReadOnlyList<Core.Gpu.GpuDeviceSummary>> s_list = Renderer.Vulkan.VkCore.ListDevices;
 
-    public static IReadOnlyList<Core.Gpu.GpuDeviceSummary> Devices => s_devices.Value;
+    public static IReadOnlyList<Core.Gpu.GpuDeviceSummary> List() => s_list();
 
     /// <summary>Tests: the devices the dropdowns list instead of this PC's.</summary>
-    internal static void SetForTests(IReadOnlyList<Core.Gpu.GpuDeviceSummary> devices) => s_devices = new(() => devices);
+    internal static void SetForTests(IReadOnlyList<Core.Gpu.GpuDeviceSummary> devices) => s_list = () => devices;
 }
 
 /// <summary>Options of one game ("Ajustes do jogo" on its page in the launcher).</summary>
@@ -657,11 +658,11 @@ public sealed class GameOptions
 
     /// <summary>The per-game "GPU" choices: "Padrao (the global one)" (null) first, then
     /// <see cref="LauncherSettings.GpuDeviceChoices"/> (automatic, each device, the game's own missing one).</summary>
-    public static (string? Value, string Label)[] GpuDevicesWithDefault(IReadOnlyList<Core.Gpu.GpuDeviceSummary> devices, string global, string? own)
+    public static (string? Value, string Label)[] GpuDevicesWithDefault(IReadOnlyList<Core.Gpu.GpuDeviceSummary> devices, string global, string? own, bool answered = true)
     {
-        (string Value, string Label)[] globalChoices = LauncherSettings.GpuDeviceChoices(devices, global);
+        (string Value, string Label)[] globalChoices = LauncherSettings.GpuDeviceChoices(devices, global, answered);
         string globalLabel = Array.Find(globalChoices, c => string.Equals(c.Value, global.Trim(), StringComparison.OrdinalIgnoreCase)).Label ?? globalChoices[0].Label;
-        (string Value, string Label)[] ownChoices = LauncherSettings.GpuDeviceChoices(devices, own ?? "");
+        (string Value, string Label)[] ownChoices = LauncherSettings.GpuDeviceChoices(devices, own ?? "", answered);
         return [(null, Core.Localization.Loc.Format("MDefaultParen", globalLabel)), .. ownChoices.Select(c => ((string?)c.Value, c.Label))];
     }
 

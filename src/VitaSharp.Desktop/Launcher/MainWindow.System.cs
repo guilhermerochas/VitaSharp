@@ -154,7 +154,6 @@ public sealed partial class MainWindow
 
         // the palette change re-colours the window; the sidebar's theme control is drawn again with the new choice
         _settingsPage.ThemeChanged += SetTheme;
-        _settingsPage.OpenSystem += () => Navigate(PageSystem);
         _settingsPage.LanguageChanged += () => RebuildAll();
         _settingsPage.CheckUpdatesNow += () => _ = CheckForUpdates(manual: true);
         _settingsPage.ChangeDataFolder += () => _ = ChangeDataFolder();

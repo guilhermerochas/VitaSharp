@@ -136,7 +136,7 @@ public sealed class LauncherNarrowWindowTests : IDisposable
                 foreach (string section in new[]
                 {
                     SettingsPage.SectionGeneral, SettingsPage.SectionGraphics, SettingsPage.SectionControls, SettingsPage.SectionEmulation,
-                    SettingsPage.SectionAudio, SettingsPage.SectionNetwork, SettingsPage.SectionAdvanced, SettingsPage.SectionSystem,
+                    SettingsPage.SectionAudio, SettingsPage.SectionNetwork, SettingsPage.SectionAdvanced,
                 })
                 {
                     main.SettingsPageForTests!.ShowSection(section);
