@@ -6,9 +6,10 @@
 #     as the prerelease "VitaSharp <version>+<commit>" (tag build-<commit>) without building them again; only the
 #     newest KEEP_BUILDS automatic releases are kept.
 # A version with a suffix (0.2.0-alpha, 0.2.0-dev.1) or the "prerelease" checkbox makes a prerelease. The packages come
-# from the CI workflow (tests first, then the Native AOT packages of win-x64, linux-x64 and osx-arm64, the libretro core
-# with its installer for the same systems, and the Android APK for arm64 phones) built with the version, which also
-# becomes the app's version ("VitaSharp 0.1.0+<commit>" in the log).
+# from the CI workflow (the tests and, at the same time, the Native AOT packages of win-x64, linux-x64 and osx-arm64, the
+# libretro core with its installer for the same systems, and the Android APK for arm64 phones; nothing is published
+# unless every job passed) built with the version, which also becomes the app's version ("VitaSharp 0.1.0+<commit>" in
+# the log).
 name: Release
 
 on:

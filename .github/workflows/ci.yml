@@ -354,10 +354,10 @@ jobs:
   # The packages: Native AOT only, for win-x64, linux-x64 and osx-arm64 (ReadyToRun builds and the other platforms are
   # still available locally through build/publish.sh / build/publish.ps1). Native AOT cannot cross-compile between
   # operating systems, so every platform is built on its own runner: MSVC (preinstalled on windows-latest), clang +
-  # zlib on Linux, Xcode command-line tools on macOS.
+  # zlib on Linux, Xcode command-line tools on macOS. They start with the tests instead of after them (no "needs"): what
+  # keeps an untested build from being published is release.yml, which publishes only when the whole run passed.
   publish-aot:
     name: Publish Native AOT (${{ matrix.rid }})
-    needs: build-test
     if: github.event_name != 'pull_request'
     strategy:
       fail-fast: false
