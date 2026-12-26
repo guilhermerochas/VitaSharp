@@ -3,8 +3,11 @@
 # Code coverage of the test suite: runs tests/VitaSharp.Tests (Category!=Slow, without the Timing tests that the
 # instrumentation slows below their floors) with the coverlet collector and turns the Cobertura output into an HTML
 # report plus Markdown/text summaries with ReportGenerator.
-# Usage: build/coverage.sh [output folder] [--gate]   (same as build/coverage.ps1)
+# Usage: build/coverage.sh [output folder] [--merge=<folder>] [--gate]   (same as build/coverage.ps1)
 #   output folder: where the raw results and the report go; default a temp folder (report in <out>/report).
+#   One part of the suite: with VITASHARP_TEST_SHARD=i/n the run also leaves <out>/parts/coverage-part-i-of-n.cobertura.xml
+#   and .txt (its tests and assemblies). --merge=<folder> runs no test: it adds up the parts in the folder and makes the
+#   report of the whole suite. It fails with exit 5 unless parts 0 to n-1 are all there, each with tests and assemblies.
 #   An empty measurement (Summary.txt with "Assemblies: 0") fails with exit 4, gate or not.
 #   --gate: fail (exit 3) when the overall line coverage or an assembly's is below its minimum in build/coverage-gate.txt
 #           (the CI coverage job). Raise the minimums when a measurement passes them; never lower them.
@@ -35,7 +38,7 @@ run_tests() {
   export VITASHARP_COVERAGE=1
   dotnet test "${ROOT}/tests/VitaSharp.Tests" -c Release --filter 'Category!=Slow&Category!=Timing' -m:2 \
     -p:UseSharedCompilation=false -p:PathMap= -nr:false --disable-build-servers --blame-hang-timeout 10m \
-    --collect:'XPlat Code Coverage' --results-directory "$1" \
+    --collect:'XPlat Code Coverage' --logger 'trx;LogFileName=coverage.trx' --results-directory "$1" \
     -- RunConfiguration.MaxCpuCount=2 \
     "${collector}.Format=cobertura" \
     "${collector}.Include=[VitaSharp.*]*" \
@@ -88,14 +91,108 @@ check_gate() {
   return "${failed}"
 }
 
+#######################################
+# The number of a "name=number" line of a part's .txt.
+# Arguments:
+#   File, name.
+# Outputs:
+#   The number to stdout (0 when it is not there).
+#######################################
+part_value() {
+  local value
+  value="$(sed -nE "s/^$2=([0-9]+).*/\1/p" "$1" | head -n 1)"
+  echo "${value:-0}"
+}
+
+#######################################
+# Keeps what the merge needs of one part of the suite: the raw coverage and the numbers of tests and assemblies.
+# Arguments:
+#   Output folder, shard (i/n), number of assemblies.
+# Returns:
+#   0, or 5 when the run left no single raw coverage file or no test results.
+#######################################
+save_part() {
+  local out="$1" shard="$2" assemblies="$3" name trx total failed
+  local reports
+  name="coverage-part-${shard%/*}-of-${shard#*/}"
+  reports="$(find "${out}/results" -name coverage.cobertura.xml)"
+  if [[ -z "${reports}" || "${reports}" == *$'\n'* ]]; then
+    echo "coverage part ${shard}: expected one coverage.cobertura.xml, found: ${reports}" >&2
+    return 5
+  fi
+  trx="${out}/results/coverage.trx"
+  total=0
+  failed=0
+  if [[ -f "${trx}" ]]; then
+    total="$(sed -nE 's/.*<Counters total="([0-9]+)".*/\1/p' "${trx}" | head -n 1)"
+    failed="$(sed -nE 's/.*<Counters .* failed="([0-9]+)".*/\1/p' "${trx}" | head -n 1)"
+  fi
+  if [[ "${total:-0}" == 0 ]]; then
+    echo "coverage part ${shard}: no test ran (${trx})" >&2
+    return 5
+  fi
+  rm -rf "${out}/parts"
+  mkdir -p "${out}/parts"
+  cp "${reports}" "${out}/parts/${name}.cobertura.xml"
+  printf 'tests=%s\nfailed=%s\nassemblies=%s\n' "${total}" "${failed:-0}" "${assemblies}" >"${out}/parts/${name}.txt"
+  echo "coverage part ${shard}: ${total} tests, ${assemblies} assemblies"
+}
+
+#######################################
+# Checks that a folder has every part of one division of the suite.
+# Arguments:
+#   Folder with the coverage-part-* files, file that receives the line with the sum of the tests.
+# Outputs:
+#   The raw coverage files to stdout, separated by ";".
+# Returns:
+#   0, or 5 when a part is missing or empty, or belongs to another division.
+#######################################
+collect_parts() {
+  local folder="$1" tests_file="$2" file name count="" i reports="" sum=0 failed=0 list=""
+  for file in "${folder}"/coverage-part-*; do
+    name="$(basename "${file}")"
+    if ! [[ "${name}" =~ ^coverage-part-(0|[1-9][0-9]*)-of-([1-9][0-9]*)\.(cobertura\.xml|txt)$ ]]; then
+      echo "coverage merge: unexpected file ${name} in ${folder} (no parts?)" >&2
+      return 5
+    fi
+    if [[ -n "${count}" && "${count}" != "${BASH_REMATCH[2]}" ]] || ((BASH_REMATCH[1] >= BASH_REMATCH[2])); then
+      echo "coverage merge: ${name} belongs to another division of the suite" >&2
+      return 5
+    fi
+    count="${BASH_REMATCH[2]}"
+  done
+  for ((i = 0; i < count; i++)); do
+    file="${folder}/coverage-part-${i}-of-${count}"
+    if [[ ! -s "${file}.cobertura.xml" || ! -s "${file}.txt" ]]; then
+      echo "coverage merge: part ${i}/${count} is missing" >&2
+      return 5
+    fi
+    if [[ "$(part_value "${file}.txt" tests)" == 0 || "$(part_value "${file}.txt" assemblies)" == 0 ]]; then
+      echo "coverage merge: part ${i}/${count} has no tests or no assemblies" >&2
+      return 5
+    fi
+    sum=$((sum + $(part_value "${file}.txt" tests)))
+    failed=$((failed + $(part_value "${file}.txt" failed)))
+    list="${list:+${list} + }$(part_value "${file}.txt" tests)"
+    reports="${reports:+${reports};}${file}.cobertura.xml"
+  done
+  echo "Tests: ${sum} (${list}), failed ${failed}" >"${tests_file}"
+  printf '%s\n' "${reports}"
+}
+
 main() {
-  local gate=0 a
+  local gate=0 a merge=""
   local -a positional=()
   for a in "$@"; do
     case "${a}" in
       --gate) gate=1 ;;
+      --merge=?*) merge="${a#--merge=}" ;;
+      --merge | --merge=)
+        echo "coverage: --merge needs a folder: --merge=<folder>" >&2
+        return 2
+        ;;
       -h | --help)
-        sed -n '3,14s/^# \{0,1\}//p' "${BASH_SOURCE[0]}"
+        sed -n '3,19s/^# \{0,1\}//p' "${BASH_SOURCE[0]}"
         return 0
         ;;
       *) positional+=("${a}") ;;
@@ -104,11 +201,14 @@ main() {
   local out="${positional[0]:-${TMPDIR:-/tmp}/vitasharp-coverage}"
   mkdir -p "${out}"
   out="$(cd "${out}" && pwd)"
-  local results="${out}/results"
-  rm -rf "${results}"
-
-  local test_exit=0
-  run_tests "${results}" || test_exit=$?
+  local results="${out}/results" shard="${VITASHARP_TEST_SHARD:-}" reports="" test_exit=0
+  if [[ -n "${merge}" ]]; then
+    reports="$(collect_parts "${merge}" "${out}/tests.txt")" || return $?
+    cat "${out}/tests.txt"
+  else
+    rm -rf "${results}"
+    run_tests "${results}" || test_exit=$?
+  fi
 
   set -e
   local rg="${REPORTGENERATOR:-}"
@@ -119,8 +219,9 @@ main() {
       dotnet tool install dotnet-reportgenerator-globaltool --tool-path "${tools}" >/dev/null
     fi
   fi
-  local reports
-  reports="$(find "${results}" -name coverage.cobertura.xml | paste -sd ';' -)"
+  if [[ -z "${merge}" ]]; then
+    reports="$(find "${results}" -name coverage.cobertura.xml | paste -sd ';' -)"
+  fi
   if [[ -z "${reports}" ]]; then
     echo "no coverage.cobertura.xml under ${results}" >&2
     return 1
@@ -134,6 +235,9 @@ main() {
   if [[ -z "${assemblies}" || "${assemblies}" == 0 ]]; then
     echo "coverage is EMPTY: ${summary} reports no assemblies (coverlet found no sources); the measurement is not valid" >&2
     return 4
+  fi
+  if [[ -z "${merge}" && -n "${shard}" ]]; then
+    save_part "${out}" "${shard}" "${assemblies}" || return $?
   fi
   if ((test_exit != 0)); then
     echo "tests failed (exit ${test_exit}); the report covers the tests that ran"
