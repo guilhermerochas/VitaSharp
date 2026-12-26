@@ -36,8 +36,13 @@ internal sealed class DriverCacheSaver(IDriverCacheWriter writer, Action<Action>
     /// loses nothing.</summary>
     public void PipelineCreated(DriverCacheAnswer cacheAnswer)
     {
+        if (cacheAnswer == DriverCacheAnswer.Hit)
+        {
+            return;
+        }
+
         int newPipelines = Interlocked.Increment(ref _newPipelines);
-        if (newPipelines >= SaveEveryPipelines)
+        if (newPipelines >= SaveEveryPipelines && Volatile.Read(ref _bootLoads) == 0)
         {
             Request($"{SaveEveryPipelines} new pipelines");
         }
@@ -50,24 +55,27 @@ internal sealed class DriverCacheSaver(IDriverCacheWriter writer, Action<Action>
     public void EndBootLoad()
     {
         Interlocked.Decrement(ref _bootLoads);
+        RequestIfNew("end of the shader cache load");
     }
 
     /// <summary>Asks for a write if there is a new pipeline since the last one; during a boot load its end asks.</summary>
     public void RequestIfNew(string reason)
     {
-        Request(reason);
+        if (Volatile.Read(ref _newPipelines) > 0 && Volatile.Read(ref _bootLoads) == 0)
+        {
+            Request(reason);
+        }
     }
 
     private void Request(string reason)
     {
         lock (_lock)
         {
+            _requested ??= reason;
             if (_writing)
             {
-                return;
+                return; // the write under way serves it when it ends
             }
-
-            _requested = reason;
 
             _writing = true;
         }

@@ -33,6 +33,7 @@ internal sealed unsafe class DriverCacheFile(string path, DriverCacheOwner owner
 
     private const uint Magic = 0x43505356; // "VSPC"
     private const uint FormatVersion = 1;
+    private const uint NvidiaVendor = 0x10DE;
 
     private bool _limitReported;
     private long _heldBytes;
@@ -109,8 +110,18 @@ internal sealed unsafe class DriverCacheFile(string path, DriverCacheOwner owner
                     return;
                 }
 
+                // NVIDIA 546.17 answers "not found" for every pipeline, also for those it makes in 0.3 ms, so its answer
+                // alone would write the same 520 MB again. Its cache keeps its size when it has nothing new (measured:
+                // the same byte count after 2,468 recorded pipelines); other drivers were not measured
+                if (owner.Vendor == NvidiaVendor && (long)size == _savedBytes && File.Exists(path))
+                {
+                    _unchanged++;
+                    return;
+                }
+
                 if (size > MaxBytes)
                 {
+                    ReportLimit(size);
                     return;
                 }
 
@@ -142,6 +153,7 @@ internal sealed unsafe class DriverCacheFile(string path, DriverCacheOwner owner
         finally
         {
             NativeMemory.Free(buffer);
+            Interlocked.Exchange(ref _heldBytes, 0);
         }
     }
 
