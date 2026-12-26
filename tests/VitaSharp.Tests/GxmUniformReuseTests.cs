@@ -438,6 +438,174 @@ public sealed class GxmUniformReuseTests(GuestMemoryFixture fx)
         });
     }
 
+    /// <summary>Two split buffers, a palette in the block and the default buffer: Killzone's skinned vertex programs.</summary>
+    private static GxmProgramInfo SplitInfo() => Info(
+        [
+            new(0, 0, PaletteBytes, Split: 0) { CompactOffset = -1 },
+            new(1, PaletteBytes, PaletteBytes, Split: 1) { CompactOffset = -1 },
+            new(2, 2 * PaletteBytes, PaletteBytes) { CompactOffset = 0 },
+            new(14, 3 * PaletteBytes, DefaultBytes) { CompactOffset = PaletteBytes },
+        ], 3 * PaletteBytes + DefaultBytes);
+
+    private DrawCommand SplitDraw(SceneGate scene, GxmProgramInfo info, uint instance, uint view, uint palette, uint defaults, bool fragment = false)
+    {
+        DrawCommand draw = Draw(scene, instance, defaults, info, fragment);
+        uint[] addrs = fragment ? draw.FragmentUniformAddrs : draw.VertexUniformAddrs;
+        addrs[1] = view;
+        addrs[2] = palette;
+        return draw;
+    }
+
+    /// <summary>Two draws of one scene with the same program, palette and default buffer, but each with its own instance
+    /// buffer in a split slot (two detail levels of one model): the second draw reads the first one's block and still
+    /// needs the bytes of its split slots, which lie outside the block. Failed before: the second draw's split slots were
+    /// left without data, so its vertices all fell on one point.</summary>
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void ReusedBlockKeepsEachDrawsSplitSlots(bool fragment, bool worker)
+    {
+        Run(() =>
+        {
+            ShaderGenerator.SplitUniformSlots = true;
+            GxmProgramInfo info = SplitInfo();
+            uint firstInstance = Buffer(0xD1), secondInstance = Buffer(0xD2), view = Buffer(0xD3), palette = Buffer(0xD4), defaults = Buffer(0xD5);
+            SceneGate scene = worker ? EndedScene() : new SceneGate();
+            uint[] instances = [firstInstance, secondInstance];
+            List<DrawCommand> draws = [];
+            foreach (uint instance in instances)
+            {
+                draws.Add(SplitDraw(scene, info, instance, view, palette, defaults, fragment));
+            }
+
+            if (worker)
+            {
+                draws.ForEach(Gxm.CopyLateUniforms);
+            }
+            else
+            {
+                Gxm.CopyHeldUniforms(draws);
+            }
+
+            Assert.NotNull(fragment ? draws[1].ReusedFragmentBlock : draws[1].ReusedVertexBlock);
+            int stage = fragment ? 2 : 0;
+            for (int i = 0; i < draws.Count; i++)
+            {
+                Assert.Equal(Block(palette, defaults), (fragment ? draws[i].FragmentUniformSpan : draws[i].VertexUniformSpan).ToArray());
+                Assert.Equal(GuestMemory.ReadSpan(instances[i], PaletteBytes).ToArray(), draws[i].SplitSpan(stage).ToArray());
+                Assert.Equal(GuestMemory.ReadSpan(view, PaletteBytes).ToArray(), draws[i].SplitSpan(stage + 1).ToArray());
+            }
+
+            Release(draws);
+        });
+    }
+
+    /// <summary>The gain stays: two draws that bind the same buffers make one copy of each, split or not.</summary>
+    [Fact]
+    public void EqualSplitSlotsOfAnEndedSceneAreOneCopy()
+    {
+        Run(() =>
+        {
+            ShaderGenerator.SplitUniformSlots = true;
+            GxmProgramInfo info = SplitInfo();
+            uint instance = Buffer(0xE1), view = Buffer(0xE2), palette = Buffer(0xE3), defaults = Buffer(0xE4);
+            SceneGate scene = EndedScene();
+            List<DrawCommand> draws = [.. Enumerable.Range(0, Draws).Select(_ => SplitDraw(scene, info, instance, view, palette, defaults))];
+            Assert.Equal(3L * PaletteBytes, Copied(() => draws.ForEach(Gxm.CopyLateUniforms)));
+            foreach (DrawCommand draw in draws)
+            {
+                Assert.Same(draws[0].SplitChunks[0], draw.SplitChunks[0]);
+                Assert.Equal(draws[0].SplitOffsets[0], draw.SplitOffsets[0]);
+                Assert.Equal(GuestMemory.ReadSpan(instance, PaletteBytes).ToArray(), draw.SplitSpan(0).ToArray());
+            }
+
+            Release(draws);
+        });
+    }
+
+    /// <summary>Only the block changes (another palette): its bytes are copied, the split slots stay shared.</summary>
+    [Fact]
+    public void AnotherPaletteWithEqualSplitSlotsCopiesOnlyThePalette()
+    {
+        Run(() =>
+        {
+            ShaderGenerator.SplitUniformSlots = true;
+            GxmProgramInfo info = SplitInfo();
+            uint instance = Buffer(0xE5), view = Buffer(0xE6), palette = Buffer(0xE7), other = Buffer(0xE8), defaults = Buffer(0xE9);
+            SceneGate scene = EndedScene();
+            DrawCommand first = SplitDraw(scene, info, instance, view, palette, defaults), second = SplitDraw(scene, info, instance, view, other, defaults);
+            Gxm.CopyLateUniforms(first);
+            Assert.Equal(PaletteBytes, Copied(() => Gxm.CopyLateUniforms(second)));
+            Assert.Null(second.ReusedVertexBlock);
+            Assert.Equal(Block(other, defaults), second.VertexUniformSpan.ToArray());
+            Assert.Same(first.SplitChunks[0], second.SplitChunks[0]);
+            Release(first, second);
+        });
+    }
+
+    /// <summary>A split slot without a buffer reads zeros, also when the draw reuses the block.</summary>
+    [Fact]
+    public void SplitSlotWithoutABufferReadsZeros()
+    {
+        Run(() =>
+        {
+            ShaderGenerator.SplitUniformSlots = true;
+            GxmProgramInfo info = SplitInfo();
+            uint instance = Buffer(0xEA), view = Buffer(0xEB), palette = Buffer(0xEC), defaults = Buffer(0xED);
+            SceneGate scene = EndedScene();
+            DrawCommand first = SplitDraw(scene, info, instance, view, palette, defaults), second = SplitDraw(scene, info, 0, view, palette, defaults);
+            Gxm.CopyLateUniforms(first);
+            Gxm.CopyLateUniforms(second);
+            Assert.NotNull(second.ReusedVertexBlock);
+            Assert.Equal(new byte[PaletteBytes], second.SplitSpan(0).ToArray());
+            Release(first, second);
+        });
+    }
+
+    /// <summary>A scene still open shares nothing: a split buffer rewritten between two copies is copied again.</summary>
+    [Fact]
+    public void SplitSlotOfAnOpenSceneIsCopiedForEachDraw()
+    {
+        Run(() =>
+        {
+            ShaderGenerator.SplitUniformSlots = true;
+            GxmProgramInfo info = SplitInfo();
+            uint instance = Buffer(0xEE), view = Buffer(0xEF), palette = Buffer(0xF1), defaults = Buffer(0xF2);
+            var scene = new SceneGate();
+            DrawCommand first = SplitDraw(scene, info, instance, view, palette, defaults), second = SplitDraw(scene, info, instance, view, palette, defaults);
+            byte[] before = GuestMemory.ReadSpan(instance, PaletteBytes).ToArray();
+            Gxm.CopyLateUniforms(first);
+            Fill(instance, 0xF3);
+            Gxm.CopyLateUniforms(second);
+            Assert.Equal(before, first.SplitSpan(0).ToArray());
+            Assert.Equal(GuestMemory.ReadSpan(instance, PaletteBytes).ToArray(), second.SplitSpan(0).ToArray());
+            Release(first, second);
+        });
+    }
+
+    /// <summary>F8 / last.log: a draw whose split slot was left without data is counted, a complete one is not.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ReportCountsDrawsWithoutTheirSplitSlots(bool fragment)
+    {
+        Run(() =>
+        {
+            ShaderGenerator.SplitUniformSlots = true;
+            uint instance = Buffer(0xF4), view = Buffer(0xF5), palette = Buffer(0xF6), defaults = Buffer(0xF7);
+            DrawCommand draw = SplitDraw(EndedScene(), SplitInfo(), instance, view, palette, defaults, fragment);
+            long before = DrawCopyStats.MissingSplits;
+            DrawCopyStats.CountMissingSplits(draw); // nothing copied yet
+            Assert.Equal(before + 1, DrawCopyStats.MissingSplits);
+            Gxm.CopyLateUniforms(draw);
+            Assert.Equal(before + 1, DrawCopyStats.MissingSplits);
+            Assert.EndsWith($"left without data since the start: {before + 1} (0 expected)", DrawCopyStats.Line(0), StringComparison.Ordinal);
+            Release(draw);
+        });
+    }
+
     [Fact]
     public void ReuseIsOnOnEverySystem()
     {

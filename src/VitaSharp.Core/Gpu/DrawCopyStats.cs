@@ -1,4 +1,6 @@
 using System.Diagnostics;
+using VitaSharp.Core.Gxm;
+using VitaSharp.Core.Gxm.Shader;
 
 namespace VitaSharp.Core.Gpu;
 
@@ -25,6 +27,11 @@ public static class DrawCopyStats
     /// dirty-page sweep.</summary>
     public static long SceneEnds, HeldKicks, SceneEndTicks, LockTicks, RangeTicks, GeometryTicks, GeometryBytes, SweepTicks;
 
+    /// <summary>Stages whose program reads a split slot that was left without data after the draw's copies: always 0; the
+    /// renderer binds zeros there, so a model drawn like that is missing from the picture. Total, not per window: one is
+    /// a bug.</summary>
+    public static long MissingSplits;
+
     private static int s_workerDraws;
 
     /// <summary>GPU worker: the start of a draw's uniform copy when this draw is one of the timed ones, else 0.</summary>
@@ -35,6 +42,28 @@ public static class DrawCopyStats
         if (start != 0)
         {
             UniformTicks[Worker] += (Stopwatch.GetTimestamp() - start) * WorkerSample;
+        }
+    }
+
+    /// <summary>After a draw's uniform copies, on the thread that made them: counts its stages with an empty split slot.</summary>
+    internal static void CountMissingSplits(DrawCommand draw)
+    {
+        CountMissingSplits(draw, draw.VertexProgram.Info, 0);
+        if (draw.FragmentProgram.Info is { } fragmentInfo)
+        {
+            CountMissingSplits(draw, fragmentInfo, 2);
+        }
+    }
+
+    private static void CountMissingSplits(DrawCommand draw, GxmProgramInfo info, int stage)
+    {
+        foreach (UniformBufferSlot slot in info.UniformSlots)
+        {
+            if (slot.IsSplit && draw.SplitChunks[stage + slot.Split] == null)
+            {
+                Interlocked.Increment(ref MissingSplits);
+                return;
+            }
         }
     }
 
@@ -56,12 +85,14 @@ public static class DrawCopyStats
         {
             long[] now = Read();
             long window = frames - s_lastFrames;
-            string line = Format(now, s_last, window);
+            string line = Format(now, s_last, window) + MissingSplitsText(Interlocked.Read(ref MissingSplits));
             s_last = now;
             s_lastFrames = frames;
             return line;
         }
     }
+
+    internal static string MissingSplitsText(long stages) => $"; large uniform buffers left without data since the start: {stages} (0 expected)";
 
     internal static string Format(long[] now, long[] last, long frames)
     {
