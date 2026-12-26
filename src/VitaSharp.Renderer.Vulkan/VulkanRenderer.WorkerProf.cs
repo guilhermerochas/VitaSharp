@@ -106,6 +106,7 @@ public sealed unsafe partial class VulkanRenderer
         if (command is DrawCommand)
         {
             _profDrawTicks += dt;
+            _profDraws++;
         }
         else
         {
@@ -124,6 +125,7 @@ public sealed unsafe partial class VulkanRenderer
             _profCpu = 0;
             _profAlloc = _profDrawAlloc = 0;
             _profExecTicks = _profDrawTicks = 0;
+            _profDraws = 0;
             Array.Clear(_profTicks);
             Array.Clear(_profPhaseAlloc);
             Array.Clear(_profUnits);
@@ -142,6 +144,9 @@ public sealed unsafe partial class VulkanRenderer
 
     /// <summary>The worker's CPU outside Execute since the warmup, in <see cref="ThreadCpu"/> units (never negative).</summary>
     internal static long CpuOutsideExecute(long threadCpuStart, long threadCpuNow, long cpuInExecute) => Math.Max(0, threadCpuNow - threadCpuStart - cpuInExecute);
+    /// <summary>Draw commands executed since the warmup (the base of the PERF worker draw body line).</summary>
+    private long _profDraws;
+
     /// <summary>Managed bytes the worker allocated in Execute since the warmup, all commands and draws only.</summary>
     private long _profAlloc, _profDrawAlloc;
 
@@ -228,6 +233,45 @@ public sealed unsafe partial class VulkanRenderer
         }
 
         sb.Append($"; units/frame mem {_profUnits[0] / f:F0} rt {_profUnits[1] / f:F0} other {_profUnits[2] / f:F0} memo {_profUnits[3] / f:F0}");
+        sb.Append('\n').Append(WorkerDrawBodyLine(_profTicks, _profDraws, _profDrawTicks, f, Stopwatch.Frequency));
         return sb.ToString();
+    }
+
+    /// <summary>
+    /// PERF worker draw body: the GPU worker's time per executed draw, split into the steps a draw takes there (us per
+    /// draw, the same draws for every step): indices (lowest/highest index scan + index upload), textures (resolving the
+    /// units: lookups, dirty checks, hashes, uploads, samplers), descriptors (texture set allocation/writes and their
+    /// binds), pipeline (shader and pipeline lookup + bind), recording/driver (render pass begin, buffer binds, dynamic
+    /// state, the draw call), uniforms, geometry (vertex stream uploads); other is the draw time no step covers.
+    /// The base is the draws themselves, not the presented frames (draws per frame shown next to it). Pure (tested).
+    /// </summary>
+    internal static string WorkerDrawBodyLine(ReadOnlySpan<long> phaseTicks, long draws, long drawTicks, double frames, long ticksPerSecond)
+    {
+        if (draws <= 0 || phaseTicks.Length < (int)ProfPhase.Count)
+        {
+            return "PERF worker draw body: no draws measured";
+        }
+
+        double usPerTick = 1e6 / ticksPerSecond;
+        double PerDraw(long ticks)
+        {
+            return ticks * usPerTick / draws;
+        }
+
+        long indices = phaseTicks[(int)ProfPhase.GeoMinMax] + phaseTicks[(int)ProfPhase.GeoIndex];
+        long textures = phaseTicks[(int)ProfPhase.Texture] + phaseTicks[(int)ProfPhase.TexPre] + phaseTicks[(int)ProfPhase.TexHit]
+            + phaseTicks[(int)ProfPhase.TexResolve] + phaseTicks[(int)ProfPhase.TexUnitMem] + phaseTicks[(int)ProfPhase.TexUnitRt]
+            + phaseTicks[(int)ProfPhase.TexUnitOther] + phaseTicks[(int)ProfPhase.TexSampler] + phaseTicks[(int)ProfPhase.TexUnitMemo]
+            + phaseTicks[(int)ProfPhase.TexMemLookup] + phaseTicks[(int)ProfPhase.TexMemCheck] + phaseTicks[(int)ProfPhase.TexMemHash]
+            + phaseTicks[(int)ProfPhase.TexMemUpload];
+        long descriptors = phaseTicks[(int)ProfPhase.TexSets] + phaseTicks[(int)ProfPhase.TexAlloc] + phaseTicks[(int)ProfPhase.RecSets];
+        long pipeline = phaseTicks[(int)ProfPhase.Shader] + phaseTicks[(int)ProfPhase.Pipeline] + phaseTicks[(int)ProfPhase.RecPipeline];
+        long recording = phaseTicks[(int)ProfPhase.Begin] + phaseTicks[(int)ProfPhase.Record] + phaseTicks[(int)ProfPhase.RecBuffers]
+            + phaseTicks[(int)ProfPhase.RecDynamic] + phaseTicks[(int)ProfPhase.RecDraw];
+        long uniforms = phaseTicks[(int)ProfPhase.Uniform];
+        long geometry = phaseTicks[(int)ProfPhase.Geometry] + phaseTicks[(int)ProfPhase.GeoStreams];
+        long other = Math.Max(0, drawTicks - indices - textures - descriptors - pipeline - recording - uniforms - geometry);
+        return string.Create(System.Globalization.CultureInfo.InvariantCulture,
+            $"PERF worker draw body ({draws / Math.Max(1, frames):F0} draws/frame, us per draw): total {PerDraw(drawTicks):F2}; indices {PerDraw(indices):F2}, textures {PerDraw(textures):F2} (hash {PerDraw(phaseTicks[(int)ProfPhase.TexMemHash]):F2}, dirty check {PerDraw(phaseTicks[(int)ProfPhase.TexMemCheck]):F2}), descriptors {PerDraw(descriptors):F2}, pipeline {PerDraw(pipeline):F2}, recording/driver {PerDraw(recording):F2}, uniforms {PerDraw(uniforms):F2}, geometry {PerDraw(geometry):F2}, other {PerDraw(other):F2}");
     }
 }
