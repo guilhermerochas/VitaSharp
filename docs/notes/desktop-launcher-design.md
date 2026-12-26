@@ -112,7 +112,7 @@ voltar; Esc e o botão Voltar do mouse/controle também voltam.
   Capturas, Ajustes do jogo. À direita, **Ajustes deste jogo**: Resolução interna e Taxa de quadros (as opções do branch
   de desempenho entram aqui como estão, só mudam de lugar), Controles (perfil próprio do jogo), CPU e Mostrar FPS, com
   "Usar os globais" e o aviso de que vale na próxima abertura.
-- **Configurações** (`settings_*.png`): seções à esquerda (Geral, Sistema do Vita, Gráficos, Áudio, Controles, Rede e
+- **Configurações** (`settings_*.png`): seções à esquerda (Geral, Gráficos, Áudio, Controles, Rede e
   PSN, Troféus, Armazenamento, Avançado) e uma página só que rola, com busca de ajustes. Linhas no padrão do Android:
   ícone em quadrado, título, explicação curta e o controle à direita (chave, lista, segmentado ou "›" para uma
   subpágina como Firmware ou o painel de controles atual).

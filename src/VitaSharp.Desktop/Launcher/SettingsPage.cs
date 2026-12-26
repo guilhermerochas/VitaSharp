@@ -13,14 +13,14 @@ using S = VitaSharp.Desktop.Launcher.Ui.Strings;
 namespace VitaSharp.Desktop.Launcher;
 
 /// <summary>
-/// Configuracoes: sections on the left (Geral, Sistema do Vita, Graficos, Controles, Emulacao, Rede e PSN, Avancado),
+/// Configuracoes: sections on the left (Geral, Graficos, Controles, Emulacao, Audio, Rede e PSN, Avancado),
 /// grouped rows on the right. Every change is saved right away (no Save button); the controller page keeps its own
 /// save (<see cref="SaveControls"/>, called when the page is left).
 /// </summary>
 public sealed class SettingsPage : UserControl
 {
     public const string SectionGeneral = "general", SectionGraphics = "graphics", SectionControls = "controls",
-        SectionEmulation = "emulation", SectionAudio = "audio", SectionNetwork = "network", SectionAdvanced = "advanced", SectionSystem = "system";
+        SectionEmulation = "emulation", SectionAudio = "audio", SectionNetwork = "network", SectionAdvanced = "advanced";
 
     readonly LauncherSettings _settings;
     readonly Action _save;
@@ -39,8 +39,6 @@ public sealed class SettingsPage : UserControl
 
     /// <summary>The theme was picked (the launcher re-colours itself and updates its own theme control).</summary>
     public event Action<string>? ThemeChanged;
-    /// <summary>"Sistema do Vita" was picked in the list (it has its own page).</summary>
-    public event Action? OpenSystem;
     /// <summary>"Procurar agora" was pressed (the launcher checks the releases and shows the update dialog).</summary>
     public event Action? CheckUpdatesNow;
     /// <summary>The interface language was picked (the launcher rebuilds itself in it).</summary>
@@ -76,11 +74,6 @@ public sealed class SettingsPage : UserControl
     /// <summary>Shows a section: scrolls the list to it, or opens the controller page.</summary>
     public void ShowSection(string section)
     {
-        if (section == SectionSystem)
-        {
-            OpenSystem?.Invoke();
-            return;
-        }
         _section = section;
         BuildNav();
         if (section == SectionControls)
@@ -146,7 +139,7 @@ public sealed class SettingsPage : UserControl
         _nav.Children.Clear();
         foreach (var (key, icon, text) in new[]
                  {
-                     (SectionGeneral, "settings", S.SectionGeneral), (SectionSystem, "vita", S.VitaSystem), (SectionGraphics, "monitor", S.SectionGraphics),
+                     (SectionGeneral, "settings", S.SectionGeneral), (SectionGraphics, "monitor", S.SectionGraphics),
                      (SectionControls, "gamepad", S.Controls), (SectionEmulation, "cpu", S.SectionEmulation), (SectionAudio, "volume", S.SectionAudio),
                      (SectionNetwork, "user", S.SectionNetwork),
                      (SectionAdvanced, "terminal", S.SectionAdvanced),
