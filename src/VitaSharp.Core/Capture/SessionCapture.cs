@@ -1435,8 +1435,11 @@ public sealed class SessionCapture : IPresentTap, IRandomHook, IDisposable
             return false;
         }
         SetProgress("frames", 0);
-        Task.Run(() =>
+        // below the game's threads: translating every shader of the session, the analysis and the zip keep a core busy
+        // for many seconds while the player goes on (Killzone Mercenary: 14-22 fps instead of 30 for 25 s)
+        var saving = new Thread(() =>
         {
+            HostThreads.LowerCurrent(ThreadPriority.BelowNormal);
             try
             {
                 StopCore(reason);
@@ -1453,7 +1456,9 @@ public sealed class SessionCapture : IPresentTap, IRandomHook, IDisposable
                 Volatile.Write(ref _busy, 0);
                 Idle.Set();
             }
-        });
+        })
+        { IsBackground = true, Name = "capture save", Priority = ThreadPriority.BelowNormal };
+        saving.Start();
         return true;
     }
 
