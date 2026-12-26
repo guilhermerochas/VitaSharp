@@ -18,6 +18,20 @@ $files = New-Object 'Collections.Generic.Dictionary[string,string]' ([StringComp
 function Test-Has([string]$name) { return $files.ContainsKey($name) }
 function Test-Needed([string]$name) { if (-not (Test-Has $name)) { $problems.Add("missing or empty: $name") } }
 
+# not Get-FileHash: a Windows PowerShell started from PowerShell 7 inherits its module folders and does not find it
+function Get-Sum([string]$file) {
+    $sha = [Security.Cryptography.SHA256]::Create()
+    $stream = $null
+    try {
+        $stream = [IO.File]::OpenRead($file)
+        return [BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-', '')
+    }
+    finally {
+        if ($stream) { $stream.Dispose() }
+        $sha.Dispose()
+    }
+}
+
 # the same list as build\publish -Libretro and build\libretro-zip fill
 $belongs = '^(LICENSE|LEIA-ME-README\.txt|FFmpeg-(LICENSE-LGPL|Windows|Linux|macOS)\.txt' +
     '|VitaSharp-Instalador-(Windows\.exe|Linux|macOS)|core/vitasharp_libretro\.(info|dll|so|dylib)' +
@@ -72,7 +86,7 @@ if ($Version) {
 if ($Sums) {
     $zipName = [regex]::Escape([IO.Path]::GetFileName($Zip))
     $line = @(Get-Content $Sums | Where-Object { $_ -cmatch "^[0-9a-f]{64} [ *]$zipName$" })
-    if ($line.Count -ne 1 -or $line[0].Substring(0, 64) -ne (Get-FileHash -Algorithm SHA256 $Zip).Hash) {
+    if ($line.Count -ne 1 -or $line[0].Substring(0, 64) -ne (Get-Sum $Zip)) {
         $problems.Add("the zip is not the one in $([IO.Path]::GetFileName($Sums))")
     }
 }
