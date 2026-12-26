@@ -67,6 +67,11 @@
     <ProjectReference Include="..\..\src\VitaSharp.Core.Generators\VitaSharp.Core.Generators.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" UndefineProperties="RuntimeIdentifier;PublishAot;PublishTrimmed;SelfContained" />
   </ItemGroup>
 
+  <!-- the measured time of the test classes, by which the shards are divided (TestShardPlan) -->
+  <ItemGroup>
+    <EmbeddedResource Include="test-weights.txt" LogicalName="test-weights.txt" Condition="Exists('test-weights.txt')" />
+  </ItemGroup>
+
   <!-- FFmpeg next to the test binaries, so the video decoder tests (software and hwaccel) actually decode -->
   <Import Project="..\..\build\FFmpeg.targets" />
 

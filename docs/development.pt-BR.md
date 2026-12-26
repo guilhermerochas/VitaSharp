@@ -1,4 +1,4 @@
-<!-- pair: development.md sha256=1163bbcbe2070327e3d515afcf35d3b0866af04deb45fb2df130dd08a5ee64ab -->
+<!-- pair: development.md sha256=e01ab967eb3bd2b5bd8fb2aae78e6ca504fe6ce02fe3216a28dd754e92ac9041 -->
 # Desenvolvimento
 
 [English](development.md) | **Português**
@@ -239,8 +239,10 @@ O que o `dotnet test tests/VitaSharp.Tests` precisa em cada sistema; um teste se
   Ele define `VITASHARP_TEST_CONTENT_MANAGER_RUN`, sem a qual a suíte pula esta execução.
 - Shards: `build/test-shards.ps1` / `build/test-shards.sh` (bash 3.2 ou mais novo; Windows: Git Bash ou Windows
   PowerShell; Linux/macOS: bash ou pwsh) roda a suíte em N processos paralelos (`VITASHARP_TEST_SHARD=i/N`: as classes
-  de teste cujo hash FNV-1a do nome completo módulo N é i, então cada processo tem o seu estado estático e a coleção
-  serial "guest" vira N filas). Falha quando um shard falha ou é abortado, não imprime resumo, roda menos testes do
+  de teste divididas para que os processos levem um tempo parecido, pelos tempos de
+  `tests/VitaSharp.Tests/test-weights.txt`; uma classe que não está lá vai pelo hash FNV-1a do nome completo módulo N,
+  então o arquivo nunca precisa de uma classe nova. Cada processo tem o seu estado estático e a coleção serial "guest"
+  vira N filas). Falha quando um shard falha ou é abortado, não imprime resumo, roda menos testes do
   que lista, ou quando os `--list-tests` dos shards não somam os da suíte inteira (`TestShardTests`,
   `TestShardsShTests`, `TestShardsPs1Tests`). O test host de cada shard precisa da sua própria memória (hoje até ~10 GB).
 - Os testes do microfone (`MicrophoneTests`) usam um tom roteirizado num relógio que o próprio teste avança: nenhum

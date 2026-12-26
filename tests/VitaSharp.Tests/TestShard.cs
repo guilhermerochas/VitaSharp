@@ -8,8 +8,8 @@ using Xunit.Sdk;
 namespace VitaSharp.Tests;
 
 /// <summary>
-/// One shard of the suite (<see cref="EnvVars.TestShard"/> = "i/n"): the test classes whose FNV-1a hash of the full
-/// name modulo n is i. A class is never split, so the static state a class shares with itself (and the "guest"
+/// One shard of the suite (<see cref="EnvVars.TestShard"/> = "i/n"): the test classes that <see cref="TestShardPlan"/>
+/// gives to i, by their measured time (test-weights.txt) or, without one, by the hash of their name. A class is never split, so the static state a class shares with itself (and the "guest"
 /// collection's one-class-at-a-time rule inside each process) holds as in the whole suite; each shard is a process of
 /// its own, with its own static state. build/test-shards runs the shards in parallel and checks the total.
 /// </summary>
@@ -46,7 +46,7 @@ public readonly record struct TestShard(int Index, int Count)
     /// <summary>Whether the test class <paramref name="fullName"/> belongs to this shard.</summary>
     public bool Includes(string fullName)
     {
-        return Count == 1 || Hash(fullName) % (uint)Count == (uint)Index;
+        return Count == 1 || TestShardPlan.Suite(Count).ShardOf(fullName) == Index;
     }
 
     /// <summary>FNV-1a (32 bits) of the UTF-16 code units: the same on every machine and .NET version
