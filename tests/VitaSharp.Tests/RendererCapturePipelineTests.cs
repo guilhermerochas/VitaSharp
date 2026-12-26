@@ -26,6 +26,8 @@ public sealed class RendererCapturePipelineTests(GuestMemoryFixture fx, ITestOut
             VSync = false,
             AsyncShaders = false,
             AsyncPipelines = true,
+            // the program-load workers sometimes built the scene's pipeline first, and the GPU thread then counted none
+            CompileOnProgramLoad = false,
             ClipZwAllDraws = true,
         });
         using HleHarness harness = new(fx, "capture-pipelines");

@@ -235,11 +235,11 @@ public sealed unsafe partial class VulkanRenderer
         };
     }
 
-    /// <summary>GPU thread: the pipeline is built by the builder thread, or here in a renderer without background
-    /// pipelines (<see cref="VulkanRendererOptions.AsyncPipelines"/> off).</summary>
+    /// <summary>GPU thread: the pipeline is built by the builder thread (a thread of its own: also when the shader workers
+    /// are off), or here in a renderer without background pipelines (<see cref="VulkanRendererOptions.AsyncPipelines"/> off).</summary>
     private void QueueClipZwPipeline(ClipZwJob job)
     {
-        if (!_asyncPipelines)
+        if (!_options.AsyncPipelines)
         {
             Interlocked.Increment(ref _clipZwBuiltOnGpuThread);
             BuildClipZwPipeline(job);
