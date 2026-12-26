@@ -1,6 +1,6 @@
+using Silk.NET.Vulkan;
 using System.Buffers.Binary;
 using System.Diagnostics;
-using Silk.NET.Vulkan;
 using VitaSharp.Core.Util;
 using VitaSharp.Renderer.Vulkan;
 using Xunit;

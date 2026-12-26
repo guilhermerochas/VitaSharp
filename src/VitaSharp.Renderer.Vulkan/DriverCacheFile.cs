@@ -1,8 +1,8 @@
+using Silk.NET.Vulkan;
 using System.Buffers.Binary;
 using System.Diagnostics;
 using System.IO.Hashing;
 using System.Runtime.InteropServices;
-using Silk.NET.Vulkan;
 using VitaSharp.Core.Util;
 
 namespace VitaSharp.Renderer.Vulkan;
