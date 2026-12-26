@@ -22,6 +22,23 @@ public sealed class DriverDiskCacheTests : IDisposable
     public void TheDriverIsGivenAFolderOnlyWhenAskedAndNoneIsSet(string? folder, bool supportedSystem, string? given, bool expected)
         => Assert.Equal(expected, DriverDiskCache.Takes(folder, supportedSystem, given));
 
+    /// <summary>Two processes of VitaSharp get different files of the driver's folder and do not see each other's shaders:
+    /// each game has its folder, in its own shader cache.</summary>
+    [Fact]
+    public void EachGameHasItsFolderInItsShaderCache()
+    {
+        string? one = DriverDiskCache.TitleFolder(_folder, "PCSC00045", nvidiaDriver: true);
+        string? other = DriverDiskCache.TitleFolder(_folder, "PCSH00263", nvidiaDriver: true);
+        Assert.Equal(Path.Combine(_folder, "titles", "PCSC00045", "nvidia"), one);
+        Assert.Equal(Path.Combine(_folder, "titles", "PCSH00263", "nvidia"), other);
+    }
+
+    [Theory]
+    [InlineData(true, false)] // another vendor's driver
+    [InlineData(false, true)] // no shader cache
+    public void WithoutNvidiaOrAShaderCacheTheDriverKeepsItsFolder(bool shaderCache, bool nvidiaDriver)
+        => Assert.Null(DriverDiskCache.TitleFolder(shaderCache ? _folder : null, "PCSC00045", nvidiaDriver));
+
     /// <summary>This process, and with it every process a test starts, has a folder: on Windows and Linux, where the driver
     /// reads the variable.</summary>
     [Fact]

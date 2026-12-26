@@ -13,7 +13,7 @@ namespace VitaSharp.Renderer.Vulkan;
 /// Environment Variable Settings"); that the Windows driver and Vulkan follow it was only measured. Other drivers do not
 /// read it.</para>
 /// </summary>
-internal static partial class DriverDiskCache
+public static partial class DriverDiskCache
 {
     public const string FolderVariable = "__GL_SHADER_DISK_CACHE_PATH";
     private const string FolderName = "GLCache";
@@ -25,6 +25,12 @@ internal static partial class DriverDiskCache
     /// <param name="supportedSystem">Windows or Linux</param>
     /// <param name="given">the variable's value now</param>
     public static bool Takes(string? folder, bool supportedSystem, string? given) => folder != null && supportedSystem && string.IsNullOrEmpty(given);
+
+    /// <summary>The driver's folder for a game, or null: the driver keeps its own.</summary>
+    /// <param name="shaderCacheDir">the shader cache folder, null without one</param>
+    /// <param name="title">the title's id</param>
+    /// <param name="nvidiaDriver">whether this computer has NVIDIA's driver</param>
+    public static string? TitleFolder(string? shaderCacheDir, string title, bool nvidiaDriver) => null;
 
     /// <summary>Gives the driver <paramref name="folder"/> for this process; before the Vulkan library is loaded, when the
     /// driver reads the variable.</summary>
