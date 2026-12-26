@@ -174,6 +174,41 @@ public sealed class LibretroReleaseTests : IDisposable
         Assert.Equal(expected, output.Split('\n').Count(line => line.StartsWith("error: ", StringComparison.Ordinal)));
     }
 
+    /// <summary>A Windows PowerShell started from PowerShell 7 (GitHub's steps) inherits its module folders, and with them loses the
+    /// commands that 5.1 keeps in a module, as Get-FileHash. The check has the same answers there, also through the .sh.</summary>
+    [PrepushTheory("sh")]
+    [InlineData("ps1", true)]
+    [InlineData("ps1", false)]
+    [InlineData("sh", true)]
+    [InlineData("sh", false)]
+    public void ThePackageIsCheckedUnderPowerShell7(string script, bool listed)
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return; // pwsh has its own modules
+        }
+
+        string modules = Path.Combine(_root, "modules");
+        Write(Path.Combine(modules, "Microsoft.PowerShell.Utility", "Microsoft.PowerShell.Utility.psd1"), """
+            @{
+                GUID = '1DA87E53-152B-403E-98DC-74D7B4D63D59'
+                ModuleVersion = '7.0.0.0'
+                CompatiblePSEditions = @('Core')
+                PowerShellVersion = '3.0'
+                CmdletsToExport = @('Add-Type', 'Get-FileHash', 'New-Object', 'Write-Host')
+                NestedModules = @('Microsoft.PowerShell.Commands.Utility.dll')
+            }
+            """);
+        string zip = Zip(Package("Linux"));
+        string sums = Path.Combine(_root, "SHA256SUMS.txt");
+        File.WriteAllText(sums, $"{(listed ? Sum(zip) : new string('0', 64))}  {Path.GetFileName(zip)}\n");
+        Dictionary<string, string> variables = script == "sh" ? WithoutUnzip("") : [];
+        variables["PSModulePath"] = modules;
+        (int exit, string output) = Run(script, "check-libretro-zip", variables, Slashes(zip), Version, Slashes(sums));
+        Assert.True(exit == (listed ? 0 : 1), $"exit code {exit}: {output}");
+        Assert.Contains(listed ? "vitasharp-libretro.zip: ok (1 systems)" : "error: the zip is not the one in SHA256SUMS.txt", output, StringComparison.Ordinal);
+    }
+
     /// <summary>The variables of a bash that finds no unzip, installed or not, and says so as bash does.</summary>
     private Dictionary<string, string> WithoutUnzip(string more)
     {
