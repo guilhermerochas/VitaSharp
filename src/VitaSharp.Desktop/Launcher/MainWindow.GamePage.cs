@@ -435,15 +435,22 @@ public sealed partial class MainWindow
         var codePrecompile = GameOptions.FastLoadings(_settings.PrecompileCode);
         var arCards = GameOptions.FastLoadings(_settings.ArCards);
         var languages = GameOptions.SystemLanguages;
-        var gpuDevices = GameOptions.GpuDevicesWithDefault(LauncherDeviceLists.Current.Gpus(), _settings.GpuDevice, opts.GpuDevice);
+        DeviceList<Core.Gpu.GpuDeviceSummary> gpus = LauncherDeviceLists.Current.Gpus;
+        gpus.RefreshIfUnknown();
+        DeviceChoices GpuChoices()
+        {
+            (string? Value, string Label)[] choices = GameOptions.GpuDevicesWithDefault(gpus.Known, _settings.GpuDevice, opts.GpuDevice, gpus.Answered);
+            return new DeviceChoices(choices.Select(static c => c.Label).ToArray(),
+                Math.Max(0, Array.FindIndex(choices, c => opts.GpuDevice == null ? c.Value == null : string.Equals(c.Value, opts.GpuDevice.Trim(), StringComparison.OrdinalIgnoreCase))), i =>
+                {
+                    opts.GpuDevice = choices[i].Value;
+                    Store();
+                });
+        }
+
         s.Children.Add(_k.Group(
             _k.Row("cpu", S.GpuDevice, S.GpuDeviceDetail,
-                _k.Dropdown(gpuDevices.Select(c => c.Label).ToArray(),
-                    Math.Max(0, Array.FindIndex(gpuDevices, c => opts.GpuDevice == null ? c.Value == null : string.Equals(c.Value, opts.GpuDevice.Trim(), StringComparison.OrdinalIgnoreCase))), i =>
-                    {
-                        opts.GpuDevice = gpuDevices[i].Value;
-                        Store();
-                    }, 176),
+                DeviceMenu.Of(_k, gpus, GpuChoices, 176).Box,
                 tip: S.GpuDeviceTip),
             _k.Row("monitor", S.InternalResolution, S.InternalResolutionDetail,
                 _k.Dropdown(res.Select(c => c.Label).ToArray(), Math.Max(0, Array.FindIndex(res, c => c.Factor == opts.ResScale)), i => { opts.ResScale = res[i].Factor; Store(); }, 176),

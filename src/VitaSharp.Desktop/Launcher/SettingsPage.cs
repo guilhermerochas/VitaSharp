@@ -26,6 +26,7 @@ public sealed class SettingsPage : UserControl
     readonly Action _save;
     readonly Kit _k = new();
     readonly SdlGamepads? _pads;
+    readonly LauncherDeviceLists _devices = LauncherDeviceLists.Current;
     readonly Border _body = new();
     readonly Border _themeGroup = new();
     readonly StackPanel _nav = new() { Spacing = 2 };
@@ -56,6 +57,8 @@ public sealed class SettingsPage : UserControl
         _settings = settings;
         _save = save;
         _pads = pads;
+        // the lists of this opening come while the page is already up (the menus take them, DeviceMenu)
+        _devices.Refresh();
         var page = new Grid { ColumnDefinitions = new ColumnDefinitions("220,*"), Margin = new Thickness(36, 28, 36, 0) };
         var left = new DockPanel();
         var title = _k.Heading(S.Settings, 26);
@@ -176,34 +179,39 @@ public sealed class SettingsPage : UserControl
     static string ArCardFolder => VitaSharp.Core.Host.ArCards.ArCardsOption.CardFolder(Program.DataRoot);
 
     /// <summary>"Camera frontal" / "Camera traseira": default, none (grey), each webcam, a picture file.</summary>
-    Control CameraRow(IReadOnlyList<string> webcams, bool back)
+    Control CameraRow(bool back)
     {
-        string current = back ? _settings.CameraBack : _settings.CameraFront;
-        var (values, labels) = CameraChoices(webcams, current, back);
-        int pick = values.Count; // the last entry opens the file picker
-        labels.Add(S.CameraPickPicture);
-        int index = Math.Max(0, values.FindIndex(v => v.Equals(current, StringComparison.OrdinalIgnoreCase)));
-        ComboBox? box = null;
-        box = _k.Dropdown(labels, index, i =>
+        DeviceMenu? menu = null;
+        menu = DeviceMenu.Of(_k, _devices.Webcams, Choices, 300);
+        ComboBox box = menu.Box;
+
+        DeviceChoices Choices()
         {
-            if (i < pick)
+            string current = back ? _settings.CameraBack : _settings.CameraFront;
+            (List<string> values, List<string> labels) = CameraChoices(_devices.Webcams.Known, current, back, _devices.Webcams.Answered);
+            int pick = values.Count; // the last entry opens the file picker
+            labels.Add(S.CameraPickPicture);
+            return new DeviceChoices(labels, IndexOf(values, current), i =>
             {
-                index = i;
-                Set(() =>
+                if (i < pick)
                 {
-                    if (back)
+                    Set(() =>
                     {
-                        _settings.CameraBack = values[i];
-                    }
-                    else
-                    {
-                        _settings.CameraFront = values[i];
-                    }
-                });
-                return;
-            }
-            _ = PickPicture();
-        }, 300);
+                        if (back)
+                        {
+                            _settings.CameraBack = values[i];
+                        }
+                        else
+                        {
+                            _settings.CameraFront = values[i];
+                        }
+                    });
+                    return;
+                }
+
+                _ = PickPicture();
+            });
+        }
 
         async Task PickPicture()
         {
@@ -217,7 +225,7 @@ public sealed class SettingsPage : UserControl
             var path = files.Count > 0 ? files[0].TryGetLocalPath() : null;
             if (path == null || !VitaSharp.Core.Host.CameraSpec.IsImagePath(path))
             {
-                box!.SelectedIndex = index;
+                menu!.Fill(); // back to the camera in use
                 return;
             }
             Set(() =>
@@ -239,9 +247,33 @@ public sealed class SettingsPage : UserControl
         return back ? _k.Row("camera", S.CameraBack, S.CameraBackDetail, box) : _k.Row("camera", S.CameraFront, S.CameraFrontDetail, box);
     }
 
+    /// <summary>The menu of a setting that names one of <paramref name="devices"/>.</summary>
+    ComboBox DeviceDropdown(DeviceList<string> devices, Func<(List<string> Values, List<string> Labels)> choices, Func<string> current, Action<string> pick)
+    {
+        return DeviceMenu.Of(_k, devices, () =>
+        {
+            (List<string> values, List<string> labels) = choices();
+            return new DeviceChoices(labels, IndexOf(values, current()), i => Set(() => pick(values[i])));
+        }, 300).Box;
+    }
+
+    DeviceChoices GpuChoices()
+    {
+        (string Value, string Label)[] choices = LauncherSettings.GpuDeviceChoices(_devices.Gpus.Known, _settings.GpuDevice, _devices.Gpus.Answered);
+        return new DeviceChoices(choices.Select(static c => c.Label).ToArray(),
+            Math.Max(0, Array.FindIndex(choices, c => c.Value.Equals(_settings.GpuDevice.Trim(), StringComparison.OrdinalIgnoreCase))),
+            i => Set(() => _settings.GpuDevice = choices[i].Value));
+    }
+
+    static int IndexOf(List<string> values, string current)
+    {
+        return Math.Max(0, values.FindIndex(v => v.Equals(current, StringComparison.OrdinalIgnoreCase)));
+    }
+
     /// <summary>Values and labels of a camera dropdown (without the "pick a picture" entry); the current value is kept
-    /// even when its webcam is unplugged or it is a picture.</summary>
-    public static (List<string> Values, List<string> Labels) CameraChoices(IReadOnlyList<string> webcams, string current, bool back)
+    /// even when its webcam is unplugged or it is a picture. <paramref name="answered"/> false: the list is still on its
+    /// way, and a webcam that is not in it is not called disconnected.</summary>
+    public static (List<string> Values, List<string> Labels) CameraChoices(IReadOnlyList<string> webcams, string current, bool back, bool answered = true)
     {
         var values = new List<string> { "", "none" };
         var labels = new List<string> { back ? S.CameraBackDefault : S.CameraDefault, S.CameraNone };
@@ -253,14 +285,17 @@ public sealed class SettingsPage : UserControl
         if (!values.Contains(current, StringComparer.OrdinalIgnoreCase))
         {
             values.Add(current);
-            labels.Add(VitaSharp.Core.Host.CameraSpec.IsImagePath(current) ? S.CameraPicture(Path.GetFileName(current)) : S.CameraDisconnected(current));
+            labels.Add(VitaSharp.Core.Host.CameraSpec.IsImagePath(current) ? S.CameraPicture(Path.GetFileName(current)) : NameOf(current, answered));
         }
         return (values, labels);
     }
 
+    /// <summary>The label of a device that is not in the list: disconnected, or its plain name while the list is on its way.</summary>
+    static string NameOf(string name, bool answered) => answered ? S.CameraDisconnected(name) : name;
+
     /// <summary>Values and labels of the "Microfone" dropdown: the system default, off, the test tone, then each capture
     /// device; the current value is kept, marked disconnected, while its device is unplugged.</summary>
-    public static (List<string> Values, List<string> Labels) MicrophoneChoices(IReadOnlyList<string> devices, string current)
+    public static (List<string> Values, List<string> Labels) MicrophoneChoices(IReadOnlyList<string> devices, string current, bool answered = true)
     {
         var values = new List<string> { "", "none", "tone" };
         var labels = new List<string> { S.MicrophoneDefault, S.MicrophoneNone, S.MicrophoneTone };
@@ -273,7 +308,7 @@ public sealed class SettingsPage : UserControl
         if (current.Length > 0 && !values.Contains(current, StringComparer.OrdinalIgnoreCase))
         {
             values.Add(current);
-            labels.Add(S.CameraDisconnected(current));
+            labels.Add(NameOf(current, answered));
         }
 
         return (values, labels);
@@ -281,7 +316,7 @@ public sealed class SettingsPage : UserControl
 
     /// <summary>Values and labels of the "Saida de audio" dropdown: the system default, then each output (friendly
     /// names); the current value is kept, marked disconnected, while its output is unplugged.</summary>
-    public static (List<string> Values, List<string> Labels) AudioOutputChoices(IReadOnlyList<string> outputs, string current)
+    public static (List<string> Values, List<string> Labels) AudioOutputChoices(IReadOnlyList<string> outputs, string current, bool answered = true)
     {
         var values = new List<string> { "" };
         var labels = new List<string> { S.AudioOutputDefault };
@@ -293,7 +328,7 @@ public sealed class SettingsPage : UserControl
         if (current.Length > 0 && !values.Contains(current, StringComparer.OrdinalIgnoreCase))
         {
             values.Add(current);
-            labels.Add(S.CameraDisconnected(VitaSharp.Core.Host.AudioOutputFollower.FriendlyName(current)));
+            labels.Add(NameOf(VitaSharp.Core.Host.AudioOutputFollower.FriendlyName(current), answered));
         }
         return (values, labels);
     }
@@ -388,15 +423,13 @@ public sealed class SettingsPage : UserControl
 
         // ---------------------------------------------------------- Audio
         s.Children.Add(Anchor(SectionAudio, S.SectionAudio));
-        var (audioValues, audioLabels) = AudioOutputChoices(LauncherDeviceLists.Current.Outputs(), _settings.AudioDevice);
-        var (microphoneValues, microphoneLabels) = MicrophoneChoices(LauncherDeviceLists.Current.Microphones(), _settings.Microphone);
         s.Children.Add(_k.Group(
-            _k.Row("volume", S.AudioOutput, S.AudioOutputDetail, _k.Dropdown(audioLabels,
-                Math.Max(0, audioValues.FindIndex(v => v.Equals(_settings.AudioDevice, StringComparison.OrdinalIgnoreCase))),
-                i => Set(() => _settings.AudioDevice = audioValues[i]), 300)),
-            _k.Row("mic", S.Microphone, S.MicrophoneDetail, _k.Dropdown(microphoneLabels,
-                Math.Max(0, microphoneValues.FindIndex(v => v.Equals(_settings.Microphone, StringComparison.OrdinalIgnoreCase))),
-                i => Set(() => _settings.Microphone = microphoneValues[i]), 300)),
+            _k.Row("volume", S.AudioOutput, S.AudioOutputDetail, DeviceDropdown(_devices.Outputs,
+                () => AudioOutputChoices(_devices.Outputs.Known, _settings.AudioDevice, _devices.Outputs.Answered),
+                () => _settings.AudioDevice, value => _settings.AudioDevice = value)),
+            _k.Row("mic", S.Microphone, S.MicrophoneDetail, DeviceDropdown(_devices.Microphones,
+                () => MicrophoneChoices(_devices.Microphones.Known, _settings.Microphone, _devices.Microphones.Answered),
+                () => _settings.Microphone, value => _settings.Microphone = value)),
             _k.Row("globe", S.Location, S.LocationDetail, _k.Field(_settings.Location,
                 text => Set(() => _settings.Location = text.Trim()), 300, S.LocationWatermark))));
 
@@ -404,11 +437,8 @@ public sealed class SettingsPage : UserControl
         s.Children.Add(Anchor(SectionGraphics, S.SectionGraphics));
         string[] scales = ["1x (960\u00D7544)", "2x (1920\u00D71088)", "3x (2880\u00D71632)"];
         (int Factor, string Label)[] resScales = GameOptions.ResScales;
-        (string Value, string Label)[] gpuDevices = LauncherSettings.GpuDeviceChoices(LauncherDeviceLists.Current.Gpus(), _settings.GpuDevice);
         s.Children.Add(_k.Group(
-            _k.Row("cpu", S.GpuDevice, S.GpuDeviceGlobalDetail, _k.Dropdown(gpuDevices.Select(c => c.Label).ToArray(),
-                Math.Max(0, Array.FindIndex(gpuDevices, c => c.Value.Equals(_settings.GpuDevice.Trim(), StringComparison.OrdinalIgnoreCase))),
-                i => Set(() => _settings.GpuDevice = gpuDevices[i].Value), 300),
+            _k.Row("cpu", S.GpuDevice, S.GpuDeviceGlobalDetail, DeviceMenu.Of(_k, _devices.Gpus, GpuChoices, 300).Box,
                 tip: S.GpuDeviceTip),
             _k.Row("monitor", S.Fullscreen, S.FullscreenDetail, _k.Switch(_settings.Fullscreen, v => Set(() => _settings.Fullscreen = v))),
             _k.Row("image", S.WindowSize, S.WindowSizeDetail, _k.Dropdown(scales, Math.Clamp(_settings.Scale - 1, 0, 2), i => Set(() => _settings.Scale = i + 1), 180)),
@@ -434,7 +464,6 @@ public sealed class SettingsPage : UserControl
             ("il", S.CpuIl),
             ("interp", S.CpuInterp),
         }.Where(c => c.Value is "" or "interp" || VitaSharp.Core.Cpu.Jit.All.Any(b => b.Name == c.Value && b.IsSupported)).ToArray();
-        IReadOnlyList<string> webcams = LauncherDeviceLists.Current.Webcams();
         s.Children.Add(_k.Group(
             _k.Row("cpu", S.Cpu, S.CpuDetail, _k.Dropdown(cpuChoices.Select(c => c.Label).ToArray(),
                 Math.Max(0, Array.FindIndex(cpuChoices, c => c.Value.Equals(_settings.CpuBackend, StringComparison.OrdinalIgnoreCase))),
@@ -449,8 +478,8 @@ public sealed class SettingsPage : UserControl
                 _k.Switch(_settings.BluetoothKeyboardMouse, v => Set(() => _settings.BluetoothKeyboardMouse = v))),
             _k.Row("wifi", S.AdhocLan, S.AdhocLanDetail,
                 _k.Switch(_settings.AdhocLan, v => Set(() => _settings.AdhocLan = v))),
-            CameraRow(webcams, back: false),
-            CameraRow(webcams, back: true),
+            CameraRow(back: false),
+            CameraRow(back: true),
             _k.Row("camera", S.ArCards, S.ArCardsGlobalDetail, _k.Switch(_settings.ArCards, v => Set(() =>
                 {
                     _settings.ArCards = v;

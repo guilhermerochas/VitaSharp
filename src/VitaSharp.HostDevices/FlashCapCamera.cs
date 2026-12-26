@@ -50,6 +50,29 @@ public sealed class FlashCapCamera : ICameraSource
     /// </summary>
     public static List<CaptureDeviceDescriptor> ListDevices()
     {
+        Task<List<CaptureDeviceDescriptor>> enumeration = Enumeration();
+        if (enumeration.Wait(EnumerationWait))
+        {
+            return enumeration.Result;
+        }
+
+        lock (EnumerationLock)
+        {
+            _enumerationUnread = true;
+        }
+
+        Log.WarnOnce("camera-enumeration-wait", $"Camera: the device list did not answer in {EnumerationWait.TotalSeconds:0} s " +
+            "(on macOS: waiting for camera access to be allowed); no webcam is listed until it does");
+        return [];
+    }
+
+    /// <summary><see cref="ListDevices"/> for a caller that has its own thread to wait on: returns only once the list is
+    /// there, so an empty one means no webcam.</summary>
+    public static List<CaptureDeviceDescriptor> ListDevicesWhenAnswered() => Enumeration().Result;
+
+    /// <summary>The enumeration under way, or a new one.</summary>
+    static Task<List<CaptureDeviceDescriptor>> Enumeration()
+    {
         Task<List<CaptureDeviceDescriptor>> enumeration;
         lock (EnumerationLock)
         {
@@ -64,19 +87,7 @@ public sealed class FlashCapCamera : ICameraSource
             _enumerationUnread = false;
         }
 
-        if (enumeration.Wait(EnumerationWait))
-        {
-            return enumeration.Result;
-        }
-
-        lock (EnumerationLock)
-        {
-            _enumerationUnread = true;
-        }
-
-        Log.WarnOnce("camera-enumeration-wait", $"Camera: the device list did not answer in {EnumerationWait.TotalSeconds:0} s " +
-            "(on macOS: waiting for camera access to be allowed); no webcam is listed until it does");
-        return [];
+        return enumeration;
     }
 
     static List<CaptureDeviceDescriptor> EnumerateNow()
