@@ -3,7 +3,8 @@
 # Refuses a vitasharp-libretro.zip with a file missing, empty, or that does not belong there. A system whose core was not built
 # is only said; one that is there needs its core, its installer and its notices. The release runs it before publishing.
 # Usage: build/check-libretro-zip.sh [zip] [version] [SHA256SUMS.txt]   (same as build/check-libretro-zip.ps1)
-# With a version, the core's .info has to show it; with the sums, the zip has to be the one listed there. Needs unzip.
+# With a version, the core's .info has to show it; with the sums, the zip has to be the one listed there.
+# Needs unzip (Git Bash on Windows without it, as on GitHub's machines: runs build/check-libretro-zip.ps1).
 # Default: artifacts/publish/packages/vitasharp-libretro.zip
 
 set -euo pipefail
@@ -81,13 +82,49 @@ sum_of() {
   fi
 }
 
+#######################################
+# The check on a Windows without unzip: the same one in PowerShell, with the problems on stderr as here.
+# Returns:
+#   What build/check-libretro-zip.ps1 returns.
+#######################################
+check_with_powershell() {
+  local version="$1" sums="$2" line
+  local arguments=(-Zip "$(cygpath -w "${ZIP}")")
+  if [[ -n "${version}" ]]; then
+    arguments+=(-Version "${version}")
+  fi
+  if [[ -n "${sums}" ]]; then
+    arguments+=(-Sums "$(cygpath -w "${sums}")")
+  fi
+  powershell.exe -NoProfile -File "$(cygpath -w "${ROOT}/build/check-libretro-zip.ps1")" "${arguments[@]}" | tr -d '\r' \
+    | while IFS= read -r line; do
+      if [[ "${line}" == "error: "* ]]; then
+        echo "${line}" >&2
+      else
+        echo "${line}"
+      fi
+    done
+}
+
 main() {
   if [[ "${1:-}" == "-h" || "${1:-}" == "--help" ]]; then
-    sed -n '3,7s/^# \{0,1\}//p' "${BASH_SOURCE[0]}"
+    sed -n '3,8s/^# \{0,1\}//p' "${BASH_SOURCE[0]}"
     return 0
   fi
   ZIP="${1:-${ROOT}/artifacts/publish/packages/${FOLDER}.zip}"
   local version="${2:-}" sums="${3:-}" name shown listed systems=0
+  if ! command -v unzip >/dev/null; then
+    case "$(uname -s)" in
+      MINGW* | MSYS* | CYGWIN*)
+        check_with_powershell "${version}" "${sums}"
+        return
+        ;;
+      *)
+        refuse "unzip is needed to read ${ZIP##*/}: install it and run this again"
+        return 1
+        ;;
+    esac
+  fi
   # "<bytes> <name>" of each file
   FILES="$(unzip -l "${ZIP}" | awk '$1 ~ /^[0-9]+$/ && NF >= 4 { name = $4; for (i = 5; i <= NF; i++) name = name " " $i; if (name !~ /\/$/) print $1, name }')"
   if [[ -z "${FILES}" ]]; then
