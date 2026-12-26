@@ -13,7 +13,7 @@ public sealed class VulkanRendererOptions
     public IPresentationSurface? Surface;
     public bool Validation;
     public string? ShaderCacheDir;
-    /// <summary>A replay's or a test's folder for the NVIDIA driver's own disk cache (<see cref="DriverDiskCache"/>); null:
+    /// <summary>The game's, a replay's or a test's folder for the NVIDIA driver's own disk cache (<see cref="DriverDiskCache"/>); null:
     /// the driver's.</summary>
     public string? DriverDiskCacheDir;
     /// <summary>Headless debugging: write every Nth presented frame as PNG into this folder.</summary>

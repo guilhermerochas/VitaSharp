@@ -18,7 +18,7 @@ public sealed class DriverDiskCacheTests : IDisposable
     [InlineData("replay", true, "", true)]
     [InlineData("replay", true, "the user's", false)] // a folder already chosen stays
     [InlineData("replay", false, null, false)] // macOS, Android: no NVIDIA driver
-    [InlineData(null, true, null, false)] // a game: the driver's own folder, as always
+    [InlineData(null, true, null, false)] // no folder of ours: the driver's own
     public void TheDriverIsGivenAFolderOnlyWhenAskedAndNoneIsSet(string? folder, bool supportedSystem, string? given, bool expected)
         => Assert.Equal(expected, DriverDiskCache.Takes(folder, supportedSystem, given));
 
@@ -31,6 +31,25 @@ public sealed class DriverDiskCacheTests : IDisposable
         string? other = DriverDiskCache.TitleFolder(_folder, "PCSH00263", nvidiaDriver: true);
         Assert.Equal(Path.Combine(_folder, "titles", "PCSC00045", "nvidia"), one);
         Assert.Equal(Path.Combine(_folder, "titles", "PCSH00263", "nvidia"), other);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("unknown")]
+    [InlineData("..")]
+    [InlineData("a folder")]
+    public void WithoutATitleIdTheDriverKeepsItsFolder(string title) => Assert.Null(DriverDiskCache.TitleFolder(_folder, title, nvidiaDriver: true));
+
+    /// <summary>The driver's folder stays in use when ours cannot be written; the game opens as before.</summary>
+    [Fact]
+    public void AFolderThatCannotBeWrittenIsNotUsed()
+    {
+        string file = Path.Combine(_folder, "file");
+        File.WriteAllBytes(file, []);
+        Assert.NotNull(DriverDiskCache.WhyNotWritable(Path.Combine(file, "nvidia")));
+        string writable = Path.Combine(_folder, "titles", "PCSC00045", "nvidia");
+        Assert.Null(DriverDiskCache.WhyNotWritable(writable));
+        Assert.Empty(Directory.GetFiles(writable));
     }
 
     [Theory]
@@ -64,6 +83,8 @@ public sealed class DriverDiskCacheTests : IDisposable
         File.WriteAllBytes(Path.Combine(_folder, "a", "two.toc"), new byte[100]);
         Assert.Equal("NVIDIA's own disk cache: 2 files, 3 MB, the driver's folder, shared with other programs", DriverDiskCache.DescribeFolder(_folder, driversOwn: true));
         Assert.Equal("NVIDIA's own disk cache: none, folder from __GL_SHADER_DISK_CACHE_PATH", DriverDiskCache.DescribeFolder(Path.Combine(_folder, "missing"), driversOwn: false));
+        string title = DriverDiskCache.TitleFolder(_folder, "PCSC00045", nvidiaDriver: true)!;
+        Assert.Equal("NVIDIA's own disk cache: none, VitaSharp's folder titles/PCSC00045/nvidia", DriverDiskCache.DescribeFolder(title, driversOwn: false, title));
         Assert.NotNull(DriverDiskCache.Describe(0x10DE));
         Assert.Null(DriverDiskCache.Describe(0x1002));
     }
