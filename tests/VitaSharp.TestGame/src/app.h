@@ -67,6 +67,8 @@ void test_graphics_stencilmem_run(void);
 /* Memory loads and stores of fragment programs and the index registers (test_graphics_memory.c), run by
  * test_graphics_run. */
 void test_graphics_memory_run(void);
+/* Draws that share some of their uniform buffers (test_graphics_uniformreuse.c), run by test_graphics_run. */
+void test_graphics_uniformreuse_run(void);
 /* Post-processing passes chained through regions of one target in one scene (test_graphics_chain.c), run by
  * test_graphics_run. */
 void test_graphics_chain_run(void);
