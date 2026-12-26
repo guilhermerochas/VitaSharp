@@ -435,7 +435,7 @@ public sealed partial class MainWindow
         var codePrecompile = GameOptions.FastLoadings(_settings.PrecompileCode);
         var arCards = GameOptions.FastLoadings(_settings.ArCards);
         var languages = GameOptions.SystemLanguages;
-        var gpuDevices = GameOptions.GpuDevicesWithDefault(LauncherGpuDevices.Devices, _settings.GpuDevice, opts.GpuDevice);
+        var gpuDevices = GameOptions.GpuDevicesWithDefault(LauncherDeviceLists.Current.Gpus(), _settings.GpuDevice, opts.GpuDevice);
         s.Children.Add(_k.Group(
             _k.Row("cpu", S.GpuDevice, S.GpuDeviceDetail,
                 _k.Dropdown(gpuDevices.Select(c => c.Label).ToArray(),

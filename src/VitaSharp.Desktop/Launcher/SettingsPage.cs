@@ -388,8 +388,8 @@ public sealed class SettingsPage : UserControl
 
         // ---------------------------------------------------------- Audio
         s.Children.Add(Anchor(SectionAudio, S.SectionAudio));
-        var (audioValues, audioLabels) = AudioOutputChoices(VitaSharp.Desktop.Host.OpenAlAudio.ListOutputs().Outputs, _settings.AudioDevice);
-        var (microphoneValues, microphoneLabels) = MicrophoneChoices(VitaSharp.Desktop.Host.DesktopMicrophone.TryCreate(VitaSharp.Core.Host.MicrophoneSpec.Default)?.DeviceNames ?? [], _settings.Microphone);
+        var (audioValues, audioLabels) = AudioOutputChoices(LauncherDeviceLists.Current.Outputs(), _settings.AudioDevice);
+        var (microphoneValues, microphoneLabels) = MicrophoneChoices(LauncherDeviceLists.Current.Microphones(), _settings.Microphone);
         s.Children.Add(_k.Group(
             _k.Row("volume", S.AudioOutput, S.AudioOutputDetail, _k.Dropdown(audioLabels,
                 Math.Max(0, audioValues.FindIndex(v => v.Equals(_settings.AudioDevice, StringComparison.OrdinalIgnoreCase))),
@@ -404,7 +404,7 @@ public sealed class SettingsPage : UserControl
         s.Children.Add(Anchor(SectionGraphics, S.SectionGraphics));
         string[] scales = ["1x (960\u00D7544)", "2x (1920\u00D71088)", "3x (2880\u00D71632)"];
         (int Factor, string Label)[] resScales = GameOptions.ResScales;
-        (string Value, string Label)[] gpuDevices = LauncherSettings.GpuDeviceChoices(LauncherGpuDevices.Devices, _settings.GpuDevice);
+        (string Value, string Label)[] gpuDevices = LauncherSettings.GpuDeviceChoices(LauncherDeviceLists.Current.Gpus(), _settings.GpuDevice);
         s.Children.Add(_k.Group(
             _k.Row("cpu", S.GpuDevice, S.GpuDeviceGlobalDetail, _k.Dropdown(gpuDevices.Select(c => c.Label).ToArray(),
                 Math.Max(0, Array.FindIndex(gpuDevices, c => c.Value.Equals(_settings.GpuDevice.Trim(), StringComparison.OrdinalIgnoreCase))),
@@ -434,7 +434,7 @@ public sealed class SettingsPage : UserControl
             ("il", S.CpuIl),
             ("interp", S.CpuInterp),
         }.Where(c => c.Value is "" or "interp" || VitaSharp.Core.Cpu.Jit.All.Any(b => b.Name == c.Value && b.IsSupported)).ToArray();
-        var webcams = VitaSharp.HostDevices.FlashCapCamera.ListDevices().Select(d => d.Name).ToList();
+        IReadOnlyList<string> webcams = LauncherDeviceLists.Current.Webcams();
         s.Children.Add(_k.Group(
             _k.Row("cpu", S.Cpu, S.CpuDetail, _k.Dropdown(cpuChoices.Select(c => c.Label).ToArray(),
                 Math.Max(0, Array.FindIndex(cpuChoices, c => c.Value.Equals(_settings.CpuBackend, StringComparison.OrdinalIgnoreCase))),
