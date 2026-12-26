@@ -3312,6 +3312,7 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
     public void Dispose()
     {
         StopShaderWorkers();
+        StopClipZwBuilder();
         // no shader of this renderer is generated from here on
         Core.Gxm.Shader.ShaderGenerator.SplitUniformSlots = _savedSplitUniformSlots;
         CloseTitleCaches();

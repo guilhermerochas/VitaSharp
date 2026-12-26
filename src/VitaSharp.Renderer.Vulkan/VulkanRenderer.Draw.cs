@@ -164,8 +164,6 @@ public sealed unsafe partial class VulkanRenderer
         public uint StreamMask;
         public bool Failed;
         public ulong ProgramHash, HintKey;
-        /// <summary>The F8 position range variant (VulkanRenderer.ClipZw.cs): kept in memory only, never recorded.</summary>
-        public bool PositionRange;
         /// <summary>Guest vertex program (its attributes/streams are recorded with the pipelines this shader is used in).</summary>
         public GxmVertexProgram? Vp;
         /// <summary>Per stream, the end of the last attribute in a vertex (bytes), for <see cref="StreamEndsVp"/>; and
@@ -650,12 +648,6 @@ public sealed unsafe partial class VulkanRenderer
             _clipDrawVs = d.VertexProgram.Info.Program.Hash;
         }
 
-        // an F8 capture measures the z/w range of this draw (VulkanRenderer.ClipZw.cs)
-        if (_clipZwOn && ClipZwVertexShader(d) is { } measured)
-        {
-            return measured;
-        }
-
         GxmVertexProgram gxmVertexProgram = d.VertexProgram;
         // the cache key is computed without building the hints (thousands of draws per frame hit the cache)
         uint mask = VertexVaryingMask(d);
@@ -1115,8 +1107,9 @@ public sealed unsafe partial class VulkanRenderer
     }
 
     /// <summary>Builds a graphics pipeline (thread-safe: also used by the prewarm thread).</summary>
+    /// <param name="vertexOnly">rasterizer discard and no fragment shader: a measuring draw (VulkanRenderer.ClipZw.cs)</param>
     private Pipeline CreatePipeline(in PipelineKey key, ShaderModule vsModule, ShaderModule fsModule,
-        VertexInputBindingDescription[] bindings, VertexInputAttributeDescription[] attributes, PrimitiveTopology topology, out DriverCacheAnswer cacheAnswer)
+        VertexInputBindingDescription[] bindings, VertexInputAttributeDescription[] attributes, PrimitiveTopology topology, out DriverCacheAnswer cacheAnswer, bool vertexOnly = false)
     {
         Pipeline p;
         byte* entry = stackalloc byte[5] { (byte)'m', (byte)'a', (byte)'i', (byte)'n', 0 };
@@ -1147,6 +1140,7 @@ public sealed unsafe partial class VulkanRenderer
                 // off: the near plane clips, as GXM does (VkCore.DepthClamp); on for programs that write their own depth
                 // (VkCore.FragmentDepthClamp); the vertex shader also clips the far plane
                 DepthClampEnable = _core.DepthClamp || key.DepthClamp,
+                RasterizerDiscardEnable = vertexOnly,
             };
             var ms = new PipelineMultisampleStateCreateInfo { SType = StructureType.PipelineMultisampleStateCreateInfo, RasterizationSamples = key.Samples };
             var ds = new PipelineDepthStencilStateCreateInfo { SType = StructureType.PipelineDepthStencilStateCreateInfo, DepthTestEnable = true, DepthWriteEnable = true, DepthCompareOp = CompareOp.LessOrEqual };
@@ -1216,7 +1210,7 @@ public sealed unsafe partial class VulkanRenderer
                     : key.Interlock ? SinglePass(new SinglePassKey(Format.Undefined, false, AttachmentLoadOp.Load, AttachmentStoreOp.Store, Samples: key.Samples))
                     : rpPass ? SingleCompatPass(key.HasColor ? colorFormat : Format.Undefined, tileWord) : default,
                 Subpass = 0,
-                StageCount = 2,
+                StageCount = vertexOnly ? 1u : 2u,
                 PStages = stages,
                 PVertexInputState = &vi,
                 PInputAssemblyState = &ia,
@@ -1244,7 +1238,7 @@ public sealed unsafe partial class VulkanRenderer
             long start = System.Diagnostics.Stopwatch.GetTimestamp();
             Result r = _vk.CreateGraphicsPipelines(_dev, _vkPipelineCache, 1, in gci, null, out p);
             cacheAnswer = DriverCacheAnswers.From(feedback.Flags);
-            if (r == Result.Success)
+            if (r == Result.Success && !vertexOnly) // (the report counts the pipelines of the scene)
             {
                 _driverCacheReport.Record(cacheAnswer, System.Diagnostics.Stopwatch.GetTimestamp() - start);
             }
@@ -1728,6 +1722,9 @@ public sealed unsafe partial class VulkanRenderer
             return;
         }
 
+        // an F8 capture measures the z/w range of this draw with a second, unrasterized draw (VulkanRenderer.ClipZw.cs)
+        Pipeline measuringPipeline = _clipZwOn ? ClipZwPipelineOf(d, in key, vs, topology) : default;
+
         // ---- geometry upload
         int indexSize = d.Index32 ? 4 : 2;
         (uint minIndex, uint maxIndex) = IndexRangeOf(d);
@@ -2078,6 +2075,11 @@ public sealed unsafe partial class VulkanRenderer
             }
             EndCostQuery(cmd);
             EndClipQuery(cmd);
+            if (measuringPipeline.Handle != 0 && piece == passes - 1)
+            {
+                ClipZwRecordDraw(cmd, measuringPipeline, drawIndexCount, d.InstanceCount, firstIndex, vertexOffset);
+            }
+
             if (passDraw && !FetchPassMerge)
             {
                 EndSingleFetchPass();
@@ -2286,8 +2288,7 @@ public sealed unsafe partial class VulkanRenderer
             ResMultiplier = SceneScale,
             ZOffset = 0,
             ZScale = 1,
-            // a measured draw's slot of the position range buffer (VulkanRenderer.ClipZw.cs)
-            DrawId = _clipZwSlot >= 0 ? _clipZwSlot : ShaderGenerator.ReadsDrawId || !s_drawDedup ? _drawSerial : 0,
+            DrawId = ShaderGenerator.ReadsDrawId || !s_drawDedup ? _drawSerial : 0,
             FbSamples = _multisampled ? (_msSamples == SampleCountFlags.Count4Bit ? 4 : 2) : 1,
             FaceCull = drawState.CullMode != 0 ? 1 : 0
         };

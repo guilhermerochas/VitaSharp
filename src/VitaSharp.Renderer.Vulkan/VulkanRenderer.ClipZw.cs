@@ -12,14 +12,18 @@ namespace VitaSharp.Renderer.Vulkan;
 /// <summary>
 /// F8 capture: the z/w range of the vertices of the draws whose vertex program had a fully clipped draw
 /// (VulkanRenderer.ClipStats.cs names those draws; this says where their vertices were: behind the near plane, past the
-/// far plane, w &lt; 0...). While the clip statistics run on a device with vertex stores, a draw of such a program runs
-/// the <see cref="ShaderHints.PositionRange"/> variant of its vertex shader, which folds every clip-space z, w and z/w
-/// into the draw's slot (its push-constant draw id) of the frame's position range buffer (set 0 binding
-/// <see cref="ShaderGenerator.PositionRangeBinding"/>). The slot is read when the frame's fence signalled, and every
-/// <see cref="ClipLinePresents"/> presents the measured draws become one "[clip-zw]" line of the detailed log, which
-/// the capture's report.txt lists under its clipping section. The variants are never stored in a persistent cache
-/// (shader pack, recipes, pipeline list, SPIR-V cache). Off (no capture), a draw reads one flag: the shaders, the
-/// pipelines and the push constants are those of before.
+/// far plane, w &lt; 0...). While the clip statistics run on a device with vertex stores, a draw of such a program is
+/// followed by a measuring draw of the same vertices: a pipeline of its own with rasterizer discard, no fragment
+/// shader and the <see cref="ShaderHints.PositionRange"/> variant of the vertex shader, which folds every clip-space
+/// z, w and z/w into the draw's slot (its push-constant draw id) of the frame's position range buffer (set 0 binding
+/// <see cref="ShaderGenerator.PositionRangeBinding"/>). The game's draw keeps its shaders and its pipeline: a recording
+/// asks for no new pipeline of the scene (the variant used to replace the draw's vertex shader, so every pipeline of a
+/// measured program was compiled again on the GPU thread: Killzone Mercenary, 79 of them in the first recorded frame).
+/// The measuring pipelines are built by one below-normal thread; until one is ready its draws are counted as waiting.
+/// The slot is read when the frame's fence signalled, and every <see cref="ClipLinePresents"/> presents the measured
+/// draws become one "[clip-zw]" line of the detailed log, which the capture's report.txt lists under its clipping
+/// section, with one more line at the end of the recording: the pipelines the recording itself built, and where. The
+/// variants are never stored in the shader pack, recipes or pipeline list. Off (no capture), a draw reads one flag.
 /// </summary>
 public sealed unsafe partial class VulkanRenderer
 {
@@ -57,14 +61,56 @@ public sealed unsafe partial class VulkanRenderer
     private ulong _clipDrawVs;
     private readonly HashSet<ulong> _clipZwPrograms = new();
     private readonly List<string> _clipZwNamed = new();
-    private readonly List<ShaderModule> _clipZwModules = new();
     private long _clipZwWindowStart = -1, _clipZwWindowDraws;
+    /// <summary>Draws of the window not measured: their measuring pipeline was still being built, or their vertex
+    /// program stores to memory (running it twice could change what the game reads).</summary>
+    private long _clipZwWindowWaiting, _clipZwWindowStores;
     private bool _clipZwNoticeGiven;
+
+    /// <summary>A measuring pipeline: published by the builder with <see cref="Ready"/> (default handle: failed).</summary>
+    private sealed class ClipZwPipeline
+    {
+        public Pipeline Pipeline;
+        public bool Ready;
+    }
+
+    /// <summary>A measuring pipeline to build: the game pipeline's key without its fragment half.</summary>
+    private sealed record ClipZwJob(PipelineKey Key, GxmVertexProgram Program, ShaderHints Hints, PrimitiveTopology Topology, ClipZwPipeline Result);
+
+    /// <summary>GPU thread: the measuring pipelines asked for, by <see cref="ClipZwKey"/>.</summary>
+    private readonly Dictionary<PipelineKey, ClipZwPipeline> _clipZwPipelines = new();
+    /// <summary>Pending jobs; also the lock of the builder's start and stop.</summary>
+    private readonly Queue<ClipZwJob> _clipZwJobs = new();
+    /// <summary>The position range variants, by the module they are the variant of (only whoever builds touches it).</summary>
+    private readonly Dictionary<(GxmVertexProgram, ulong), VsEntry> _clipZwShaders = new();
+    private Thread? _clipZwBuilder;
+    private bool _clipZwBuilderRunning, _clipZwBuilderStop;
+    private long _clipZwBuilt, _clipZwBuiltOnGpuThread, _clipZwBuildTicks;
+    /// <summary>The counters above, and the game's pipelines built on the GPU thread, when the recording started.</summary>
+    private (long Built, long OnGpuThread, long Ticks, long GamePipelines) _clipZwAtStart;
 
     /// <summary>The last "[clip-zw]" line (tests).</summary>
     internal string? LastClipZwLine { get; private set; }
 
-    /// <summary>Draws that ran the position range variant of their vertex shader (tests).</summary>
+    /// <summary>The line that ended the last recording (tests).</summary>
+    internal string? LastClipZwSummary { get; private set; }
+
+    /// <summary>Measuring pipelines built, all threads and on the GPU thread (tests).</summary>
+    internal (long All, long GpuThread) ClipZwPipelinesBuilt => (Interlocked.Read(ref _clipZwBuilt), Interlocked.Read(ref _clipZwBuiltOnGpuThread));
+
+    /// <summary>Whether every measuring pipeline asked for was built (tests).</summary>
+    internal bool ClipZwBuilderIdle
+    {
+        get
+        {
+            lock (_clipZwJobs)
+            {
+                return !_clipZwBuilderRunning;
+            }
+        }
+    }
+
+    /// <summary>Draws followed by a measuring draw (tests).</summary>
     internal long ClipZwDrawsMeasured { get; private set; }
 
     /// <summary>Start of a frame's command buffer: whether its draws may be measured.</summary>
@@ -77,6 +123,7 @@ public sealed unsafe partial class VulkanRenderer
             if (_clipZwWindowStart >= 0 || _clipZwNoticeGiven)
             {
                 FlushClipZw();
+                EndClipZwRecording();
                 _clipZwNoticeGiven = false;
             }
 
@@ -113,6 +160,11 @@ public sealed unsafe partial class VulkanRenderer
 
         f.ClipZw.Used = 0;
         _clipZwOn = true;
+        if (!_clipZwNoticeGiven)
+        {
+            _clipZwAtStart = (Interlocked.Read(ref _clipZwBuilt), Interlocked.Read(ref _clipZwBuiltOnGpuThread), Interlocked.Read(ref _clipZwBuildTicks), _statGpuPipelines);
+        }
+
         _clipZwNoticeGiven = true;
         if (_clipZwWindowStart < 0)
         {
@@ -120,71 +172,229 @@ public sealed unsafe partial class VulkanRenderer
         }
     }
 
-    /// <summary>The draw's vertex shader when the draw is measured (its slot taken and cleared), else null.</summary>
-    private VsEntry? ClipZwVertexShader(DrawCommand d)
+    /// <summary>The measuring pipeline of the draw when the draw is measured now (its slot taken and cleared), else
+    /// the default handle.</summary>
+    private Pipeline ClipZwPipelineOf(DrawCommand d, in PipelineKey drawKey, VsEntry vs, PrimitiveTopology topology)
     {
-        _clipZwSlot = -1;
+        ClipZwFrame frame = F.ClipZw!;
         _clipDrawVs = d.VertexProgram.Info.Program.Hash;
-        if (!_clipZwOn || (!_clipZwAll && !_clipZwPrograms.Contains(_clipDrawVs)))
+        if ((!_clipZwAll && !_clipZwPrograms.Contains(_clipDrawVs)) || frame.Used >= ShaderGenerator.PositionRangeSlots)
         {
-            return null;
+            return default;
         }
 
-        ClipZwFrame frame = F.ClipZw!;
-        if (frame.Used >= ShaderGenerator.PositionRangeSlots || ClipZwVariant(d) is not { } vs)
+        if (vs.Gen!.WritesMemory)
         {
-            return null;
+            _clipZwWindowStores++;
+            return default;
+        }
+
+        PipelineKey key = ClipZwKey(in drawKey);
+        if (!_clipZwPipelines.TryGetValue(key, out ClipZwPipeline? measuring))
+        {
+            measuring = new ClipZwPipeline();
+            _clipZwPipelines[key] = measuring;
+            QueueClipZwPipeline(new ClipZwJob(key, d.VertexProgram, VertexHints(d, VertexVaryingMask(d)) with { PositionRange = true, FragmentClip = FragmentClip(d) }, topology, measuring));
+        }
+
+        if (!Volatile.Read(ref measuring.Ready))
+        {
+            _clipZwWindowWaiting++;
+            return default;
+        }
+
+        if (measuring.Pipeline.Handle == 0)
+        {
+            return default; // the builder said why
         }
 
         _clipZwSlot = frame.Used++;
         PositionRangeBuffer.Clear(new Span<uint>(frame.Words + _clipZwSlot * ShaderGenerator.PositionRangeWords, ShaderGenerator.PositionRangeWords));
         frame.Draws[_clipZwSlot] = default;
-        return vs;
+        return measuring.Pipeline;
     }
 
-    /// <summary>The position range variant of the draw's vertex shader (translated and compiled now, kept in memory
-    /// only), or null when the program cannot be measured.</summary>
-    private VsEntry? ClipZwVariant(DrawCommand d)
+    /// <summary>What a measuring pipeline shares with the draw's: the vertex half and what the render pass must match.
+    /// The fragment shader, blend, mask, polygon mode and depth clamp do not matter without rasterization.</summary>
+    private static PipelineKey ClipZwKey(in PipelineKey drawKey)
     {
-        GxmVertexProgram gxmVertexProgram = d.VertexProgram;
-        uint mask = VertexVaryingMask(d);
-        uint fragmentClip = FragmentClip(d);
-        ulong hintKey = ShaderHints.Fnv.Mix(HintKey(d.VertexTextures, gxmVertexProgram.Info.TexturesUsed, gxmVertexProgram.Attributes, gxmVertexProgram.Streams, 0,
-            varyingMask: mask, scaledPointSize: gxmVertexProgram.Info.Program.WritesPointSize, texcoordRemap: d.FragmentProgram.TexcoordRemap,
-            fragmentClip: fragmentClip), ShaderHints.PositionRangeKey);
-        if (_vsCache.TryGetValue((gxmVertexProgram, hintKey), out VsEntry? cached))
+        return drawKey with
         {
-            return cached.Failed ? null : cached;
+            Fs = 0,
+            Blend = false,
+            ColorFunc = 0,
+            AlphaFunc = 0,
+            ColorSrc = 1,
+            ColorDst = 0,
+            AlphaSrc = 1,
+            AlphaDst = 0,
+            Mask = 0,
+            Polygon = PolygonMode.Fill,
+            TileWord1 = Math.Min(drawKey.TileWord1, (byte)1),
+            DepthClamp = false,
+        };
+    }
+
+    /// <summary>GPU thread: the pipeline is built by the builder thread, or here in a renderer without background
+    /// pipelines (<see cref="VulkanRendererOptions.AsyncPipelines"/> off).</summary>
+    private void QueueClipZwPipeline(ClipZwJob job)
+    {
+        if (!_asyncPipelines)
+        {
+            Interlocked.Increment(ref _clipZwBuiltOnGpuThread);
+            BuildClipZwPipeline(job);
+            return;
         }
 
-        var entry = new VsEntry { Failed = true, ProgramHash = gxmVertexProgram.Info.Program.Hash, HintKey = hintKey, Vp = gxmVertexProgram, PositionRange = true };
+        lock (_clipZwJobs)
+        {
+            _clipZwJobs.Enqueue(job);
+            if (_clipZwBuilderRunning || _clipZwBuilderStop)
+            {
+                return;
+            }
+
+            _clipZwBuilderRunning = true;
+            _clipZwBuilder = new Thread(ClipZwBuilderMain)
+            {
+                IsBackground = true,
+                Name = "F8 measuring pipelines",
+                Priority = ThreadPriority.BelowNormal
+            };
+            _clipZwBuilder.Start();
+        }
+    }
+
+    /// <summary>The builder thread: builds what is queued, then ends (the next job starts another).</summary>
+    private void ClipZwBuilderMain()
+    {
+        HostThreads.LowerCurrent(ThreadPriority.BelowNormal);
+        while (true)
+        {
+            ClipZwJob? job;
+            lock (_clipZwJobs)
+            {
+                if (_clipZwBuilderStop || _deviceLost || !_clipZwJobs.TryDequeue(out job))
+                {
+                    _clipZwBuilderRunning = false;
+                    return;
+                }
+            }
+
+            BuildClipZwPipeline(job);
+        }
+    }
+
+    /// <summary>Translates the position range variant (once per vertex shader) and builds the measuring pipeline; what
+    /// cannot be measured is published with the default handle.</summary>
+    private void BuildClipZwPipeline(ClipZwJob job)
+    {
+        long start = FrameLedger.Now();
+        ulong hash = job.Program.Info.Program.Hash;
         try
         {
-            GeneratedShader gen = ShaderGenerator.Generate(gxmVertexProgram.Info.Program, VertexHints(d, mask) with { PositionRange = true, FragmentClip = fragmentClip }, _generatorOptions, spirvDirect: true);
-            if (gen.MeasuresPositionRange)
+            if (!_clipZwShaders.TryGetValue((job.Program, job.Key.Vs), out VsEntry? vs))
             {
-                if (gen.Spirv is { } spv)
-                {
-                    entry.Module = CreateShaderModule(spv);
-                    _clipZwModules.Add(entry.Module);
-                    entry.Gen = gen;
-                    entry.Origin = ShaderOrigins.Of(gen);
-                    entry.Failed = false;
-                    BuildVertexInput(gxmVertexProgram, gen, entry);
-                }
-                else
-                {
-                    Log.WarnOnce($"clipzw{gxmVertexProgram.Info.Program.Hash:X16}", $"[clip-zw] vertex shader {gxmVertexProgram.Info.Program.Hash:X16}: the position range variant was not translated: {gen.NoModuleReason ?? "no reason given"}");
-                }
+                vs = TranslateClipZwVariant(job);
+                _clipZwShaders[(job.Program, job.Key.Vs)] = vs;
+            }
+
+            // the measuring draw reads the vertex buffers the game's draw bound
+            if (!vs.Failed && vs.LayoutHash != job.Key.VertexLayout)
+            {
+                Log.WarnOnce($"clipzw{hash:X16}", $"[clip-zw] vertex shader {hash:X16}: the position range variant has another vertex layout, not measured");
+            }
+            else if (!vs.Failed)
+            {
+                job.Result.Pipeline = CreatePipeline(job.Key with { Vs = vs.Module.Handle }, vs.Module, default, vs.Bindings, vs.Attributes, job.Topology, out _, vertexOnly: true);
             }
         }
         catch (Exception e)
         {
-            Log.WarnOnce($"clipzw{gxmVertexProgram.Info.Program.Hash:X16}", $"[clip-zw] vertex shader {gxmVertexProgram.Info.Program.Hash:X16}: no position range variant: {e.Message}");
+            Log.WarnOnce($"clipzw{hash:X16}", $"[clip-zw] vertex shader {hash:X16}: no measuring pipeline: {e.Message}");
         }
 
-        _vsCache[(gxmVertexProgram, hintKey)] = entry;
-        return entry.Failed ? null : entry;
+        long ticks = FrameLedger.Now() - start;
+        FrameLedger.Add(FrameLedger.Cat.BgPipeline, ticks);
+        Interlocked.Add(ref _clipZwBuildTicks, ticks);
+        Interlocked.Increment(ref _clipZwBuilt);
+        Volatile.Write(ref job.Result.Ready, true);
+    }
+
+    private VsEntry TranslateClipZwVariant(ClipZwJob job)
+    {
+        ulong hash = job.Program.Info.Program.Hash;
+        var entry = new VsEntry { Failed = true, ProgramHash = hash, Vp = job.Program };
+        GeneratedShader gen = ShaderGenerator.Generate(job.Program.Info.Program, job.Hints, _generatorOptions, spirvDirect: true);
+        if (!gen.MeasuresPositionRange)
+        {
+            return entry;
+        }
+
+        if (gen.Spirv is not { } spirv)
+        {
+            Log.WarnOnce($"clipzw{hash:X16}", $"[clip-zw] vertex shader {hash:X16}: the position range variant was not translated: {gen.NoModuleReason ?? "no reason given"}");
+            return entry;
+        }
+
+        entry.Module = CreateShaderModule(spirv);
+        entry.Gen = gen;
+        entry.Origin = ShaderOrigins.Of(gen);
+        BuildVertexInput(job.Program, gen, entry);
+        entry.Failed = false;
+        return entry;
+    }
+
+    /// <summary>The measuring draw, right after the game's draw: the same buffers, sets and dynamic state.</summary>
+    private void ClipZwRecordDraw(CommandBuffer cmd, Pipeline pipeline, uint indexCount, uint instanceCount, uint firstIndex, int vertexOffset)
+    {
+        _cmd.CmdBindPipeline(cmd, PipelineBindPoint.Graphics, pipeline);
+        _boundPipeline = pipeline; // the next draw binds its own
+        PushConstants pc = _dyn.Push;
+        pc.DrawId = _clipZwSlot;
+        _cmd.CmdPushConstants(cmd, _pipelineLayout, ShaderStageFlags.VertexBit | ShaderStageFlags.FragmentBit, 0, (uint)sizeof(PushConstants), &pc);
+        _dyn.Push = pc; // the next draw pushes its own
+        _cmd.CmdDrawIndexed(cmd, indexCount, instanceCount, firstIndex, vertexOffset, 0);
+    }
+
+    /// <summary>The recording ended: jobs not started are dropped (the next recording asks again), and one line says
+    /// which pipelines the recording itself built.</summary>
+    private void EndClipZwRecording()
+    {
+        int dropped = 0;
+        lock (_clipZwJobs)
+        {
+            while (_clipZwJobs.TryDequeue(out ClipZwJob? job))
+            {
+                _clipZwPipelines.Remove(job.Key);
+                dropped++;
+            }
+        }
+
+        if (!_generatorOptions.VertexStores)
+        {
+            return;
+        }
+
+        long built = Interlocked.Read(ref _clipZwBuilt) - _clipZwAtStart.Built;
+        long onGpuThread = Interlocked.Read(ref _clipZwBuiltOnGpuThread) - _clipZwAtStart.OnGpuThread;
+        double ms = (Interlocked.Read(ref _clipZwBuildTicks) - _clipZwAtStart.Ticks) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+        LastClipZwSummary = string.Create(CultureInfo.InvariantCulture,
+            $"[clip-zw] pipelines the recording itself built: {built} measuring pipelines in {ms:F0} ms, {onGpuThread} of them on the GPU thread ({dropped} not started at the stop), key field Vs: the position range variant; pipelines of the game built on the GPU thread meanwhile: {_statGpuPipelines - _clipZwAtStart.GamePipelines}");
+        Log.Info(LastClipZwSummary);
+    }
+
+    private void StopClipZwBuilder()
+    {
+        Thread? builder;
+        lock (_clipZwJobs)
+        {
+            _clipZwBuilderStop = true;
+            _clipZwJobs.Clear();
+            builder = _clipZwBuilder;
+        }
+
+        builder?.Join();
     }
 
     /// <summary>A new set 0 of a measuring frame: binding 9 is the frame's position range buffer.</summary>
@@ -261,11 +471,21 @@ public sealed unsafe partial class VulkanRenderer
     /// HASH z [..] w [..] z/w [..]; ..." line (when a draw was measured) and starts a new window.</summary>
     internal void FlushClipZw()
     {
-        if (_clipZwWindowStart >= 0 && _clipZwWindowDraws > 0)
+        if (_clipZwWindowStart >= 0 && _clipZwWindowDraws + _clipZwWindowWaiting + _clipZwWindowStores > 0)
         {
             var sb = new StringBuilder();
             sb.Append(CultureInfo.InvariantCulture, $"[clip-zw] presents #{_clipZwWindowStart + 1}-#{_presentCount}: {_clipZwWindowDraws} draws measured");
             sb.Append(_clipZwAll ? " (every draw)" : " (vertex programs with a fully clipped draw)");
+            if (_clipZwWindowWaiting > 0)
+            {
+                sb.Append(CultureInfo.InvariantCulture, $", {_clipZwWindowWaiting} drawn before their measuring pipeline was ready");
+            }
+
+            if (_clipZwWindowStores > 0)
+            {
+                sb.Append(CultureInfo.InvariantCulture, $", {_clipZwWindowStores} not measured (vertex programs that store to memory)");
+            }
+
             for (int i = 0; i < _clipZwNamed.Count; i++)
             {
                 sb.Append(i == 0 ? ": " : "; ");
@@ -283,6 +503,8 @@ public sealed unsafe partial class VulkanRenderer
 
         _clipZwNamed.Clear();
         _clipZwWindowDraws = 0;
+        _clipZwWindowWaiting = 0;
+        _clipZwWindowStores = 0;
         _clipZwWindowStart = _clipZwOn ? _presentCount : -1;
     }
 
@@ -297,13 +519,26 @@ public sealed unsafe partial class VulkanRenderer
         f.ClipZw = null;
     }
 
+    /// <summary>After <see cref="StopClipZwBuilder"/> and the device's idle wait.</summary>
     private void DestroyClipZwShaders()
     {
-        foreach (ShaderModule module in _clipZwModules)
+        foreach (ClipZwPipeline measuring in _clipZwPipelines.Values)
         {
-            _vk.DestroyShaderModule(_dev, module, null);
+            if (measuring.Pipeline.Handle != 0)
+            {
+                _vk.DestroyPipeline(_dev, measuring.Pipeline, null);
+            }
         }
 
-        _clipZwModules.Clear();
+        _clipZwPipelines.Clear();
+        foreach (VsEntry vs in _clipZwShaders.Values)
+        {
+            if (vs.Module.Handle != 0)
+            {
+                _vk.DestroyShaderModule(_dev, vs.Module, null);
+            }
+        }
+
+        _clipZwShaders.Clear();
     }
 }

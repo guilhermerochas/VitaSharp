@@ -757,7 +757,7 @@ public sealed unsafe partial class VulkanRenderer
         // fetch passes (VulkanRenderer.TileWord1.cs, VulkanRenderer.SingleFetch.cs): left out, the replay of a dump
         // built its 8 fetch-pass pipelines on the GPU thread in every session
         // the F8 position range variants (VulkanRenderer.ClipZw.cs) exist only while a capture records
-        if (list == null || list.IsReadOnly || vs.Vp is not { } vp || fs.Gen == null || StaticEds || vs.PositionRange)
+        if (list == null || list.IsReadOnly || vs.Vp is not { } vp || fs.Gen == null || StaticEds)
         {
             return;
         }

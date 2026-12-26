@@ -74,7 +74,12 @@ public sealed class RendererCapturePipelineTests(GuestMemoryFixture fx, ITestOut
                 recording = false;
                 Frame();
                 output.WriteLine(renderer.LastClipZwLine ?? "(no line)");
+                output.WriteLine(renderer.LastClipZwSummary ?? "(no summary)");
                 Assert.Contains("z [0.5,0.5] w [1,1] z/w [0.5,0.5]", renderer.LastClipZwLine);
+                // the report's line says what the recording built, and where
+                Assert.Equal((1L, 0L), renderer.ClipZwPipelinesBuilt);
+                Assert.StartsWith("[clip-zw] pipelines the recording itself built: 1 measuring pipelines", renderer.LastClipZwSummary);
+                Assert.EndsWith("pipelines of the game built on the GPU thread meanwhile: 0", renderer.LastClipZwSummary);
                 Assert.Equal(0, CriticalPath(renderer) - before);
             }
             finally
