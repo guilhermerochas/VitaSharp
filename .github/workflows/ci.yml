@@ -73,16 +73,20 @@ jobs:
       - name: Every script parses and prints its usage
         run: /bin/bash build/check-scripts-help.sh   # the system bash 3.2, not a newer one on PATH
 
-  # macOS runs the suite in three parts, each on a runner of its own (VITASHARP_TEST_SHARD: the same tests, divided by
-  # class; TestShardTests checks that the parts add up to the suite). In one process everything after the renderer tests
-  # became 2 to 5 times slower once they had made a few hundred Vulkan devices, and the job passed its 60 minutes.
+  # macOS and Windows run the suite in three parts, each on a runner of its own (VITASHARP_TEST_SHARD: the same tests,
+  # divided by class; TestShardTests checks that the parts add up to the suite, CiWorkflowTests that no part is missing
+  # here). On macOS, in one process everything after the renderer tests became 2 to 5 times slower once they had made a
+  # few hundred Vulkan devices, and the job passed its 60 minutes; on Windows one process took half an hour.
   build-test:
     name: Build and test (${{ matrix.os }}${{ matrix.part && format(', part {0}', matrix.part) }})
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-latest]
+        os: [ubuntu-latest]
         include:
+          - { os: windows-latest, part: 1, shard: 0/3 }
+          - { os: windows-latest, part: 2, shard: 1/3 }
+          - { os: windows-latest, part: 3, shard: 2/3 }
           - { os: macos-latest, part: 1, shard: 0/3 }
           - { os: macos-latest, part: 2, shard: 1/3 }
           - { os: macos-latest, part: 3, shard: 2/3 }
