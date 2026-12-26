@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text;
 using VitaSharp.Core.SaveState;
+using VitaSharp.Core.Util;
 
 namespace VitaSharp.Core.Hle.Modules;
 
@@ -31,6 +32,19 @@ public sealed partial class Display
 
     [SnapshotIgnore]
     private long _paceLastFlip = -1;
+
+    /// <summary>The vblanks between flips at the last end-of-run or periodic report.</summary>
+    [SnapshotIgnore]
+    private readonly TotalsWindow _paceWindow = new(PaceBuckets);
+
+    /// <summary>"since the last line: 1 x5, 2 x1" (the flips since the last call), "since the last line: none" without
+    /// one.</summary>
+    private string PaceSinceLast()
+    {
+        var sb = new StringBuilder("since the last line: ");
+        AppendHistogram(sb, _paceWindow.Advance(_paceIntervals));
+        return sb.ToString();
+    }
 
     /// <summary>A sceDisplayWaitSetFrameBuf* asked for <paramref name="vcount"/> vblanks.</summary>
     private void NotePaceWait(uint vcount)
@@ -100,7 +114,11 @@ public sealed partial class Display
 
     /// <summary>One "display-pace: pid 0x.. TITLE: ..." line per process of <paramref name="emu"/>'s Vita that waited
     /// or flipped, by pid.</summary>
-    public static List<string> PaceLines(Emulator emu)
+    public static List<string> PaceLines(Emulator emu) => PaceLines(emu, sinceLastLine: false);
+
+    /// <summary><see cref="PaceLines(Emulator)"/>; with <paramref name="sinceLastLine"/> (the log's reports, not a
+    /// capture's context.txt) each process gets a second line with the flips since the last report.</summary>
+    internal static List<string> PaceLines(Emulator emu, bool sinceLastLine)
     {
         var processes = new List<Emulator>(emu.Vita.Processes);
         if (!processes.Contains(emu))
@@ -120,6 +138,10 @@ public sealed partial class Display
 
             string name = process.TitleId.Length > 0 ? " " + process.TitleId : "";
             lines.Add(string.Create(CultureInfo.InvariantCulture, $"{PacePrefix}pid 0x{process.Pid:X}{name}: {text}"));
+            if (sinceLastLine)
+            {
+                lines.Add(string.Create(CultureInfo.InvariantCulture, $"{PacePrefix}pid 0x{process.Pid:X}{name}: vblanks between flips {display.PaceSinceLast()}"));
+            }
         }
 
         return lines;

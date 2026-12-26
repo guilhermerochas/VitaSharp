@@ -669,11 +669,17 @@ public sealed unsafe class BlockCache
         return new HeapCensus(caches.Length, blocks, pending, released, compiled, instructionBytes);
     }
 
+    private static long s_lastCensusBytes;
+
+    /// <summary>The estimated bytes of the last <see cref="HeapLine"/> (0: none yet), for the PERF managed heap line.</summary>
+    internal static long LastCensusBytes => Interlocked.Read(ref s_lastCensusBytes);
+
     /// <summary>The "PERF heap blocks" line: what the code caches hold on the managed heap against the heap's size
     /// (a heap of hundreds of MB makes every full GC long; the blocks were 60% of it in Devious Dungeon).</summary>
     public static string HeapLine()
     {
         HeapCensus census = Census();
+        Interlocked.Exchange(ref s_lastCensusBytes, census.EstimatedBytes);
         GCMemoryInfo info = GC.GetGCMemoryInfo();
         double heapMb = info.HeapSizeBytes / 1048576.0;
         double blocksMb = census.EstimatedBytes / 1048576.0;

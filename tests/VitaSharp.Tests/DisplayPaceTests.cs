@@ -101,6 +101,11 @@ public sealed class DisplayPaceTests(GuestMemoryFixture fixture) : IDisposable
 
         var log = Core.Util.SessionReport.Lines(_harness.Emu).ToList();
         Assert.Contains(log, l => l.StartsWith("PERF display pace: " + pace, StringComparison.Ordinal) && l.EndsWith(Asked, StringComparison.Ordinal));
+
+        // the flips since the last report: the four of this run in the first, none in the next
+        Assert.Contains(log, l => l.StartsWith("PERF display pace: " + pace, StringComparison.Ordinal) && l.EndsWith(": vblanks between flips since the last line: 0 x3", StringComparison.Ordinal));
+        var next = Core.Util.SessionReport.Lines(_harness.Emu).ToList();
+        Assert.Contains(next, l => l.StartsWith("PERF display pace: " + pace, StringComparison.Ordinal) && l.EndsWith(": vblanks between flips since the last line: none", StringComparison.Ordinal));
     }
 
     /// <summary>report.txt has a "Display pace" section with each process's line of context.txt's stop section.</summary>

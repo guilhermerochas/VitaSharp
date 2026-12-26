@@ -73,14 +73,40 @@ public static class ManagedHeapGrowth
         return background.Index > full.Index ? background : full;
     }
 
+    /// <summary>The managed arrays the renderer's caches hold (BC decode cache, ASTC encoded levels), set by the
+    /// renderer: the core cannot see them. Static functions of static caches, so nothing of a session is kept.</summary>
+    public static Func<(long BcBytes, long AstcBytes)>? RendererArrays { get; set; }
+
+    /// <summary>The heap line's split by the owners that count what they hold (pure, unit-tested). Code blocks are
+    /// mostly small objects, not the large object heap, so the split is of the whole managed heap; the ASTC disk
+    /// read-ahead (native memory) and the texture content cache (GPU images) are not in it.</summary>
+    internal static string Owners(long codeBytes, long geometryBytes, (long BcBytes, long AstcBytes)? renderer)
+    {
+        CultureInfo inv = CultureInfo.InvariantCulture;
+        string rendererText = renderer is { } arrays
+            ? string.Format(inv, ", BC decode cache {0:F0} MB, ASTC encoded levels {1:F0} MB", Mb(arrays.BcBytes), Mb(arrays.AstcBytes))
+            : "";
+        return string.Format(inv,
+            "; managed heap by owner: code blocks ~{0:F0} MB (mostly small objects, not LOH), geometry copy arrays idle in the pool {1:F0} MB{2} (not in this heap: ASTC disk read-ahead is native memory, texture content cache is GPU images)",
+            Mb(codeBytes), Mb(geometryBytes), rendererText);
+    }
+
     /// <summary>The line now (the log's periodic PERF lines and the F8 capture's context.txt).</summary>
     public static string Line()
     {
         Record();
         GCMemoryInfo lastFull = LastFull();
+        // the census of the PERF heap blocks line just before this one, when there was one: a pass over every block
+        long codeBytes = Cpu.BlockCache.LastCensusBytes;
+        if (codeBytes == 0)
+        {
+            codeBytes = Cpu.BlockCache.Census().EstimatedBytes;
+        }
+
+        string owners = Owners(codeBytes, Gpu.GeometrySnapshot.IdlePoolBytes, RendererArrays?.Invoke());
         lock (s_lock)
         {
-            return Format(lastFull.Index, Generations(lastFull), lastFull.TotalCommittedBytes, lastFull.FragmentedBytes, s_first, s_largest, s_last, s_fullCollections);
+            return Format(lastFull.Index, Generations(lastFull), lastFull.TotalCommittedBytes, lastFull.FragmentedBytes, s_first, s_largest, s_last, s_fullCollections, owners);
         }
     }
 
@@ -99,7 +125,7 @@ public static class ManagedHeapGrowth
     /// <summary>The line from its numbers (pure, unit-tested). <paramref name="generationsAfter"/>: gen0, gen1, gen2,
     /// large and pinned object heaps after the last full collection (<paramref name="lastFullIndex"/>, 0 = none yet).</summary>
     internal static string Format(long lastFullIndex, long[] generationsAfter, long committedBytes, long fragmentedBytes,
-        Sample? first, Sample? largest, Sample? last, int fullCollections)
+        Sample? first, Sample? largest, Sample? last, int fullCollections, string owners = "")
     {
         CultureInfo inv = CultureInfo.InvariantCulture;
         string now = lastFullIndex == 0
@@ -109,14 +135,14 @@ public static class ManagedHeapGrowth
                 Mb(committedBytes), Mb(fragmentedBytes));
         if (first is not { } f || last is not { } l || largest is not { } top)
         {
-            return $"PERF managed heap: {now}; heap left by full GCs: none seen yet";
+            return $"PERF managed heap: {now}; heap left by full GCs: none seen yet{owners}";
         }
 
         double minutes = (l.Timestamp - f.Timestamp) / (double)Stopwatch.Frequency / 60.0;
         string rate = minutes > 0 ? string.Format(inv, ", {0:+0;-0;0} MB/min", Mb(l.LiveBytes - f.LiveBytes) / minutes) : "";
         return string.Format(inv,
-            "PERF managed heap: {0}; heap left by full GCs: first {1:F0} MB (#{2}), largest {3:F0} MB (#{4}), last {5:F0} MB (#{6}), {7} full GCs in {8:F1} min{9} (a heap that keeps climbing after full GCs is held, not garbage: see the previous sessions line)",
-            now, Mb(f.LiveBytes), f.Index, Mb(top.LiveBytes), top.Index, Mb(l.LiveBytes), l.Index, fullCollections, minutes, rate);
+            "PERF managed heap: {0}; heap left by full GCs: first {1:F0} MB (#{2}), largest {3:F0} MB (#{4}), last {5:F0} MB (#{6}), {7} full GCs in {8:F1} min{9} (a heap that keeps climbing after full GCs is held, not garbage: see the previous sessions line){10}",
+            now, Mb(f.LiveBytes), f.Index, Mb(top.LiveBytes), top.Index, Mb(l.LiveBytes), l.Index, fullCollections, minutes, rate, owners);
     }
 
     private static double Mb(long bytes) => bytes / 1048576.0;

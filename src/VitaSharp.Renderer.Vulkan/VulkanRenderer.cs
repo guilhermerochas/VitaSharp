@@ -325,6 +325,8 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
     public VulkanRenderer(VulkanRendererOptions options)
     {
         _options = options;
+        // the PERF managed heap line counts the managed arrays of the renderer's caches
+        ManagedHeapGrowth.RendererArrays = static () => (BcSoftware.CachedBytes, AstcTranscoder.CachedBytes);
         _texSetPersist = options.TexSetPersist ?? Environment.GetEnvironmentVariable(EnvVars.TexSetPersist) == "1";
         _keptTexSetLimit = options.KeptTexSets > 0 ? options.KeptTexSets : KeptTexSetLimit;
         InitPassTime(options.PassTime, options.FirstPresent);

@@ -282,6 +282,10 @@ public static class AstcTranscoder
         }
     }
 
+    /// <summary>The managed bytes of the encoded levels kept in memory (the cache and the finished ones waiting for
+    /// their texture), for PERF managed heap.</summary>
+    public static long CachedBytes => Interlocked.Read(ref s_bytes) + Interlocked.Read(ref s_readyBytes);
+
     /// <summary>The level from memory: a finished background level (moved into the memory cache) or the LRU.</summary>
     private static byte[]? TakeKnown(ulong key, int length)
     {

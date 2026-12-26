@@ -72,8 +72,20 @@ public static class SessionLifetime
     public static string Line()
     {
         List<Emulator> held = Held();
+        return Format(EndedCount, held);
+    }
+
+    /// <summary><see cref="Line"/> from its numbers: with no session ended it still says so, since the PERF managed heap
+    /// line sends its reader here.</summary>
+    internal static string Format(int ended, List<Emulator> held)
+    {
+        if (ended == 0)
+        {
+            return "previous sessions: none ended in this process";
+        }
+
         string verdict = held.Count == 0 ? "none held" : $"{held.Count} still held in memory after full collections (a leak: something process-wide keeps them; {HeldBy(held)})";
-        return $"previous sessions: {EndedCount} ended in this process, {verdict}";
+        return $"previous sessions: {ended} ended in this process, {verdict}";
     }
 
     /// <summary>Which of <see cref="s_knownHolders"/> still point at the <paramref name="held"/> sessions, or that none

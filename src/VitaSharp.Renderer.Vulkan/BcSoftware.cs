@@ -30,6 +30,9 @@ public static class BcSoftware
     public static Silk.NET.Vulkan.Format FormatFor(TexBase f) =>
         f is TexBase.SBC4 or TexBase.SBC5 ? Silk.NET.Vulkan.Format.R8G8B8A8SNorm : Silk.NET.Vulkan.Format.R8G8B8A8Unorm;
 
+    /// <summary>The managed bytes the decode cache holds now (PERF managed heap).</summary>
+    public static long CachedBytes => Interlocked.Read(ref s_bytes);
+
     public static string Summary()
     {
         lock (s_lock)

@@ -151,6 +151,12 @@ context.txt has the same line. Each held session keeps its whole system (hundred
 last full GC (gen0, gen1, gen2, LOH, POH), committed and fragmented memory, and the heap left by the first, the
 largest and the last full GC with the growth per minute. `PERF allocated` gives the heap's size now, garbage included;
 a heap left by full GCs that keeps climbing is memory something holds (a leak), not garbage.
+
+It also splits the heap by the owners that count what they hold (code blocks, idle geometry copy arrays, BC decode cache,
+ASTC encoded levels). The periodic PERF lines follow it with the previous sessions line, `previous sessions: none ended
+in this process` when there was none. The totals that count from the start carry the values since the last report too:
+`PERF guest waits ... since the last line (N frames): ...`, `PERF lag clock: ... ; since the last line: ...` (periodic
+summary) and a second `PERF display pace: ... vblanks between flips since the last line: ...` line per process.
 The line ends with what holds them among the known process-wide holders (`held by the HLE call trace of the last F8
 recording`; `SessionLifetime.s_knownHolders`), or `none of the known holders: find the root with dotnet-dump
 gcroot`. To find such a root: `dotnet-dump collect -p <pid>

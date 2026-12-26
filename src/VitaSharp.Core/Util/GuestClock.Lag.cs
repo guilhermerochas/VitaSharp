@@ -256,6 +256,20 @@ public static partial class GuestClock
         return $"PERF lag clock: {LagTotalTicks * ms:F1} ms left out for guest threads behind their emulated CPU ({LagTicks * ms:F1} ms not given back yet), in {Volatile.Read(ref LagEvents)} steps; {Volatile.Read(ref LagRefusals)} asks cut by the budget ({budget}, {LagBurstTicks * ms:F0} ms refilled at 1/{LagRefillDivisor} of real time){state}{Cpu.CpuCore.LagTop()}";
     }
 
+    /// <summary>The totals of the lag clock line at the last <see cref="LagSinceLast"/>.</summary>
+    private static readonly TotalsWindow s_lagWindow = new(3);
+
+    /// <summary>What the periodic summary adds to the PERF lag clock line: the same totals since the last time.</summary>
+    public static string LagSinceLast() => LagSince(s_lagWindow, LagTotalTicks, Volatile.Read(ref LagEvents), Volatile.Read(ref LagRefusals));
+
+    /// <summary><see cref="LagSinceLast"/> from the totals (unit-tested).</summary>
+    internal static string LagSince(TotalsWindow window, long leftOutTicks, long steps, long cuts)
+    {
+        long[] delta = window.Advance([leftOutTicks, steps, cuts]);
+        return string.Create(System.Globalization.CultureInfo.InvariantCulture,
+            $"; since the last line: {delta[0] * 1000.0 / Stopwatch.Frequency:F1} ms left out in {delta[1]} steps, {delta[2]} asks cut");
+    }
+
     /// <summary>A game ended and another may run in this process: the lag accounting starts over (no time left out, full
     /// budgets), and the reading goes on from where it is.</summary>
     internal static void EndGameLag()
@@ -284,6 +298,7 @@ public static partial class GuestClock
         Volatile.Write(ref s_lag, 0);
         Volatile.Write(ref s_lagGrewAt, 0);
         s_lagTotal = 0;
+        s_lagWindow.Reset();
         Volatile.Write(ref s_lagFloor, long.MinValue);
         s_lagCeiling = LagBudget.Full(LagCeilingThreads);
         s_lagShared = LagBudget.Full(1);

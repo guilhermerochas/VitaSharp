@@ -177,7 +177,7 @@ public static class SessionReport
         Add(() => s_periodicWindow.Line(VitaSharp.Core.Hle.Modules.Display.FramesPresented) is { } window ? [window] : []);
         Add(AudioDiagnostics.SummaryLines);
         Add(() => IoTiming.SummaryLines().Select(line => "  " + line));
-        Add(() => [GuestClock.LagLine()]);
+        Add(() => [GuestClock.LagLine() + GuestClock.LagSinceLast()]);
         Add(() => [VitaSharp.Core.Kernel.WorkClock.Line()]);
         Add(VitaSharp.Core.Hle.Modules.Ngs.PerfLines);
         Add(() => ProcessLines(emu));
@@ -401,7 +401,8 @@ public static class SessionReport
             yield return gpuReport;
         }
 
-        yield return VitaSharp.Core.Gpu.GpuQueue.GuestWaitReport(VitaSharp.Core.Hle.Modules.Display.FramesPresented);
+        yield return VitaSharp.Core.Gpu.GpuQueue.GuestWaitReport(VitaSharp.Core.Hle.Modules.Display.FramesPresented)
+            + VitaSharp.Core.Gpu.GpuQueue.GuestWaitSinceLast(VitaSharp.Core.Hle.Modules.Display.FramesPresented);
         // the game's own render width (dynamic resolution): the main scene's viewport per frame, since the last report
         if (emu.Gpu.SceneViewports.Report() is { } viewportLine)
         {
@@ -415,7 +416,7 @@ public static class SessionReport
         }
 
         // the pace each process asked of the display: the vcount of its waits, the vblanks between its flips
-        foreach (string line in VitaSharp.Core.Hle.Modules.Display.PaceLines(emu))
+        foreach (string line in VitaSharp.Core.Hle.Modules.Display.PaceLines(emu, sinceLastLine: true))
         {
             yield return "PERF display pace: " + line[VitaSharp.Core.Hle.Modules.Display.PacePrefix.Length..];
         }
@@ -647,6 +648,8 @@ public static class SessionReport
 
         yield return VitaSharp.Core.Cpu.BlockCache.HeapLine();
         yield return ManagedHeapGrowth.Line();
+        // the line the heap line sends its reader to (a host that runs one session after another: Android)
+        yield return SessionLifetime.Line();
         yield return FirstChanceExceptions.Line(frames);
         yield return $"PERF allocated {GC.GetTotalAllocatedBytes() / 1048576.0:F0} MB total ({GC.GetTotalAllocatedBytes() / 1024.0 / frames:F0} KB/frame), GC gen0 {GC.CollectionCount(0)} gen1 {GC.CollectionCount(1)} gen2 {GC.CollectionCount(2)}, pause {gcInfo.PauseTimePercentage:F1}%, heap {gcInfo.HeapSizeBytes / 1048576.0:F0} MB, working set {Environment.WorkingSet / 1048576.0:F0} MB; {GcDetail()}";
     }
