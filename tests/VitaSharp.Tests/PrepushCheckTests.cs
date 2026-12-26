@@ -208,6 +208,10 @@ public abstract class PrepushCheckTests : IDisposable
         "build/check-scripts-help.sh", "build/check-scripts-help.ps1",
     ];
 
+    /// <summary>Found once: xUnit creates the attributes that ask for it several times for each test, already in the
+    /// discovery.</summary>
+    private static readonly Lazy<string?> s_bash = new(FindBash);
+
     private static string RepoRoot()
     {
         return TestRepoRoot.Get();
@@ -215,6 +219,11 @@ public abstract class PrepushCheckTests : IDisposable
 
     /// <summary>Git Bash on Windows (next to git, never WSL's bash.exe), bash elsewhere.</summary>
     internal static string? Bash()
+    {
+        return s_bash.Value;
+    }
+
+    private static string? FindBash()
     {
         if (!OperatingSystem.IsWindows())
         {
@@ -384,6 +393,13 @@ public sealed class PrepushCheckShTests : PrepushCheckTests
     public void Sh(string testCase)
     {
         Check("sh", testCase);
+    }
+
+    /// <summary>git is asked for the folder of bash once in the process.</summary>
+    [Fact]
+    public void BashIsLookedForOnce()
+    {
+        Assert.Same(Bash(), Bash());
     }
 }
 
