@@ -396,7 +396,7 @@ public sealed unsafe class GpuDumpRecorder
         // every page counts as written once: the renderer re-validates (re-reads) its cached textures next frame
         if (DirtyPages.Enabled && GuestMemory.Base != null)
         {
-            new Span<byte>(DirtyPages.Table, (int)DirtyPages.TableBytes).Fill(1);
+            MarkMemoryWritten(backend?.GpuNewerRanges() ?? []);
         }
 
         _writer = new Thread(WriterLoop) { Name = "GPU dump writer", IsBackground = true };
@@ -413,6 +413,51 @@ public sealed unsafe class GpuDumpRecorder
         catch (Exception e)
         {
             Log.Warn($"[gpudump] start callback failed: {e.Message}");
+        }
+    }
+
+    /// <summary>
+    /// Marks every page as written, except the unwritten ones of <paramref name="gpuNewer"/>: marked, the renderer took
+    /// them for surfaces the CPU rewrote and loaded their old memory over the picture (Killzone Mercenary's first
+    /// recorded frames came out almost black). What the renderer already read there will not be read again, so those
+    /// pages go into the dump here.
+    /// </summary>
+    private void MarkMemoryWritten(IReadOnlyList<(uint Address, uint Length)> gpuNewer)
+    {
+        byte* table = DirtyPages.Table;
+        var kept = new SortedSet<uint>();
+        foreach ((uint address, uint length) in gpuNewer)
+        {
+            // whole pages only: the first and last ones are shared with the memory around the range
+            ulong first = ((ulong)address + PageSize - 1) >> PageShift;
+            ulong end = ((ulong)address + length) >> PageShift;
+            for (ulong page = first; page < end; page++)
+            {
+                if (table[page] == 0)
+                {
+                    kept.Add((uint)page);
+                }
+            }
+        }
+
+        // only around the kept pages, never over them: a guest store made while one was marked would not mark it, and
+        // taking the mark back would lose that store
+        var pages = new Span<byte>(table, (int)DirtyPages.TableBytes);
+        int from = 0;
+        foreach (uint page in kept)
+        {
+            pages[from..(int)page].Fill(1);
+            from = (int)page + 1;
+        }
+
+        pages[from..].Fill(1);
+        foreach (uint page in kept)
+        {
+            uint address = page << PageShift;
+            if (GuestMemory.IsMapped(address))
+            {
+                OnRead(address, PageSize);
+            }
         }
     }
 

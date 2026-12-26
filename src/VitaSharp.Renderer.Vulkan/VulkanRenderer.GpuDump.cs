@@ -94,6 +94,28 @@ public sealed unsafe partial class VulkanRenderer
         return w.Span.ToArray();
     }
 
+    /// <summary>The colour surfaces and stencil planes the renderer holds: their pixels are newer than their memory
+    /// unless the CPU wrote it, which their page marks tell.</summary>
+    public IReadOnlyList<(uint Address, uint Length)> GpuNewerRanges()
+    {
+        var ranges = new List<(uint Address, uint Length)>(_renderTargets.Count + _stencilPlanes.Count);
+        foreach (RenderTarget target in _renderTargets.Values)
+        {
+            int bytesPerPixel = Formats.ColorBytesPerPixel(target.ColorFormat);
+            if (target.Address != 0 && bytesPerPixel > 0)
+            {
+                ranges.Add((target.Address, target.Stride * (uint)bytesPerPixel * target.Height));
+            }
+        }
+
+        foreach (StencilPlane plane in _stencilPlanes)
+        {
+            ranges.Add((plane.Address, plane.Bytes));
+        }
+
+        return ranges;
+    }
+
     /// <summary>A render target carried at the dump start: who rendered it last and whether its pixels hold one value.</summary>
     internal readonly record struct TargetContent(uint Address, uint Width, uint Height, uint ColorFormat, long LastScenePresent, long Draws,
         ulong LastFragmentProgram, bool Uniform, ulong Value);
