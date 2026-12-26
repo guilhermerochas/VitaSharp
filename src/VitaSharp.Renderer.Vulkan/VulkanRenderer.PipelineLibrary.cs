@@ -143,7 +143,7 @@ public sealed unsafe partial class VulkanRenderer
             return _sharedPipelines[key];
         }
 
-        NotePipelineCreated();
+        NotePipelineCreated(DriverCacheAnswer.Unknown); // linked without the cache: no answer
         _linkedKeys.TryAdd(key, 0);
         if (gpuThread)
         {
@@ -193,7 +193,7 @@ public sealed unsafe partial class VulkanRenderer
         }
 
         long t0 = FrameLedger.Now();
-        Pipeline optimized = CreatePipeline(job.Key, job.Vs.Module, job.FragmentModule, job.Vs.Bindings, job.Vs.Attributes, job.Topology);
+        Pipeline optimized = CreatePipeline(job.Key, job.Vs.Module, job.FragmentModule, job.Vs.Bindings, job.Vs.Attributes, job.Topology, out _);
         FrameLedger.AddSince(FrameLedger.Cat.BgPipeline, t0);
         if (optimized.Handle == 0)
         {

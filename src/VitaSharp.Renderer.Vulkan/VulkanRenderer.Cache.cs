@@ -49,11 +49,6 @@ public sealed unsafe partial class VulkanRenderer
     /// <summary>Bit 63 of a shader-pack key: set on option records, clear on shader records.</summary>
     private const ulong OptionRecordKeyBit = 1ul << 63;
     private const int OptionRecordSize = 16, ShaderRecordOptionsSize = 16;
-    private const uint VkCacheMagic = 0x43505356; // "VSPC"
-    private const uint VkCacheFormatVersion = 1;
-    private const int VkCacheHeaderSize = 48;
-    /// <summary>Save the driver cache after this many newly compiled pipelines (a killed process keeps most of them).</summary>
-    private const int SaveEveryPipelines = 96;
 
     private readonly object _titleLock = new();
     private string? _titleId;
@@ -72,7 +67,10 @@ public sealed unsafe partial class VulkanRenderer
     private volatile bool _stopPrewarm;
     private readonly object _vkCacheLock = new();
     private bool _vkCacheClosed;
-    private int _newPipelines, _saveQueued;
+    /// <summary>The title's driver cache file and when it is written; null without per-title caches.</summary>
+    private DriverCacheFile? _driverCacheFile;
+    private DriverCacheSaver? _driverCacheSaver;
+    private readonly DriverCacheReport _driverCacheReport = new();
 
     // statistics (GPU thread unless noted)
     private int _statShaderMemHits, _statShaderPackHits, _statShaderMisses, _statPrewarmUsed, _statGpuPipelines;
@@ -216,7 +214,11 @@ public sealed unsafe partial class VulkanRenderer
             string build = _core.Caps.Has(Core.Gpu.GpuQuirk.PipelineCachePerDriverBuild)
                 ? $"_{System.IO.Hashing.XxHash32.HashToUInt32(System.Text.Encoding.UTF8.GetBytes(_core.DriverBuildId)):x8}" : "";
             _vkCachePath = Path.Combine(dir, $"vk_{props.VendorID:x4}_{props.DeviceID:x4}{build}.cache");
-            string vkStatus = LoadVkPipelineCache(_vkCachePath, out long vkBytes);
+            var owner = new DriverCacheOwner(props.VendorID, props.DeviceID, props.DriverVersion, new ReadOnlySpan<byte>(props.PipelineCacheUuid, 16).ToArray());
+            var driverCache = new DriverCacheAccess(this);
+            _driverCacheFile = new DriverCacheFile(_vkCachePath, owner, driverCache);
+            _driverCacheSaver = new DriverCacheSaver(driverCache, write => ThreadPool.UnsafeQueueUserWorkItem(_ => write(), null));
+            string vkStatus = LoadVkPipelineCache(_vkCachePath, owner, out long vkBytes);
 
             // debug shader overrides and draw traces need freshly translated shaders: only the driver cache is used then
             if (ShaderGenerator.DebugOverridesActive || _options.TraceDrawsFrame >= 0)
@@ -226,6 +228,7 @@ public sealed unsafe partial class VulkanRenderer
                 if (ShaderGenerator.NanDraws)
                 {
                     _vkCachePath = null;
+                    _driverCacheSaver = null;
                 }
 
                 return;
@@ -265,10 +268,16 @@ public sealed unsafe partial class VulkanRenderer
                     Name = "Shader rebuild",
                     IsBackground = true,
                 };
+                if (sync)
+                {
+                    _driverCacheSaver.BeginBootLoad();
+                }
+
                 _prewarmThread.Start();
                 if (sync)
                 {
                     _prewarmThread.Join();
+                    _driverCacheSaver.EndBootLoad();
                 }
 
                 return;
@@ -894,10 +903,7 @@ public sealed unsafe partial class VulkanRenderer
         Log.Info($"{head}; prewarmed {_statPrewarmed} pipelines ({_statPrewarmModules} shader modules) in {sw.ElapsedMilliseconds} ms"
             + (shared ? $" (with {_shaderWorkerCount} shader workers)" : "")
             + (failed > 0 ? $", {failed} skipped" : "") + (_statPrewarmStale > 0 ? $", {_statPrewarmStale} stale" : "") + (stopped ? " (stopped early)" : ""));
-        if (!stopped && _statPrewarmed > 0)
-        {
-            ScheduleVkCacheSave();
-        }
+        EndBootWork(stopped, "end of the prewarm");
     }
 
     /// <summary>Recorded pipelines to prewarm: <see cref="PipelineRecipe"/>s, or byte[] version 3 records.</summary>
@@ -1185,9 +1191,17 @@ public sealed unsafe partial class VulkanRenderer
             + (_statRebuildFailed + noProgram > 0 ? $", {_statRebuildFailed + noProgram} unusable" : "") + (_statRebuildStale > 0 ? $", {_statRebuildStale} stale" : "")
             + (stopped ? ", stopped early" : "") + ")";
         Log.Info("[shadercache] " + _rebuildSummary);
+        EndBootWork(stopped, "end of the rebuild");
+    }
+
+    /// <summary>The recorded pipelines are built: logs what the driver cache gave and asks for a write of what was
+    /// missing from it (while the game waits, the end of the wait asks: <see cref="LoadShaderCacheBeforeStart"/>).</summary>
+    private void EndBootWork(bool stopped, string reason)
+    {
+        Log.Info($"[shadercache] {_driverCacheReport.Describe()}");
         if (!stopped)
         {
-            ScheduleVkCacheSave();
+            _driverCacheSaver?.RequestIfNew(reason);
         }
     }
 
@@ -1277,10 +1291,11 @@ public sealed unsafe partial class VulkanRenderer
 
     /// <summary>Merges the saved driver cache into <see cref="_vkPipelineCache"/> after checking that it was written
     /// by the same GPU and driver (Vulkan validates the header too, but some drivers misbehave on foreign blobs).</summary>
-    private string LoadVkPipelineCache(string path, out long bytes)
+    private string LoadVkPipelineCache(string path, DriverCacheOwner owner, out long bytes)
     {
         bytes = 0;
         byte[] file;
+        long start = Stopwatch.GetTimestamp();
         try
         {
             if (!File.Exists(path))
@@ -1294,38 +1309,17 @@ public sealed unsafe partial class VulkanRenderer
         {
             return $"unreadable ({e.Message})";
         }
-        PhysicalDeviceProperties props = _core.Properties;
-        Span<byte> f = file.AsSpan();
-        if (f.Length < VkCacheHeaderSize || BinaryPrimitives.ReadUInt32LittleEndian(f) != VkCacheMagic || BinaryPrimitives.ReadUInt32LittleEndian(f[4..]) != VkCacheFormatVersion)
+        long read = Stopwatch.GetTimestamp();
+        _driverCacheReport.ReadTicks = read - start;
+        string? discarded = DriverCacheFile.WhyDiscarded(file, owner);
+        long checkedAt = Stopwatch.GetTimestamp();
+        _driverCacheReport.CheckTicks = checkedAt - read;
+        if (discarded != null)
         {
-            return "discarded (bad header)";
+            return discarded;
         }
 
-        if (BinaryPrimitives.ReadUInt32LittleEndian(f[8..]) != props.VendorID || BinaryPrimitives.ReadUInt32LittleEndian(f[12..]) != props.DeviceID)
-        {
-            return "discarded (other GPU)";
-        }
-
-        if (BinaryPrimitives.ReadUInt32LittleEndian(f[16..]) != props.DriverVersion || !f.Slice(20, 16).SequenceEqual(new ReadOnlySpan<byte>(props.PipelineCacheUuid, 16)))
-        {
-            return "discarded (driver changed)";
-        }
-
-        int len = BinaryPrimitives.ReadInt32LittleEndian(f[36..]);
-        if (len <= 0 || len != f.Length - VkCacheHeaderSize || XxHash64.HashToUInt64(f[VkCacheHeaderSize..]) != BinaryPrimitives.ReadUInt64LittleEndian(f[40..]))
-        {
-            return "discarded (corrupted)";
-        }
-
-        Span<byte> data = f[VkCacheHeaderSize..];
-        // the driver's own header: length, version ONE, vendor, device, pipeline cache UUID
-        if (data.Length < 32 || BinaryPrimitives.ReadUInt32LittleEndian(data) < 32 || BinaryPrimitives.ReadUInt32LittleEndian(data[4..]) != 1
-            || BinaryPrimitives.ReadUInt32LittleEndian(data[8..]) != props.VendorID || BinaryPrimitives.ReadUInt32LittleEndian(data[12..]) != props.DeviceID
-            || !data.Slice(16, 16).SequenceEqual(new ReadOnlySpan<byte>(props.PipelineCacheUuid, 16)))
-        {
-            return "discarded (driver header mismatch)";
-        }
-
+        Span<byte> data = file.AsSpan(DriverCacheFile.HeaderSize);
         fixed (byte* p = data)
         {
             var ci = new PipelineCacheCreateInfo { SType = StructureType.PipelineCacheCreateInfo, InitialDataSize = (nuint)data.Length, PInitialData = p };
@@ -1341,42 +1335,29 @@ public sealed unsafe partial class VulkanRenderer
                 return $"merge failed ({r})";
             }
         }
+        _driverCacheReport.MergeTicks = Stopwatch.GetTimestamp() - checkedAt;
+        nuint merged = 0;
+        if (_vk.GetPipelineCacheData(_dev, _vkPipelineCache, ref merged, null) == Result.Success)
+        {
+            _driverCacheFile?.Loaded((long)merged);
+        }
+
         bytes = data.Length;
         return "loaded";
     }
 
-    private void NotePipelineCreated()
+    private void NotePipelineCreated(DriverCacheAnswer cacheAnswer) => _driverCacheSaver?.PipelineCreated(cacheAnswer);
+
+    /// <summary>The driver's cache of a renderer, for <see cref="DriverCacheFile"/> and <see cref="DriverCacheSaver"/>.</summary>
+    private sealed class DriverCacheAccess(VulkanRenderer renderer) : IDriverCacheSource, IDriverCacheWriter
     {
-        if (Interlocked.Increment(ref _newPipelines) >= SaveEveryPipelines)
-        {
-            ScheduleVkCacheSave();
-        }
+        public Result Read(ref nuint size, byte* data) => renderer._vk.GetPipelineCacheData(renderer._dev, renderer._vkPipelineCache, ref size, data);
+
+        public void Write(string reason) => renderer.SaveVkPipelineCache(reason);
     }
 
-    private void ScheduleVkCacheSave()
-    {
-        if (_vkCachePath == null || Interlocked.CompareExchange(ref _saveQueued, 1, 0) != 0)
-        {
-            return;
-        }
-
-        ThreadPool.UnsafeQueueUserWorkItem(_ =>
-        {
-            try
-            {
-                SaveVkPipelineCache();
-            }
-            finally
-            {
-                Volatile.Write(ref _saveQueued, 0);
-            }
-        }, null);
-    }
-
-    /// <summary>Writes the driver cache atomically (temp file + rename). Thread-safe; a no-op once closed.</summary>
-    private byte[] _vkCacheSaveBuf = [];
-
-    private void SaveVkPipelineCache()
+    /// <summary>Writes the driver cache. Thread-safe; a no-op once closed.</summary>
+    private void SaveVkPipelineCache(string reason)
     {
         lock (_vkCacheLock)
         {
@@ -1385,80 +1366,18 @@ public sealed unsafe partial class VulkanRenderer
                 return;
             }
 
-            Interlocked.Exchange(ref _newPipelines, 0);
-            try
-            {
-                // the prewarm thread may add pipelines between the size query and the copy: retry on VK_INCOMPLETE
-                // (a truncated blob is not guaranteed to be a valid cache)
-                byte[]? file = null;
-                nuint size = 0;
-                for (int attempt = 0; attempt < 4 && file == null; attempt++)
-                {
-                    size = 0;
-                    if (_vk.GetPipelineCacheData(_dev, _vkPipelineCache, ref size, null) != Result.Success || size == 0 || size > int.MaxValue / 2)
-                    {
-                        return;
-                    }
-
-                    size += size / 8; // headroom for concurrent additions
-                    // reused between saves (guarded by _vkCacheLock): the cache grows to megabytes and is saved repeatedly
-                    if (_vkCacheSaveBuf.Length < VkCacheHeaderSize + (int)size)
-                    {
-                        _vkCacheSaveBuf = new byte[VkCacheHeaderSize + (int)size + (int)size / 4];
-                    }
-
-                    byte[] buf = _vkCacheSaveBuf;
-                    Result r;
-                    fixed (byte* p = &buf[VkCacheHeaderSize])
-                    {
-                        r = _vk.GetPipelineCacheData(_dev, _vkPipelineCache, ref size, p);
-                    }
-
-                    if (r == Result.Success)
-                    {
-                        file = buf;
-                    }
-                    else if (r != Result.Incomplete)
-                    {
-                        return;
-                    }
-                }
-                if (file == null)
-                {
-                    return;
-                }
-
-                PhysicalDeviceProperties props = _core.Properties;
-                Span<byte> f = file.AsSpan();
-                BinaryPrimitives.WriteUInt32LittleEndian(f, VkCacheMagic);
-                BinaryPrimitives.WriteUInt32LittleEndian(f[4..], VkCacheFormatVersion);
-                BinaryPrimitives.WriteUInt32LittleEndian(f[8..], props.VendorID);
-                BinaryPrimitives.WriteUInt32LittleEndian(f[12..], props.DeviceID);
-                BinaryPrimitives.WriteUInt32LittleEndian(f[16..], props.DriverVersion);
-                new ReadOnlySpan<byte>(props.PipelineCacheUuid, 16).CopyTo(f[20..]);
-                Span<byte> data = f.Slice(VkCacheHeaderSize, (int)size);
-                BinaryPrimitives.WriteInt32LittleEndian(f[36..], data.Length);
-                BinaryPrimitives.WriteUInt64LittleEndian(f[40..], XxHash64.HashToUInt64(data));
-                string tmp = _vkCachePath + ".tmp";
-                using (var fs = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None))
-                {
-                    fs.Write(f[..(VkCacheHeaderSize + data.Length)]);
-                    fs.Flush(true);
-                }
-                File.Move(tmp, _vkCachePath, true);
-            }
-            catch (Exception e)
-            {
-                Log.WarnOnce("vkcache-save", $"[shadercache] saving the driver pipeline cache failed: {e.Message}");
-            }
+            _driverCacheFile?.Write(reason);
         }
     }
+
+    /// <summary>What the driver cache gave and its writes so far (session line and F8 report).</summary>
+    private string DriverCacheSummary() => $"{_driverCacheReport.Describe()}; {_driverCacheFile?.Describe() ?? "driver cache not used"}";
 
     /// <summary>Title exit: stop the prewarm, persist the driver cache, close the packs and log the session summary.</summary>
     private void CloseTitleCaches()
     {
         StopPrewarm();
-        SaveVkPipelineCache();
+        SaveVkPipelineCache("end of the session");
         lock (_vkCacheLock)
         {
             _vkCacheClosed = true;
@@ -1476,7 +1395,7 @@ public sealed unsafe partial class VulkanRenderer
                 + $" built-in pipelines on the GPU thread: {_statBuiltinPipelines} ({Ms(_statBuiltinTicks):F1} ms, worst {Ms(_statBuiltinMaxTicks):F1} ms), MSAA load built by the workers {_statMsLoadPrebuilt} ({_statMsLoadPrebuiltUsed} used);"
                 + $" frames stalled >= {HitchMs} ms by shader/pipeline work: {_statHitchFrames}, >= {LongHitchMs} ms: {_statLongHitchFrames}, >= {SevereHitchMs} ms: {_statSevereHitchFrames} (worst {Ms(_statWorstFrameStallTicks):F1} ms);"
                 + $" prefetch: {_statAsyncQueued} shaders queued to {(_shaderWorkers == null ? 0 : _workerBudget.Steady)}-{(_shaderWorkers?.Length ?? 0)} workers ({_statJobsInStall} jobs beyond {_workerBudget.Steady} while the GPU thread waited), {_statAsyncWaited} waited for by the GPU thread; {_statPipelinesPrefetched} pipelines prefetched, {_statPipelineWaits} waited for ({Ms(_statPipelineWaitTicks):F0} ms)"
-                + $"; rebuild: {_rebuildSummary ?? (_rebuildActive ? "still running" : "not needed")}" + PipelineLibraryReport() + ProgramLoadReport() + GpuThreadPredictionReport() + $"; {_workerPipelineTimes.Describe()}; {_shaderPath.Describe()}; {BuiltinShaders.Describe()}");
+                + $"; rebuild: {_rebuildSummary ?? (_rebuildActive ? "still running" : "not needed")}" + PipelineLibraryReport() + ProgramLoadReport() + GpuThreadPredictionReport() + $"; {_workerPipelineTimes.Describe()}; {DriverCacheSummary()}; {_shaderPath.Describe()}; {BuiltinShaders.Describe()}");
         }
 
         if (_titleId != null)

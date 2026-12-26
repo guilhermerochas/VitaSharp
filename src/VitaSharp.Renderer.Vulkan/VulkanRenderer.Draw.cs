@@ -1062,9 +1062,10 @@ public sealed unsafe partial class VulkanRenderer
 
         // the speculative (program-load) pipeline jobs wait meanwhile: they would share the cores with this build
         Interlocked.Increment(ref _gpuThreadBuildingPipeline);
+        DriverCacheAnswer cacheAnswer;
         try
         {
-            p = CreatePipeline(key, vs.Module, fs.Module, vs.Bindings, vs.Attributes, topology);
+            p = CreatePipeline(key, vs.Module, fs.Module, vs.Bindings, vs.Attributes, topology, out cacheAnswer);
         }
         catch
         {
@@ -1095,7 +1096,7 @@ public sealed unsafe partial class VulkanRenderer
         {
             if (_sharedPipelines.TryAdd(key, p))
             {
-                NotePipelineCreated();
+                NotePipelineCreated(cacheAnswer);
             }
             else
             {
@@ -1115,7 +1116,7 @@ public sealed unsafe partial class VulkanRenderer
 
     /// <summary>Builds a graphics pipeline (thread-safe: also used by the prewarm thread).</summary>
     private Pipeline CreatePipeline(in PipelineKey key, ShaderModule vsModule, ShaderModule fsModule,
-        VertexInputBindingDescription[] bindings, VertexInputAttributeDescription[] attributes, PrimitiveTopology topology)
+        VertexInputBindingDescription[] bindings, VertexInputAttributeDescription[] attributes, PrimitiveTopology topology, out DriverCacheAnswer cacheAnswer)
     {
         Pipeline p;
         byte* entry = stackalloc byte[5] { (byte)'m', (byte)'a', (byte)'i', (byte)'n', 0 };
@@ -1227,7 +1228,27 @@ public sealed unsafe partial class VulkanRenderer
                 PDynamicState = &dsi,
                 Layout = _pipelineLayout,
             };
+            // the driver says whether the pipeline came from the title's cache (Vulkan 1.3); it may leave it unanswered
+            var feedback = default(PipelineCreationFeedback);
+            var feedbackInfo = new PipelineCreationFeedbackCreateInfo
+            {
+                SType = StructureType.PipelineCreationFeedbackCreateInfo,
+                PNext = gci.PNext,
+                PPipelineCreationFeedback = &feedback,
+            };
+            if (_core.Properties.ApiVersion >= Vk.Version13)
+            {
+                gci.PNext = &feedbackInfo;
+            }
+
+            long start = System.Diagnostics.Stopwatch.GetTimestamp();
             Result r = _vk.CreateGraphicsPipelines(_dev, _vkPipelineCache, 1, in gci, null, out p);
+            cacheAnswer = DriverCacheAnswers.From(feedback.Flags);
+            if (r == Result.Success)
+            {
+                _driverCacheReport.Record(cacheAnswer, System.Diagnostics.Stopwatch.GetTimestamp() - start);
+            }
+
             if (r != Result.Success)
             {
                 if (r == Result.ErrorDeviceLost)
