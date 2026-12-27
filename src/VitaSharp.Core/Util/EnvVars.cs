@@ -922,6 +922,11 @@ public static class EnvVars
     /// asked for by them freed almost nothing and paused the game for nothing (FIFA 13 on the phone, 26/12/2026: 24
     /// frame-boundary GCs per 30 s of 17-20 ms each, one with 345 KB of gen0 for 3 MB counted; Util/GcPacer.cs).</summary>
     public const string GcPaceGen0 = "VITASHARP_GC_PACE_GEN0";
+    /// <summary>=1 (default on the phone only, PhoneDefaults; 0 turns it off): the PERF allocators line names, by thread
+    /// and type, who allocates outside its sites, from the runtime's allocation samples (GCAllocationTick about every
+    /// 100 KB, through an EventListener; Native AOT only with EventSourceSupport; Util/AllocSamples.cs), with the share of
+    /// large objects. Costs one small event payload per sample.</summary>
+    public const string AllocSamples = "VITASHARP_ALLOC_SAMPLES";
     /// <summary>=&lt;uid&gt;[-&lt;last uid&gt;] (hex): GAPTRACE log lines of those guest threads' slow stretches of guest code
     /// and slow HLE calls, with the host costs in each (JIT, page faults, runtime pauses, lag clock, thread CPU time;
     /// Kernel/GuestThread.GapTrace.cs, docs/notes/debug-mode.md).</summary>

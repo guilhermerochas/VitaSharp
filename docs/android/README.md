@@ -291,6 +291,15 @@ The game process places its hot threads itself (`Platforms/Android/Game/GamePerf
   for ~10 ms of work). The
   `PERF gc window` line then splits the pauses: `at the frame boundary ... ms per GC; on the thread that crossed the
   gen0 budget ... ms per GC`, and says what the frame-boundary ones promoted, the longest and the cores they ran on.
+  `VITASHARP_GC_PACE_GEN0` (on by default on the phone, `0` turns it off) counts only the part of the allocations that
+  went to gen0, as the pacer's own collections measure it: large objects (85 KB and up) do not fill the gen0 budget,
+  and the young GCs they asked for freed almost nothing (FIFA 13's match, 26/12/2026: 24 per 30 s of 17-20 ms each,
+  one with 345 KB of gen0 for 3 MB counted). The `PERF gc window` line says the share in effect.
+- **Who allocates, by thread** (`VITASHARP_ALLOC_SAMPLES`, on by default on the phone, `0` turns it off; Core
+  `Util/AllocSamples.cs`): the `PERF allocators` line ends with `by thread (GC allocation samples ...)`, the threads
+  that allocate by their `PERF thread` names (`host#<id>` when unnamed), KB per frame, their share of large objects and
+  the type with the most bytes, from the runtime's allocation samples (about one per 100 KB; the APK is built with
+  EventSourceSupport for them). The F8 report carries the same line.
 - **ASTC encodes never block the GPU worker: the provisional mode** (default since 28/11/2026,
   `VITASHARP_ASTC_ASYNC=provisional`): before an ASTC upload the renderer probes the levels (memory, disk read-ahead,
   disk index; nothing is encoded). Levels that are in no cache go to the texture transcoder threads (below) and the

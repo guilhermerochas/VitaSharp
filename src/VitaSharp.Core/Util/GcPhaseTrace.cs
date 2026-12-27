@@ -77,6 +77,9 @@ public static class GcPhaseTrace
 
         config.Sort(StringComparer.Ordinal);
         yield return "GC config: " + string.Join(", ", config);
+        yield return AllocSamples.Start()
+            ? $"PERF allocation samples: on ({EnvVars.AllocSamples}): the PERF allocators line names the threads and types that allocate"
+            : $"PERF allocation samples: off ({EnvVars.AllocSamples}=1 turns it on)";
         yield return on
             ? $"PERF gc phases: on ({EnvVars.GcTrace}=1): every blocking GC's suspension, marking and promotion in the periodic reports"
             : $"PERF gc phases: off ({EnvVars.GcTrace}=1 turns it on)";
