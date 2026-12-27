@@ -30,6 +30,34 @@ internal enum DrawStatePart
     Tables,
 }
 
+/// <summary>What <see cref="DrawStage.Uniforms"/> is made of, in the order it runs.</summary>
+internal enum DrawUniformPart
+{
+    /// <summary>The slice of the uniform arena, with entering its access scope.</summary>
+    Arena,
+    /// <summary>The uniform bytes read at the draw call (CopyUniforms of both stages).</summary>
+    Copy,
+    /// <summary>The id of the default uniform buffers' bytes (the uniform reuse), with leaving the arena's scope.</summary>
+    Default,
+}
+
+/// <summary>What <see cref="DrawStage.Command"/> is made of, in the order it runs.</summary>
+internal enum DrawCommandPart
+{
+    /// <summary>The pooled command.</summary>
+    Rent,
+    /// <summary>The programs and the copy of the context's state (DrawState).</summary>
+    State,
+    /// <summary>The uniform buffer addresses, the indices and the visibility test.</summary>
+    Addresses,
+    /// <summary>The vertex and fragment textures.</summary>
+    Textures,
+    /// <summary>The vertex streams.</summary>
+    Streams,
+    /// <summary>A draw of a scene held behind a display release is kept for its kick.</summary>
+    Held,
+}
+
 /// <summary>
 /// Times the steps of one draw call; made by <see cref="DrawStageStats.Begin"/> and passed down by reference. The
 /// default value times nothing.
@@ -59,6 +87,16 @@ internal struct DrawStageTimer
         long now = Stopwatch.GetTimestamp();
         DrawStageStats.AddPart(part, now - _lastPart);
         _lastPart = now;
+    }
+
+    /// <summary>A part of the uniforms stage.</summary>
+    public void EndPart(DrawUniformPart part)
+    {
+    }
+
+    /// <summary>A part of the command stage.</summary>
+    public void EndPart(DrawCommandPart part)
+    {
     }
 
     /// <summary>The time since the previous call (or the start) was <paramref name="stage"/>.</summary>
@@ -120,7 +158,15 @@ internal static class DrawStageStats
     internal static void Add(bool precomputed, DrawStage stage, long ticks) =>
         Interlocked.Add(ref s_counters[(precomputed ? Row : 0) + 2 + (int)stage], ticks);
 
-    internal static void AddPart(DrawStatePart part, long ticks) => Interlocked.Add(ref s_parts[(int)part], ticks);
+    internal static void AddPart(DrawStatePart part, long ticks, bool precomputed = true) => Interlocked.Add(ref s_parts[(int)part], ticks);
+
+    internal static void AddPart(DrawUniformPart part, long ticks, bool precomputed)
+    {
+    }
+
+    internal static void AddPart(DrawCommandPart part, long ticks, bool precomputed)
+    {
+    }
 
     /// <summary>The report's line for the frames since the previous call (<paramref name="frames"/>: presented so far).</summary>
     public static string Line(long frames)

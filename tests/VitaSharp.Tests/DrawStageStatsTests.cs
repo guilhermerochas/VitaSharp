@@ -76,6 +76,53 @@ public sealed class DrawStageStatsTests : IDisposable
         Assert.Contains(Kind("sceGxmDraw", DrawStageStats.Sample, 3000, 0), DrawStageStats.Line(11));
     }
 
+    /// <summary>Fails without the change: the line said the time of a draw call by stage only, not what the state, the
+    /// uniforms and the command stages are made of, for each kind of draw.</summary>
+    [Fact]
+    public void EveryStageSaysItsPartsForEachKindOfDraw()
+    {
+        Draws(precomputed: false, DrawStageStats.Sample);
+        Draws(precomputed: true, DrawStageStats.Sample);
+        foreach (bool precomputed in new[] { false, true })
+        {
+            long unit = Milliseconds(precomputed ? 2 : 1);
+            DrawStageStats.Add(precomputed, DrawStage.State, 10 * unit);
+            DrawStageStats.Add(precomputed, DrawStage.Uniforms, 6 * unit);
+            DrawStageStats.Add(precomputed, DrawStage.Command, 21 * unit);
+            DrawStageStats.AddPart(DrawStatePart.Context, 1 * unit, precomputed);
+            if (precomputed)
+            {
+                DrawStageStats.AddPart(DrawStatePart.Programs, 2 * unit, precomputed);
+            }
+
+            DrawStageStats.AddPart(DrawStatePart.Tables, 3 * unit, precomputed);
+            DrawStageStats.AddPart(DrawUniformPart.Arena, 1 * unit, precomputed);
+            DrawStageStats.AddPart(DrawUniformPart.Copy, 2 * unit, precomputed);
+            DrawStageStats.AddPart(DrawUniformPart.Default, 3 * unit, precomputed);
+            DrawStageStats.AddPart(DrawCommandPart.Rent, 1 * unit, precomputed);
+            DrawStageStats.AddPart(DrawCommandPart.State, 2 * unit, precomputed);
+            DrawStageStats.AddPart(DrawCommandPart.Addresses, 3 * unit, precomputed);
+            DrawStageStats.AddPart(DrawCommandPart.Textures, 4 * unit, precomputed);
+            DrawStageStats.AddPart(DrawCommandPart.Streams, 5 * unit, precomputed);
+            DrawStageStats.AddPart(DrawCommandPart.Held, 6 * unit, precomputed);
+        }
+
+        string line = DrawStageStats.Line(1);
+
+        int calls = DrawStageStats.Sample;
+        Assert.Equal($"PERF draw body (game threads, last 1 frames, timed 1 in {calls}): "
+            + $"sceGxmDraw {calls} calls/frame, {37000.0:F2} us each = {37000.0 * calls / 1000:F3} ms/frame "
+            + $"(us: state {10000.0:F2} [context {1000.0:F2}, tables {3000.0:F2}, checks {6000.0:F2}], "
+            + $"uniforms {6000.0:F2} [arena {1000.0:F2}, copy {2000.0:F2}, default {3000.0:F2}], "
+            + $"command {21000.0:F2} [rent {1000.0:F2}, drawstate {2000.0:F2}, addresses {3000.0:F2}, textures {4000.0:F2}, streams {5000.0:F2}, held {6000.0:F2}], "
+            + $"prefetch {0.0:F2}, queue {0.0:F2}); "
+            + $"sceGxmDrawPrecomputed {calls} calls/frame, {74000.0:F2} us each = {74000.0 * calls / 1000:F3} ms/frame "
+            + $"(us: state {20000.0:F2} [context {2000.0:F2}, programs {4000.0:F2}, tables {6000.0:F2}, checks {8000.0:F2}], "
+            + $"uniforms {12000.0:F2} [arena {2000.0:F2}, copy {4000.0:F2}, default {6000.0:F2}], "
+            + $"command {42000.0:F2} [rent {2000.0:F2}, drawstate {4000.0:F2}, addresses {6000.0:F2}, textures {8000.0:F2}, streams {10000.0:F2}, held {12000.0:F2}], "
+            + $"prefetch {0.0:F2}, queue {0.0:F2})", line);
+    }
+
     /// <summary>Fails without the fix: calls of which none was timed (fewer than one sample) were said to cost 0.00 us.</summary>
     [Fact]
     public void CallsThatWereNotTimedAreNotSaidToBeFree()

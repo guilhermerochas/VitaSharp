@@ -470,6 +470,45 @@ public sealed class GxmGuestBindingsTests : IDisposable
         }
     }
 
+    /// <summary>PERF draw body: real calls of both kinds of draw say the parts of their state, uniforms and command
+    /// stages.</summary>
+    [Fact]
+    public void BothKindsOfDrawTimeThePartsOfTheirStages()
+    {
+        Scene s = Setup();
+        uint ctx = Context();
+        Precomputed p = MakePrecomputed(s);
+        bool enabled = DrawStageStats.Enabled;
+        DrawStageStats.Enabled = true;
+        try
+        {
+            Assert.Equal(0, Call(Gxm, "sceGxmBeginScene", ctx, 0u, s.Rt, 0u, 0u, s.Sync, s.Color, 0u));
+            Invoke(Gxm, "sceGxmSetVertexProgram", ctx, s.Vp);
+            Invoke(Gxm, "sceGxmSetFragmentProgram", ctx, s.Fp);
+            GuestMemory.W32(p.Draw, s.Vp);
+            DrawStageStats.Line(0);
+            for (int draw = 0; draw < 4 * DrawStageStats.Sample; draw++)
+            {
+                Assert.Equal(0, Call(Gxm, "sceGxmDraw", ctx, 0u, 0u, s.Indices, 3u));
+                Assert.Equal(0, Call(Gxm, "sceGxmDrawPrecomputed", ctx, p.Draw));
+            }
+
+            string line = DrawStageStats.Line(1);
+            const string Rest = @"uniforms \S+ \[arena \S+, copy \S+, default \S+\], "
+                + @"command \S+ \[rent \S+, drawstate \S+, addresses \S+, textures \S+, streams \S+, held \S+\], prefetch";
+            Assert.Matches(@"sceGxmDraw 68 calls/frame.*?\(us: state \S+ \[context \S+, tables \S+, checks \S+\], " + Rest, line);
+            Assert.Matches(@"sceGxmDrawPrecomputed 68 calls/frame.*\(us: state \S+ \[context \S+, programs \S+, tables \S+, checks \S+\], " + Rest, line);
+            Assert.Equal(0, Call(Gxm, "sceGxmEndScene", ctx, 0u, 0u));
+            Assert.Equal(0, Call(Gxm, "sceGxmFinish", ctx));
+            _harness.Emu.Gpu.WaitIdle();
+        }
+        finally
+        {
+            DrawStageStats.Enabled = enabled;
+            DrawStageStats.Line(0);
+        }
+    }
+
     /// <summary>Fails without the change: the context's bindings were copied to the scratch arrays of the precomputed states
     /// in every precomputed draw, also when the state replaced them or there was none.</summary>
     [Fact]
