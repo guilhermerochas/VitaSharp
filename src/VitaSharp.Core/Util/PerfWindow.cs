@@ -17,7 +17,7 @@ public sealed class PerfWindow
     /// <summary>One sample: frames presented, GPU nanoseconds, machine CPU time (busy and total, in the platform's
     /// units; -1 when unknown), this process's CPU time and the time it was taken.</summary>
     internal readonly record struct Mark(long Frame, long Timestamp, long GpuNanos, long MachineBusy, long MachineTotal, double ProcessCpuMs,
-        Gpu.GpuWorkerMeter.Snapshot Worker = default);
+        Gpu.GpuWorkerMeter.Snapshot Worker = default, Gpu.GpuWorkerSchedule? Schedule = null);
 
     private Mark? _previous;
 
@@ -49,7 +49,8 @@ public sealed class PerfWindow
         {
         }
 
-        return new Mark(frame, Stopwatch.GetTimestamp(), GpuBusy.Nanos, busy, total, processMs, Gpu.GpuWorkerMeter.Snapshot.Now());
+        return new Mark(frame, Stopwatch.GetTimestamp(), GpuBusy.Nanos, busy, total, processMs, Gpu.GpuWorkerMeter.Snapshot.Now(),
+            Gpu.GpuWorkerSchedule.Read());
     }
 
     /// <summary>The line from two samples (pure, unit-tested). <paramref name="cpus"/>: logical CPUs of the machine.</summary>
@@ -72,6 +73,12 @@ public sealed class PerfWindow
         Gpu.GpuWorkerMeter.Snapshot worker = now.Worker.Since(before.Worker);
         // the GPU worker's host time by kind of command and its own CPU (none counted: a reading without a renderer)
         string workerSplit = worker.IsEmpty || frames <= 0 ? "" : "; " + worker.Describe(frames);
+        // why the worker was off its CPU inside those commands (a sample taken without asking the system has no reading)
+        if (workerSplit.Length > 0 && now.Schedule is { } schedule)
+        {
+            workerSplit += "; " + Gpu.GpuWorkerSchedule.Describe(before.Schedule.GetValueOrDefault(), schedule, worker, frames);
+        }
+
         return string.Format(inv, "PERF window (frames {0}-{1}, {2:F1} s): {3}; {4} of {5} logical CPUs, this process {6:F0}%{7}",
             before.Frame, now.Frame, seconds, gpu, machine, cpus, processPercent, workerSplit);
     }

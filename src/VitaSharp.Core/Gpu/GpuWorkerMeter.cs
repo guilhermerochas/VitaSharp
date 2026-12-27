@@ -108,6 +108,14 @@ public static unsafe partial class GpuWorkerMeter
         return total;
     }
 
+    private static int s_workerTid;
+
+    /// <summary>The kernel's id of the GPU worker thread (the last one started), 0 before there is one.</summary>
+    internal static int WorkerTid => Volatile.Read(ref s_workerTid);
+
+    /// <summary>Called by the GPU worker as it starts, so that <see cref="GpuWorkerSchedule"/> can ask the system about it.</summary>
+    internal static void NoteWorkerThread() => Volatile.Write(ref s_workerTid, NativeThread.CurrentId());
+
     /// <summary>The worker thread's CPU so far (ns), as of its last present.</summary>
     public static long CpuNanos => Interlocked.Read(ref s_cpuNs);
 

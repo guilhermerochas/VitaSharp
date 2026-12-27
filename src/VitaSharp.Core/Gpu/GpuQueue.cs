@@ -1084,6 +1084,7 @@ public sealed partial class GpuQueue : IDisposable
     {
         NativeThread.Register("GPU worker", NativeThread.Role.Gpu);
         HostThreads.Apply(HostThreads.Role.Gpu);
+        GpuWorkerMeter.NoteWorkerThread();
         while (!_stopping)
         {
             GpuCommand? cmd;
