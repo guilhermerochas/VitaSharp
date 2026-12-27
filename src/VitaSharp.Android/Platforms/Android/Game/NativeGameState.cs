@@ -2,6 +2,7 @@ using Android.App;
 using Android.Content;
 using Android.OS;
 using VitaSharp.Core.Util;
+using VitaSharp.Mobile.Core.Performance;
 
 namespace VitaSharp.Android.Game;
 
@@ -16,7 +17,8 @@ namespace VitaSharp.Android.Game;
 /// mode asks the ADPF session for efficient cores and clocks (API 35+ <c>setPreferPowerEfficiency</c>); standard and
 /// performance ask for speed.</item>
 /// <item><b>Thermal headroom</b> (API 30+): logged every 30 s next to the PERF lines (how close the phone is to
-/// throttling: 1.0 = severe throttling), with the thermal status.</item>
+/// throttling: 1.0 = severe throttling), with the thermal status, the battery's temperature and the power source
+/// (<see cref="ThermalLine"/>).</item>
 /// </list>
 /// The game state and the battery-mode wish need <c>VITASHARP_ANDROID_GAME_STATE=1</c> (A/B; the mode and the thermal
 /// line are always logged). Best effort: a failing call is logged once and ignored.
@@ -25,6 +27,8 @@ public sealed class NativeGameState
 {
     readonly GameManager? _games;
     readonly PowerManager? _power;
+    readonly Context _context;
+    bool _batteryFailed;
     int _mode = -1;
     int _loading = -1;
     float _headroom = float.NaN;
@@ -34,6 +38,7 @@ public sealed class NativeGameState
 
     public NativeGameState(Context context)
     {
+        _context = context;
         if (OperatingSystem.IsAndroidVersionAtLeast(31))
             _games = context.GetSystemService(Context.GameService) as GameManager;
         _power = context.GetSystemService(Context.PowerService) as PowerManager;
@@ -125,15 +130,48 @@ public sealed class NativeGameState
         }
     }
 
-    /// <summary>One line with the thermal status, the last headroom read (<see cref="ReadHeadroom"/>, 15 s before) and
-    /// the one forecast for 10 s from now.</summary>
+    /// <summary>One line with the thermal status, the last headroom read (<see cref="ReadHeadroom"/>, 15 s before), the
+    /// one forecast for 10 s from now, and the battery's temperature and power source of now.</summary>
     public void LogThermal()
     {
         if (_power == null || !OperatingSystem.IsAndroidVersionAtLeast(30))
             return;
         float soon = _power.GetThermalHeadroom(10);
-        Log.Info($"PERF thermal: status {_power.CurrentThermalStatus}, headroom {Fmt(_headroom)} 15 s ago, {Fmt(soon)} in 10 s (1.0 = severe throttling)");
+        ReadBattery(out int? temperature, out int? plugged);
+        Log.Info(ThermalLine.Format(_power.CurrentThermalStatus.ToString(), _headroom, soon, temperature, plugged));
     }
 
-    static string Fmt(float v) => float.IsNaN(v) ? "n/a" : v.ToString("F2", System.Globalization.CultureInfo.InvariantCulture);
+    // the sticky battery broadcast: no receiver is registered and no permission is needed
+    void ReadBattery(out int? temperatureTenths, out int? plugged)
+    {
+        temperatureTenths = null;
+        plugged = null;
+        try
+        {
+            using var filter = new IntentFilter(Intent.ActionBatteryChanged);
+            using Intent? battery = _context.RegisterReceiver(null, filter);
+            if (battery == null)
+            {
+                return;
+            }
+
+            if (battery.HasExtra(BatteryManager.ExtraTemperature))
+            {
+                temperatureTenths = battery.GetIntExtra(BatteryManager.ExtraTemperature, 0);
+            }
+
+            if (battery.HasExtra(BatteryManager.ExtraPlugged))
+            {
+                plugged = battery.GetIntExtra(BatteryManager.ExtraPlugged, 0);
+            }
+        }
+        catch (Java.Lang.RuntimeException e)
+        {
+            if (!_batteryFailed)
+            {
+                _batteryFailed = true;
+                Log.Warn($"Battery state not read: {e.Message}");
+            }
+        }
+    }
 }

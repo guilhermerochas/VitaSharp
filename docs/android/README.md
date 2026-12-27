@@ -451,7 +451,9 @@ The decisions are in `VitaSharp.Mobile.Core/Performance` (`PowerSavingNotice`, `
 - **Log and F8**: `PERF limits:` (every 30 s in the log, and in `context.txt`) has each signal, how long each
   limit was in force in this game and the notices shown;
   `PERF clocks` (with every report and in `context.txt`) has the highest and average clock each group of cores reached,
-  its ceiling with the time of the last change, and the thermal headroom. Some systems do not let an app read the allowed
+  its ceiling with the time of the last change, and the thermal headroom;
+  `PERF thermal:` (every 30 s) has the thermal status, the headroom, and the battery's temperature and power source
+  (`battery 37.4 C charging usb`, or `not charging`; `battery unknown` when the phone does not tell). Some systems do not let an app read the allowed
   clock: `PERF limits` then says what the busy fast cores reach ("reach", or "allowed unknown" before it is known). That
   value does not show the message, because a light scene can look like a limit;
   `Battery saver notice shown: ...` is in `app.log`.
