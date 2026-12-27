@@ -57,9 +57,9 @@ public sealed unsafe partial class NativeJitTests
             Segments = { [0] = new SegmentInfo(CodeBase, 0x8100_0000, 0x1000) },
         };
 
-        public PartsSession(string directory)
+        public PartsSession(string directory, CodeStore? store = null)
         {
-            Store = new CodeStore(directory, Cache, s_partsKey);
+            Store = store ?? new CodeStore(directory, Cache, s_partsKey);
             Store.Open(Module);
         }
 
@@ -385,6 +385,108 @@ public sealed unsafe partial class NativeJitTests
             Assert.False(second.Has(CodeBase));
         });
     }
+
+    /// <summary>A file of another build, processor or format can never be used again: it goes when its module is loaded, not
+    /// when the module has a new file (the app may be killed before). Other options may come back and a damaged file may be
+    /// a read that failed: those stay.</summary>
+    [Theory]
+    [InlineData(CodeStoreFileState.Build, true)]
+    [InlineData(CodeStoreFileState.Processor, true)]
+    [InlineData(CodeStoreFileState.Format, true)]
+    [InlineData(CodeStoreFileState.Options, false)]
+    [InlineData(CodeStoreFileState.Damaged, false)]
+    [InlineData(CodeStoreFileState.Valid, false)]
+    public void AFileThatCanNeverBeUsedAgainGoesWhenItsModuleIsLoaded(CodeStoreFileState state, bool goes)
+    {
+        WithStore(directory =>
+        {
+            WriteReturns(1);
+            using (var first = new PartsSession(directory))
+            {
+                first.Keep(CodeBase);
+                first.Store.Save(final: true);
+            }
+
+            string path = Assert.Single(StoreFiles(directory));
+            if (state is CodeStoreFileState.Format or CodeStoreFileState.Damaged)
+            {
+                byte[] bytes = File.ReadAllBytes(path);
+                bytes[state == CodeStoreFileState.Format ? 4 : 50] ^= 0x10; // the version; a byte under the header's hash
+                File.WriteAllBytes(path, bytes);
+            }
+
+            CodeStoreKey key = state switch
+            {
+                CodeStoreFileState.Build => s_partsKey with { Build = 1 },
+                CodeStoreFileState.Processor => s_partsKey with { Processor = 1 },
+                CodeStoreFileState.Options => s_partsKey with { Options = 1 },
+                _ => s_partsKey,
+            };
+            var cache = new BlockCache();
+            using var store = new CodeStore(directory, cache, key);
+            using var session = new PartsSession(directory, store);
+            Assert.Equal(!goes, File.Exists(path));
+            Assert.Contains("; folder: ", CodeStore.Text());
+            Assert.Contains($"{(goes ? 0 : 1)} files, ", CodeStore.Text());
+        });
+    }
+
+    /// <summary>A save holds the folder to the store's own limit, the files used longest ago first.</summary>
+    [Fact]
+    public void ASaveHoldsTheFolderToTheLimitAskedFor()
+    {
+        WithStore(directory =>
+        {
+            WriteReturns(1);
+            Directory.CreateDirectory(directory);
+            string old = Path.Combine(directory, "other" + CodeStoreFile.Extension);
+            File.WriteAllBytes(old, new byte[1000]);
+            File.SetLastWriteTimeUtc(old, new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc));
+            using (var roomy = new PartsSession(directory))
+            {
+                roomy.Keep(CodeBase);
+                roomy.Store.Save(final: true);
+                Assert.True(File.Exists(old)); // 1000 bytes are far below the default
+            }
+
+            foreach (string path in StoreFiles(directory).Where(path => path != old))
+            {
+                File.Delete(path);
+            }
+
+            using var tight = new PartsSession(directory);
+            tight.Store.AskedFolderBytes = 500;
+            tight.Keep(CodeBase);
+            tight.Store.Save(final: true);
+            Assert.False(File.Exists(old));
+            Assert.Single(StoreFiles(directory)); // never the module that is being written
+        });
+    }
+
+    [Theory]
+    [InlineData(null, true, 1024)]
+    [InlineData(null, false, 256)]
+    [InlineData("", true, 1024)]
+    [InlineData("x", true, 1024)]
+    [InlineData("0", false, 256)]
+    [InlineData("-5", false, 256)]
+    [InlineData("512", true, 512)]
+    [InlineData("100", true, 100)]
+    [InlineData("2048", false, 2048)]
+    public void TheFoldersLimitIsLargerOnThePhone(string? value, bool phone, long megabytes) =>
+        Assert.Equal(megabytes << 20, CodeStore.FolderLimitFrom(value, phone));
+
+    /// <summary>Past 256 MB the folder grows only while 2 GB stay free.</summary>
+    [Theory]
+    [InlineData(1024, 200, 100_000, 1024)]
+    [InlineData(1024, 200, 2048, 256)]
+    [InlineData(1024, 200, 0, 256)]
+    [InlineData(1024, 300, 2548, 800)]
+    [InlineData(1024, 900, 1948, 800)]
+    [InlineData(256, 200, 0, 256)]
+    [InlineData(100, 200, 0, 100)]
+    public void TheFolderDoesNotGrowOnAFullStorage(long asked, long folder, long free, long limit) =>
+        Assert.Equal(limit << 20, CodeStore.FolderLimit(asked << 20, folder << 20, free << 20));
 
     /// <summary>Every switch that changes the generated code, or which backend ends up with a block, changes the files' key.</summary>
     [Fact]

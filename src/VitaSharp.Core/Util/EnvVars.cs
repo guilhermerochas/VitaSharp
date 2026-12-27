@@ -431,6 +431,9 @@ public static class EnvVars
     /// <summary>1 (default on the phone, PhoneDefaults; 0: off): ARM64 backend keeps the translated code of the blocks a session ran in the app's own
     /// folder and the next session installs it instead of translating them again (Cpu/CodeStore.cs).</summary>
     public const string JitCodeStore = "VITASHARP_JIT_CODE_STORE";
+    /// <summary>=&lt;MB&gt; the most the folder of <see cref="JitCodeStore"/> holds; the files used longest ago go first. Default: 1024 on the
+    /// phone, 256 elsewhere. Past 256 MB the folder grows only while the storage keeps 2 GB free (Cpu/CodeStore.cs).</summary>
+    public const string JitCodeStoreMb = "VITASHARP_JIT_CODE_STORE_MB";
     /// <summary>1 (A/B; default: off): ARM64 blocks of a title with a data abort handler, whose aborts come through host
     /// faults, mark the pages of several stores through one base register once, after the last of them, and their fault
     /// exits mark the stores made by then (Arm64Emitter.GroupFaultMarks).</summary>

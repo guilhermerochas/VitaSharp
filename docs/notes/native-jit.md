@@ -189,12 +189,16 @@ one `.vsjn` file per module image and load address, in `<internal>/cache/codesto
   they first ran, in files of at most 8 MB one after the other, and does not touch the others (a phone ends the app without
   the process's end). Unloading a module adds one on the guest's thread, with all that is new, and waits for one file of a
   save at most. The end of the process writes the rest and, with 8 files or more than 192 MB, joins them in one. Each is
-  written to a temporary name and then renamed. Limits: 192 MB per module (the blocks that ran first stay), 256 MB for the
-  folder (the files used longest ago go first).
+  written to a temporary name and then renamed. Limits: 192 MB per module (the blocks that ran first stay); for the
+  folder, 1024 MB on the phone and 256 MB elsewhere (`VITASHARP_JIT_CODE_STORE_MB`; the files used longest ago go first).
+  Past 256 MB the folder grows only while the storage keeps 2 GB free (`CodeStore.FolderLimit`).
+- **Refused files**: one of another build, processor or format is deleted when its module is loaded (it can never be used
+  again and counted against the limit); one of other options or a damaged one goes when the module has a new file.
 - **Reading**: a block is read when it is prepared. When a module is loaded its files are read once from begin to end in the
   background, so that those reads find them in the system's file cache: up to the files' size, memory that the system takes
   back when it is short of it. The process keeps only the index (32 bytes per block).
-- **Log and F8**: "code store:" in the CPU backend report (installed, translated and why, ms, MB, read ahead) and the key in "PERF measure
+- **Log and F8**: "code store:" in the CPU backend report (installed, translated and why, ms, MB, read ahead,
+  and the folder's files and MB of the limit; each refused file has a line with its KB and days since its last use) and the key in "PERF measure
   keys".
 
 ## The blocks of a save state translated during its load (2026-12-17, `VITASHARP_STATE_WARMUP`, off by default)

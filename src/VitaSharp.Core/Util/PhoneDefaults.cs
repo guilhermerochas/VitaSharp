@@ -7,7 +7,8 @@ namespace VitaSharp.Core.Util;
 /// <see cref="EnvVars.JitCodeStore"/>, <see cref="EnvVars.GcPace"/> and <see cref="EnvVars.PresentThread"/>; and
 /// <see cref="EnvVars.SchedMinHold"/>, for the voices (17/12/2026), <see cref="EnvVars.PresentPrerotate"/> and
 /// <see cref="EnvVars.AndroidSurfaceSize"/> ("game", SurfaceBufferSize.Asked), measured in matches (26/12/2026).
-/// A variable that is set wins, so either side can still be compared in one build.
+/// A variable that is set wins, so either side can still be compared in one build. The code store's folder also has a larger
+/// default limit on the phone (<see cref="EnvVars.JitCodeStoreMb"/>).
 /// </summary>
 public static class PhoneDefaults
 {

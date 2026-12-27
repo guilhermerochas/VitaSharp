@@ -35,8 +35,16 @@ public sealed class CodeStore : IDisposable
     /// game's files had 65 MB and one session translated 119 MB more; the rest of the folder is for the other titles.</summary>
     public const long MaxFileBytes = 192L << 20;
 
-    /// <summary>The most the folder holds: the files used longest ago go first.</summary>
+    /// <summary>The most the folder holds unless <see cref="EnvVars.JitCodeStoreMb"/> says otherwise: the files used longest
+    /// ago go first. The phone's default is <see cref="PhoneMaxFolderBytes"/>.</summary>
     public const long MaxFolderBytes = 256L << 20;
+
+    /// <summary>The phone's default: a football game's files have 119-124 MB, so <see cref="MaxFolderBytes"/> held two games
+    /// of that size and the third one put the oldest out, whose next session translated everything again.</summary>
+    public const long PhoneMaxFolderBytes = 1L << 30;
+
+    /// <summary>The folder grows past <see cref="MaxFolderBytes"/> only while the storage keeps this much free.</summary>
+    public const long MinFreeBytes = 2L << 30;
 
     /// <summary>The most one session keeps in its temporary file.</summary>
     private const long MaxJournalBytes = 256L << 20;
@@ -86,7 +94,7 @@ public sealed class CodeStore : IDisposable
         /// <summary>The number of the next file.</summary>
         public uint NextPart { get; set; }
 
-        /// <summary>Files that cannot be used (another build, other options, damaged): deleted once there is a new one.</summary>
+        /// <summary>Files that cannot be used now (other options, damaged): deleted once there is a new one.</summary>
         public List<string> Unusable { get; } = [];
 
         private StoredPart[] _parts = [];
@@ -111,6 +119,10 @@ public sealed class CodeStore : IDisposable
             return false;
         }
     }
+
+    private static readonly long s_askedFolderBytes =
+        FolderLimitFrom(Environment.GetEnvironmentVariable(EnvVars.JitCodeStoreMb), OperatingSystem.IsAndroid());
+    private static string? s_folder; // the newest store's, for the report
 
     private static readonly Lock s_leftoversLock = new();
     private static readonly HashSet<string> s_cleanedFolders = [];
@@ -151,6 +163,59 @@ public sealed class CodeStore : IDisposable
         _code = code;
         _makeKey = key is { } given ? () => given : static () => KeyOf(NativeRuntime.Instance.Arm64Stubs);
         DeleteLeftovers(directory);
+        Volatile.Write(ref s_folder, directory);
+    }
+
+    /// <summary>The folder's limit as asked for (tests: less).</summary>
+    internal long AskedFolderBytes { get; set; } = s_askedFolderBytes;
+
+    /// <summary><see cref="EnvVars.JitCodeStoreMb"/> in bytes; unset or not a number of MB from 1 on:
+    /// <see cref="PhoneMaxFolderBytes"/> where <paramref name="phone"/>, else <see cref="MaxFolderBytes"/>.</summary>
+    internal static long FolderLimitFrom(string? value, bool phone)
+    {
+        if (long.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out long megabytes) && megabytes is > 0 and <= 1 << 20)
+        {
+            return megabytes << 20;
+        }
+
+        return phone ? PhoneMaxFolderBytes : MaxFolderBytes;
+    }
+
+    /// <summary>The limit in force: <paramref name="asked"/>, but past <see cref="MaxFolderBytes"/> no more than what leaves
+    /// <see cref="MinFreeBytes"/> free on a storage with <paramref name="freeBytes"/> free and a folder of
+    /// <paramref name="folderBytes"/>.</summary>
+    internal static long FolderLimit(long asked, long folderBytes, long freeBytes)
+    {
+        if (asked <= MaxFolderBytes)
+        {
+            return asked;
+        }
+
+        return Math.Clamp(folderBytes + Math.Min(freeBytes, long.MaxValue / 2) - MinFreeBytes, MaxFolderBytes, asked);
+    }
+
+    /// <summary>The store's files in <paramref name="directory"/>: how many, their bytes and the limit in force.</summary>
+    private static (int Files, long Bytes, long Limit) Measure(string directory, long asked)
+    {
+        int count = 0;
+        long bytes = 0;
+        foreach (FileInfo file in new DirectoryInfo(directory).EnumerateFiles("*" + CodeStoreFile.Extension))
+        {
+            count++;
+            bytes += file.Length;
+        }
+
+        long free = 0; // unknown: the folder does not grow past the old limit
+        try
+        {
+            free = (long)Math.Min(HostDisk.Of(directory).Free, long.MaxValue);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            Log.WarnOnce("code-store-space", $"Code store: the free space cannot be read: {e.GetType().Name}");
+        }
+
+        return (count, bytes, FolderLimit(asked, bytes, free));
     }
 
     /// <summary>The store of a process, or null: switched off, no folder, or a host whose code is not kept.</summary>
@@ -318,8 +383,7 @@ public sealed class CodeStore : IDisposable
             Interlocked.Increment(ref s_files[(int)state]);
             if (file == null)
             {
-                stored.Unusable.Add(path);
-                Log.Info($"Code store: a file of {stored.Module.ImageHash:x16} is not used ({state}): its code is translated again");
+                Refuse(stored, path, state);
                 continue;
             }
 
@@ -337,6 +401,35 @@ public sealed class CodeStore : IDisposable
                 Interlocked.Increment(ref s_otherAddress);
             }
         }
+    }
+
+    /// <summary>A file that was not opened. One of another build, processor or format can never be used again and is deleted
+    /// now: waiting for a new file of its module kept it for good where the module translates little or the app is killed,
+    /// and it counted against the folder's limit. Other options may come back, and a damaged one may be a read that failed:
+    /// those go when there is a new file.</summary>
+    private static void Refuse(StoredModule stored, string path, CodeStoreFileState state)
+    {
+        long kilobytes = 0;
+        long days = 0;
+        try
+        {
+            var info = new FileInfo(path);
+            kilobytes = (info.Length + 1023) / 1024;
+            days = Math.Max(0, (long)(DateTime.UtcNow - info.LastWriteTimeUtc).TotalDays);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            // only the line's numbers are lost
+        }
+
+        bool deleted = state is CodeStoreFileState.Build or CodeStoreFileState.Processor or CodeStoreFileState.Format && DeleteFile(path);
+        if (!deleted)
+        {
+            stored.Unusable.Add(path);
+        }
+
+        Log.Info($"Code store: a file of {stored.Module.ImageHash:x16} is not used ({state}, {kilobytes} KB, last used {days} days ago): "
+            + $"{(deleted ? "deleted, " : "")}its code is translated again");
     }
 
     /// <summary>The time of the file's last use, for <see cref="LimitFolder"/>.</summary>
@@ -810,9 +903,13 @@ public sealed class CodeStore : IDisposable
                 }
             }
 
-            module.Unusable.ForEach(DeleteFile);
+            foreach (string unusable in module.Unusable)
+            {
+                DeleteFile(unusable);
+            }
+
             module.Unusable.Clear();
-            LimitFolder(_directory, MaxFolderBytes, PrefixOf(module));
+            LimitFolder(_directory, Measure(_directory, AskedFolderBytes).Limit, PrefixOf(module));
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
@@ -851,15 +948,16 @@ public sealed class CodeStore : IDisposable
         return all;
     }
 
-    private static void DeleteFile(string path)
+    private static bool DeleteFile(string path)
     {
         try
         {
             File.Delete(path);
+            return true;
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
-            // another process has it open: it goes with the next join or with LimitFolder
+            return false; // another process has it open: it goes with the next join or with LimitFolder
         }
     }
 
@@ -993,11 +1091,30 @@ public sealed class CodeStore : IDisposable
         text.Append(CultureInfo.InvariantCulture, $"{s_refused[(int)Refusal.Dependency]} other code after them, {s_refused[(int)Refusal.Rewritten]} rewritten meanwhile, {s_refused[(int)Refusal.Damaged]} damaged; ");
         text.Append(CultureInfo.InvariantCulture, $"{s_kept} translated blocks kept ({s_keptBytes / Mb:F1} MB), {s_changedMeanwhile} not kept (guest code changed meanwhile); ");
         text.Append(CultureInfo.InvariantCulture, $"{s_writes} files written: {s_writtenBlocks} blocks, {s_writtenBytes / Mb:F1} MB, {s_writeTicks / perMs:F0} ms (slowest {s_slowestWrite / perMs:F0} ms)");
+        AppendFolder(text);
         if (BuildIdentity() == 0)
         {
             text.Append("; off: this build has no identity");
         }
 
         return text.ToString();
+    }
+
+    private static void AppendFolder(StringBuilder text)
+    {
+        if (Volatile.Read(ref s_folder) is not { } folder || !Directory.Exists(folder))
+        {
+            return;
+        }
+
+        try
+        {
+            (int files, long bytes, long limit) = Measure(folder, s_askedFolderBytes);
+            text.Append(CultureInfo.InvariantCulture, $"; folder: {files} files, {bytes / (1024.0 * 1024):F1} MB of {limit >> 20} MB");
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            // a file went while it was counted: the next report has the numbers
+        }
     }
 }
