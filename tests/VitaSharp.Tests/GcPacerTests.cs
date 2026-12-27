@@ -18,12 +18,98 @@ public sealed class GcPacerTests : IDisposable
     {
         GcPacer.Configure(0);
         GcPacer.MinIntervalMs = 0;
+        GcPacer.Gen0Only = false;
     }
 
     public void Dispose()
     {
         GcPacer.Configure(0);
         GcPacer.MinIntervalMs = _interval;
+        GcPacer.Gen0Only = false;
+    }
+
+    /// <summary>FIFA 13's match on the phone (26/12/2026): 24 frame-boundary GCs per 30 s of 17-20 ms each, one with
+    /// 345 KB of gen0 for the 3 MB counted; the rest were large objects, which a young collection does not free. With
+    /// VITASHARP_GC_PACE_GEN0 the first paced collection measures the gen0 share of the count and the next ones wait for
+    /// the gen0 part alone to reach the threshold: a stream of large objects no longer sets one off at every present.</summary>
+    [Fact]
+    public void AStreamOfLargeObjectsNoLongerSetsOffAYoungCollectionAtEveryPresent()
+    {
+        GcPacer.Gen0Only = true;
+        GcPacer.Configure(256);
+        const int Rounds = 100;
+        int before = GcPacer.PacedCollections;
+        for (int round = 0; round < Rounds; round++)
+        {
+            GcPacer.OnPresent();
+            GC.KeepAlive(new byte[512 * 1024]);
+            Churn(8 * 1024);
+            GcPacer.OnPresent();
+            int requested = GcPacer.PacedCollections;
+            SpinWait.SpinUntil(() => GcPacer.PacedCollections > requested, TimeSpan.FromMilliseconds(20));
+        }
+
+        int paced = GcPacer.PacedCollections - before;
+        Assert.True(paced >= 1, "the first request still runs: the share is unknown until a collection measured it");
+        Assert.True(paced <= Rounds / 3, $"{paced} frame-boundary GCs in {Rounds} presents of mostly large objects");
+        Assert.InRange(GcPacer.Gen0SharePermille, GcPacer.LeastShare, GcPacer.FullShare / 2);
+    }
+
+    /// <summary>The other side, which must not change: with only small objects the share stays whole and the pacer asks
+    /// as before, at the threshold.</summary>
+    [Fact]
+    public void SmallObjectsKeepTheWholeCountWithTheGen0Share()
+    {
+        GcPacer.Gen0Only = true;
+        GcPacer.Configure(256);
+        int before = GcPacer.PacedCollections;
+        for (int round = 0; round < 20; round++)
+        {
+            GcPacer.OnPresent();
+            Churn(512 * 1024);
+            GcPacer.OnPresent();
+            int requested = GcPacer.PacedCollections;
+            SpinWait.SpinUntil(() => GcPacer.PacedCollections > requested, TimeSpan.FromSeconds(2));
+        }
+
+        Assert.True(GcPacer.PacedCollections - before >= 10, $"{GcPacer.PacedCollections - before} frame-boundary GCs for 20 presents past the threshold");
+        Assert.True(GcPacer.Gen0SharePermille >= GcPacer.FullShare / 2, $"share {GcPacer.Gen0SharePermille}");
+    }
+
+    [Theory]
+    [InlineData(3_000_000, 1000, 3_000_000)]
+    [InlineData(3_000_000, 100, 300_000)]
+    [InlineData(3_145_728, 115, 361_758)]
+    [InlineData(long.MaxValue / 2, 1000, long.MaxValue / 2)]
+    public void TheGen0PartIsTheCountTimesTheShare(long counted, int share, long expected)
+    {
+        Assert.Equal(expected, GcPacer.Gen0Part(counted, share));
+    }
+
+    [Theory]
+    [InlineData(345 * 1024, 3072 * 1024, 112)] // the FIFA line: 345 KB of gen0 for 3 MB counted
+    [InlineData(3769 * 1024, 3072 * 1024, 1000)] // more gen0 than counted (allocation contexts): whole
+    [InlineData(0, 3072 * 1024, 50)] // nothing in gen0: the least share, never zero
+    [InlineData(1024, 0, 1000)] // nothing counted: whole
+    public void TheShareIsTheGen0SizeOverTheCount(long gen0Before, long counted, int expected)
+    {
+        Assert.Equal(expected, GcPacer.MeasuredShare(gen0Before, counted));
+    }
+
+    [Theory]
+    [InlineData(9, 8, 3, 3, true)] // a young GC that was not the pacer's: the budget ran out first
+    [InlineData(8, 8, 3, 3, false)] // the pacer's own
+    [InlineData(9, 8, 3, 4, false)] // a full GC (large objects' budget): says nothing of gen0
+    public void OnlyAYoungCollectionOfTheBudgetGivesTheWholeCountBack(int gen0Now, int gen0AfterPaced, int gen2Before, int gen2Now, bool expected)
+    {
+        Assert.Equal(expected, GcPacer.BudgetRanOutFirst(gen0Now, gen0AfterPaced, gen2Before, gen2Now));
+    }
+
+    [Fact]
+    public void TheGcWindowSaysTheGen0ShareOnlyWithTheSwitch()
+    {
+        Assert.Equal(", 11.2% of the bytes counted went to gen0 (VITASHARP_GC_PACE_GEN0)", GcPacer.ShareDetail(true, 112));
+        Assert.Equal("", GcPacer.ShareDetail(false, 112));
     }
 
     [Fact]
@@ -126,6 +212,17 @@ public sealed class GcPacerTests : IDisposable
 
         Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - allocatedBefore);
         Assert.Equal(before, GcPacer.PacedCollections);
+
+        // the same with the gen0 share (VITASHARP_GC_PACE_GEN0): still two counters and a field per present
+        GcPacer.Gen0Only = true;
+        GcPacer.OnPresent();
+        allocatedBefore = GC.GetAllocatedBytesForCurrentThread();
+        for (int i = 0; i < 1000; i++)
+        {
+            GcPacer.OnPresent();
+        }
+
+        Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - allocatedBefore);
     }
 
     [Fact]

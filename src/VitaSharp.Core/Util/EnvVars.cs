@@ -916,6 +916,12 @@ public static class EnvVars
     /// crosses the budget (a nice-10 precompile thread or a guest thread on a slow core; Util/GcPacer.cs). The PERF gc
     /// window line splits these collections' pauses from the others.</summary>
     public const string GcPace = "VITASHARP_GC_PACE";
+    /// <summary>=1 (default on the phone only, PhoneDefaults; 0 turns it off): the frame-boundary collections of
+    /// <see cref="GcPace"/> count only the part of the allocated bytes that went to gen0, as their own collections
+    /// measured it (gen0 size before / bytes counted); large objects do not fill the gen0 budget, and a young collection
+    /// asked for by them freed almost nothing and paused the game for nothing (FIFA 13 on the phone, 26/12/2026: 24
+    /// frame-boundary GCs per 30 s of 17-20 ms each, one with 345 KB of gen0 for 3 MB counted; Util/GcPacer.cs).</summary>
+    public const string GcPaceGen0 = "VITASHARP_GC_PACE_GEN0";
     /// <summary>=&lt;uid&gt;[-&lt;last uid&gt;] (hex): GAPTRACE log lines of those guest threads' slow stretches of guest code
     /// and slow HLE calls, with the host costs in each (JIT, page faults, runtime pauses, lag clock, thread CPU time;
     /// Kernel/GuestThread.GapTrace.cs, docs/notes/debug-mode.md).</summary>

@@ -23,6 +23,11 @@ namespace VitaSharp.Core.Util;
 /// e.g. 3072. The PERF gc window line splits the pauses of these collections from the others.
 /// The count includes large objects, which do not use up the gen0 budget: while a title loads, hundreds of MB of them
 /// would ask for a collection at every present, so two requests are at least <see cref="MinIntervalMs"/> apart.
+/// With <see cref="EnvVars.GcPaceGen0"/> (on by default on the phone) only the part of the count that went to gen0
+/// counts: each paced collection measures it (gen0 size before / bytes counted since the previous young collection), and
+/// a young collection the gen0 budget set off before the pacer (its estimate too low) gives the whole count back. In
+/// FIFA 13's match (26/12/2026) 24 paced GCs per 30 s paused 17-20 ms each, one of them with 345 KB of gen0 for 3 MB
+/// counted: the rest were large objects, which a young collection does not free.
 /// </summary>
 public static class GcPacer
 {
@@ -41,12 +46,45 @@ public static class GcPacer
     private static int s_lastPacedThreadId;
     private static long s_lastRequestMs = long.MinValue / 2;
     private static int s_gen0AtRequest;
+    private static long s_countedAtRequest;
+    private static int s_gen2AtLastGen0 = -1;
+    private static int s_gen0AfterPaced = -1;
+    private static int s_gen0SharePermille = FullShare;
+    private static int s_gen0OnlyState = -1;
 
     // since the previous PERF gc window line
     private static int s_windowCollections;
     private static long s_windowPromotedBytes;
     private static long s_windowLongestTicks;
     private static ulong s_windowCores;
+
+    /// <summary>All the counted bytes are gen0's (per mille): the share before any measure, and with the switch off.</summary>
+    internal const int FullShare = 1000;
+
+    /// <summary>The least share kept (per mille): the count still asks for a collection once the gen0 part alone would
+    /// have filled the threshold twenty times over.</summary>
+    internal const int LeastShare = 50;
+
+    /// <summary>The share of the counted bytes that went to gen0 in effect (per mille; <see cref="FullShare"/> with
+    /// <see cref="EnvVars.GcPaceGen0"/> off).</summary>
+    public static int Gen0SharePermille => FullShare; // old behaviour: the whole count (the fix reads the share)
+
+    /// <summary>Whether the count keeps only the gen0 part (<see cref="EnvVars.GcPaceGen0"/>; tests set it).</summary>
+    internal static bool Gen0Only
+    {
+        get
+        {
+            int state = Volatile.Read(ref s_gen0OnlyState);
+            if (state < 0)
+            {
+                state = PhoneDefaults.On(EnvVars.GcPaceGen0) ? 1 : 0;
+                Volatile.Write(ref s_gen0OnlyState, state);
+            }
+
+            return state == 1;
+        }
+        set => Volatile.Write(ref s_gen0OnlyState, value ? 1 : 0);
+    }
 
     /// <summary>The shortest time between two requests (tests change it).</summary>
     internal static long MinIntervalMs { get; set; } = 500;
@@ -72,7 +110,30 @@ public static class GcPacer
         Interlocked.Exchange(ref s_thresholdBytes, Math.Max(0, thresholdKb) * 1024);
         Volatile.Write(ref s_lastGen0, -1);
         Interlocked.Exchange(ref s_lastRequestMs, long.MinValue / 2);
+        Volatile.Write(ref s_gen0SharePermille, FullShare);
     }
+
+    /// <summary>The bytes of the count that went to gen0, by the share measured (pure).</summary>
+    internal static long Gen0Part(long allocatedSinceLastGen0, int sharePermille) =>
+        allocatedSinceLastGen0 / FullShare * sharePermille + allocatedSinceLastGen0 % FullShare * sharePermille / FullShare;
+
+    /// <summary>The share a paced collection measured (pure): its gen0 size before over the bytes counted for it, per
+    /// mille, kept within <see cref="LeastShare"/> and <see cref="FullShare"/>; nothing counted keeps the full share.</summary>
+    internal static int MeasuredShare(long gen0BeforeBytes, long countedBytes)
+    {
+        if (countedBytes <= 0)
+        {
+            return FullShare;
+        }
+
+        long permille = Math.Min(gen0BeforeBytes, countedBytes) * FullShare / countedBytes;
+        return (int)Math.Clamp(permille, LeastShare, FullShare);
+    }
+
+    /// <summary>A young collection that was not the pacer's and not a full one ran (pure): the gen0 budget ran out
+    /// before the estimate asked, so the share was too low.</summary>
+    internal static bool BudgetRanOutFirst(int gen0Now, int gen0AfterPaced, int gen2Before, int gen2Now) =>
+        gen0Now != gen0AfterPaced && gen2Now == gen2Before;
 
     /// <summary>The policy (pure): collect once at least the threshold was allocated since the last gen0 collection.</summary>
     internal static bool ShouldCollect(long allocatedSinceLastGen0, long thresholdBytes) =>
@@ -96,15 +157,24 @@ public static class GcPacer
 
         int gen0 = GC.CollectionCount(0);
         long allocated = GC.GetTotalAllocatedBytes(false);
-        if (gen0 != Volatile.Read(ref s_lastGen0))
+        int lastGen0 = Volatile.Read(ref s_lastGen0);
+        if (gen0 != lastGen0)
         {
             // a collection ran since the previous present (this pacer's or the budget's): count from here
+            int gen2 = GC.CollectionCount(2);
+            if (lastGen0 >= 0 && BudgetRanOutFirst(gen0, Volatile.Read(ref s_gen0AfterPaced), Volatile.Read(ref s_gen2AtLastGen0), gen2))
+            {
+                Volatile.Write(ref s_gen0SharePermille, FullShare);
+            }
+
+            Volatile.Write(ref s_gen2AtLastGen0, gen2);
             Volatile.Write(ref s_lastGen0, gen0);
             Interlocked.Exchange(ref s_allocatedAtLastGen0, allocated);
             return;
         }
 
-        if (!ShouldCollect(allocated - Interlocked.Read(ref s_allocatedAtLastGen0), threshold))
+        long counted = allocated - Interlocked.Read(ref s_allocatedAtLastGen0);
+        if (!ShouldCollect(Gen0Part(counted, Gen0SharePermille), threshold))
         {
             return;
         }
@@ -122,6 +192,7 @@ public static class GcPacer
 
         Interlocked.Exchange(ref s_lastRequestMs, now);
         Volatile.Write(ref s_gen0AtRequest, gen0);
+        Interlocked.Exchange(ref s_countedAtRequest, counted);
         EnsureThread().Set();
     }
 
@@ -178,14 +249,27 @@ public static class GcPacer
         long promoted = Interlocked.Exchange(ref s_windowPromotedBytes, 0);
         long longest = Interlocked.Exchange(ref s_windowLongestTicks, 0);
         ulong cores = Interlocked.Exchange(ref s_windowCores, 0);
-        return Detail(collections, promoted, longest, cores, HostThreadPlacement.MaxClockKhz);
+        string detail = Detail(collections, promoted, longest, cores, HostThreadPlacement.MaxClockKhz);
+        return detail.Length == 0 ? detail : detail + ShareDetail(Gen0Only, Gen0SharePermille);
     }
+
+    /// <summary>What part of the count went to gen0 (pure; empty with <see cref="EnvVars.GcPaceGen0"/> off).</summary>
+    internal static string ShareDetail(bool gen0Only, int sharePermille) => gen0Only
+        ? string.Format(CultureInfo.InvariantCulture, ", {0:F1}% of the bytes counted went to gen0 ({1})", sharePermille / 10.0, EnvVars.GcPaceGen0)
+        : "";
 
     /// <summary>On the pacer's thread, right after its collection: what it promoted, how long it paused and the core it
     /// ran on (the thread's last core: it has not slept since).</summary>
     private static void Note(long pauseTicks)
     {
         GCMemoryInfo young = GC.GetGCMemoryInfo(GCKind.Ephemeral);
+        ReadOnlySpan<GCGenerationInfo> generations = young.GenerationInfo;
+        if (generations.Length > 0)
+        {
+            int measured = MeasuredShare(generations[0].SizeBeforeBytes, Interlocked.Read(ref s_countedAtRequest));
+            Volatile.Write(ref s_gen0SharePermille, measured);
+        }
+
         int core = HostThreadPlacement.Core(NativeThread.CurrentId());
         Interlocked.Add(ref s_windowPromotedBytes, young.PromotedBytes);
         if (pauseTicks > Interlocked.Read(ref s_windowLongestTicks))
@@ -255,6 +339,7 @@ public static class GcPacer
 
             long pauseBefore = GC.GetTotalPauseDuration().Ticks;
             GC.Collect(0, GCCollectionMode.Forced, blocking: true);
+            Volatile.Write(ref s_gen0AfterPaced, GC.CollectionCount(0));
             long pause = GC.GetTotalPauseDuration().Ticks - pauseBefore;
             Interlocked.Add(ref s_pacedPauseTicks, pause);
             Note(pause);
