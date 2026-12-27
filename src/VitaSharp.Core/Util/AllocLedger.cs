@@ -67,7 +67,7 @@ public static class AllocLedger
         if (s_previousTotal >= 0 && frames > 0)
         {
             // the threads no site covers, by name and type (VITASHARP_ALLOC_SAMPLES; empty while off)
-            line = Format(frames, total - s_previousTotal, now, s_previous, top);
+            line = Format(frames, total - s_previousTotal, now, s_previous, top) + AllocSamples.Detail(frames);
         }
 
         s_previous.Clear();
