@@ -309,6 +309,35 @@ static void check_gesture_contact_lock(void)
     }
 }
 
+/* SceCtrl 3.74's read (SceCtrlForDriver 0x9B96A1AA): sceCtrlReadBufferPositive hands over only the samples taken
+ * since the previous read (one per vblank, at most n), oldest first, each with its own timestamp; a read of 8 two
+ * vblanks after the last one gets 2, not 8 copies of now. The neighbours that must not change: a read of 1 and a peek
+ * of 1 get one sample. */
+static void check_ctrl_read_ring(void)
+{
+    SceCtrlData samples[8];
+    memset(samples, 0, sizeof(samples));
+    int first = sceCtrlReadBufferPositive(0, samples, 8);
+    sceDisplayWaitVblankStart();
+    sceDisplayWaitVblankStart();
+    memset(samples, 0, sizeof(samples));
+    int second = sceCtrlReadBufferPositive(0, samples, 8);
+    bool ascending = true;
+    for (int i = 1; i < second && i < 8; i++)
+    {
+        if (samples[i].timeStamp <= samples[i - 1].timeStamp)
+        {
+            ascending = false;
+        }
+    }
+
+    result_check(AREA, "ctrl_read8_two_vblanks_later", first >= 1 && second >= 2 && second <= 3 && ascending,
+        "first %d second %d oldest first %d", first, second, ascending ? 1 : 0);
+    int readOne = sceCtrlReadBufferPositive(0, samples, 1);
+    int peekOne = sceCtrlPeekBufferPositive(0, samples, 1);
+    result_check(AREA, "ctrl_read1_peek1_one_sample", readOne == 1 && peekOne == 1, "read %d peek %d", readOne, peekOne);
+}
+
 void test_input_run(int timeoutSeconds)
 {
     test_input_run_frames(timeoutSeconds, 0);
@@ -330,6 +359,7 @@ void test_input_run_frames(int timeoutSeconds, int minFrames)
     memset(&pad, 0, sizeof(pad));
     int peekResult = sceCtrlPeekBufferPositive(0, &pad, 1);
     result_check(AREA, "ctrl_peek", peekResult >= 0, "0x%08X", (unsigned int)peekResult);
+    check_ctrl_read_ring();
     bool centered = !stick_moved(pad.lx, pad.ly) && !stick_moved(pad.rx, pad.ry);
     result_check(AREA, "sticks_centered_at_rest", centered, "L %d,%d R %d,%d", pad.lx, pad.ly, pad.rx, pad.ry);
     int samplingMode = -1;

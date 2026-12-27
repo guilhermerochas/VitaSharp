@@ -127,7 +127,11 @@ public sealed class DisplayCtrlTouchTests(GuestMemoryFixture fixture) : IDisposa
         Assert.Equal(1u, GuestMemory.R32(mode));
         Assert.Equal(3, Call(c, "sceCtrlPeekBufferPositive", 0, buf, 3u)); // every sample requested
         Assert.Equal((10, 20, 30, 40), (GuestMemory.Read<byte>(buf + 12), GuestMemory.Read<byte>(buf + 13), GuestMemory.Read<byte>(buf + 14), GuestMemory.Read<byte>(buf + 15)));
-        Assert.True(GuestMemory.Read<ulong>(buf) >= GuestMemory.Read<ulong>(buf + 32)); // the extra samples are older
+        // oldest first: SceCtrl 3.74's peek (SceCtrlForDriver 0xEA1D3A34) starts at "head - n" of the port's 64-entry
+        // ring and copies forward ("iVar7 = iVar7 - param_3 ... iVar7 = iVar7 + 1", wrapping at 0x40), so buffer 0 is
+        // the oldest and buffer n-1 the newest (the earlier assertion, newest first, followed Vita3K's ctrl_get)
+        Assert.True(GuestMemory.Read<ulong>(buf) < GuestMemory.Read<ulong>(buf + 32));
+        Assert.True(GuestMemory.Read<ulong>(buf + 32) < GuestMemory.Read<ulong>(buf + 64));
         // negative logic
         Assert.Equal(1, Call(c, "sceCtrlPeekBufferNegative", 0, buf, 1u));
         Assert.Equal(~buttons, GuestMemory.R32(buf + 8));
