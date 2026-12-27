@@ -5,7 +5,8 @@ namespace VitaSharp.Renderer.Vulkan;
 
 /// <summary>
 /// Developer builds, VITASHARP_WORKER_PROF=1: CPU time of the GPU worker inside the renderer per presented frame, the
-/// draws split by phase (PERF worker line). The calls compile away in user builds ([Conditional]).
+/// draws split by phase (PERF worker line). In every build the same phase marks also time one draw in 17 for the
+/// sampled PERF worker draw body line (<see cref="WorkerDrawSampler"/>); off that draw a mark is one field test.
 /// </summary>
 public sealed unsafe partial class VulkanRenderer
 {
@@ -60,9 +61,49 @@ public sealed unsafe partial class VulkanRenderer
     /// loading screens' texture uploads out of a gameplay measurement.</summary>
     private static readonly int s_profWarmup = int.TryParse(Environment.GetEnvironmentVariable(Core.Util.EnvVars.WorkerProfFrom), out int pf) && pf > 0 ? pf : 30;
 
-    [Conditional("VITASHARP_DEVELOPER")]
+    /// <summary>PERF worker draw body of every build: one executed draw in <see cref="WorkerDrawSampler.Sample"/> is timed
+    /// by the same phase marks (off with VITASHARP_WORKER_DRAW_BODY=0; the developer line replaces it with
+    /// VITASHARP_WORKER_PROF=1, which times every draw).</summary>
+    private readonly WorkerDrawSampler _drawSampler = new(!s_workerProf && WorkerDrawSampler.EnabledByEnvironment());
+
+    /// <summary>True while the draw being executed is one of <see cref="_drawSampler"/>'s timed ones.</summary>
+    private bool _drawTimed;
+
+    /// <summary>The sampled division of the worker's draws (tests switch it on and off).</summary>
+    internal WorkerDrawSampler DrawSampler => _drawSampler;
+
+    /// <summary>The start of a draw command on the worker: false (one field test, no clock read) unless it is timed.</summary>
+    private bool BeginSampledDraw(out long start, out long fence0)
+    {
+        _drawTimed = _drawSampler.BeginDraw();
+        if (!_drawTimed)
+        {
+            start = 0;
+            fence0 = 0;
+            return false;
+        }
+
+        fence0 = Core.Util.FrameLedger.Total(Core.Util.FrameLedger.Cat.FenceWait);
+        start = Stopwatch.GetTimestamp();
+        _drawSampler.Restart(start);
+        return true;
+    }
+
+    /// <summary>The end of a timed draw: its whole time on the worker, the fence waits left out (as the developer line).</summary>
+    private void EndSampledDraw(long start, long fence0)
+    {
+        long end = Stopwatch.GetTimestamp();
+        _drawTimed = false;
+        _drawSampler.EndDraw(end - start - (Core.Util.FrameLedger.Total(Core.Util.FrameLedger.Cat.FenceWait) - fence0));
+    }
+
     private void ProfStart()
     {
+        if (_drawTimed)
+        {
+            _drawSampler.Restart(Stopwatch.GetTimestamp());
+        }
+
         if (s_workerProf)
         {
             _profT = Stopwatch.GetTimestamp();
@@ -71,9 +112,13 @@ public sealed unsafe partial class VulkanRenderer
     }
 
     /// <summary>Charges the time since the last mark to <paramref name="profPhase"/>.</summary>
-    [Conditional("VITASHARP_DEVELOPER")]
     private void ProfMark(ProfPhase profPhase)
     {
+        if (_drawTimed)
+        {
+            _drawSampler.Mark(profPhase, Stopwatch.GetTimestamp());
+        }
+
         if (!s_workerProf)
         {
             return;
@@ -193,6 +238,9 @@ public sealed unsafe partial class VulkanRenderer
         }
     }
 
+    /// <summary>The sampled PERF worker draw body line for the frames since the previous report ("" when off).</summary>
+    private string WorkerDrawSampleReport() => _drawSampler.Line(_workFrames, Stopwatch.Frequency) is { } line ? "\n" + line : "";
+
     private string WorkerProfReport()
     {
         if (!s_workerProf)
@@ -252,6 +300,14 @@ public sealed unsafe partial class VulkanRenderer
             return "PERF worker draw body: no draws measured";
         }
 
+        return string.Create(System.Globalization.CultureInfo.InvariantCulture,
+            $"PERF worker draw body ({draws / Math.Max(1, frames):F0} draws/frame, us per draw): {DrawBodySteps(phaseTicks, draws, drawTicks, ticksPerSecond)}");
+    }
+
+    /// <summary>The steps of <see cref="WorkerDrawBodyLine"/> in us per draw of <paramref name="draws"/> ("total ...; indices
+    /// ..., other ..."), shared with the sampled line of every build (<see cref="WorkerDrawSampler"/>). Pure.</summary>
+    internal static string DrawBodySteps(ReadOnlySpan<long> phaseTicks, long draws, long drawTicks, long ticksPerSecond)
+    {
         double usPerTick = 1e6 / ticksPerSecond;
         double PerDraw(long ticks)
         {
@@ -272,6 +328,6 @@ public sealed unsafe partial class VulkanRenderer
         long geometry = phaseTicks[(int)ProfPhase.Geometry] + phaseTicks[(int)ProfPhase.GeoStreams];
         long other = Math.Max(0, drawTicks - indices - textures - descriptors - pipeline - recording - uniforms - geometry);
         return string.Create(System.Globalization.CultureInfo.InvariantCulture,
-            $"PERF worker draw body ({draws / Math.Max(1, frames):F0} draws/frame, us per draw): total {PerDraw(drawTicks):F2}; indices {PerDraw(indices):F2}, textures {PerDraw(textures):F2} (hash {PerDraw(phaseTicks[(int)ProfPhase.TexMemHash]):F2}, dirty check {PerDraw(phaseTicks[(int)ProfPhase.TexMemCheck]):F2}), descriptors {PerDraw(descriptors):F2}, pipeline {PerDraw(pipeline):F2}, recording/driver {PerDraw(recording):F2}, uniforms {PerDraw(uniforms):F2}, geometry {PerDraw(geometry):F2}, other {PerDraw(other):F2}");
+            $"total {PerDraw(drawTicks):F2}; indices {PerDraw(indices):F2}, textures {PerDraw(textures):F2} (hash {PerDraw(phaseTicks[(int)ProfPhase.TexMemHash]):F2}, dirty check {PerDraw(phaseTicks[(int)ProfPhase.TexMemCheck]):F2}), descriptors {PerDraw(descriptors):F2}, pipeline {PerDraw(pipeline):F2}, recording/driver {PerDraw(recording):F2}, uniforms {PerDraw(uniforms):F2}, geometry {PerDraw(geometry):F2}, other {PerDraw(other):F2}");
     }
 }

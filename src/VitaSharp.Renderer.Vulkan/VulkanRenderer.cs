@@ -883,8 +883,15 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
                 BeginScene(b);
                 break;
             case DrawCommand d:
+                // one draw in 17 timed by step for PERF worker draw body (VulkanRenderer.WorkerProf.cs)
+                bool timed = BeginSampledDraw(out long drawStart, out long fence0);
                 DropFreedMemory(d);
                 Draw(d);
+                if (timed)
+                {
+                    EndSampledDraw(drawStart, fence0);
+                }
+
                 break;
             case EndSceneCommand e:
                 EndScene(e);

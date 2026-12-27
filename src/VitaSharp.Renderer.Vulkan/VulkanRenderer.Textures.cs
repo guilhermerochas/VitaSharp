@@ -77,7 +77,7 @@ public sealed unsafe partial class VulkanRenderer
     }
 
     /// <summary>One-line texture cache report: how much guest memory was re-hashed per frame and how much was skipped.</summary>
-    public string? Report() => TextureCacheReport() + TextureCheckReport() + "\n" + GpuTimeReport() + (PassTimeReport() is { } passTimes ? "\n" + passTimes : "") + "\n" + SyncReport() + ReplayReport() + DrawRingReport() + NanReport() + "\n" + VramReport() + ResScaleReport() + MobileReport() + WorkerProfReport();
+    public string? Report() => TextureCacheReport() + TextureCheckReport() + "\n" + GpuTimeReport() + (PassTimeReport() is { } passTimes ? "\n" + passTimes : "") + "\n" + SyncReport() + ReplayReport() + DrawRingReport() + NanReport() + "\n" + VramReport() + ResScaleReport() + MobileReport() + WorkerDrawSampleReport() + WorkerProfReport();
 
     public string TextureCacheReport()
     {

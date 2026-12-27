@@ -49,6 +49,35 @@ public sealed class WorkerDrawSampleRendererTests(GuestMemoryFixture fx)
         }
     }
 
+    /// <summary>VITASHARP_WORKER_DRAW_BODY=0 (the sampler off): no draw is timed and the report has no line; the frames
+    /// still render (the draw path is the same).</summary>
+    [SoftwareVulkanFact]
+    public void OffTheReportHasNoLine()
+    {
+        using IDisposable driver = SoftwareVulkan.Use();
+        using var h = new HleHarness(fx, "worker-draw-sample-off");
+        var renderer = new VulkanRenderer(new VulkanRendererOptions { VSync = false, AsyncShaders = false, AsyncPipelines = false });
+        try
+        {
+            Assert.True(renderer.DrawSampler.Enabled); // on by default
+            renderer.DrawSampler.Enabled = false;
+            h.Emu.Gpu.Backend = renderer;
+            var workload = new RendererTextureTests.Workload(h);
+            uint texels = h.Alloc(64 * 64 * 4), texture = h.Alloc(16);
+            Assert.Equal(0, HleHarness.Call(h.Module<Gxm>(), "sceGxmTextureInitLinear", texture, texels, 0x0C000000u, 64u, 64u, 1u));
+            Frames(workload, texture, 34, h);
+            Assert.DoesNotContain("PERF worker draw body", renderer.Report());
+            Assert.Null(renderer.DrawSampler.Line(34, 1));
+            workload.Terminate();
+        }
+        finally
+        {
+            h.Emu.Gpu.WaitIdle();
+            h.Emu.Gpu.Backend = null;
+            renderer.Dispose();
+        }
+    }
+
     private static void Frames(RendererTextureTests.Workload workload, uint texture, int count, HleHarness h)
     {
         for (int i = 0; i < count; i++)

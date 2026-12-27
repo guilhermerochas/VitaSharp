@@ -659,6 +659,10 @@ public static class EnvVars
     /// <summary>=0: the PERF draw body line (the time of each step of a draw call on the game's thread, one call in 17
     /// timed; Gpu/DrawStageStats; the state, uniforms and command stages in their parts) is not measured. Default: on.</summary>
     public const string DrawStages = "VITASHARP_DRAW_STAGES";
+    /// <summary>=0: the PERF worker draw body line of every build (the GPU worker's time per draw by step: indices,
+    /// textures with their hash and dirty check, descriptors, pipeline, recording/driver, uniforms, geometry, other; one
+    /// executed draw in 17 timed; Renderer.Vulkan/WorkerDrawSampler) is not measured. Default: on.</summary>
+    public const string WorkerDrawBody = "VITASHARP_WORKER_DRAW_BODY";
     /// <summary>=0 (A/B): the held scenes' geometry copies (Gpu/GeometrySnapshot) use the old pool: last in first out,
     /// copy arrays above 8 MB dropped when their draws ran. Default: each free snapshot keeps its copy array and a kick
     /// takes the one that fits best (no new array once the pool holds the largest scenes in flight).</summary>
