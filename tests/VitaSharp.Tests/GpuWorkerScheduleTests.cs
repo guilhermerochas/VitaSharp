@@ -57,7 +57,7 @@ public sealed class GpuWorkerScheduleTests : IDisposable
     [Fact]
     public void WithoutTheFilesTheLineSaysNotAvailable()
     {
-        GpuWorkerSchedule missing = GpuWorkerSchedule.Read(_root, Tid);
+        var missing = GpuWorkerSchedule.Read(_root, Tid);
         Assert.False(missing.Available);
         Assert.EndsWith("its CPU 19.8 ms/frame; off its CPU in commands: not available on this system", Line(missing, missing));
         // one end only, another worker thread, and a status file without the counters
