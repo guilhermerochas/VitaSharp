@@ -67,7 +67,7 @@ public static class GcPacer
 
     /// <summary>The share of the counted bytes that went to gen0 in effect (per mille; <see cref="FullShare"/> with
     /// <see cref="EnvVars.GcPaceGen0"/> off).</summary>
-    public static int Gen0SharePermille => FullShare; // old behaviour: the whole count (the fix reads the share)
+    public static int Gen0SharePermille => Gen0Only ? Volatile.Read(ref s_gen0SharePermille) : FullShare;
 
     /// <summary>Whether the count keeps only the gen0 part (<see cref="EnvVars.GcPaceGen0"/>; tests set it).</summary>
     internal static bool Gen0Only
