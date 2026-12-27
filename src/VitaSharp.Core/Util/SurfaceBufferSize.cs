@@ -8,6 +8,14 @@ public static class SurfaceBufferSize
 {
     private const int GameHeight = 544;
 
+    /// <summary>The value in effect for <see cref="EnvVars.AndroidSurfaceSize"/> set to <paramref name="value"/>.</summary>
+    /// <param name="value">The variable's value; null: unset.</param>
+    /// <param name="phone">Whether the program runs on Android.</param>
+    public static string? Asked(string? value, bool phone)
+    {
+        return value;
+    }
+
     /// <summary>False = the buffers keep the view's size: no key, a value that is none of them, or a height that is not
     /// below the view's.</summary>
     public static bool TryChoose(string? asked, int viewWidth, int viewHeight, out int width, out int height)

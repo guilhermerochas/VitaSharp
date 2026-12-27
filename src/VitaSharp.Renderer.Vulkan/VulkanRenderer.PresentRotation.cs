@@ -183,6 +183,10 @@ public sealed unsafe partial class VulkanRenderer
     /// <summary>GXM sampler word of a linear, clamp-to-edge sampler without lod bias (<see cref="GetSampler"/>).</summary>
     private const uint LinearClampSamplerWord = (31u << 21) | (1u << 12) | (1u << 10) | (2u << 6) | (2u << 3);
 
+    /// <summary>Whether <see cref="EnvVars.PresentPrerotate"/> set to <paramref name="value"/> (null: unset) turns the
+    /// picture in the renderer.</summary>
+    internal static bool PrerotateFrom(string? value, bool phone) => value?.Trim() == "1";
+
     /// <summary>Read per renderer (not static): tests compare both in one process.</summary>
     private readonly bool _presentPrerotate = Environment.GetEnvironmentVariable(EnvVars.PresentPrerotate)?.Trim() == "1";
 
