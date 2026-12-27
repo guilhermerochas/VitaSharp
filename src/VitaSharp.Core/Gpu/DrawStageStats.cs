@@ -18,15 +18,17 @@ internal enum DrawStage
     Queue,
 }
 
-/// <summary>What <see cref="DrawStage.State"/> of sceGxmDrawPrecomputed is made of, in the order it runs; the rest of the
-/// stage is the checks before the command.</summary>
+/// <summary>What <see cref="DrawStage.State"/> is made of, in the order it runs; the rest of the stage is the checks
+/// before the command.</summary>
 internal enum DrawStatePart
 {
     /// <summary>The context's state that guest code wrote.</summary>
     Context,
-    /// <summary>The programs of the two states and of the draw, found by handle.</summary>
+    /// <summary>The programs of the two states and of the draw, found by handle. Precomputed draws only: sceGxmDraw's
+    /// programs are the context's, resolved with its state.</summary>
     Programs,
-    /// <summary>The states' uniform buffer and texture tables and the draw's streams, read from guest memory.</summary>
+    /// <summary>The states' uniform buffer and texture tables (and a precomputed draw's streams), read from guest
+    /// memory.</summary>
     Tables,
 }
 
@@ -79,24 +81,37 @@ internal struct DrawStageTimer
     /// ends at its own <see cref="End"/> with all of it.</summary>
     public void EndPart(DrawStatePart part)
     {
-        if (_last == 0)
+        if (_last != 0)
         {
-            return;
+            DrawStageStats.AddPart(part, Lap(), _precomputed);
         }
-
-        long now = Stopwatch.GetTimestamp();
-        DrawStageStats.AddPart(part, now - _lastPart);
-        _lastPart = now;
     }
 
     /// <summary>A part of the uniforms stage.</summary>
     public void EndPart(DrawUniformPart part)
     {
+        if (_last != 0)
+        {
+            DrawStageStats.AddPart(part, Lap(), _precomputed);
+        }
     }
 
     /// <summary>A part of the command stage.</summary>
     public void EndPart(DrawCommandPart part)
     {
+        if (_last != 0)
+        {
+            DrawStageStats.AddPart(part, Lap(), _precomputed);
+        }
+    }
+
+    /// <summary>The ticks since the previous part, or since the start of the stage.</summary>
+    private long Lap()
+    {
+        long now = Stopwatch.GetTimestamp();
+        long ticks = now - _lastPart;
+        _lastPart = now;
+        return ticks;
     }
 
     /// <summary>The time since the previous call (or the start) was <paramref name="stage"/>.</summary>
@@ -110,6 +125,7 @@ internal struct DrawStageTimer
         long now = Stopwatch.GetTimestamp();
         DrawStageStats.Add(_precomputed, stage, now - _last);
         _last = now;
+        _lastPart = now;
     }
 }
 
@@ -120,7 +136,12 @@ internal struct DrawStageTimer
 /// </summary>
 internal static class DrawStageStats
 {
-    internal const int Sample = 17, Stages = (int)DrawStage.Queue + 1, StateParts = (int)DrawStatePart.Tables + 1;
+    internal const int Sample = 17, Stages = (int)DrawStage.Queue + 1;
+
+    /// <summary>The parts of a kind of draw, one after the other: state, uniforms, command.</summary>
+    private const int StateParts = (int)DrawStatePart.Tables + 1, UniformParts = (int)DrawUniformPart.Default + 1,
+        CommandParts = (int)DrawCommandPart.Held + 1, FirstUniformPart = StateParts,
+        FirstCommandPart = FirstUniformPart + UniformParts, PartRow = FirstCommandPart + CommandParts;
 
     /// <summary>Per kind (immediate, precomputed): the calls, the timed calls, then the ticks of every stage.</summary>
     private const int Row = 2 + Stages;
@@ -133,9 +154,9 @@ internal static class DrawStageStats
     private static long[] s_last = new long[2 * Row];
     private static long s_lastFrames;
 
-    /// <summary>Ticks of each <see cref="DrawStatePart"/> in the timed precomputed draws.</summary>
-    private static readonly long[] s_parts = new long[StateParts];
-    private static long[] s_lastParts = new long[StateParts];
+    /// <summary>Per kind: the ticks of every part of the stages in the timed draws.</summary>
+    private static readonly long[] s_parts = new long[2 * PartRow];
+    private static long[] s_lastParts = new long[2 * PartRow];
 
     /// <summary>The start of a draw call (the count may miss calls two threads make at once).</summary>
     public static DrawStageTimer Begin(bool precomputed)
@@ -158,15 +179,16 @@ internal static class DrawStageStats
     internal static void Add(bool precomputed, DrawStage stage, long ticks) =>
         Interlocked.Add(ref s_counters[(precomputed ? Row : 0) + 2 + (int)stage], ticks);
 
-    internal static void AddPart(DrawStatePart part, long ticks, bool precomputed = true) => Interlocked.Add(ref s_parts[(int)part], ticks);
+    internal static void AddPart(DrawStatePart part, long ticks, bool precomputed = true) => AddPartAt((int)part, ticks, precomputed);
 
-    internal static void AddPart(DrawUniformPart part, long ticks, bool precomputed)
-    {
-    }
+    internal static void AddPart(DrawUniformPart part, long ticks, bool precomputed) =>
+        AddPartAt(FirstUniformPart + (int)part, ticks, precomputed);
 
-    internal static void AddPart(DrawCommandPart part, long ticks, bool precomputed)
-    {
-    }
+    internal static void AddPart(DrawCommandPart part, long ticks, bool precomputed) =>
+        AddPartAt(FirstCommandPart + (int)part, ticks, precomputed);
+
+    private static void AddPartAt(int slot, long ticks, bool precomputed) =>
+        Interlocked.Add(ref s_parts[(precomputed ? PartRow : 0) + slot], ticks);
 
     /// <summary>The report's line for the frames since the previous call (<paramref name="frames"/>: presented so far).</summary>
     public static string Line(long frames)
@@ -210,28 +232,64 @@ internal static class DrawStageStats
                 double microseconds = (now[row + 2 + stage] - last[row + 2 + stage]) * toMicroseconds;
                 total += microseconds;
                 stages.Append(stage == 0 ? "" : ", ").Append(((DrawStage)stage).ToString().ToLowerInvariant()).Append($" {microseconds:F2}");
-                if (stage == (int)DrawStage.State && row == Row)
-                {
-                    stages.Append(Parts(microseconds, toMicroseconds));
-                }
+                stages.Append(Parts((DrawStage)stage, microseconds, toMicroseconds, precomputed: row == Row));
             }
 
             return $"{name} {perFrame:F0} calls/frame, {total:F2} us each = {total * perFrame / 1000:F3} ms/frame (us: {stages})";
         }
 
-        // the state stage of the precomputed draws, when its parts were timed
-        string Parts(double state, double toMicroseconds)
+        // what a stage is made of, when its parts were timed
+        string Parts(DrawStage stage, double total, double toMicroseconds, bool precomputed)
         {
-            if (parts == null || lastParts == null || parts.AsSpan().SequenceEqual(lastParts))
+            int first, count;
+            switch (stage)
+            {
+                case DrawStage.State:
+                    (first, count) = (0, StateParts);
+                    break;
+                case DrawStage.Uniforms:
+                    (first, count) = (FirstUniformPart, UniformParts);
+                    break;
+                case DrawStage.Command:
+                    (first, count) = (FirstCommandPart, CommandParts);
+                    break;
+                default:
+                    return "";
+            }
+
+            first += precomputed ? PartRow : 0;
+            if (parts == null || lastParts == null || parts.AsSpan(first, count).SequenceEqual(lastParts.AsSpan(first, count)))
             {
                 return "";
             }
 
-            double context = Part(DrawStatePart.Context), programs = Part(DrawStatePart.Programs), tables = Part(DrawStatePart.Tables);
-            double checks = Math.Max(state - context - programs - tables, 0);
-            return $" [context {context:F2}, programs {programs:F2}, tables {tables:F2}, checks {checks:F2}]";
+            var text = new System.Text.StringBuilder(" [");
+            double sum = 0;
+            for (int part = 0; part < count; part++)
+            {
+                // sceGxmDraw has no programs part: they are resolved with the context's state
+                if (stage == DrawStage.State && part == (int)DrawStatePart.Programs && !precomputed)
+                {
+                    continue;
+                }
 
-            double Part(DrawStatePart part) => (parts[(int)part] - lastParts[(int)part]) * toMicroseconds;
+                double microseconds = (parts[first + part] - lastParts[first + part]) * toMicroseconds;
+                sum += microseconds;
+                string name = stage switch
+                {
+                    DrawStage.State => ((DrawStatePart)part).ToString().ToLowerInvariant(),
+                    DrawStage.Uniforms => ((DrawUniformPart)part).ToString().ToLowerInvariant(),
+                    _ => (DrawCommandPart)part == DrawCommandPart.State ? "drawstate" : ((DrawCommandPart)part).ToString().ToLowerInvariant(),
+                };
+                text.Append(text.Length == 2 ? "" : ", ").Append(name).Append($" {microseconds:F2}");
+            }
+
+            if (stage == DrawStage.State)
+            {
+                text.Append($", checks {Math.Max(total - sum, 0):F2}");
+            }
+
+            return text.Append(']').ToString();
         }
     }
 }

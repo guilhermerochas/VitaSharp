@@ -2435,9 +2435,11 @@ public sealed partial class Gxm : HleModule
     {
         timer.End(DrawStage.State);
         var cmd = Gpu.RentDraw();
+        timer.EndPart(DrawCommandPart.Rent);
         cmd.VertexProgram = vp;
         cmd.FragmentProgram = fp;
         cmd.State = state;
+        timer.EndPart(DrawCommandPart.State);
         timer.End(DrawStage.Command);
         // one zero-filled arena slice holds both stages' uniform blocks until the GPU worker executed the draw
         int vBytes = vp.Info.DataBytes, fBytes = fp.Info?.DataBytes ?? 0, vAligned = UniformArena.Align(vBytes);
@@ -2457,8 +2459,10 @@ public sealed partial class Gxm : HleModule
             cmd.UniformsLate = UbLate && GpuQueue.LateUniformCopy != null;
             cmd.Gate = cmd.UniformsLate && UbAtSceneEnd ? _sceneGate : null;
             cmd.Scene = _sceneGate;
+            timer.EndPart(DrawUniformPart.Arena);
             cmd.VertexUniformsLength = CopyUniforms(vp.Info, vUbs, uniforms.Slice(cmd.VertexUniformsOffset, vBytes), cmd.UniformChunk, cmd.VertexUniformsOffset, cmd, 0, cmd.UniformsLate);
             cmd.FragmentUniformsLength = fp.Info != null ? CopyUniforms(fp.Info, fUbs, uniforms.Slice(cmd.FragmentUniformsOffset, fBytes), cmd.UniformChunk, cmd.FragmentUniformsOffset, cmd, 2, cmd.UniformsLate) : 0;
+            timer.EndPart(DrawUniformPart.Copy);
             if (UbZeroCheck && !cmd.UniformsLate && cmd.UniformChunk != null)
             {
                 CheckPoison(vp.Info, uniforms.Slice(cmd.VertexUniformsOffset, vBytes));
@@ -2473,6 +2477,7 @@ public sealed partial class Gxm : HleModule
             cmd.FragmentDefaultContent = fp.Info != null ? DefaultContent(fp.Info, fUbs, ref t_fragmentDefault) : 0;
         }
 
+        timer.EndPart(DrawUniformPart.Default);
         timer.End(DrawStage.Uniforms);
         vUbs.AsSpan(0, Math.Min(vUbs.Length, 15)).CopyTo(cmd.VertexUniformAddrs);
         fUbs.AsSpan(0, Math.Min(fUbs.Length, 15)).CopyTo(cmd.FragmentUniformAddrs);
@@ -2486,10 +2491,14 @@ public sealed partial class Gxm : HleModule
             cmd.VisAddress = visAddress;
             cmd.VisIncrement = visIncrement;
         }
+        timer.EndPart(DrawCommandPart.Addresses);
         vTex.CopyTo(cmd.VertexTextures, 0);
         fTex.CopyTo(cmd.FragmentTextures, 0);
+        timer.EndPart(DrawCommandPart.Textures);
         streams.CopyTo(cmd.Streams, 0);
+        timer.EndPart(DrawCommandPart.Streams);
         KeepHeldDraw(_sceneGate, cmd);
+        timer.EndPart(DrawCommandPart.Held);
         timer.End(DrawStage.Command);
         Gpu.SubmitTimed(cmd, ref timer);
     }
@@ -2845,7 +2854,9 @@ public sealed partial class Gxm : HleModule
     {
         DrawStageTimer timer = DrawStageStats.Begin(precomputed: false);
         c.SyncGuestState(); // programs and state written by guest code
+        timer.EndPart(DrawStatePart.Context);
         ImmediateDrawState(c, out var vUbs, out var fUbs, out var vTex, out var fTex);
+        timer.EndPart(DrawStatePart.Tables);
         return Draw(c, c.VertexProgram, c.FragmentProgram, vUbs, fUbs, vTex, fTex, c.Streams, primType, indexType, indexData, indexCount, instanceCount, ref timer);
     }
 
