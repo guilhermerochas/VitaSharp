@@ -171,7 +171,7 @@ internal static class PresentRotationMath
 }
 
 /// <summary>
-/// VITASHARP_PRESENT_PREROTATE=1: on a display that is turned (a landscape game on a portrait phone) the swapchain has
+/// VITASHARP_PRESENT_PREROTATE (on by default on the phone, PhoneDefaults; 1: on, 0: off): on a display that is turned (a landscape game on a portrait phone) the swapchain has
 /// the panel's orientation and the last pass draws the frame already turned, so the display hardware can scan the image
 /// out as it is. Without it the system's compositor turns every frame, with the GPU where the display controller cannot
 /// read an image sideways. vkCmdBlitImage cannot turn a picture: a render pass that clears (the black bars) and samples
@@ -185,10 +185,10 @@ public sealed unsafe partial class VulkanRenderer
 
     /// <summary>Whether <see cref="EnvVars.PresentPrerotate"/> set to <paramref name="value"/> (null: unset) turns the
     /// picture in the renderer.</summary>
-    internal static bool PrerotateFrom(string? value, bool phone) => value?.Trim() == "1";
+    internal static bool PrerotateFrom(string? value, bool phone) => PhoneDefaults.On(value, phone);
 
     /// <summary>Read per renderer (not static): tests compare both in one process.</summary>
-    private readonly bool _presentPrerotate = Environment.GetEnvironmentVariable(EnvVars.PresentPrerotate)?.Trim() == "1";
+    private readonly bool _presentPrerotate = PrerotateFrom(Environment.GetEnvironmentVariable(EnvVars.PresentPrerotate), OperatingSystem.IsAndroid());
 
     /// <summary>The size of the swapchain's images (<see cref="_swapExtent"/> is the window's, as the user sees it).</summary>
     private Extent2D _swapImageExtent;

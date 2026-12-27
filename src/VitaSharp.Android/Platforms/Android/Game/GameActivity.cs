@@ -445,7 +445,7 @@ public sealed partial class GameActivity : Activity, ISurfaceHolderCallback, Inp
 
     void ApplySurfaceSize(SurfaceView v)
     {
-        string? asked = System.Environment.GetEnvironmentVariable(EnvVars.AndroidSurfaceSize);
+        string? asked = SurfaceBufferSize.Asked(System.Environment.GetEnvironmentVariable(EnvVars.AndroidSurfaceSize), System.OperatingSystem.IsAndroid());
         if (v.Holder is not { } holder)
         {
             return;

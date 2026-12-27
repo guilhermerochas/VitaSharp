@@ -478,7 +478,7 @@ public static class EnvVars
 
     /// <summary>1: on a turned display (a landscape game on a portrait phone) the swapchain has the panel's orientation
     /// and the renderer draws the frame turned, instead of the system's compositor (VulkanRenderer.PresentRotation.cs).
-    /// Default off.</summary>
+    /// Default: on on the phone (PhoneDefaults), 0 turns it off; off elsewhere.</summary>
     public const string PresentPrerotate = "VITASHARP_PRESENT_PREROTATE";
     /// <summary>A deferred single-sampled scene rendering is begun over the tiles its draws can write (the union of their
     /// region clips and viewports) instead of the whole surface, so a tiler loads and stores only those tiles
@@ -761,9 +761,9 @@ public static class EnvVars
     /// <summary>Android: =1 asks for Window.setSustainedPerformanceMode where the device supports it (lower, steadier
     /// clocks for long sessions; off by default because it lowers peak speed).</summary>
     public const string AndroidSustained = "VITASHARP_ANDROID_SUSTAINED";
-    /// <summary>Android (A/B): the game surface's buffer height in pixels ("game" = 544, "half" = half the view's), the
+    /// <summary>Android: the game surface's buffer height in pixels ("game" = 544, "half" = half the view's), the
     /// width following the view's aspect; the display hardware scales the buffers up. Less to blit and compose per frame.
-    /// Default: the view's own size.</summary>
+    /// Default: "game" (SurfaceBufferSize.Asked); "view" or "0": the view's own size.</summary>
     public const string AndroidSurfaceSize = "VITASHARP_ANDROID_SURFACE_SIZE";
     /// <summary>Android: what each frame reports to the ADPF hint session: cpu (default: the busiest hot thread's CPU
     /// time), gpu (API 35+ WorkDuration with the frame's CPU time and the renderer's GPU time) or wall (the same with the

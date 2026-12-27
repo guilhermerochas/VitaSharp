@@ -374,6 +374,13 @@ The game process places its hot threads itself (`Platforms/Android/Game/GamePerf
   that are not hot (a game's job, audio and file threads) run on every core while the hot threads leave at least half a
   fast core idle (the shader workers' rule), and sends them back to the slow cores once the hot threads fill the fast
   ones. For games whose main thread waits for its job threads.
+- **The picture at the size of the Vita's screen** (on by default, `VITASHARP_ANDROID_SURFACE_SIZE=view` or `=0` in
+  `config/env.txt` turns it off): the game surface's buffers are 544 lines high, in the view's proportions, and the
+  display hardware scales them up.
+- **The picture turned by the renderer** (on by default, `VITASHARP_PRESENT_PREROTATE=0` turns it off): on a turned
+  display (a landscape game on a portrait phone) the renderer draws the frame in the panel's own orientation, so the
+  system's compositor does not turn every frame. With the surface above, a match of FIFA 13 on a Mali phone went from
+  49.0 to 52.9 frames per second (6 alternated matches, 26/12/2026). `PERF measure keys` has both states.
 - **Presents on a queue of their own** (on by default, `VITASHARP_PRESENT_THREAD=0` in `config/env.txt` turns it off):
   `vkQueuePresentKHR` may block until the GPU finished the image before; on a thread and a device queue of their own the
   presents hold no submit of the next frame. A device with no queue to spare presents from the GPU worker, as with `0`.

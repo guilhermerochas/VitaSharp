@@ -3,7 +3,8 @@ using System.Globalization;
 namespace VitaSharp.Core.Util;
 
 /// <summary>The size <see cref="EnvVars.AndroidSurfaceSize"/> asks for the game surface's buffers: "game" (the height of
-/// the Vita's screen), "half" (of the view) or a height in pixels, in the view's proportions.</summary>
+/// the Vita's screen), "half" (of the view) or a height in pixels, in the view's proportions; anything else ("view", "0") is
+/// the view's own size. Unset is "game" on the phone (PhoneDefaults) and the view's size elsewhere.</summary>
 public static class SurfaceBufferSize
 {
     private const int GameHeight = 544;
@@ -13,7 +14,7 @@ public static class SurfaceBufferSize
     /// <param name="phone">Whether the program runs on Android.</param>
     public static string? Asked(string? value, bool phone)
     {
-        return value;
+        return string.IsNullOrWhiteSpace(value) && phone ? "game" : value;
     }
 
     /// <summary>False = the buffers keep the view's size: no key, a value that is none of them, or a height that is not

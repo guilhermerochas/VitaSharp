@@ -5,7 +5,8 @@ namespace VitaSharp.Core.Util;
 /// <see cref="EnvVars.IdleSavings"/>, <see cref="EnvVars.JitGameFirst"/>, <see cref="EnvVars.ThreadSpaces"/>,
 /// <see cref="EnvVars.PrefetchSettled"/>, <see cref="EnvVars.IndexRangeCarry"/>, <see cref="EnvVars.JitHotCode"/>,
 /// <see cref="EnvVars.JitCodeStore"/>, <see cref="EnvVars.GcPace"/> and <see cref="EnvVars.PresentThread"/>; and
-/// <see cref="EnvVars.SchedMinHold"/>, for the voices (17/12/2026).
+/// <see cref="EnvVars.SchedMinHold"/>, for the voices (17/12/2026), <see cref="EnvVars.PresentPrerotate"/> and
+/// <see cref="EnvVars.AndroidSurfaceSize"/> ("game", SurfaceBufferSize.Asked), measured in matches (26/12/2026).
 /// A variable that is set wins, so either side can still be compared in one build.
 /// </summary>
 public static class PhoneDefaults
@@ -14,5 +15,5 @@ public static class PhoneDefaults
     public static bool On(string variable) => On(Environment.GetEnvironmentVariable(variable), OperatingSystem.IsAndroid());
 
     /// <summary>1 is on, any other value is off, and unset (or empty) is on where <paramref name="phone"/>.</summary>
-    internal static bool On(string? value, bool phone) => string.IsNullOrWhiteSpace(value) ? phone : IdleSavings.AskedFor(value);
+    public static bool On(string? value, bool phone) => string.IsNullOrWhiteSpace(value) ? phone : IdleSavings.AskedFor(value);
 }
