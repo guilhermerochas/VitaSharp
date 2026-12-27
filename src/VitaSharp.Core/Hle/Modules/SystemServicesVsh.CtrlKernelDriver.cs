@@ -388,7 +388,7 @@ public sealed partial class SystemServicesVsh
         {
             for (int slot = 0; slot < CtrlEmulationSlots; slot++)
             {
-                if (vcount - _ctrlEmulatedAnalogFrom[slot] < _ctrlEmulatedAnalogSamples[slot])
+                if (vcount >= _ctrlEmulatedAnalogFrom[slot] && vcount - _ctrlEmulatedAnalogFrom[slot] < _ctrlEmulatedAnalogSamples[slot])
                 {
                     ulong bytes = _ctrlEmulatedAnalog[slot];
                     offsetLeftX += (int)(bytes & 0xFF) - 0x80;
@@ -397,7 +397,7 @@ public sealed partial class SystemServicesVsh
                     offsetRightY += (int)((bytes >> 24) & 0xFF) - 0x80;
                 }
 
-                if (vcount - _ctrlEmulatedButtonFrom[slot] < _ctrlEmulatedButtonSamples[slot])
+                if (vcount >= _ctrlEmulatedButtonFrom[slot] && vcount - _ctrlEmulatedButtonFrom[slot] < _ctrlEmulatedButtonSamples[slot])
                 {
                     emulatedButtons |= _ctrlEmulatedUserButtons[slot];
                 }

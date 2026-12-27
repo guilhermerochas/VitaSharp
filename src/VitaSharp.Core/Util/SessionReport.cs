@@ -133,6 +133,11 @@ public static class SessionReport
             yield return allocators;
         }
 
+        foreach (string l in CtrlReadLines(emu))
+        {
+            yield return l;
+        }
+
         foreach (string l in ProcessLines(emu))
         {
             yield return l;
@@ -177,6 +182,7 @@ public static class SessionReport
         Add(() => s_periodicWindow.Line(VitaSharp.Core.Hle.Modules.Display.FramesPresented) is { } window ? [window] : []);
         Add(AudioDiagnostics.SummaryLines);
         Add(() => IoTiming.SummaryLines().Select(line => "  " + line));
+        Add(() => CtrlReadLines(emu));
         Add(() => [GuestClock.LagLine() + GuestClock.LagSinceLast()]);
         Add(() => [VitaSharp.Core.Kernel.WorkClock.Line()]);
         Add(VitaSharp.Core.Hle.Modules.Ngs.PerfLines);
@@ -531,6 +537,22 @@ public static class SessionReport
     private static readonly GpuSubmitterThread.ReportWindow s_recorderWindow = new();
 
     /// <summary>Host process: CPU time, the busiest host threads, allocations and GC.</summary>
+    /// <summary>"ctrl reads": per process and controller port, the n the last Read and Peek asked for and got and the
+    /// unread samples Reads skipped (<see cref="VitaSharp.Core.Hle.Modules.Ctrl"/>'s rings), in every periodic summary.</summary>
+    private static IEnumerable<string> CtrlReadLines(Emulator emu)
+    {
+        var lines = new List<string>();
+        foreach (Emulator process in emu.Vita?.Processes ?? [emu])
+        {
+            if (process.Hle.Modules.OfType<VitaSharp.Core.Hle.Modules.Ctrl>().FirstOrDefault() is { } ctrl)
+            {
+                lines.AddRange(ctrl.ReadStatsLines());
+            }
+        }
+
+        return lines;
+    }
+
     private static IEnumerable<string> ProcessLines(Emulator emu)
     {
         long frames = Math.Max(1, VitaSharp.Core.Hle.Modules.Display.FramesPresented);

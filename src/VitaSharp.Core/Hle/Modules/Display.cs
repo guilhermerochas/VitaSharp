@@ -780,12 +780,124 @@ public sealed partial class Ctrl : HleModule
         return (host & ~Shoulders) | ((host & Shoulders) << 2) | triggers; // LTRIGGER 0x100 -> L1 0x400, RTRIGGER 0x200 -> R1 0x800
     }
 
-    void WriteData(uint dst, uint count, bool negative, int port, Api api)
+    /// <summary>
+    /// One port's ring of samples, as the controller driver keeps it (SceCtrl 3.74): the sampler writes a sample per
+    /// vblank at the head of a 64-entry ring (FUN_8100107c, the per-process loop: head = (head + 1) % 64, the read
+    /// cursor pushed on when the head reaches it, so at most 63 are unread). sceCtrlReadBuffer* (SceCtrlForDriver
+    /// 0x9B96A1AA) waits for the port's sampling event flag only when no sample came since its previous read, then
+    /// hands over min(n, unread) samples, the newest n of them, oldest first, each with its own timestamp, and moves
+    /// the cursor to the head; sceCtrlPeekBuffer* (0xEA1D3A34) copies the newest n, oldest first, without waiting or
+    /// moving the cursor. Each sample keeps its vblank (rapid fire and the driver's button emulation are per sample);
+    /// the buttons and sticks are the host's at the call.
+    /// </summary>
+    sealed class PadRing
+    {
+        public const int Size = 64;
+        public readonly long[] Vblanks = new long[Size];
+        public readonly ulong[] TimeStamps = new ulong[Size];
+        /// <summary>Samples taken so far; the newest is at (Written - 1) % Size.</summary>
+        public long Written;
+        /// <summary>Samples a Read has handed over (or skipped) so far: the driver's read cursor.</summary>
+        public long ReadUpTo;
+        /// <summary>The vblank sampled last (-1: none yet).</summary>
+        public long LastVblank = -1;
+        public ulong LastTimeStamp;
+        /// <summary>The vblank the previous Read returned at (-1: none yet; a Read waits for a vblank after it).</summary>
+        public long LastRead = -1;
+        public CtrlReadStats Stats;
+    }
+
+    /// <summary>What one process's reads of one port asked for and got (the periodic "ctrl reads" log line).</summary>
+    internal struct CtrlReadStats
+    {
+        public long Reads;
+        public uint ReadAsked;
+        public int ReadReturned;
+        public long Peeks;
+        public uint PeekAsked;
+        public int PeekReturned;
+        /// <summary>Unread samples a Read did not hand over because its n was smaller (the driver moves the cursor to
+        /// the head anyway).</summary>
+        public long SkippedBeyondCount;
+    }
+
+    /// <summary>Guest ports with a ring (0-4: the handheld's ports 0 and 1, a PS TV's 1-4).</summary>
+    const int RingPorts = 5;
+
+    /// <summary>The ports' samples: rebuilt from the next call on after a state load.</summary>
+    [VitaSharp.Core.SaveState.SnapshotIgnore]
+    readonly PadRing?[] _padRings = new PadRing?[RingPorts];
+
+    /// <summary>This process's reads of guest port <paramref name="port"/> (tests, the log).</summary>
+    internal CtrlReadStats ReadStats(int port) => (uint)port < RingPorts && _padRings[port] is { } ring ? ring.Stats : default;
+
+    /// <summary>The periodic "ctrl reads" lines: one per port this process read.</summary>
+    internal IEnumerable<string> ReadStatsLines()
+    {
+        for (int port = 0; port < RingPorts; port++)
+        {
+            if (_padRings[port] is not { } ring || (ring.Stats.Reads == 0 && ring.Stats.Peeks == 0))
+            {
+                continue;
+            }
+
+            CtrlReadStats stats = ring.Stats;
+            yield return string.Create(System.Globalization.CultureInfo.InvariantCulture,
+                $"ctrl reads {Emu.Describe()} port {port}: Read n asked {stats.ReadAsked}, returned {stats.ReadReturned} (last; {stats.Reads} reads), Peek n asked/returned {stats.PeekAsked}/{stats.PeekReturned} ({stats.Peeks} peeks), samples skipped beyond n {stats.SkippedBeyondCount}");
+        }
+    }
+
+    /// <summary>The ring of guest port <paramref name="guestPort"/>, sampled up to vblank <paramref name="vblankNow"/>:
+    /// a sample per vblank since the last one taken (at most a ring's worth), the newest stamped now and each older one
+    /// a period before the next. A fresh ring (the first call, or after a state load moved the clock back) is filled
+    /// with the 64 vblanks up to now, as the driver's ring is full of the samples since the process started.</summary>
+    PadRing SampledRing(int guestPort, long vblankNow, ulong now)
+    {
+        PadRing ring = _padRings[guestPort] ??= new PadRing();
+        if (ring.LastVblank > vblankNow || ring.LastRead > vblankNow)
+        {
+            CtrlReadStats stats = ring.Stats;
+            ring = _padRings[guestPort] = new PadRing();
+            ring.Stats = stats;
+        }
+
+        long first = ring.LastVblank < 0 ? vblankNow - (PadRing.Size - 1) : Math.Max(ring.LastVblank + 1, vblankNow - (PadRing.Size - 1));
+        for (long vblank = first; vblank <= vblankNow; vblank++)
+        {
+            ulong back = (ulong)(vblankNow - vblank) * 16667UL;
+            ulong stamp = now > back ? now - back : 0UL;
+            if (ring.Written > 0 && stamp <= ring.LastTimeStamp)
+            {
+                stamp = ring.LastTimeStamp + 1;
+            }
+
+            int slot = (int)(ring.Written % PadRing.Size);
+            ring.Vblanks[slot] = vblank;
+            ring.TimeStamps[slot] = stamp;
+            ring.LastTimeStamp = stamp;
+            ring.Written++;
+        }
+
+        ring.LastVblank = vblankNow;
+        if (ring.Written - ring.ReadUpTo > PadRing.Size - 1)
+        {
+            ring.ReadUpTo = ring.Written - (PadRing.Size - 1); // the sampler pushes the cursor on: at most 63 unread
+        }
+
+        return ring;
+    }
+
+    /// <summary>Writes <paramref name="count"/> samples of <paramref name="ring"/> from sample number
+    /// <paramref name="first"/> on (oldest first) to <paramref name="dst"/>, with the host state of host port
+    /// <paramref name="port"/>.</summary>
+    void WriteData(uint dst, PadRing ring, long first, int count, bool negative, int port, Api api)
     {
         var s = State(port);
-        for (uint i = 0; i < Math.Max(count, 1); i++)
+        for (int i = 0; i < count; i++)
         {
-            uint p = dst + i * 32;
+            uint p = dst + (uint)i * 32;
+            int slot = (int)((first + i) % PadRing.Size);
+            long vblank = ring.Vblanks[slot];
             GuestMemory.Fill(p, 0, 32);
             if (PsTv && port != 0 && (api & Api.V2) != 0)
             {
@@ -795,9 +907,7 @@ public sealed partial class Ctrl : HleModule
                 GuestMemory.Write(p + 21, s.R2Pressure);
             }
 
-            // the extra samples repeat the state one vblank apart (Vita3K's ctrl_get)
-            ulong now = Emu.Kernel.ProcessTimeUs, back = i * 16667UL;
-            GuestMemory.Write(p, now > back ? now - back : 0UL);
+            GuestMemory.Write(p, ring.TimeStamps[slot]);
             uint hostButtons = (uint)s.Buttons;
             byte leftX = s.Lx;
             byte leftY = s.Ly;
@@ -807,11 +917,15 @@ public sealed partial class Ctrl : HleModule
             {
                 // the driver's analog and button emulation (ksceCtrlSetAnalogEmulation/SetButtonEmulation) is merged
                 // into port 0's samples
-                KernelServices.CtrlApplyEmulation(VBlank.Count, ref hostButtons, ref leftX, ref leftY, ref rightX, ref rightY);
+                KernelServices.CtrlApplyEmulation(vblank, ref hostButtons, ref leftX, ref leftY, ref rightX, ref rightY);
             }
 
-            uint buttons = MapButtons(ApplyRapidFire(hostButtons, VBlank.Count), api);
-            if (buttons != 0) VitaSharp.Core.Util.Log.Debug($"ctrl port {port} buttons 0x{buttons:X} -> 0x{p:X8}");
+            uint buttons = MapButtons(ApplyRapidFire(hostButtons, vblank), api);
+            if (buttons != 0)
+            {
+                VitaSharp.Core.Util.Log.Debug($"ctrl port {port} buttons 0x{buttons:X} -> 0x{p:X8}");
+            }
+
             GuestMemory.W32(p + 8, negative ? ~buttons : buttons);
             bool analog = _samplingMode != 0;
             GuestMemory.Write(p + 12, analog ? leftX : (byte)128);
@@ -821,36 +935,106 @@ public sealed partial class Ctrl : HleModule
         }
     }
 
-    int Peek(int port, uint data, uint count, bool negative, Api api, [System.Runtime.CompilerServices.CallerMemberName] string function = "")
+    /// <summary>The bookkeeping every Peek and Read does first (the input-wait detector, the latency log).</summary>
+    void NoteRead(uint count, string function)
     {
-        if (data == 0) return unchecked((int)0x80340001); // SCE_CTRL_ERROR_INVALID_ARG
-        if (count == 0) return 0;
         if (Input.InputWaitMonitor.Active)
         {
             Input.InputWaitMonitor.CtrlRead();
         }
 
         Input.InputLatency.ControllerRead(Emu.Pid, Emu.TitleId, function, count);
-
-        // every requested sample, all with the current state, and the count as the result (Vita3K's ctrl_get): Need for
-        // Speed Most Wanted peeks 2 samples into a 2-entry buffer, whose second entry was left as the game had it
-        count = Math.Min(count, MaxSamples);
         if (Emu.IsForeground)
         {
             Input.InputLatency.GuestRead(Input.InputLatency.NowUs);
         }
-
-        WriteData(data, count, negative, port, api);
-        return (int)count;
     }
 
-    int Read(int port, uint data, uint count, bool negative, Api api, [System.Runtime.CompilerServices.CallerMemberName] string function = "")
+    /// <summary>sceCtrlPeekBuffer* of guest port <paramref name="guestPort"/> (host port <paramref name="port"/>): the
+    /// newest n samples, oldest first, without waiting and without moving the read cursor (SceCtrlForDriver
+    /// 0xEA1D3A34: start = head - n). Need for Speed Most Wanted peeks 2 samples into a 2-entry buffer.</summary>
+    int Peek(int guestPort, int port, uint data, uint count, bool negative, Api api, [System.Runtime.CompilerServices.CallerMemberName] string function = "")
     {
-        // reads block until the next sample (one per vblank)
-        long target = Math.Max(_lastRead + 1, VBlank.Count);
-        _lastRead = VBlank.WaitFor(target);
-        return Peek(port, data, count, negative, api, function);
+        if (data == 0)
+        {
+            return ERR_INVALID_ARG;
+        }
+
+        if (count == 0)
+        {
+            return 0;
+        }
+
+        NoteRead(count, function);
+        count = Math.Min(count, MaxSamples);
+        int returned = (int)count;
+        lock (_padRings)
+        {
+            PadRing ring = SampledRing(RingPort(guestPort), VBlank.Count, Emu.Kernel.ProcessTimeUs);
+            WriteData(data, ring, ring.Written - returned, returned, negative, port, api);
+            ring.Stats.Peeks++;
+            ring.Stats.PeekAsked = count;
+            ring.Stats.PeekReturned = returned;
+        }
+
+        return returned;
     }
+
+    /// <summary>sceCtrlReadBuffer* of guest port <paramref name="guestPort"/> (host port <paramref name="port"/>), as
+    /// SceCtrlForDriver 0x9B96A1AA: waits for the port's next sample only when none came since this port's previous
+    /// read (the sampling event flag), then hands over min(n, unread) samples, the newest of the unread ones, oldest
+    /// first, and moves the cursor to the head. A game that reads 8 at 30 Hz gets 2 per call, as on the Vita.</summary>
+    int Read(int guestPort, int port, uint data, uint count, bool negative, Api api, [System.Runtime.CompilerServices.CallerMemberName] string function = "")
+    {
+        int ringPort = RingPort(guestPort);
+        long target;
+        lock (_padRings)
+        {
+            bool freshModule = Array.TrueForAll(_padRings, static existing => existing == null);
+            PadRing waiting = SampledRing(ringPort, VBlank.Count, Emu.Kernel.ProcessTimeUs);
+            if (freshModule && _lastRead > 0 && _lastRead <= VBlank.Count)
+            {
+                waiting.LastRead = _lastRead; // the first read after a state load: the state's last read waits as before
+            }
+
+            target = Math.Max(waiting.LastRead + 1, VBlank.Count);
+        }
+
+        long vblankNow = VBlank.WaitFor(target);
+        _lastRead = vblankNow;
+        if (data == 0)
+        {
+            return ERR_INVALID_ARG;
+        }
+
+        if (count == 0)
+        {
+            return 0;
+        }
+
+        NoteRead(count, function);
+        count = Math.Min(count, MaxSamples);
+        int returned;
+        lock (_padRings)
+        {
+            PadRing ring = SampledRing(ringPort, VBlank.Count, Emu.Kernel.ProcessTimeUs); // up to now: another thread may have sampled past vblankNow
+            ring.LastRead = vblankNow;
+            long unread = ring.Written - ring.ReadUpTo;
+            returned = (int)Math.Min(count, unread);
+            WriteData(data, ring, ring.Written - returned, returned, negative, port, api);
+            ring.Stats.SkippedBeyondCount += unread - returned;
+            ring.ReadUpTo = ring.Written;
+            ring.Stats.Reads++;
+            ring.Stats.ReadAsked = count;
+            ring.Stats.ReadReturned = returned;
+        }
+
+        return returned;
+    }
+
+    /// <summary>The ring a guest port's reads use (ports above the last ring share it). Under the rings' lock, as
+    /// every ring access (guest threads read and peek at once).</summary>
+    static int RingPort(int guestPort) => Math.Clamp(guestPort, 0, RingPorts - 1);
 
     /// <summary>The host port a guest port reads: on a handheld ports 0 and 1 are the built-in pad and n the host's n-1;
     /// on a PS TV the port itself (<see cref="State"/> serves ports 1-4 from the host's controllers).</summary>
@@ -862,19 +1046,19 @@ public sealed partial class Ctrl : HleModule
     const Api Ext = Api.Ext, V2 = Api.Ext | Api.V2;
     [Hle]
     [Hle("ksceCtrlPeekBufferPositive", Cost = HleCost.KernelEntry)]
-    int sceCtrlPeekBufferPositive(int port, uint data, uint count) => Peek(Port(port), data, count, false, Api.Standard);
+    int sceCtrlPeekBufferPositive(int port, uint data, uint count) => Peek(port, Port(port), data, count, false, Api.Standard);
 
-    [Hle] int sceCtrlPeekBufferNegative(int port, uint data, uint count) => Peek(Port(port), data, count, true, Api.Standard);
-    [Hle(Cost = HleCost.SchedulerWait)] int sceCtrlReadBufferPositive(int port, uint data, uint count) => Read(Port(port), data, count, false, Api.Standard);
-    [Hle(Cost = HleCost.SchedulerWait)] int sceCtrlReadBufferNegative(int port, uint data, uint count) => Read(Port(port), data, count, true, Api.Standard);
-    [Hle] int sceCtrlPeekBufferPositiveExt(int port, uint data, uint count) => Peek(Port(port), data, count, false, Ext);
-    [Hle(Cost = HleCost.SchedulerWait)] int sceCtrlReadBufferPositiveExt(int port, uint data, uint count) => Read(Port(port), data, count, false, Ext);
-    [Hle] int sceCtrlPeekBufferPositive2(int port, uint data, uint count) => Peek(Port(port), data, count, false, V2);
-    [Hle(Cost = HleCost.SchedulerWait)] int sceCtrlReadBufferPositive2(int port, uint data, uint count) => Read(Port(port), data, count, false, V2);
-    [Hle] int sceCtrlPeekBufferPositiveExt2(int port, uint data, uint count) => Peek(Port(port), data, count, false, V2);
-    [Hle(Cost = HleCost.SchedulerWait)] int sceCtrlReadBufferPositiveExt2(int port, uint data, uint count) => Read(Port(port), data, count, false, V2);
-    [Hle] int sceCtrlPeekBufferNegative2(int port, uint data, uint count) => Peek(Port(port), data, count, true, V2);
-    [Hle(Cost = HleCost.SchedulerWait)] int sceCtrlReadBufferNegative2(int port, uint data, uint count) => Read(Port(port), data, count, true, V2);
+    [Hle] int sceCtrlPeekBufferNegative(int port, uint data, uint count) => Peek(port, Port(port), data, count, true, Api.Standard);
+    [Hle(Cost = HleCost.SchedulerWait)] int sceCtrlReadBufferPositive(int port, uint data, uint count) => Read(port, Port(port), data, count, false, Api.Standard);
+    [Hle(Cost = HleCost.SchedulerWait)] int sceCtrlReadBufferNegative(int port, uint data, uint count) => Read(port, Port(port), data, count, true, Api.Standard);
+    [Hle] int sceCtrlPeekBufferPositiveExt(int port, uint data, uint count) => Peek(port, Port(port), data, count, false, Ext);
+    [Hle(Cost = HleCost.SchedulerWait)] int sceCtrlReadBufferPositiveExt(int port, uint data, uint count) => Read(port, Port(port), data, count, false, Ext);
+    [Hle] int sceCtrlPeekBufferPositive2(int port, uint data, uint count) => Peek(port, Port(port), data, count, false, V2);
+    [Hle(Cost = HleCost.SchedulerWait)] int sceCtrlReadBufferPositive2(int port, uint data, uint count) => Read(port, Port(port), data, count, false, V2);
+    [Hle] int sceCtrlPeekBufferPositiveExt2(int port, uint data, uint count) => Peek(port, Port(port), data, count, false, V2);
+    [Hle(Cost = HleCost.SchedulerWait)] int sceCtrlReadBufferPositiveExt2(int port, uint data, uint count) => Read(port, Port(port), data, count, false, V2);
+    [Hle] int sceCtrlPeekBufferNegative2(int port, uint data, uint count) => Peek(port, Port(port), data, count, true, V2);
+    [Hle(Cost = HleCost.SchedulerWait)] int sceCtrlReadBufferNegative2(int port, uint data, uint count) => Read(port, Port(port), data, count, true, V2);
 
     [Hle] int sceCtrlSetSamplingMode(uint mode) { uint old = _samplingMode; _samplingMode = mode; return (int)old; }
     [Hle] int sceCtrlSetSamplingModeExt(uint mode) { uint old = _samplingMode; _samplingMode = mode; return (int)old; }
