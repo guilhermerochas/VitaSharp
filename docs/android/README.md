@@ -260,6 +260,12 @@ The game process places its hot threads itself (`Platforms/Android/Game/GamePerf
     summary` (policy, main thread changes, each busy thread's cores, fast-core load and moves); a "Gravar tudo"
     capture's report.txt has **CPU placement** (each thread's cores at the stop and its moves during the recording, then the history of the last 60 steps: each
     thread's CPU time, cores before -> cores given, `*` when the misfit rule made it busy);
+  - **back from the background** (`PlacementAfterResume`): while another app is in front Android moves the process
+    to the background cpuset and back to top-app, and the kernel's cpuset attach gives every thread the cpuset's
+    cores, undoing `sched_setaffinity` (kernels before Linux 6.2's user-requested affinity do not restore it). Every
+    resume of the emulation (`EmulationPause`: the activity's onResume, the pause menu) makes the next step give
+    all the masks again; the log says `CPU placement: masks given again to N thread(s) after the game went on from a
+    pause` and the capture's **CPU placement** counts those steps;
   - a **single fast core** (1+3+4): the main guest thread has it, the GPU worker goes to the mid cluster (to the slow
     cores when there is none);
   - every other core: the other guest threads (audio, file, job threads; moved at the next step if one becomes the

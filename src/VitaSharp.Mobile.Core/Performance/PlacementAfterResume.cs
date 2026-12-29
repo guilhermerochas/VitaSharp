@@ -28,7 +28,7 @@ public sealed class PlacementAfterResume : IDisposable
     {
         ArgumentNullException.ThrowIfNull(planner);
         ArgumentNullException.ThrowIfNull(placement);
-        if (!planner.CanPlace || !planner.GpuSubmitterOnFastCores)
+        if (!planner.CanPlace)
         {
             return null;
         }
