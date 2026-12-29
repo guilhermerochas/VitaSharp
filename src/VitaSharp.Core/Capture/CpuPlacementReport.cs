@@ -34,6 +34,15 @@ public static class CpuPlacementReport
     public static string StepLine(int step, int tid, string name, string role, double load, string before, string after, bool misfit) =>
         string.Create(CultureInfo.InvariantCulture, $"{StepPrefix}{step}|{tid}|{Clean(name)}|{Clean(role)}|{load:0.00}|{Clean(before)}|{Clean(after)}|{(misfit ? 1 : 0)}");
 
+    /// <summary>Prefix of the line in context.txt that counts the masks given again after a resume.</summary>
+    public const string ResumePrefix = "cpu-placement-resume: ";
+
+    /// <summary>context.txt: the placement steps so far that gave the threads their cores again after the game went on
+    /// from a pause (the system may undo the masks while the app is in the background), and how many threads the last
+    /// one gave them to.</summary>
+    public static string ResumeLine(int refreshes, int lastThreads) =>
+        string.Create(CultureInfo.InvariantCulture, $"{ResumePrefix}{refreshes}|{lastThreads}");
+
     private static string Clean(string text) => text.Replace('|', '/').Replace('\n', ' ');
 
     /// <summary>report.txt's "CPU placement": the plan at the stop and each thread's cores and moves during the
@@ -53,6 +62,7 @@ public static class CpuPlacementReport
         lines.Add("CPU placement (host threads pinned by the front-end; cores at the stop, moves during the recording; Mobile.Core Performance/ThreadPlacement.cs):");
         lines.Add($"  clusters {planStop[0]}; policy {planStop[1]}; main guest thread changes {changesStop - changesStart} during the recording ({changesStop} in the session)");
 
+        AddResumes(lines, ctxStart, ctxStop);
         var startMoves = new Dictionary<string, int>();
         foreach (string[] fields in AllFields(ctxStart, ThreadPrefix))
         {
@@ -83,6 +93,24 @@ public static class CpuPlacementReport
 
         AddHistory(lines, ctxStop);
         return lines;
+    }
+
+    /// <summary>The masks given again after a resume (context.txt <see cref="ResumePrefix"/>), when the front-end
+    /// counts them.</summary>
+    private static void AddResumes(List<string> lines, List<string> ctxStart, List<string> ctxStop)
+    {
+        string[]? stop = LastFields(ctxStop, ResumePrefix);
+        if (stop == null || stop.Length < 2)
+        {
+            return;
+        }
+
+        string[]? start = LastFields(ctxStart, ResumePrefix);
+        int refreshes = ParseInt(stop[0]);
+        int during = refreshes - (start is { Length: >= 1 } ? ParseInt(start[0]) : 0);
+        lines.Add(refreshes == 0
+            ? "  masks given again after a resume (pause menu, app back from the background): none in the session"
+            : $"  masks given again after a resume (pause menu, app back from the background): {during} time(s) during the recording ({refreshes} in the session), the last one to {ParseInt(stop[1])} thread(s)");
     }
 
     /// <summary>The placement steps before the stop (context.txt <see cref="StepPrefix"/> lines), one line per step:

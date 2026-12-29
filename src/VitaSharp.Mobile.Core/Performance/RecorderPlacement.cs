@@ -41,6 +41,16 @@ public sealed class RecorderPlacement(ThreadPlacementPlanner planner, Func<int, 
     private int _formerCount;
     private PlacementPlan _plan = PlacementPlan.None;
 
+    /// <summary>After <see cref="ForgetAll"/>: the step that gives the masks again has not run yet.</summary>
+    private bool _refreshPending;
+
+    /// <summary>Threads given their cores since the last <see cref="ForgetAll"/>.</summary>
+    private int _refreshThreads;
+
+    private int _refreshes;
+    private int _lastRefreshThreads;
+    private bool _refreshUnreported;
+
     /// <summary>The cores given to a thread, or <paramref name="otherwise"/> when it has none from here.</summary>
     public ulong AppliedMask(int tid, ulong otherwise)
     {
@@ -66,6 +76,45 @@ public sealed class RecorderPlacement(ThreadPlacementPlanner planner, Func<int, 
         lock (_applied)
         {
             _applied.Clear();
+            _refreshPending = true;
+            _refreshThreads = 0;
+        }
+    }
+
+    /// <summary>Steps that gave the masks again after <see cref="ForgetAll"/> (the log and the capture's "CPU
+    /// placement").</summary>
+    public int Refreshes
+    {
+        get
+        {
+            lock (_applied)
+            {
+                return _refreshes;
+            }
+        }
+    }
+
+    /// <summary>The threads the last of those steps gave their cores to.</summary>
+    public int LastRefreshThreads
+    {
+        get
+        {
+            lock (_applied)
+            {
+                return _lastRefreshThreads;
+            }
+        }
+    }
+
+    /// <summary>True once after a step gave the masks again (for one log line): how many threads.</summary>
+    public bool TakeRefresh(out int threads)
+    {
+        lock (_applied)
+        {
+            threads = _lastRefreshThreads;
+            bool unreported = _refreshUnreported;
+            _refreshUnreported = false;
+            return unreported;
         }
     }
 
@@ -102,6 +151,14 @@ public sealed class RecorderPlacement(ThreadPlacementPlanner planner, Func<int, 
                 {
                     GpuSubmitterThread.NoteLatePlan();
                 }
+            }
+
+            if (_refreshPending)
+            {
+                _refreshPending = false;
+                _refreshes++;
+                _lastRefreshThreads = _refreshThreads;
+                _refreshUnreported = true;
             }
         }
     }
@@ -178,6 +235,11 @@ public sealed class RecorderPlacement(ThreadPlacementPlanner planner, Func<int, 
         }
 
         _applied[tid] = mask;
+        if (_refreshPending)
+        {
+            _refreshThreads++;
+        }
+
         return true;
     }
 

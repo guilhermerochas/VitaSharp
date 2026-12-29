@@ -41,6 +41,8 @@ public sealed partial class GamePerformance : IDisposable
     readonly FrameWorkMeter _meter = new();
     /// <summary>The masks the threads have (Mobile.Core Performance/RecorderPlacement.cs).</summary>
     readonly RecorderPlacement? _placement;
+    /// <summary>The masks given again after a resume (Mobile.Core Performance/PlacementAfterResume.cs).</summary>
+    readonly PlacementAfterResume? _afterResume;
     /// <summary>The last step's samples and plan, for the log and the capture.</summary>
     readonly object _stepLock = new();
     int _submitterMoves;
@@ -98,6 +100,7 @@ public sealed partial class GamePerformance : IDisposable
         bool misfit = ThreadPlacementPlanner.ParseMisfit(System.Environment.GetEnvironmentVariable(EnvVars.AndroidPlacementMisfit));
         _planner = new ThreadPlacementPlanner(topology, spare, gxmBig, policy, misfit);
         _placement = new RecorderPlacement(_planner, SetAffinity);
+        _afterResume = PlacementAfterResume.Watch(_planner, _placement);
         if (_planner.CanPlace)
         {
             VitaSharp.Core.Capture.CaptureContext.HostCpuPlacement = PlacementLines;
@@ -110,7 +113,6 @@ public sealed partial class GamePerformance : IDisposable
         else if (gxmBig)
         {
             GpuSubmitterThread.Changed = OnGpuSubmitterChanged;
-            VitaSharp.Core.EmulationPause.Changed += OnPauseChanged;
         }
     }
 
@@ -212,6 +214,11 @@ public sealed partial class GamePerformance : IDisposable
                 }
             }
             _placement!.Apply(plan, Stopwatch.GetTimestamp());
+            if (_placement.TakeRefresh(out int refreshed))
+            {
+                Log.Info($"CPU placement: masks given again to {refreshed} thread(s) after the game went on from a pause (the system may undo them while the app is in the background)");
+            }
+
             if (!plan.HotTids.SequenceEqual(_hot))
                 UpdateHotThreads(plan);
             if (!_reported && plan.MainTid != 0)
@@ -283,6 +290,7 @@ public sealed partial class GamePerformance : IDisposable
         {
             string clusters = string.Join(", ", planner.Topology.Clusters.Select(c => FormattableString.Invariant($"{c} cap {c.Capacity}")));
             lines.Add(VitaSharp.Core.Capture.CpuPlacementReport.PlanLine(clusters, planner.Policy.ToString().ToLowerInvariant() + (planner.PromoteMisfits ? " + misfit rule" : ""), planner.MainChanges));
+            lines.Add(VitaSharp.Core.Capture.CpuPlacementReport.ResumeLine(_placement!.Refreshes, _placement.LastRefreshThreads));
             foreach (ThreadSample s in _lastSamples)
             {
                 if (s.Kind is not (ThreadKind.Guest or ThreadKind.Gpu or ThreadKind.Gc) || !_lastPlan.Placements.TryGetValue(s.Tid, out Placement p))
@@ -435,16 +443,6 @@ public sealed partial class GamePerformance : IDisposable
         _ => AdpfReport.Cpu,
     };
 
-    /// <summary>The game goes on after a pause: the app may have been in the background, and Android moving the process to
-    /// another cpuset and back undoes the threads' masks. The next step gives them again.</summary>
-    void OnPauseChanged(bool paused)
-    {
-        if (!paused)
-        {
-            _placement!.ForgetAll();
-        }
-    }
-
     /// <summary>On the guest thread that began a GXM scene after another thread did
     /// (<see cref="EnvVars.AndroidGxmThread"/>=big): that thread to the fast cores now; the previous recorder leaves them
     /// when it has recorded nothing for a while (<see cref="RecorderPlacement"/>).</summary>
@@ -465,7 +463,7 @@ public sealed partial class GamePerformance : IDisposable
             GpuSubmitterThread.Changed = null;
         }
 
-        VitaSharp.Core.EmulationPause.Changed -= OnPauseChanged;
+        _afterResume?.Dispose();
 
         if (_planner != null && VitaSharp.Core.Capture.CaptureContext.HostCpuPlacement == PlacementLines)
         {
