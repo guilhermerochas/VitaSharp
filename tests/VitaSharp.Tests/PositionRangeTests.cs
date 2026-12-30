@@ -52,8 +52,22 @@ public sealed class PositionRangeTests
         foreach (SpirvInstruction atomic in atomics)
         {
             Assert.True(atomic.Position > depth.Position, $"atomic {atomic.Position} is not after the depth transform ({depth.Position})");
-            Assert.True(module.RunsBefore(slot, atomic) && module.RunsBefore(atomic, end), "a vertex is not folded on every path");
+            // every vertex reads the word and compares (on every path); the atomic runs whenever the value changes the
+            // word (the guard's true side), which gives the word the same final value as an atomic on every vertex
+            SpirvInstruction guard = module.Instructions.Last(instruction => instruction.Op == SpirvOp.BranchConditional && instruction.Position < atomic.Position);
+            Assert.True(module.RunsBefore(slot, guard) && module.RunsBefore(guard, end), "a vertex is not compared with the word on every path");
+            Assert.Equal(atomic.Position, module.Instructions[guard.Position + 2].Position);
+            Assert.Equal(SpirvOp.Label, module.Instructions[guard.Position + 1].Op);
+            Assert.Equal(module.Instructions[guard.Position + 1].Result, guard.Operands[1]);
+            SpirvInstruction compare = module.Definition(guard.Operands[0]);
+            Assert.Equal(atomic.Op == SpirvOp.AtomicUMin ? SpirvOp.ULessThan : SpirvOp.UGreaterThan, compare.Op);
+            Assert.Equal(module.Describe(atomic.Operands[3]), module.Describe(compare.Operands[0]));
+            SpirvInstruction read = module.Definition(compare.Operands[1]);
+            Assert.Equal(SpirvOp.AtomicLoad, read.Op);
+            Assert.Equal(module.Place(atomic.Operands[0]), module.Place(read.Operands[0]));
         }
+
+        Assert.Equal(atomics.Length, module.Find(SpirvOp.AtomicLoad).Count());
 
         // PositionRangeBuffer.OrderedBits
         static string Ordered(string value)
@@ -136,6 +150,69 @@ public sealed class PositionRangeTests
         {
             Assert.Equal(BitConverter.SingleToUInt32Bits(value), BitConverter.SingleToUInt32Bits(PositionRangeBuffer.FromOrderedBits(PositionRangeBuffer.OrderedBits(value))));
         }
+    }
+
+    /// <summary>The variant's guard (read the word, run the atomic only when the value changes it) against an atomic on
+    /// every vertex, for vertices folded in any order with reads that see any earlier value of the word (another vertex's
+    /// atomic not yet visible): the words end the same, and the guard runs a fraction of the atomics. A minimum word only
+    /// goes down, so a read is never below its final value: a value that lowers the final word is always below the read
+    /// and always runs its atomic (the same for a maximum). With reads that see the latest value, the atomics that run are
+    /// the vertices that move the word (a few per word), not every vertex.</summary>
+    [Theory]
+    [InlineData(1, 3, true)]
+    [InlineData(2, 300, true)]
+    [InlineData(3, 3000, true)]
+    [InlineData(4, 3, false)]
+    [InlineData(5, 300, false)]
+    [InlineData(6, 3000, false)]
+    public void TheGuardedFoldEndsWithTheSameWordsAndFewerAtomics(int seed, int vertices, bool staleReads)
+    {
+        var random = new Random(seed);
+        float[] values = new float[vertices * 2];
+        for (int i = 0; i < values.Length; i++)
+        {
+            values[i] = (float)(random.NextDouble() * 4 - 2);
+        }
+
+        Span<uint> everyVertex = stackalloc uint[ShaderGenerator.PositionRangeWords];
+        PositionRangeBuffer.Clear(everyVertex);
+        for (int vertex = 0; vertex < vertices; vertex++)
+        {
+            PositionRangeBuffer.Add(everyVertex, values[vertex * 2], values[vertex * 2 + 1]);
+        }
+
+        Span<uint> guarded = stackalloc uint[ShaderGenerator.PositionRangeWords];
+        PositionRangeBuffer.Clear(guarded);
+        var history = new List<uint>[ShaderGenerator.PositionRangeWords];
+        for (int word = 0; word < history.Length; word++)
+        {
+            history[word] = [guarded[word]];
+        }
+
+        long atomics = 0;
+        for (int vertex = 0; vertex < vertices; vertex++)
+        {
+            float z = values[vertex * 2], w = values[vertex * 2 + 1];
+            uint[] ordered = [PositionRangeBuffer.OrderedBits(z), PositionRangeBuffer.OrderedBits(w), PositionRangeBuffer.OrderedBits(z / w)];
+            for (int word = 0; word < guarded.Length; word++)
+            {
+                uint value = ordered[word / 2];
+                bool highest = word % 2 != 0;
+                List<uint> seen = history[word];
+                uint read = staleReads ? seen[random.Next(seen.Count)] : seen[^1]; // any value the word had so far, or the latest
+                if (highest ? value > read : value < read)
+                {
+                    guarded[word] = highest ? Math.Max(guarded[word], value) : Math.Min(guarded[word], value);
+                    seen.Add(guarded[word]);
+                    atomics++;
+                }
+            }
+        }
+
+        Assert.Equal(everyVertex.ToArray(), guarded.ToArray());
+        Assert.Equal(PositionRangeBuffer.Format(everyVertex), PositionRangeBuffer.Format(guarded));
+        long unguarded = (long)vertices * ShaderGenerator.PositionRangeWords;
+        Assert.True(staleReads || vertices < 100 || atomics * 20 < unguarded, $"{atomics} of {unguarded} atomics ran with the guard");
     }
 
     [Fact]
