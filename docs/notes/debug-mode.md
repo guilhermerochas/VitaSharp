@@ -350,7 +350,8 @@ apart the time that is not the game's, after `; not the game's:`:
 
 `frontendAway` = the libretro frontend did not ask for a frame for longer than a vblank period (its menu, a dragged
 window), until the core pauses itself 250 ms later (`Libretro/FramePace.cs`); `dumpWait` = the GPU worker waited for
-the GPU dump's compressors and writer (a capture recording, `Gpu/GpuDumpRecorder.cs`); `gcPaused` = GC done while the
+the GPU dump's writer (a capture recording, `Gpu/GpuDumpRecorder.cs`: only the disk; compressors that fall behind do
+not stop it, the writer stores those chunks uncompressed and the "[gpudump] saved" line counts them); `gcPaused` = GC done while the
 emulation was paused (a capture being saved, the frontend away), kept out of the game's `gc`. The three are FrameLedger
 categories too, so the PROFILE lines and the per-frame ledger show them by name.
 

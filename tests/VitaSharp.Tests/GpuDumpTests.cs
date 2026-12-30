@@ -527,11 +527,12 @@ public sealed class GpuDumpTests(GuestMemoryFixture fixture) : IDisposable
     }
 
     /// <summary>
-    /// When the compressors fall behind the GPU worker, the recorder holds a bounded amount of chunks: the worker waits
-    /// for them once <see cref="GpuDumpRecorder.PendingChunks"/> wait, and the dump still has every draw (records are
+    /// When the writer falls behind the GPU worker, the recorder holds a bounded amount of chunks: the worker waits
+    /// for it once <see cref="GpuDumpRecorder.PendingChunks"/> wait, and the dump still has every draw (records are
     /// never dropped: a replay needs all of them). With 16 pending chunks of 64 MB buffers a fast worker grew AC III
-    /// Liberation's process from 2.1 to 3.4-4.0 GB while it recorded. Here a compressor held back by the test plays a
-    /// slow one, with small chunks.
+    /// Liberation's process from 2.1 to 3.4-4.0 GB while it recorded. Here a writer held back by the test plays a
+    /// slow disk, with small chunks (compressors that fall behind no longer stop the worker: the writer stores those
+    /// chunks uncompressed, GpuDumpRecorderTests).
     /// </summary>
     [Fact]
     public async Task ARecorderWhoseCompressorsFallBehindHoldsBoundedMemoryAndKeepsEveryDraw()
@@ -544,13 +545,13 @@ public sealed class GpuDumpTests(GuestMemoryFixture fixture) : IDisposable
         queue.Backend = new FakeBackend();
         Directory.CreateDirectory(_dir);
         string path = Path.Combine(_dir, "bounded.vsgd");
-        using var compressors = new ManualResetEventSlim(false);
+        using var writer = new ManualResetEventSlim(false);
         var rec = GpuDumpRecorder.Start(new GpuDumpOptions
         {
             Path = path,
             MaxFrames = 1,
             ChunkBytes = ChunkBytes,
-            BeforeCompress = () => compressors.Wait(),
+            BeforeWrite = () => writer.Wait(),
         });
         Assert.NotNull(rec);
         try
@@ -566,13 +567,18 @@ public sealed class GpuDumpTests(GuestMemoryFixture fixture) : IDisposable
             queue.Submit(new PresentCommand { Frame = present.Frame });
 
             // the worker stops at the bound instead of buffering the ~100 chunks
-            Assert.True(SpinWait.SpinUntil(() => rec!.WaitingForWriter, TimeSpan.FromSeconds(30)), "the GPU worker never waited for the compressors");
-            long pendingLimit = (GpuDumpRecorder.PendingChunks + 2) * (GpuDumpRecorder.BufferBytesFor(ChunkBytes) + 16L);
-            Assert.True(rec!.BufferedBytes <= pendingLimit, $"{rec.BufferedBytes} bytes of chunks held while the compressors wait (limit {pendingLimit})");
+            Assert.True(SpinWait.SpinUntil(() => rec!.WaitingForWriter, TimeSpan.FromSeconds(30)), "the GPU worker never waited for the writer");
+            // the held chunks' records buffers, as before, plus what the compressors (now running) hold: their output
+            // buffers and the compressed chunks (each well under 4 KB: these records compress to almost nothing)
+            int buffer = GpuDumpRecorder.BufferBytesFor(ChunkBytes);
+            long pendingLimit = (GpuDumpRecorder.PendingChunks + 2) * (buffer + 16L)
+                + GpuDumpRecorder.Compressors * (long)Math.Max(System.IO.Compression.BrotliEncoder.GetMaxCompressedLength(buffer), 1 << 16)
+                + (GpuDumpRecorder.PendingChunks + 2) * 4096L;
+            Assert.True(rec!.BufferedBytes <= pendingLimit, $"{rec.BufferedBytes} bytes of chunks held while the writer waits (limit {pendingLimit})");
         }
         finally
         {
-            compressors.Set();
+            writer.Set();
         }
 
         GpuDumpResult result = await rec.Completion.WaitAsync(TimeSpan.FromSeconds(30));

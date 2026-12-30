@@ -31,14 +31,15 @@ public sealed class GpuDumpRecorderTests(GuestMemoryFixture fixture) : IDisposab
         using var queue = new GpuQueue();
         queue.Backend = new GpuDumpTests.FakeBackend();
         Directory.CreateDirectory(_dir);
-        using var compressors = new ManualResetEventSlim(false);
+        // the writer (the disk) is held back: the worker does not wait for the compressors, only for the writer
+        using var writer = new ManualResetEventSlim(false);
         long before = FrameLedger.Total(FrameLedger.Cat.DumpWait);
         var rec = GpuDumpRecorder.Start(new GpuDumpOptions
         {
             Path = Path.Combine(_dir, "wait.vsgd"),
             MaxFrames = 1,
             ChunkBytes = ChunkBytes,
-            BeforeCompress = () => compressors.Wait(),
+            BeforeWrite = () => writer.Wait(),
         });
         Assert.NotNull(rec);
         try
@@ -52,12 +53,12 @@ public sealed class GpuDumpRecorderTests(GuestMemoryFixture fixture) : IDisposab
                 queue.Submit(d);
             }
             queue.Submit(new PresentCommand { Frame = present.Frame });
-            // the compressors are held back by the test: the worker blocks in the hand-over (no host timing decides it)
+            // the writer is held back by the test: the worker blocks in the hand-over (no host timing decides it)
             Assert.True(SpinWait.SpinUntil(() => rec!.WaitingForWriter, TimeSpan.FromSeconds(30)), "the GPU worker never waited for the writer");
         }
         finally
         {
-            compressors.Set();
+            writer.Set();
         }
 
         GpuDumpResult result = await rec!.Completion.WaitAsync(TimeSpan.FromSeconds(30));

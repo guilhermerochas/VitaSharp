@@ -1074,6 +1074,17 @@ public sealed class GpuDumpCodec
         return chunk;
     }
 
+    /// <summary>Writes <paramref name="raw"/> as a stored chunk (no compression; the same bytes as an
+    /// <see cref="EncodeChunk(byte, ReadOnlySpan{byte}, int)"/> whose compression did not help), straight from the
+    /// caller's buffer: the GPU dump recorder's writer writes a chunk this way when its compressors are behind.</summary>
+    public static void WriteStoredChunk(Stream output, byte type, ReadOnlySpan<byte> raw)
+    {
+        Span<byte> head = stackalloc byte[ChunkHeaderBytes];
+        WriteChunkHeader(head, type, raw.Length, raw.Length, GpuDumpFormat.CodecStored);
+        output.Write(head);
+        output.Write(raw);
+    }
+
     private const int ChunkHeaderBytes = 10;
 
     private static void WriteChunkHeader(Span<byte> head, byte type, int rawLength, int payloadLength, byte codec)
