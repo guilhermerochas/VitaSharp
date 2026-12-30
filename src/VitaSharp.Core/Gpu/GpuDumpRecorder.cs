@@ -58,15 +58,16 @@ public sealed class GpuDumpResult
     public (long Inline, long Refs, long Deltas, long RawBytes, long StoredBytes) Uniforms;
     public long FirstPresent, LastPresent;
     public double Seconds, WorkerMs, TapMs, WriterMs, WriterWaitMs;
-    /// <summary>Chunks the writer wrote without compression because the compressors were behind (their records are
-    /// the same; only the file is larger), and the chunks written in all.</summary>
+    /// <summary>Chunks written without compression (a compression that failed or did not make the chunk smaller;
+    /// their records are the same, only the file is larger), and the chunks written in all.</summary>
     public long StoredChunks, Chunks;
     /// <summary>The compressors' Brotli quality (<see cref="GpuDumpOptions.Quality"/>).</summary>
     public int Quality;
-    /// <summary>Chunks the writer compressed itself, at the compressors' quality, because the compressors were behind.</summary>
+    /// <summary>Chunks the writer compressed itself, at the compressors' quality, because the compressors were behind
+    /// (the rest of <see cref="Chunks"/>, less <see cref="StoredChunks"/>, are the compressors').</summary>
     public long WriterChunks;
     /// <summary>The GPU worker's wait for the writer (<see cref="WriterWaitMs"/>) split by what the writer was doing:
-    /// compressing or writing to the disk.</summary>
+    /// compressing (its own compression, or waiting for a compressor) or writing to the disk.</summary>
     public double WriterWaitCompressMs, WriterWaitDiskMs;
     /// <summary>The periodic flushes of the file while recording (<see cref="GpuDumpOptions.FlushIntervalMs"/>) and
     /// their time on the writer thread.</summary>
@@ -78,8 +79,9 @@ public sealed class GpuDumpResult
         $"{Frames} frames (presents {FirstPresent + 1}-{LastPresent}) in {Seconds:F1} s: {FileBytes / 1048576.0:F1} MB on disk " +
         $"({RawBytes / 1048576.0:F1} MB raw, {MemoryBytes / 1048576.0:F1} MB of guest memory in {MemoryRecords} updates, {Draws} draws, {Commands} commands), " +
         $"{(Seconds > 0 ? FileBytes / 1048576.0 / Seconds : 0):F1} MB/s; recorder cost {WorkerMs / Math.Max(1, Frames):F2} ms/frame on the GPU worker ({TapMs / Math.Max(1, Frames):F2} in memory reads) " +
-        $"(+{WriterWaitMs / Math.Max(1, Frames):F2} ms/frame waiting for the writer), " +
-        $"{WriterMs / Math.Max(1, Frames):F2} ms/frame compressing (compressor threads), {StoredChunks} of {Chunks} chunks written uncompressed (the compressors were behind), {ShadowBytes / 1048576.0:F0} MB shadow memory, at most {PeakBufferedBytes / 1048576.0:F0} MB of chunks buffered; " +
+        $"(+{WriterWaitMs / Math.Max(1, Frames):F2} ms/frame waiting for the writer: {WriterWaitCompressMs / Math.Max(1, Frames):F2} compressing, {WriterWaitDiskMs / Math.Max(1, Frames):F2} on the disk), " +
+        $"{WriterMs / Math.Max(1, Frames):F2} ms/frame compressing (compressor threads), " +
+        $"chunks (brotli q{Quality}) {Chunks - WriterChunks - StoredChunks} by the compressors, {WriterChunks} by the writer, {StoredChunks} uncompressed, {ShadowBytes / 1048576.0:F0} MB shadow memory, at most {PeakBufferedBytes / 1048576.0:F0} MB of chunks buffered; " +
         $"backend reads {TapBytes / 1048576.0 / Math.Max(1, Frames):F1} MB/frame, compared {ComparedBytes / 1048576.0 / Math.Max(1, Frames):F1} MB/frame; " +
         $"uniform blocks {Uniforms.Inline} inline, {Uniforms.Refs} repeated, {Uniforms.Deltas} deltas ({Uniforms.RawBytes / 1048576.0:F0} MB -> {Uniforms.StoredBytes / 1048576.0:F0} MB)";
 }
@@ -136,8 +138,10 @@ public sealed unsafe class GpuDumpRecorder
     private long _startTicks, _workerTicks, _waitTicks, _tapTicks;
     /// <summary>Chunks handed over by the GPU worker (in file order): up to <see cref="Compressors"/> are compressed at
     /// once on the thread pool, the writer thread writes them in order. When <see cref="StoreAt"/> chunks wait behind
-    /// the one the writer holds and that one is not compressed yet, the writer writes it uncompressed: the GPU worker
-    /// never waits for the compressors, only for the disk (<see cref="PendingChunks"/> waiting).</summary>
+    /// the one the writer holds and that one is not compressed yet, the writer compresses chunks itself at the same
+    /// quality (the ones no compressor started, see <see cref="WriteChunk"/>): the dump keeps its size, and the GPU
+    /// worker waits only for the writer (<see cref="PendingChunks"/> waiting), whose compression and disk are told
+    /// apart.</summary>
     private readonly BlockingCollection<Chunk> _out = new(boundedCapacity: PendingChunks);
     internal static int Compressors { get; } = Math.Clamp(Environment.ProcessorCount / 4, 1, 4);
     /// <summary>Chunks handed over and not written yet before the GPU worker waits: one per compressor plus two, so
@@ -156,6 +160,12 @@ public sealed unsafe class GpuDumpRecorder
     private readonly ConcurrentBag<byte[]> _compressScratch = new();
     private long _buffered, _peakBuffered;
     private volatile bool _waitingForWriter;
+    /// <summary>When the GPU worker started waiting for the writer (0: it does not wait): the writer charges the time
+    /// of what it does meanwhile to its compression or to the disk.</summary>
+    private long _waitSince;
+    private long _waitCompressTicks, _waitDiskTicks;
+    /// <summary>The writer's output buffer for its own compression (taken at its first one).</summary>
+    private byte[]? _writerScratch;
     /// <summary>Wakes the writer while it waits for a chunk's compression: a compressor finished, or the worker handed
     /// over another chunk (the writer may have to stop waiting).</summary>
     private readonly ManualResetEventSlim _writerWake = new(false);
@@ -163,15 +173,19 @@ public sealed unsafe class GpuDumpRecorder
     /// <summary>A chunk handed over by the GPU worker: its records buffer, then its compressed bytes.</summary>
     private sealed class Chunk(byte type, byte[] data, int length, bool recycle)
     {
-        public const int Pending = 0, Compressing = 1, Done = 2, Stored = 3, Failed = 4;
+        public const int Pending = 0, Compressing = 1, Done = 2, Taken = 3, Failed = 4;
         public readonly byte Type = type;
         public readonly byte[] Data = data;
         public readonly int Length = length;
         public readonly bool Recycle = recycle;
         /// <summary><see cref="Pending"/> to <see cref="Compressing"/> to <see cref="Done"/> (compressed), or
-        /// <see cref="Stored"/> when the writer took it first (under the chunk's lock).</summary>
+        /// <see cref="Taken"/> when the writer took it first (under the chunk's lock).</summary>
         public int State;
         public byte[]? Compressed;
+        /// <summary>The end chunk: the summary the writer completes with its own counts and writes.</summary>
+        public GpuDumpHeader? Summary;
+        /// <summary><see cref="Compressed"/> came from the writer, not from a compressor.</summary>
+        public bool ByWriter;
         /// <summary>The compressor and the writer: the last one to finish with <see cref="Data"/> lets it go.</summary>
         public int Users = 2;
     }
@@ -179,7 +193,7 @@ public sealed unsafe class GpuDumpRecorder
     /// <summary>
     /// The most the recorder holds besides the worker's own records buffer and the shadow memory: the chunks handed over
     /// and not written (<see cref="PendingChunks"/>, one more blocked in the hand-over and one being written; each a
-    /// records buffer or its compressed chunk), the spare buffers and the compressors' output buffers. Whatever the
+    /// records buffer or its compressed chunk), the spare buffers and the compressors' and the writer's output buffers. Whatever the
     /// compressors' speed: when they fall behind, the GPU worker waits for them (the dump stays complete, since a
     /// replay needs every record; the game runs slower while it records) instead of buffering more.
     /// </summary>
@@ -189,7 +203,8 @@ public sealed unsafe class GpuDumpRecorder
         long compressed = System.IO.Compression.BrotliEncoder.GetMaxCompressedLength((int)buffer);
         // + one records buffer per compressor: a chunk the writer wrote uncompressed while a compressor read it stays
         // until that compressor lets it go
-        return (PendingChunks + 2 + Compressors) * (buffer + 16) + MaxSpares * buffer + Compressors * Math.Max(compressed, 1 << 16);
+        // + the writer's output buffer for its own compression
+        return (PendingChunks + 2 + Compressors) * (buffer + 16) + MaxSpares * buffer + (Compressors + 1) * Math.Max(compressed, 1 << 16);
     }
 
     /// <summary>Bytes the recorder holds now besides the worker's records buffer and the shadow memory (see
@@ -674,12 +689,14 @@ public sealed unsafe class GpuDumpRecorder
         Compress(chunk);
         if (!_out.TryAdd(chunk))
         {
-            // the writer is PendingChunks chunks behind (the disk, since it does not wait for the compressors when
-            // chunks pile up): the GPU worker waits for it
+            // the writer is PendingChunks chunks behind (its own compression or the disk, since it does not wait for
+            // the compressors when chunks pile up): the GPU worker waits for it
+            Volatile.Write(ref _waitSince, Stopwatch.GetTimestamp());
             _waitingForWriter = true;
             _writerWake.Set();
             _out.Add(chunk);
             _waitingForWriter = false;
+            Volatile.Write(ref _waitSince, 0);
         }
 
         _writerWake.Set();
@@ -721,11 +738,10 @@ public sealed unsafe class GpuDumpRecorder
         summary["raw-bytes"] = _result.RawBytes.ToString();
         summary["seconds"] = _result.Seconds.ToString("F3", System.Globalization.CultureInfo.InvariantCulture);
         summary["recorder-worker-ms"] = _result.WorkerMs.ToString("F1", System.Globalization.CultureInfo.InvariantCulture);
-        // the worker's waits for the compressors are not in the worker's time above
+        // the worker's waits for the writer are not in the worker's time above
         summary["recorder-wait-ms"] = _result.WriterWaitMs.ToString("F1", System.Globalization.CultureInfo.InvariantCulture);
-        byte[] text = System.Text.Encoding.UTF8.GetBytes(summary.Text);
-        var end = new Chunk(GpuDumpFormat.ChunkEnd, text, text.Length, recycle: false);
-        Compress(end);
+        // the writer adds its own counts (chunks per codec, the wait's split) and writes it, after every other chunk
+        var end = new Chunk(GpuDumpFormat.ChunkEnd, [], 0, recycle: false) { Summary = summary };
         _out.Add(end);
         _out.CompleteAdding();
         _writerWake.Set();
@@ -827,45 +843,112 @@ public sealed unsafe class GpuDumpRecorder
         }
     }
 
-    /// <summary>Writer thread: writes the chunk it took, compressed when its compressor finished, uncompressed when
-    /// <see cref="StoreAt"/> chunks wait behind it (the compressors are behind: the GPU worker must not wait for them)
-    /// or its compression failed.</summary>
+    /// <summary>Writer thread: the GPU worker waits for it now (since <see cref="_waitSince"/>): the part of
+    /// <paramref name="from"/>..<paramref name="to"/> after the wait began goes to <paramref name="ticks"/> (the
+    /// writer's compression or the disk).</summary>
+    private void ChargeWait(ref long ticks, long from, long to)
+    {
+        long since = Volatile.Read(ref _waitSince);
+        if (since != 0 && to > since)
+        {
+            ticks += to - Math.Max(from, since);
+        }
+    }
+
+    /// <summary>
+    /// Writer thread: writes the chunk it took, compressed when its compressor finished. While it waits for that, with
+    /// <see cref="StoreAt"/> chunks behind it or the GPU worker waiting (the compressors are behind, and the worker must
+    /// not wait for them), the writer compresses chunks itself at the compressors' quality, never redoing a
+    /// compressor's work: the one it holds when no compressor started it, else the next one behind it that no
+    /// compressor started (it is then ready when its turn comes). With the GPU worker waiting and nothing left to help
+    /// with, it takes the one it holds from its compressor (a compressor that does not get the CPU). Uncompressed only
+    /// when the compression failed. Killzone Mercenary's recordings with the CPU busy wrote 85-97% of their chunks
+    /// uncompressed when the writer stored them instead: 3.5-7.0 GB instead of 0.8-1.1 GB in 25 s, the writer then
+    /// waited 24-42 ms per frame for the disk and the 8 GB limit of a recording came sooner. A faster codec (Brotli
+    /// q0, about twice as fast) was measured too: the dump grew up to 2.5x on those chunks, more than the recording
+    /// can take; the dump's size stays the one its compressors make.
+    /// </summary>
     private void WriteChunk(Chunk chunk)
     {
-        _options.BeforeWrite?.Invoke();
+        long phase = Stopwatch.GetTimestamp();
+        _options.BeforeWrite?.Invoke(); // a slow disk, in tests
+        long now = Stopwatch.GetTimestamp();
+        ChargeWait(ref _waitDiskTicks, phase, now);
+        phase = now;
+        if (chunk.Summary != null)
+        {
+            WriteEnd(chunk.Summary, phase);
+            return;
+        }
+
         while (true)
         {
             _writerWake.Reset();
             byte[]? compressed = null;
-            bool store = false, notStarted = false;
+            bool byWriter = false, take = false, notStarted = false, failed = false;
+            bool behind = _out.Count >= StoreAt || _waitingForWriter;
             lock (chunk)
             {
                 if (chunk.State == Chunk.Done)
                 {
                     compressed = chunk.Compressed;
+                    byWriter = chunk.ByWriter;
                 }
-                else if (chunk.State == Chunk.Failed || _out.Count >= StoreAt || _waitingForWriter)
+                else if (chunk.State == Chunk.Failed || (behind && chunk.State == Chunk.Pending))
                 {
                     // a compressor that has not started will skip it: its share of the records buffer goes now, so the
                     // buffer does not wait in the compressors' queue
+                    failed = chunk.State == Chunk.Failed;
                     notStarted = chunk.State == Chunk.Pending;
-                    chunk.State = Chunk.Stored;
-                    store = true;
+                    chunk.State = Chunk.Taken;
+                    take = true;
                 }
             }
 
+            if (compressed == null && !take && behind)
+            {
+                if (HelpCompress())
+                {
+                    now = Stopwatch.GetTimestamp();
+                    ChargeWait(ref _waitCompressTicks, phase, now);
+                    phase = now;
+                    continue;
+                }
+
+                if (_waitingForWriter)
+                {
+                    lock (chunk)
+                    {
+                        if (chunk.State == Chunk.Compressing)
+                        {
+                            chunk.State = Chunk.Taken; // its compressor's result is dropped
+                            take = true;
+                        }
+                    }
+                }
+            }
+
+            now = Stopwatch.GetTimestamp();
+            ChargeWait(ref _waitCompressTicks, phase, now); // waiting for a compressor
+            phase = now;
             if (compressed != null)
             {
                 _file!.Write(compressed);
+                ChargeWait(ref _waitDiskTicks, phase, Stopwatch.GetTimestamp());
                 Buffered(-compressed.Length);
                 Release(chunk);
                 _result.Chunks++;
+                if (byWriter)
+                {
+                    _result.WriterChunks++;
+                }
+
                 return;
             }
 
-            if (store)
+            if (take)
             {
-                GpuDumpCodec.WriteStoredChunk(_file!, chunk.Type, chunk.Data.AsSpan(0, chunk.Length));
+                WriteTaken(chunk, failed, phase);
                 if (notStarted)
                 {
                     Release(chunk);
@@ -873,12 +956,144 @@ public sealed unsafe class GpuDumpRecorder
 
                 Release(chunk);
                 _result.Chunks++;
-                _result.StoredChunks++;
                 return;
+            }
+
+            if (Volatile.Read(ref chunk.State) == Chunk.Done)
+            {
+                continue;
             }
 
             _writerWake.Wait();
         }
+    }
+
+    /// <summary>Writer thread: compresses the first chunk behind the one it holds that no compressor started (that
+    /// compressor then skips it); false when there is none.</summary>
+    private bool HelpCompress()
+    {
+        foreach (Chunk next in _out.ToArray())
+        {
+            if (next.Summary != null)
+            {
+                continue;
+            }
+
+            lock (next)
+            {
+                if (next.State != Chunk.Pending)
+                {
+                    continue;
+                }
+
+                next.State = Chunk.Compressing;
+            }
+
+            byte[]? encoded = null;
+            try
+            {
+                encoded = EncodeByWriter(next);
+            }
+            catch (Exception e)
+            {
+                Log.Warn($"[gpudump] compressing a chunk failed, the writer stores it uncompressed: {e.Message}");
+            }
+
+            lock (next)
+            {
+                if (encoded != null)
+                {
+                    next.Compressed = encoded;
+                    next.ByWriter = true;
+                    next.State = Chunk.Done;
+                    Buffered(encoded.Length);
+                }
+                else
+                {
+                    next.State = Chunk.Failed;
+                }
+            }
+
+            Release(next); // the compressor's share of the records buffer: it skips the chunk
+            return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>Writer thread: the chunk's records compressed at the recorder's quality, in the writer's output
+    /// buffer.</summary>
+    private byte[] EncodeByWriter(Chunk chunk)
+    {
+        _options.BeforeWriterCompress?.Invoke();
+        long scratchBefore = _writerScratch?.Length ?? 0;
+        byte[] encoded = GpuDumpCodec.EncodeChunk(chunk.Type, chunk.Data.AsSpan(0, chunk.Length), _options.Quality, ref _writerScratch);
+        Buffered(_writerScratch.Length - scratchBefore);
+        return encoded;
+    }
+
+    /// <summary>Writer thread: the chunk it took from the compressors, compressed by the writer at the recorder's
+    /// quality; uncompressed (stored) only when its compression failed.</summary>
+    private void WriteTaken(Chunk chunk, bool failed, long phase)
+    {
+        if (!failed)
+        {
+            byte[]? encoded = null;
+            try
+            {
+                encoded = EncodeByWriter(chunk);
+            }
+            catch (Exception e)
+            {
+                Log.Warn($"[gpudump] compressing a chunk failed, the writer stores it uncompressed: {e.Message}");
+            }
+
+            if (encoded != null)
+            {
+                long now = Stopwatch.GetTimestamp();
+                ChargeWait(ref _waitCompressTicks, phase, now);
+                _file!.Write(encoded);
+                ChargeWait(ref _waitDiskTicks, now, Stopwatch.GetTimestamp());
+                if (GpuDumpCodec.CodecOf(encoded) == GpuDumpFormat.CodecBrotli)
+                {
+                    _result.WriterChunks++;
+                }
+                else
+                {
+                    _result.StoredChunks++; // the compression did not make it smaller
+                }
+
+                return;
+            }
+        }
+
+        GpuDumpCodec.WriteStoredChunk(_file!, chunk.Type, chunk.Data.AsSpan(0, chunk.Length));
+        ChargeWait(ref _waitDiskTicks, phase, Stopwatch.GetTimestamp());
+        _result.StoredChunks++;
+    }
+
+    /// <summary>Writer thread: the dump's end summary, with the writer's counts (every other chunk is written).</summary>
+    private void WriteEnd(GpuDumpHeader summary, long phase)
+    {
+        _result.Chunks++; // this one, compressed at the recorder's quality
+        _result.Quality = _options.Quality;
+        WaitSplit();
+        System.Globalization.CultureInfo invariant = System.Globalization.CultureInfo.InvariantCulture;
+        summary["recorder-wait-compress-ms"] = _result.WriterWaitCompressMs.ToString("F1", invariant);
+        summary["recorder-wait-disk-ms"] = _result.WriterWaitDiskMs.ToString("F1", invariant);
+        summary["quality"] = _options.Quality.ToString(invariant);
+        summary["chunks"] = _result.Chunks.ToString(invariant);
+        summary["chunks-writer"] = _result.WriterChunks.ToString(invariant);
+        summary["chunks-stored"] = _result.StoredChunks.ToString(invariant);
+        byte[] text = System.Text.Encoding.UTF8.GetBytes(summary.Text);
+        GpuDumpCodec.WriteChunk(_file!, GpuDumpFormat.ChunkEnd, text, _options.Quality, ref _writerScratch);
+        ChargeWait(ref _waitDiskTicks, phase, Stopwatch.GetTimestamp());
+    }
+
+    private void WaitSplit()
+    {
+        _result.WriterWaitCompressMs = _waitCompressTicks * 1000.0 / Stopwatch.Frequency;
+        _result.WriterWaitDiskMs = _waitDiskTicks * 1000.0 / Stopwatch.Frequency;
     }
 
     /// <summary>The file's buffer goes to the system (writer thread); returns the timestamp after it.</summary>
@@ -887,6 +1102,7 @@ public sealed unsafe class GpuDumpRecorder
         long t0 = Stopwatch.GetTimestamp();
         _file!.Flush();
         long t1 = Stopwatch.GetTimestamp();
+        ChargeWait(ref _waitDiskTicks, t0, t1);
         _result.Flushes++;
         _result.FlushMs += (t1 - t0) * 1000.0 / Stopwatch.Frequency;
         return t1;
@@ -945,10 +1161,13 @@ public sealed unsafe class GpuDumpRecorder
             _file?.Dispose();
         }
         _result.WriterMs = Interlocked.Read(ref _compressTicks) * 1000.0 / Stopwatch.Frequency;
+        _result.Quality = _options.Quality;
+        WaitSplit();
         _result.PeakBufferedBytes = PeakBufferedBytes;
         // the buffers go with the recording (the recorder stays referenced by its callers)
         _spare.Clear();
         _compressScratch.Clear();
+        _writerScratch = null;
         Log.Info($"[gpudump] {(_result.Error != null ? "FAILED (" + _result.Error + "): " : "saved")} {_options.Path}: {_result}");
         _done.TrySetResult(_result);
         try

@@ -131,8 +131,12 @@ sceGxmCreateContext defaults, BT.601 and BT.709 standard), 0x11 Draw, 0x12 EndSc
 The bytes a program cannot read are stored as zeros (`ShaderGenerator.ReadableSlotBytes`: a program without a memory
 load reads only the words preloaded into its registers); the format is the same, so older dumps and readers are not affected.
 A dump cut short (crash) is readable up to its last complete chunk; the reader skips unknown chunk types. Chunks
-are compressed with Brotli quality 3 on up to 4 background threads (quality 5 compressed at ~30 MB/s and stalled
-the GPU worker). Code: `src/VitaSharp.Core/Gpu/GpuDumpFormat.cs` (codec), `GpuDumpRecorder.cs`, `GpuDumpReader.cs`,
+are compressed with Brotli quality 2 on up to 4 background threads (quality 5 compressed at ~30 MB/s and stalled
+the GPU worker); when they fall behind, the writer compresses chunks itself at the same quality instead of waiting
+(the ones no compressor started; never uncompressed, which made Killzone Mercenary's 25 s dumps 3.5-7 GB instead of
+~1 GB; Brotli quality 0, twice as fast, made them up to 2.5x larger). The `[gpudump] saved` line and the dump's end
+summary (the capture report) count who compressed the chunks and split the worker's wait for the writer between its
+compression and the disk. Code: `src/VitaSharp.Core/Gpu/GpuDumpFormat.cs` (codec), `GpuDumpRecorder.cs`, `GpuDumpReader.cs`,
 `src/VitaSharp.Desktop/GpuDumpControl.cs` (the script's Ctrl+F8 step, `--gpu-dump-at`, header), `ReplayGpu.cs`; tests in
 `tests/VitaSharp.Tests/GpuDumpTests.cs`.
 

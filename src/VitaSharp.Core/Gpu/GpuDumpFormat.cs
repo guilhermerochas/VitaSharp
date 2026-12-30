@@ -1087,6 +1087,10 @@ public sealed class GpuDumpCodec
 
     private const int ChunkHeaderBytes = 10;
 
+    /// <summary>The codec byte of a chunk made by <see cref="EncodeChunk(byte, ReadOnlySpan{byte}, int)"/> (stored
+    /// when the compression did not make it smaller).</summary>
+    public static byte CodecOf(ReadOnlySpan<byte> chunk) => chunk[ChunkHeaderBytes - 1];
+
     private static void WriteChunkHeader(Span<byte> head, byte type, int rawLength, int payloadLength, byte codec)
     {
         head[0] = type;

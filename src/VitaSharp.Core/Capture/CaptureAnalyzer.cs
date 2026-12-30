@@ -1081,8 +1081,27 @@ public static class CaptureAnalyzer
         // dumps recorded before the summary had the waits only have the recorder's own time
         if (double.TryParse(summary["recorder-wait-ms"], NumberStyles.Float, CultureInfo.InvariantCulture, out double waitMs))
         {
-            line += FormattableString.Invariant($" + {waitMs / frames:F1} waiting for the compression");
+            // the writer's compression or the disk: compressors that fall behind do not stop the worker (the writer
+            // compresses those chunks itself), so a dump without the split says only "the writer"
+            line += FormattableString.Invariant($" + {waitMs / frames:F1} waiting for the writer");
+            if (double.TryParse(summary["recorder-wait-compress-ms"], NumberStyles.Float, CultureInfo.InvariantCulture, out double compressMs)
+                && double.TryParse(summary["recorder-wait-disk-ms"], NumberStyles.Float, CultureInfo.InvariantCulture, out double diskMs))
+            {
+                line += FormattableString.Invariant($" ({compressMs / frames:F1} compressing, {diskMs / frames:F1} on the disk)");
+            }
+
             perFrame += waitMs / frames;
+        }
+
+        // who compressed the chunks (the compressors, or the writer when they were behind) and the uncompressed ones
+        // (a larger dump)
+        if (long.TryParse(summary["chunks"], NumberStyles.Integer, CultureInfo.InvariantCulture, out long chunks)
+            && long.TryParse(summary["chunks-writer"], NumberStyles.Integer, CultureInfo.InvariantCulture, out long writerChunks)
+            && long.TryParse(summary["chunks-stored"], NumberStyles.Integer, CultureInfo.InvariantCulture, out long storedChunks))
+        {
+            string quality = summary["quality"] ?? "?";
+            line += FormattableString.Invariant(
+                $"; chunks (brotli q{quality}) {chunks - writerChunks - storedChunks} by the compressors, {writerChunks} by the writer, {storedChunks} uncompressed");
         }
 
         if (perFrame < DumpCostWarnMs)
