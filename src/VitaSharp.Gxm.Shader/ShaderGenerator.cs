@@ -2935,7 +2935,8 @@ public static class ShaderGenerator
     /// <summary>
     /// <see cref="ShaderHints.PositionRange"/>: folds the clip-space z, w and z/w the rasterizer clips with (after the
     /// depth transform) into the position range buffer, as unsigned atomicMin/atomicMax of their
-    /// <see cref="PositionRangeBuffer.OrderedBits"/>. Nothing else of the shader changes.
+    /// <see cref="PositionRangeBuffer.OrderedBits"/>, each atomic only when a read of the word shows the value changes it
+    /// (the same result, far fewer atomics on one address). Nothing else of the shader changes.
     /// </summary>
     private static void EmitPositionRange(UsseTranslator usseTranslator)
     {
@@ -2954,7 +2955,7 @@ public static class ShaderGenerator
             for (int word = i * 2; word <= i * 2 + 1; word++)
             {
                 Val index = emitter.Apply(ShaderOp.Add, 'u', 1, slot, Number((uint)word));
-                emitter.UpdateWord(PositionRangeBinding, index, ordered, word % 2 != 0 ? WordUpdate.Highest : WordUpdate.Lowest);
+                emitter.UpdateWord(PositionRangeBinding, index, ordered, word % 2 != 0 ? WordUpdate.HighestIfAbove : WordUpdate.LowestIfBelow);
             }
         }
     }

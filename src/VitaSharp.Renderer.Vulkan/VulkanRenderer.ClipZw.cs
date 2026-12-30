@@ -50,6 +50,9 @@ public sealed unsafe partial class VulkanRenderer
         public uint* Words;
         public int Used;
         public readonly ClipZwDraw[] Draws = new ClipZwDraw[ShaderGenerator.PositionRangeSlots];
+        /// <summary>Two timestamps per slot around its measuring draw (none when the device has no timestamps).</summary>
+        public QueryPool Times;
+        public ulong[]? TimeResults;
     }
 
     private readonly bool _clipZwAll;
@@ -65,6 +68,9 @@ public sealed unsafe partial class VulkanRenderer
     /// <summary>Draws of the window not measured: their measuring pipeline was still being built, or their vertex
     /// program stores to memory (running it twice could change what the game reads).</summary>
     private long _clipZwWindowWaiting, _clipZwWindowStores;
+    /// <summary>GPU time the window's measuring draws added (ns) and the frames it was read from.</summary>
+    private double _clipZwWindowGpuNs;
+    private long _clipZwWindowTimedFrames;
     private bool _clipZwNoticeGiven;
 
     /// <summary>A measuring pipeline: published by the builder with <see cref="Ready"/> (default handle: failed).</summary>
@@ -156,6 +162,29 @@ public sealed unsafe partial class VulkanRenderer
             f.ClipZw.Buf = buffer;
             f.ClipZw.Mem = memory;
             f.ClipZw.Words = (uint*)mapped;
+        }
+
+        if (f.ClipZw.Times.Handle == 0 && TimestampsOk())
+        {
+            var timesInfo = new QueryPoolCreateInfo
+            {
+                SType = StructureType.QueryPoolCreateInfo,
+                QueryType = QueryType.Timestamp,
+                QueryCount = ClipZwTimeQueries,
+            };
+            if (_vk.CreateQueryPool(_dev, in timesInfo, null, out f.ClipZw.Times) != Result.Success)
+            {
+                f.ClipZw.Times = default;
+            }
+            else
+            {
+                f.ClipZw.TimeResults = new ulong[ClipZwTimeQueries * 2]; // value and availability
+            }
+        }
+
+        if (f.ClipZw.Times.Handle != 0)
+        {
+            _vk.CmdResetQueryPool(f.Cmd, f.ClipZw.Times, 0, ClipZwTimeQueries);
         }
 
         f.ClipZw.Used = 0;
@@ -348,6 +377,13 @@ public sealed unsafe partial class VulkanRenderer
     /// <summary>The measuring draw, right after the game's draw: the same buffers, sets and dynamic state.</summary>
     private void ClipZwRecordDraw(CommandBuffer cmd, Pipeline pipeline, uint indexCount, uint instanceCount, uint firstIndex, int vertexOffset)
     {
+        // the GPU time the measuring draw adds: from the end of the work before it (the game's draw) to its own end
+        QueryPool times = F.ClipZw!.Times;
+        if (times.Handle != 0)
+        {
+            _vk.CmdWriteTimestamp(cmd, PipelineStageFlags.BottomOfPipeBit, times, (uint)_clipZwSlot * 2);
+        }
+
         _cmd.CmdBindPipeline(cmd, PipelineBindPoint.Graphics, pipeline);
         _boundPipeline = pipeline; // the next draw binds its own
         PushConstants pc = _dyn.Push;
@@ -355,6 +391,53 @@ public sealed unsafe partial class VulkanRenderer
         _cmd.CmdPushConstants(cmd, _pipelineLayout, ShaderStageFlags.VertexBit | ShaderStageFlags.FragmentBit, 0, (uint)sizeof(PushConstants), &pc);
         _dyn.Push = pc; // the next draw pushes its own
         _cmd.CmdDrawIndexed(cmd, indexCount, instanceCount, firstIndex, vertexOffset, 0);
+        if (times.Handle != 0)
+        {
+            _vk.CmdWriteTimestamp(cmd, PipelineStageFlags.BottomOfPipeBit, times, (uint)_clipZwSlot * 2 + 1);
+        }
+    }
+
+    /// <summary>Timestamps of a frame's measuring draws: two per slot.</summary>
+    private const uint ClipZwTimeQueries = ShaderGenerator.PositionRangeSlots * 2;
+
+    /// <summary>The measuring draws' GPU time of a completed frame (ns; 0 without timestamps or results).</summary>
+    private double ClipZwFrameGpuNs(ClipZwFrame frame)
+    {
+        if (frame.Times.Handle == 0 || frame.Used == 0)
+        {
+            return 0;
+        }
+
+        // with availability: a slot taken by a draw that was not recorded has no timestamps, the others still count
+        uint count = (uint)frame.Used * 2;
+        fixed (ulong* results = frame.TimeResults)
+        {
+            Result read = _vk.GetQueryPoolResults(_dev, frame.Times, 0, count, (nuint)(count * 2 * sizeof(ulong)), results, 2 * sizeof(ulong),
+                QueryResultFlags.Result64Bit | QueryResultFlags.ResultWithAvailabilityBit);
+            if (read != Result.Success && read != Result.NotReady)
+            {
+                return 0;
+            }
+        }
+
+        double ns = 0;
+        ulong[] times = frame.TimeResults!;
+        for (int slot = 0; slot < frame.Used; slot++)
+        {
+            int at = slot * 4; // two queries, each a value and its availability
+            if (!frame.Draws[slot].Recorded || times[at + 1] == 0 || times[at + 3] == 0)
+            {
+                continue;
+            }
+
+            ulong begin = times[at] & _timestampMask, end = times[at + 2] & _timestampMask;
+            if (end > begin)
+            {
+                ns += (end - begin) * _timePeriodNs;
+            }
+        }
+
+        return ns;
     }
 
     /// <summary>The recording ended: jobs not started are dropped (the next recording asks again), and one line says
@@ -443,6 +526,12 @@ public sealed unsafe partial class VulkanRenderer
             return;
         }
 
+        if (frame.Times.Handle != 0)
+        {
+            _clipZwWindowGpuNs += ClipZwFrameGpuNs(frame);
+            _clipZwWindowTimedFrames++;
+        }
+
         for (int slot = 0; slot < frame.Used; slot++)
         {
             ref ClipZwDraw draw = ref frame.Draws[slot];
@@ -486,6 +575,12 @@ public sealed unsafe partial class VulkanRenderer
                 sb.Append(CultureInfo.InvariantCulture, $", {_clipZwWindowStores} not measured (vertex programs that store to memory)");
             }
 
+            if (_clipZwWindowTimedFrames > 0)
+            {
+                // a cost of the capture, on the GPU: what the report's "Capture cost" line adds up
+                sb.Append(CultureInfo.InvariantCulture, $", measuring draws {_clipZwWindowGpuNs / 1e6 / _clipZwWindowTimedFrames:F2} ms of GPU per frame");
+            }
+
             for (int i = 0; i < _clipZwNamed.Count; i++)
             {
                 sb.Append(i == 0 ? ": " : "; ");
@@ -505,6 +600,8 @@ public sealed unsafe partial class VulkanRenderer
         _clipZwWindowDraws = 0;
         _clipZwWindowWaiting = 0;
         _clipZwWindowStores = 0;
+        _clipZwWindowGpuNs = 0;
+        _clipZwWindowTimedFrames = 0;
         _clipZwWindowStart = _clipZwOn ? _presentCount : -1;
     }
 
@@ -514,6 +611,12 @@ public sealed unsafe partial class VulkanRenderer
         {
             _core.DestroyBuffer(frame.Buf, frame.Mem);
             frame.Buf = default;
+        }
+
+        if (f.ClipZw is { Times.Handle: not 0 } timed)
+        {
+            _vk.DestroyQueryPool(_dev, timed.Times, null);
+            timed.Times = default;
         }
 
         f.ClipZw = null;

@@ -1527,6 +1527,8 @@ public static class CaptureAnalyzer
         }
 
         const string Marker = "[clip-zw] ";
+        double costMs = 0;
+        long costPresents = 0;
         foreach (string l in File.ReadLines(log))
         {
             int at = l.IndexOf(Marker, StringComparison.Ordinal);
@@ -1541,10 +1543,37 @@ public static class CaptureAnalyzer
                 lines.Add("Vertex z/w range of the measured draws (clip space, the draws of vertex programs with a fully clipped draw; [clip-zw] lines of log.txt):");
             }
 
-            lines.Add("  " + l[(at + Marker.Length)..]);
+            string line = l[(at + Marker.Length)..];
+            lines.Add("  " + line);
+            if (ClipZwCostOf(line) is { } cost)
+            {
+                costMs += cost.MsPerFrame * cost.Presents;
+                costPresents += cost.Presents;
+            }
+        }
+
+        if (costPresents > 0)
+        {
+            // what the capture's own measurement costs the frame, apart from the game
+            lines.Insert(2, FormattableString.Invariant($"  Capture cost: clip z/w measuring draws {costMs / costPresents:F2} ms/frame on the GPU (the time each measuring draw added after the game's draw it measures; the pipeline statistics queries of the clipping section run inside the game's draws and have no time of their own)"));
         }
 
         return lines;
+    }
+
+    /// <summary>The ", measuring draws X ms of GPU per frame" of a "[clip-zw] presents #A-#B: ..." line, with its
+    /// presents (null: a line without it, from an older build or a device without timestamps).</summary>
+    internal static (double MsPerFrame, long Presents)? ClipZwCostOf(string line)
+    {
+        System.Text.RegularExpressions.Match window = System.Text.RegularExpressions.Regex.Match(line, @"^presents #(\d+)-#(\d+):");
+        System.Text.RegularExpressions.Match cost = System.Text.RegularExpressions.Regex.Match(line, @", measuring draws ([0-9.]+) ms of GPU per frame");
+        if (!window.Success || !cost.Success)
+        {
+            return null;
+        }
+
+        long presents = long.Parse(window.Groups[2].Value, CultureInfo.InvariantCulture) - long.Parse(window.Groups[1].Value, CultureInfo.InvariantCulture) + 1;
+        return (double.Parse(cost.Groups[1].Value, CultureInfo.InvariantCulture), Math.Max(presents, 1));
     }
 
     internal static List<string> ClipLines(string dir)

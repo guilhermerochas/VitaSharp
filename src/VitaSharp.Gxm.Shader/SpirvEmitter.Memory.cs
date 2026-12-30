@@ -101,12 +101,24 @@ internal sealed partial class SpirvEmitter
         uint pointer = _module.Emit(SpirvOp.AccessChain, _module.PointerType(SpirvStorage.Uniform, uintType), buffer, Index(0), index);
         SpirvOp op = statement.Update switch
         {
-            WordUpdate.Lowest => SpirvOp.AtomicUMin,
-            WordUpdate.Highest => SpirvOp.AtomicUMax,
+            WordUpdate.Lowest or WordUpdate.LowestIfBelow => SpirvOp.AtomicUMin,
+            WordUpdate.Highest or WordUpdate.HighestIfAbove => SpirvOp.AtomicUMax,
             WordUpdate.Add => SpirvOp.AtomicIAdd,
             _ => SpirvOp.AtomicOr,
         };
+        if (statement.Update is not (WordUpdate.LowestIfBelow or WordUpdate.HighestIfAbove))
+        {
+            _module.Emit(op, uintType, pointer, UintConstant(DeviceScope), UintConstant(RelaxedSemantics), value);
+            return;
+        }
+
+        // read first, the atomic only when it changes the word: the result is the same (a stale read is never
+        // past the word's final value, so a value that changes it always runs the atomic)
+        uint current = _module.Emit(SpirvOp.AtomicLoad, uintType, pointer, UintConstant(DeviceScope), UintConstant(RelaxedSemantics));
+        SpirvOp compare = op == SpirvOp.AtomicUMin ? SpirvOp.ULessThan : SpirvOp.UGreaterThan;
+        (uint Else, uint Merge, bool InElse) changes = OpenBranch(_module.Emit(compare, _module.Type('b', 1), value, current));
         _module.Emit(op, uintType, pointer, UintConstant(DeviceScope), UintConstant(RelaxedSemantics), value);
+        CloseBranch(changes);
     }
 
     private uint EvaluateMemory(ShaderExpression expression) => expression.Op switch

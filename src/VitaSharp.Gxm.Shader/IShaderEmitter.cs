@@ -144,6 +144,12 @@ public enum WordUpdate : byte
     Highest,
     Add,
     Or,
+    /// <summary>Same result as <see cref="Lowest"/>: the word is read first and the atomic minimum only runs when the
+    /// value is below it. A word that only ever goes down (cleared before the draw, then only minimums) ends with
+    /// the same value; the vertices that would not change it skip the atomic, which serializes on one address.</summary>
+    LowestIfBelow,
+    /// <summary>Same result as <see cref="Highest"/>, with the read first (see <see cref="LowestIfBelow"/>).</summary>
+    HighestIfAbove,
 }
 
 /// <summary>The helpers of the translator and its emitter.</summary>
