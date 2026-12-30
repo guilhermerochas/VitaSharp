@@ -148,4 +148,202 @@ public sealed class GpuDumpRecorderTests(GuestMemoryFixture fixture) : IDisposab
         }
         Assert.Equal(Draws, draws);
     }
+
+    /// <summary>Fills page <paramref name="index"/> of <paramref name="buf"/> like a game's records compress: a short
+    /// pattern repeated with a few changed bytes (Brotli finds the repeats at any quality; stored, a page stays 4 KB).</summary>
+    private static void FillCompressiblePage(uint buf, int index)
+    {
+        var random = new Random(index + 1);
+        Span<byte> pattern = stackalloc byte[61];
+        random.NextBytes(pattern);
+        Span<byte> page = GuestMemory.Span(buf + (uint)(index * 0x1000), 0x1000);
+        for (int offset = 0; offset < page.Length; offset++)
+        {
+            page[offset] = pattern[offset % pattern.Length];
+        }
+
+        for (int offset = 0; offset < page.Length; offset += 97)
+        {
+            page[offset] = (byte)random.Next(256);
+        }
+    }
+
+    /// <summary>The bytes the dump's chunks take when every one is compressed at the recorder's normal quality (its
+    /// compressors keeping up): the reference a recording under pressure is measured against.</summary>
+    private static long NormalCompressedBytes(string path)
+    {
+        using FileStream file = File.OpenRead(path);
+        GpuDumpCodec.ReadFileHeader(file, out _);
+        long total = file.Position;
+        byte[] buffer = new byte[1 << 16];
+        byte[]? scratch = null;
+        while (GpuDumpCodec.ReadChunk(file, ref buffer, ref scratch, out byte type, out int length))
+        {
+            total += GpuDumpCodec.EncodeChunk(type, buffer.AsSpan(0, length), new GpuDumpOptions { Path = path }.Quality).Length;
+        }
+
+        return total;
+    }
+
+    /// <summary>
+    /// Compressors that fall behind make the writer compress the chunks itself at the same quality, not write them
+    /// uncompressed: the dump keeps its normal size (at most 1.1x, the size of a dump whose compressors keep up), and
+    /// every record still reaches it in order with its bytes (a replay reads the same). Killzone Mercenary's recordings
+    /// with the CPU busy wrote 85-97% of their chunks uncompressed: 3.5-7.0 GB instead of 0.8-1.1 GB in 25 s, the
+    /// writer then waited 24-42 ms per frame for the disk, the 1% low fell from 3.3 to 0.4 fps and the 8 GB limit of a
+    /// recording came sooner. The worker still does not wait for the compressors held back here.
+    /// </summary>
+    [Fact]
+    public async Task CompressorsThatFallBehindLeaveADumpOfItsNormalSizeWithEveryRecordInOrder()
+    {
+        const int ChunkBytes = 16 << 10;
+        const int Draws = 400;
+        uint buf = fixture.Memory.Alloc(Draws * 0x1000, "gpudump fast codec test");
+        for (int i = 0; i < Draws; i++)
+        {
+            FillCompressiblePage(buf, i);
+        }
+
+        using var queue = new GpuQueue();
+        queue.Backend = new GpuDumpTests.FakeBackend();
+        Directory.CreateDirectory(_dir);
+        string path = Path.Combine(_dir, "fast.vsgd");
+        using var compressors = new ManualResetEventSlim(false);
+        var rec = GpuDumpRecorder.Start(new GpuDumpOptions
+        {
+            Path = path,
+            MaxFrames = 1,
+            ChunkBytes = ChunkBytes,
+            BeforeCompress = () => compressors.Wait(),
+        });
+        Assert.NotNull(rec);
+        bool finishedWithoutCompressors;
+        try
+        {
+            var present = new PresentCommand { Frame = new DisplayFrame(0x60000000, 960, 960, 544, 0) };
+            queue.Submit(present);
+            for (int i = 0; i < Draws; i++)
+            {
+                DrawCommand d = GpuDumpTests.Draw([1, 2, 3], [], buf + (uint)(i * 0x1000));
+                d.IndexCount = 0x1000;
+                queue.Submit(d);
+            }
+            queue.Submit(new PresentCommand { Frame = present.Frame });
+            finishedWithoutCompressors = SpinWait.SpinUntil(() => rec!.FramesRecorded == 1 && !rec.Recording, TimeSpan.FromSeconds(30));
+        }
+        finally
+        {
+            compressors.Set();
+        }
+
+        GpuDumpResult result = await rec!.Completion.WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.True(finishedWithoutCompressors, $"the GPU worker waited {result.WriterWaitMs:F0} ms for compressors held back");
+        Assert.Null(result.Error);
+        long normal = NormalCompressedBytes(path);
+        Assert.True(result.FileBytes * 10 <= normal * 11,
+            $"{result.FileBytes} bytes on disk, {result.FileBytes / (double)normal:F2}x the {normal} of a dump whose compressors keep up ({result.StoredChunks} of {result.Chunks} chunks uncompressed)");
+        Assert.True(result.WriterChunks > 0, "the writer compressed no chunk itself");
+        Assert.Equal(0, result.StoredChunks);
+        // every draw, in order, after the memory record of its own page with that page's bytes
+        int draws = 0;
+        var pages = new Dictionary<uint, byte[]>();
+        using var reader = new GpuDumpReader(path);
+        while (reader.Next())
+        {
+            if (reader.Kind == GpuDumpRecord.Memory)
+            {
+                for (int offset = 0; offset < reader.Data.Length; offset += 0x1000)
+                {
+                    pages[reader.Address + (uint)offset] = reader.Data.Slice(offset, Math.Min(0x1000, reader.Data.Length - offset)).ToArray();
+                }
+            }
+            else if (reader.Kind == GpuDumpRecord.Draw)
+            {
+                uint page = buf + (uint)(draws * 0x1000);
+                Assert.Equal(page, ((DrawCommand)reader.Command!).IndexAddress);
+                Assert.True(pages.TryGetValue(page, out byte[]? bytes), $"draw {draws}: its page is not in the dump before it");
+                Assert.True(GuestMemory.ReadSpan(page, bytes!.Length).SequenceEqual(bytes), $"draw {draws}: its page's bytes differ in the dump");
+                draws++;
+            }
+        }
+        Assert.Equal(Draws, draws);
+    }
+
+    /// <summary>
+    /// The GPU worker's wait for the writer is split by what held the writer: the disk (a writer held before it
+    /// writes) or the compression (its own fast compression held, the compressors held too). The "[gpudump] saved"
+    /// line and the dump's end summary (the capture report) carry both and the chunks per codec: the report's "waiting
+    /// for the compression" was wrong once compressors that fall behind no longer stop the worker.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task TheWorkersWaitIsSplitBetweenTheWritersCompressionAndTheDisk(bool compression)
+    {
+        const int ChunkBytes = 16 << 10;
+        const int Draws = 400;
+        uint buf = fixture.Memory.Alloc(Draws * 0x1000, "gpudump wait split test");
+        for (int i = 0; i < Draws; i++)
+        {
+            FillCompressiblePage(buf, i);
+        }
+
+        using var queue = new GpuQueue();
+        queue.Backend = new GpuDumpTests.FakeBackend();
+        Directory.CreateDirectory(_dir);
+        string path = Path.Combine(_dir, compression ? "split-compress.vsgd" : "split-disk.vsgd");
+        using var hold = new ManualResetEventSlim(false);
+        var rec = GpuDumpRecorder.Start(new GpuDumpOptions
+        {
+            Path = path,
+            MaxFrames = 1,
+            ChunkBytes = ChunkBytes,
+            BeforeCompress = compression ? () => hold.Wait() : null,
+            BeforeWriterCompress = compression ? () => hold.Wait() : null,
+            BeforeWrite = compression ? null : () => hold.Wait(),
+        });
+        Assert.NotNull(rec);
+        bool waited;
+        try
+        {
+            var present = new PresentCommand { Frame = new DisplayFrame(0x60000000, 960, 960, 544, 0) };
+            queue.Submit(present);
+            for (int i = 0; i < Draws; i++)
+            {
+                DrawCommand d = GpuDumpTests.Draw([1, 2, 3], [], buf + (uint)(i * 0x1000));
+                d.IndexCount = 0x1000;
+                queue.Submit(d);
+            }
+            queue.Submit(new PresentCommand { Frame = present.Frame });
+            waited = SpinWait.SpinUntil(() => rec!.WaitingForWriter, TimeSpan.FromSeconds(30));
+        }
+        finally
+        {
+            hold.Set();
+        }
+
+        GpuDumpResult result = await rec!.Completion.WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.True(waited, "the GPU worker never waited for the writer");
+        Assert.Null(result.Error);
+        double held = compression ? result.WriterWaitCompressMs : result.WriterWaitDiskMs;
+        Assert.True(held > 0, $"none of the worker's {result.WriterWaitMs:F3} ms wait is charged to the {(compression ? "compression" : "disk")}");
+        Assert.True(result.WriterWaitCompressMs + result.WriterWaitDiskMs <= result.WriterWaitMs + 0.5,
+            $"{result.WriterWaitCompressMs:F3} + {result.WriterWaitDiskMs:F3} ms charged of a {result.WriterWaitMs:F3} ms wait");
+        string line = result.ToString();
+        Assert.Contains("waiting for the writer: ", line);
+        Assert.Contains(" compressing, ", line);
+        Assert.Contains(" on the disk)", line);
+        Assert.Contains($"chunks (brotli q2) {result.Chunks - result.WriterChunks - result.StoredChunks} by the compressors, {result.WriterChunks} by the writer, {result.StoredChunks} uncompressed", line);
+        using var reader = new GpuDumpReader(path);
+        while (reader.Next())
+        {
+        }
+
+        Assert.NotNull(reader.Summary);
+        Assert.Equal(result.Chunks.ToString(System.Globalization.CultureInfo.InvariantCulture), reader.Summary!["chunks"]);
+        Assert.Equal(result.WriterChunks.ToString(System.Globalization.CultureInfo.InvariantCulture), reader.Summary["chunks-writer"]);
+        Assert.Equal(result.StoredChunks.ToString(System.Globalization.CultureInfo.InvariantCulture), reader.Summary["chunks-stored"]);
+        Assert.NotNull(reader.Summary["recorder-wait-compress-ms"]);
+        Assert.NotNull(reader.Summary["recorder-wait-disk-ms"]);
+    }
 }

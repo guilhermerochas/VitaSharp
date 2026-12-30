@@ -38,6 +38,9 @@ public sealed class GpuDumpOptions
     internal Action? BeforeCompress { get; init; }
     /// <summary>Tests: runs on the writer thread before each chunk is written (a disk slower than the worker).</summary>
     internal Action? BeforeWrite { get; init; }
+    /// <summary>Tests: runs on the writer thread before it compresses a chunk itself (a writer slower than the worker
+    /// because of its own compression).</summary>
+    internal Action? BeforeWriterCompress { get; init; }
     /// <summary>Called once the file is complete (on the writer thread), also when recording failed.</summary>
     public Action<GpuDumpResult>? Finished;
     /// <summary>Called on the GPU worker when recording actually starts.</summary>
@@ -58,6 +61,13 @@ public sealed class GpuDumpResult
     /// <summary>Chunks the writer wrote without compression because the compressors were behind (their records are
     /// the same; only the file is larger), and the chunks written in all.</summary>
     public long StoredChunks, Chunks;
+    /// <summary>The compressors' Brotli quality (<see cref="GpuDumpOptions.Quality"/>).</summary>
+    public int Quality;
+    /// <summary>Chunks the writer compressed itself, at the compressors' quality, because the compressors were behind.</summary>
+    public long WriterChunks;
+    /// <summary>The GPU worker's wait for the writer (<see cref="WriterWaitMs"/>) split by what the writer was doing:
+    /// compressing or writing to the disk.</summary>
+    public double WriterWaitCompressMs, WriterWaitDiskMs;
     /// <summary>The periodic flushes of the file while recording (<see cref="GpuDumpOptions.FlushIntervalMs"/>) and
     /// their time on the writer thread.</summary>
     public long Flushes;

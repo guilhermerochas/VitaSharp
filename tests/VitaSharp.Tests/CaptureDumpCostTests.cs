@@ -50,18 +50,41 @@ public sealed class CaptureDumpCostTests : IDisposable
         Assert.Equal("  dump recorder: 2.0 ms/frame on the GPU worker", note);
     }
 
-    /// <summary>The GPU worker's waits for the compressors slow the game as the recorder's own time does: both count.</summary>
+    /// <summary>The GPU worker's waits for the dump's writer slow the game as the recorder's own time does: both count.
+    /// A dump without the split below says only that it waited for the writer: since compressors that fall behind no
+    /// longer stop the worker, the wait can be the disk's ("waiting for the compression" was wrong there).</summary>
     [Fact]
-    public void TheWaitForTheCompressionIsPartOfTheCost()
+    public void TheWaitForTheWriterIsPartOfTheCost()
     {
         GpuDumpHeader summary = Summary(100, 200);
         summary["recorder-wait-ms"] = "930.0";
         string? note = CaptureAnalyzer.DumpCostNote(summary, 33.3);
         Assert.NotNull(note);
-        Assert.StartsWith("  dump recorder: 2.0 ms/frame on the GPU worker + 9.3 waiting for the compression (34% of the median interval)", note);
+        Assert.StartsWith("  dump recorder: 2.0 ms/frame on the GPU worker + 9.3 waiting for the writer (34% of the median interval)", note);
 
         summary["recorder-wait-ms"] = "10.0";
-        Assert.Equal("  dump recorder: 2.0 ms/frame on the GPU worker + 0.1 waiting for the compression", CaptureAnalyzer.DumpCostNote(summary, 33.3));
+        Assert.Equal("  dump recorder: 2.0 ms/frame on the GPU worker + 0.1 waiting for the writer", CaptureAnalyzer.DumpCostNote(summary, 33.3));
+    }
+
+    /// <summary>The report splits the wait for the writer between its compression and the disk, and counts who
+    /// compressed the chunks (the compressors, the writer when they were behind) and the uncompressed ones: Killzone Mercenary's
+    /// recordings with the CPU busy wrote 85-97% of their chunks uncompressed and waited 24-42 ms per frame for the
+    /// disk, and the report blamed the compression.</summary>
+    [Fact]
+    public void TheWaitIsSplitBetweenCompressionAndDiskAndTheChunksAreCountedByWhoCompressedThem()
+    {
+        GpuDumpHeader summary = Summary(100, 200);
+        summary["recorder-wait-ms"] = "930.0";
+        summary["recorder-wait-compress-ms"] = "700.0";
+        summary["recorder-wait-disk-ms"] = "220.0";
+        summary["chunks"] = "40";
+        summary["chunks-writer"] = "12";
+        summary["chunks-stored"] = "1";
+        summary["quality"] = "2";
+        string? note = CaptureAnalyzer.DumpCostNote(summary, 33.3);
+        Assert.NotNull(note);
+        Assert.StartsWith("  dump recorder: 2.0 ms/frame on the GPU worker + 9.3 waiting for the writer (7.0 compressing, 2.2 on the disk);"
+            + " chunks (brotli q2) 27 by the compressors, 12 by the writer, 1 uncompressed (34% of the median interval)", note);
     }
 
     [Theory]
