@@ -125,9 +125,17 @@ public sealed class NgsRack
     public readonly List<NgsVoice> Voices = new();
     public uint AllocCursor, AllocEnd;
 
-    /// <summary>Carves <paramref name="size"/> bytes out of the rack buffer. Offsets are 16-byte aligned relative to the
-    /// buffer start, not absolutely: the game's buffer is only as aligned as its allocator makes it (FMOD hands out
-    /// 8-aligned blocks of exactly sceNgsRackGetRequiredMemorySize bytes), and absolute rounding would overrun it.</summary>
+    /// <summary>Bytes of the game's buffer the firmware uses for this rack (what sceNgsRackGetRequiredMemorySize
+    /// reported); the HLE clears exactly these and writes nothing past them.</summary>
+    public uint GameBytes;
+
+    /// <summary>The HLE's own block for this rack's voice handles, parameter blocks and patches (outside the game's
+    /// buffer); 0 for a rack restored from a save state, whose block stays allocated in the saved guest memory.</summary>
+    public uint StateBlock;
+
+    /// <summary>Carves <paramref name="size"/> bytes out of the rack's HLE state block. Offsets are 16-byte aligned
+    /// relative to the rack handle, as they were when the block was the game's buffer (FMOD hands out 8-aligned blocks),
+    /// so the layout inside the block does not change.</summary>
     public uint Alloc(uint size)
     {
         uint a = Handle + ((AllocCursor - Handle + 15) & ~15u);

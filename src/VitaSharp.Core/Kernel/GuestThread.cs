@@ -1144,27 +1144,16 @@ public sealed unsafe partial class GuestThread : KernelObject, IDisposable, Cpu.
         {
             Log.Info($"BT {hleFunction.Name}({s->R[0]:X}) lr={s->R[14]:X8} {Backtrace(s)}");
         }
-        // debug mode: arguments kept for the error log and the recent-calls ring (one static read when off)
+        // arguments kept for the recent-calls ring, always on: a thread that crashes before any recording still shows
+        // its last calls in the crash log and the capture's thread list (a few stores per call); debug mode and a
+        // session capture also use them for the HLE error log
         bool dbg = DebugMode.Enabled;
-        uint a0 = 0, a1 = 0, a2 = 0, a3 = 0, lr = 0;
-        if (dbg)
-        {
-            a0 = s->R[0];
-            a1 = s->R[1];
-            a2 = s->R[2];
-            a3 = s->R[3];
-            lr = s->R[14];
-            RecordHle(hleFunction, a0, a1, a2, a3, lr);
-        }
-        // a session capture counts the HLE error returns without the rest of debug mode
-        else if (DebugMode.CollectHleErrors)
-        {
-            a0 = s->R[0];
-            a1 = s->R[1];
-            a2 = s->R[2];
-            a3 = s->R[3];
-            lr = s->R[14];
-        }
+        uint a0 = s->R[0];
+        uint a1 = s->R[1];
+        uint a2 = s->R[2];
+        uint a3 = s->R[3];
+        uint lr = s->R[14];
+        RecordHle(hleFunction, a0, a1, a2, a3, lr);
         // a session capture's call trace (hle_calls.tsv): one static read when no recording runs
         int traceSlot = -1;
         Capture.HleCallTrace.ThreadBuffer? traceBuffer = null;
@@ -1225,6 +1214,7 @@ public sealed unsafe partial class GuestThread : KernelObject, IDisposable, Cpu.
                 hleFunction.AllocatedBytes += (GC.GetAllocatedBytesForCurrentThread() - alloc0) * period;
             }
 
+            CompleteHleRecord(hleFunction, s->R[0]);
             if (dbg)
             {
                 DebugHleReturn(hleFunction, s->R[0], a0, a1, a2, a3, lr);
@@ -1577,7 +1567,8 @@ public sealed unsafe partial class GuestThread : KernelObject, IDisposable, Cpu.
         return sb.ToString();
     }
 
-    // ---- debug mode: the last HLE calls of this thread (watchdog / hang reports)
+    // ---- the last HLE calls of this thread (crash log, capture thread list, watchdog / hang reports); the results are
+    //      filled in as calls return
     private const int HleRingSize = 16;
     private struct HleRecord
     {
@@ -1595,7 +1586,7 @@ public sealed unsafe partial class GuestThread : KernelObject, IDisposable, Cpu.
         ring[_hleRingPos++ % HleRingSize] = new HleRecord { F = hleFunction, A0 = a0, A1 = a1, A2 = a2, A3 = a3, Lr = lr, Frame = VitaSharp.Core.Hle.Modules.Display.FramesPresented };
     }
 
-    private void DebugHleReturn(HleFunction hleFunction, uint ret, uint a0, uint a1, uint a2, uint a3, uint lr)
+    private void CompleteHleRecord(HleFunction hleFunction, uint ret)
     {
         // the call may have re-entered guest code (callbacks): only complete the record if it is still the newest one
         if (_hleRing is { } ring && _hleRingPos > 0 && ring[(_hleRingPos - 1) % HleRingSize].F == hleFunction)
@@ -1604,14 +1595,18 @@ public sealed unsafe partial class GuestThread : KernelObject, IDisposable, Cpu.
             r.Ret = ret;
             r.Returned = true;
         }
+    }
+
+    private void DebugHleReturn(HleFunction hleFunction, uint ret, uint a0, uint a1, uint a2, uint a3, uint lr)
+    {
         if (!hleFunction.ReturnsValue && ret is >= 0x80000000 and < 0x81000000)
         {
             DebugMode.HleError(Name, hleFunction.Name, ret, a0, a1, a2, a3, lr);
         }
     }
 
-    /// <summary>Debug mode: this thread's last HLE calls, oldest first (a call without a result has not returned: the
-    /// thread is inside it, e.g. blocked in a wait).</summary>
+    /// <summary>This thread's last HLE calls, oldest first, recorded in every mode (a call without a result has not
+    /// returned: the thread is inside it, e.g. blocked in a wait, or it crashed there).</summary>
     public IEnumerable<string> RecentHleCalls(int max = HleRingSize)
     {
         if (_hleRing is not { } ring)
@@ -1749,6 +1744,12 @@ public sealed unsafe partial class GuestThread : KernelObject, IDisposable, Cpu.
         foreach (string a in Backtrace(s).Split(' ', StringSplitOptions.RemoveEmptyEntries))
         {
             sb.Append(' ').Append(_emu.Kernel.Symbolize(Convert.ToUInt32(a, 16)));
+        }
+
+        sb.AppendLine();
+        foreach (string call in RecentHleCalls())
+        {
+            sb.AppendLine(" hle " + call);
         }
 
         Log.Error(sb.ToString());

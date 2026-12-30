@@ -40,7 +40,7 @@ public sealed partial class Ngs
         }
 
         lines.Add(FormattableString.Invariant(
-            $"rack 0x{rack.Handle:X8} {rack.Type}: {rack.Voices.Count} voices ({playing} playing), {rack.ChannelsPerVoice} ch, {rack.OutputCount} outputs x {rack.PatchesPerOutput} routings"));
+            $"rack 0x{rack.Handle:X8} {rack.Type}: {rack.Voices.Count} voices ({playing} playing), {rack.ChannelsPerVoice} ch, {rack.OutputCount} outputs x {rack.PatchesPerOutput} routings; game memory 0x{rack.Handle:X8}+0x{rack.GameBytes:X} (firmware size, HLE writes nothing past it), HLE state 0x{rack.StateBlock:X8}"));
         int listed = 0;
         int skipped = 0;
         foreach (NgsVoice voice in rack.Voices)

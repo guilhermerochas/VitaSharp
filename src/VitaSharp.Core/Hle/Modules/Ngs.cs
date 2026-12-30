@@ -221,6 +221,8 @@ public sealed partial class Ngs : HleModule
     [Hle("sceNgsRackSetParamErrorCallbackInternal")]
     [Hle] int sceNgsRackSetParamErrorCallback(uint rack, uint cb) => OK;
 
+    /// <summary>What the HLE itself keeps for one voice (handle, parameter blocks, patch records). It lives in a block
+    /// of its own, outside the game's rack buffer, which only gets the bytes the firmware uses.</summary>
     static uint VoiceFootprint(NgsBuss type, uint patchesPerOutput)
     {
         uint paramBytes = 0;
@@ -228,19 +230,40 @@ public sealed partial class Ngs : HleModule
         return 32 + paramBytes + patchesPerOutput * NgsModules.OutputCount(type) * 32;
     }
 
+    /// <summary>SceNgsRackDescription {definition, voices, channelsPerVoice, maxPatchesPerInput, patchesPerOutput}.</summary>
+    int ReadRackDescription(NgsSystem system, uint desc, out NgsBuss type, out int voices, out int channels, out int patchesPerOutput)
+    {
+        type = NgsBuss.Max;
+        voices = 0;
+        channels = 0;
+        patchesPerOutput = 0;
+        uint def = desc == 0 ? 0 : GuestMemory.R32(desc);
+        if (def == 0)
+        {
+            return INVALID_ARG;
+        }
+
+        type = (NgsBuss)GuestMemory.R32(def);
+        voices = (int)GuestMemory.R32(desc + 4);
+        channels = (int)GuestMemory.R32(desc + 8);
+        int maxPatchesPerInput = (int)GuestMemory.R32(desc + 12);
+        patchesPerOutput = (int)GuestMemory.R32(desc + 16);
+        return CheckRackDescription(system, type, voices, channels, maxPatchesPerInput, patchesPerOutput);
+    }
+
     [Hle("sceNgsRackGetRequiredMemorySizeInternal")]
     [Hle]
     int sceNgsRackGetRequiredMemorySize(uint system, uint desc, Ptr<uint> size)
     {
-        if (!_systems.ContainsKey(system)) return INVALID_HANDLE;
+        if (!_systems.TryGetValue(system, out NgsSystem? sys)) return INVALID_HANDLE;
         if (desc == 0 || size.Address == 0) return INVALID_ARG;
-        uint def = GuestMemory.R32(desc);
-        if (def == 0) return INVALID_ARG;
-        var type = (NgsBuss)GuestMemory.R32(def);
-        int voices = (int)GuestMemory.R32(desc + 4);
-        uint patchesPerOutput = GuestMemory.R32(desc + 16);
-        if (voices <= 0 || type >= NgsBuss.Max) return INVALID_ARG;
-        size.Value = 64 + (uint)voices * VoiceFootprint(type, patchesPerOutput);
+        int status = ReadRackDescription(sys, desc, out NgsBuss type, out int voices, out int channels, out int patchesPerOutput);
+        if (status != OK)
+        {
+            return status;
+        }
+
+        size.Value = FirmwareRackBytes(type, (uint)voices, (uint)channels, (uint)patchesPerOutput, (uint)sys.Granularity);
         return OK;
     }
 
@@ -253,16 +276,35 @@ public sealed partial class Ngs : HleModule
         uint mem = GuestMemory.R32(bufferInfo), memSize = GuestMemory.R32(bufferInfo + 4);
         uint def = GuestMemory.R32(desc);
         if (mem == 0 || def == 0) return INVALID_ARG;
-        var type = (NgsBuss)GuestMemory.R32(def);
+        int status = ReadRackDescription(sys, desc, out NgsBuss type, out int voiceCount, out int channels, out int patchesPerOutput);
+        if (status != OK)
+        {
+            return status;
+        }
+
+        uint firmwareBytes = FirmwareRackBytes(type, (uint)voiceCount, (uint)channels, (uint)patchesPerOutput, (uint)sys.Granularity);
+        if (memSize < firmwareBytes)
+        {
+            Log.Info($"NGS rack init: memory 0x{mem:X8} size 0x{memSize:X} is below the 0x{firmwareBytes:X} the firmware needs");
+            return MEMORY_TOO_SMALL;
+        }
+
+        // The firmware lays its rack, voice and parameter records over the game's buffer; the HLE clears exactly that
+        // span and keeps its own records in a block of its own, so nothing past the firmware's size is touched.
+        // The cursor starts 48 bytes in: allocations are aligned relative to the rack handle (the old layout), which
+        // can move the first one up to 15 bytes, still inside the 64 spare bytes of the block.
+        uint stateBytes = 64 + (uint)voiceCount * VoiceFootprint(type, (uint)Math.Max(patchesPerOutput, 1));
+        uint state = Emu.Memory.Alloc(stateBytes, "NGS rack state", MemoryRegion.User, 16);
         var rack = new NgsRack
         {
             Handle = mem, System = sys, Type = type, Chain = NgsModules.Chain(type),
-            ChannelsPerVoice = (int)GuestMemory.R32(desc + 8), MaxPatchesPerInput = (int)GuestMemory.R32(desc + 12),
-            PatchesPerOutput = Math.Max((int)GuestMemory.R32(desc + 16), 1),
-            OutputCount = GuestMemory.R32(def + 4), AllocCursor = mem + 64, AllocEnd = mem + memSize,
+            ChannelsPerVoice = channels, MaxPatchesPerInput = (int)GuestMemory.R32(desc + 12),
+            PatchesPerOutput = Math.Max(patchesPerOutput, 1),
+            OutputCount = GuestMemory.R32(def + 4), AllocCursor = state + 48, AllocEnd = state + stateBytes,
+            GameBytes = firmwareBytes, StateBlock = state,
         };
-        int voiceCount = (int)GuestMemory.R32(desc + 4);
-        GuestMemory.Fill(mem, 0, Math.Min(memSize, 64));
+        GuestMemory.Fill(mem, 0, firmwareBytes);
+        Log.Info($"NGS rack init: {type} x{voiceCount}, memory 0x{mem:X8} size 0x{memSize:X}, firmware uses 0x{firmwareBytes:X} (HLE wrote 0x{mem:X8}..0x{mem + firmwareBytes:X8}), HLE state 0x{state:X8} size 0x{stateBytes:X}");
         lock (sys.Lock)
         {
             for (int v = 0; v < voiceCount; v++)
@@ -312,6 +354,11 @@ public sealed partial class Ngs : HleModule
             foreach (var po in v.Patches) foreach (var p in po) if (p != null) _patches.TryRemove(p.Handle, out _);
         }
         _racks.TryRemove(rack.Handle, out _);
+        if (rack.StateBlock != 0)
+        {
+            Emu.Memory.Free(rack.StateBlock);
+            rack.StateBlock = 0;
+        }
     }
 
     [Hle("sceNgsRackReleaseInternal")]

@@ -81,6 +81,7 @@ int sceNgsSystemUpdate(NgsHandle system);
 int sceNgsRackGetRequiredMemorySize(NgsHandle system, const NgsRackDescription *description, unsigned int *size);
 int sceNgsRackInit(NgsHandle system, NgsBufferInfo *buffer, const NgsRackDescription *description, NgsHandle *rack);
 int sceNgsRackGetVoiceHandle(NgsHandle rack, unsigned int index, NgsHandle *voice);
+int sceNgsRackRelease(NgsHandle rack, void *callback);
 int sceNgsPatchCreateRouting(const NgsPatchSetupInfo *setup, NgsHandle *patch);
 int sceNgsPatchRemoveRouting(NgsHandle patch);
 int sceNgsVoicePatchSetVolumesMatrix(NgsHandle patch, const float *matrix);
@@ -653,6 +654,55 @@ static void check_draw_share(void)
                   g_drawLongestUs, g_drawSoundUs); /* a value holds 95 characters */
 }
 
+/* The rack memory contract of SceNgs 3.74: the required size is the firmware's area in the game's buffer (a stereo
+ * simple voice with 2 patches per output: 0x700 bytes) and the init writes nothing past it (Geten no Hana budgets a
+ * fixed pool with these sizes); a buffer below it is refused with 0x804A000D and left alone. */
+static void check_rack_memory(NgsHandle system)
+{
+    NgsRackDescription description;
+    memset(&description, 0, sizeof(description));
+    description.definition = sceNgsVoiceDefGetSimpleVoice();
+    description.voices = 1;
+    description.channelsPerVoice = 2;
+    description.maxPatchesPerInput = 0;
+    description.patchesPerOutput = 2;
+    unsigned int size = 0;
+    int query = sceNgsRackGetRequiredMemorySize(system, &description, &size);
+    unsigned char *memory = memalign(256, size + 64);
+    if (memory == NULL)
+    {
+        result_check(AREA, "ngs_rack_firmware_size", false, "no memory");
+        return;
+    }
+    memset(memory, 0xA5, size + 64);
+    NgsBufferInfo buffer;
+    buffer.data = memory;
+    buffer.size = size - 0x100;
+    NgsHandle rack = 0;
+    int small = sceNgsRackInit(system, &buffer, &description, &rack);
+    bool smallUntouched = memory[0] == 0xA5;
+    buffer.size = size;
+    int init = sceNgsRackInit(system, &buffer, &description, &rack);
+    bool canary = true;
+    for (unsigned int i = size; i < size + 64; i++)
+    {
+        if (memory[i] != 0xA5)
+        {
+            canary = false;
+        }
+    }
+    result_check(AREA, "ngs_rack_firmware_size", query >= 0 && size == 0x700, "0x%08X, size 0x%X", (unsigned int)query, size);
+    result_check(AREA, "ngs_rack_init_inside_buffer", init >= 0 && canary, "0x%08X, canary %s", (unsigned int)init,
+                 canary ? "intact" : "overwritten");
+    result_check(AREA, "ngs_rack_small_buffer_refused", (unsigned int)small == 0x804A000Du && smallUntouched, "0x%08X",
+                 (unsigned int)small);
+    if (init >= 0)
+    {
+        sceNgsRackRelease(rack, NULL);
+    }
+    free(memory);
+}
+
 void test_ngs_run(void)
 {
     NgsSystemInitParams params;
@@ -676,6 +726,7 @@ void test_ngs_run(void)
         return;
     }
 
+    check_rack_memory(system);
     for (int frame = 0; frame < NGS_FRAMES; frame++)
     {
         g_ngsPcm[frame * 2] = 0x4000;

@@ -161,6 +161,8 @@ public sealed class NgsHleTests(GuestMemoryFixture fx) : IDisposable
         GuestMemory.W32(desc, simple);
         Assert.Equal(INVALID_ARG, Call(N, "sceNgsRackGetRequiredMemorySize", sys, desc, new Ptr<uint>(size))); // 0 voices
         GuestMemory.W32(desc + 4, 1);
+        Assert.Equal(INVALID_ARG, Call(N, "sceNgsRackGetRequiredMemorySize", sys, desc, new Ptr<uint>(size))); // 0 channels (SceNgs takes 1 or 2)
+        GuestMemory.W32(desc + 8, 1);
         Assert.Equal(OK, Call(N, "sceNgsRackGetRequiredMemorySize", sys, desc, new Ptr<uint>(size)));
         uint one = GuestMemory.R32(size);
         GuestMemory.W32(desc + 4, 3);
@@ -169,11 +171,11 @@ public sealed class NgsHleTests(GuestMemoryFixture fx) : IDisposable
         Assert.Equal(INVALID_HANDLE, Call(N, "sceNgsRackInit", 0x1234u, _h.Alloc(8), desc, new Ptr<uint>(size)));
         Assert.Equal(INVALID_ARG, Call(N, "sceNgsRackInit", sys, 0u, desc, new Ptr<uint>(size)));
         Assert.Equal(INVALID_ARG, Call(N, "sceNgsRackInit", sys, _h.Alloc(8), desc, new Ptr<uint>(size))); // NULL memory
-        // a rack given too little memory fails
+        // a rack given too little memory fails (SceNgs: 0x804A000D, memory below the required size)
         uint small = _h.Alloc(8);
         GuestMemory.W32(small, _h.Alloc(64));
         GuestMemory.W32(small + 4, 64);
-        Assert.Equal(ERROR, Call(N, "sceNgsRackInit", sys, small, desc, new Ptr<uint>(size)));
+        Assert.Equal(unchecked((int)0x804A000D), Call(N, "sceNgsRackInit", sys, small, desc, new Ptr<uint>(size)));
 
         uint rack = Rack(sys, simple, 2, 2);
         Assert.Equal(INVALID_ARG, Call(N, "sceNgsRackGetVoiceHandle", rack, 2u, new Ptr<uint>(size)));
