@@ -270,6 +270,93 @@ public sealed class GpuDumpRecorderTests(GuestMemoryFixture fixture) : IDisposab
     }
 
     /// <summary>
+    /// A recording compresses its chunks with the fast codec (Zstandard) while it records and the finished file is
+    /// Brotli at the recorder's quality: the recording pays the fast codec, the file keeps the size of a dump whose
+    /// compressors kept up at Brotli (at most 1.1x), with every record in order and its bytes. Killzone Mercenary at
+    /// Brotli q2 kept the GPU worker waiting 24-32 ms per frame for the compression (12.9-15.7 fps instead of 18-20
+    /// without compression); RenderDoc keeps LZ4 while it captures and compresses strongly when it saves. The end
+    /// summary says how the file was recorded and its size before the recompression (the capture report reads them).
+    /// </summary>
+    [Fact]
+    public async Task ARecordingUsesTheFastCodecAndTheFinishedFileIsBrotliOfTheNormalSizeWithEveryRecord()
+    {
+        const int ChunkBytes = 16 << 10;
+        const int Draws = 400;
+        uint buf = fixture.Memory.Alloc(Draws * 0x1000, "gpudump fast codec recording test");
+        for (int i = 0; i < Draws; i++)
+        {
+            FillCompressiblePage(buf, i);
+        }
+
+        using var queue = new GpuQueue();
+        queue.Backend = new GpuDumpTests.FakeBackend();
+        Directory.CreateDirectory(_dir);
+        string path = Path.Combine(_dir, "recorded-fast.vsgd");
+        var rec = GpuDumpRecorder.Start(new GpuDumpOptions
+        {
+            Path = path,
+            MaxFrames = 1,
+            ChunkBytes = ChunkBytes,
+        });
+        Assert.NotNull(rec);
+        var present = new PresentCommand { Frame = new DisplayFrame(0x60000000, 960, 960, 544, 0) };
+        queue.Submit(present);
+        for (int i = 0; i < Draws; i++)
+        {
+            DrawCommand d = GpuDumpTests.Draw([1, 2, 3], [], buf + (uint)(i * 0x1000));
+            d.IndexCount = 0x1000;
+            queue.Submit(d);
+        }
+        queue.Submit(new PresentCommand { Frame = present.Frame });
+
+        GpuDumpResult result = await rec!.Completion.WaitAsync(TimeSpan.FromSeconds(60));
+        Assert.Null(result.Error);
+        int quality = new GpuDumpOptions { Path = path }.Quality;
+        // every chunk of the finished file is Brotli (or stored, where Brotli did not help)
+        using (FileStream file = File.OpenRead(path))
+        {
+            GpuDumpCodec.ReadFileHeader(file, out _);
+            byte[] head = new byte[10];
+            while (file.Read(head) == head.Length)
+            {
+                Assert.True(head[9] is GpuDumpFormat.CodecBrotli or GpuDumpFormat.CodecStored, $"a chunk of the finished file has codec {head[9]}");
+                file.Seek(System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(head.AsSpan(5)), SeekOrigin.Current);
+            }
+        }
+
+        long normal = NormalCompressedBytes(path);
+        Assert.True(result.FileBytes * 10 <= normal * 11, $"{result.FileBytes} bytes on disk, {result.FileBytes / (double)normal:F2}x the {normal} of a dump at brotli q{quality}");
+        int draws = 0;
+        using var reader = new GpuDumpReader(path);
+        var pages = new Dictionary<uint, byte[]>();
+        while (reader.Next())
+        {
+            if (reader.Kind == GpuDumpRecord.Memory)
+            {
+                for (int offset = 0; offset < reader.Data.Length; offset += 0x1000)
+                {
+                    pages[reader.Address + (uint)offset] = reader.Data.Slice(offset, Math.Min(0x1000, reader.Data.Length - offset)).ToArray();
+                }
+            }
+            else if (reader.Kind == GpuDumpRecord.Draw)
+            {
+                uint page = buf + (uint)(draws * 0x1000);
+                Assert.Equal(page, ((DrawCommand)reader.Command!).IndexAddress);
+                Assert.True(pages.TryGetValue(page, out byte[]? bytes), $"draw {draws}: its page is not in the dump before it");
+                Assert.True(GuestMemory.ReadSpan(page, bytes!.Length).SequenceEqual(bytes), $"draw {draws}: its page's bytes differ in the dump");
+                draws++;
+            }
+        }
+
+        Assert.Equal(Draws, draws);
+        Assert.NotNull(reader.Summary);
+        // recorded with the fast codec, then recompressed: the summary keeps the recorded size
+        Assert.StartsWith("zstd", reader.Summary!["recording-codec"] ?? "(no recording-codec in the summary)");
+        Assert.True(reader.Summary.Long("recorded-bytes") > 0, $"recorded bytes in the summary: {reader.Summary["recorded-bytes"] ?? "(none)"}");
+        Assert.Equal(quality.ToString(System.Globalization.CultureInfo.InvariantCulture), reader.Summary["recompress-quality"]);
+    }
+
+    /// <summary>
     /// The GPU worker's wait for the writer is split by what held the writer: the disk (a writer held before it
     /// writes) or the compression (its own fast compression held, the compressors held too). The "[gpudump] saved"
     /// line and the dump's end summary (the capture report) carry both and the chunks per codec: the report's "waiting
