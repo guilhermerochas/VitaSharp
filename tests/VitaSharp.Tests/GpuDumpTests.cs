@@ -897,6 +897,119 @@ public sealed class GpuDumpTests(GuestMemoryFixture fixture) : IDisposable
     }
 
     /// <summary>
+    /// A Zstandard chunk (codec 2, the recorder's fast codec while recording) reads back as written, next to Brotli and
+    /// stored ones in the same file; cut inside it, the reader stops at the chunks before it (a capture whose process
+    /// died while recording keeps them). Dumps written before the codec (Brotli and stored only) read as before.
+    /// </summary>
+    [Fact]
+    public void AZstdChunkReadsBackNextToBrotliAndStoredOnesAndACutOneEndsTheFile()
+    {
+        byte[] raw = new byte[1 << 20];
+        for (int i = 0; i < raw.Length; i += 64)
+        {
+            raw[i] = (byte)(i >> 6);
+        }
+
+        var file = new MemoryStream();
+        byte[]? scratch = null;
+        GpuDumpCodec.WriteChunk(file, GpuDumpFormat.ChunkRecords, raw, GpuDumpFormat.CodecBrotli, 2, ref scratch);
+        long zstdAt = file.Length;
+        GpuDumpCodec.WriteChunk(file, GpuDumpFormat.ChunkRecords, raw, GpuDumpFormat.CodecZstd, GpuDumpRecorder.FastLevel, ref scratch);
+        long zstdEnd = file.Length;
+        GpuDumpCodec.WriteChunk(file, GpuDumpFormat.ChunkRecords, raw, 0, ref scratch);
+        byte[] bytes = file.ToArray();
+        Assert.Equal(GpuDumpFormat.CodecZstd, bytes[zstdAt + 9]);
+        Assert.True(zstdEnd - zstdAt < raw.Length / 4, $"the Zstandard chunk took {zstdEnd - zstdAt} bytes for {raw.Length}");
+
+        byte[] buffer = [];
+        byte[]? readScratch = null;
+        var input = new MemoryStream(bytes);
+        for (int chunk = 0; chunk < 3; chunk++)
+        {
+            Assert.True(GpuDumpCodec.ReadChunk(input, ref buffer, ref readScratch, out byte type, out int length), $"chunk {chunk} did not read");
+            Assert.Equal(GpuDumpFormat.ChunkRecords, type);
+            Assert.True(raw.AsSpan().SequenceEqual(buffer.AsSpan(0, length)), $"chunk {chunk} reads other bytes");
+        }
+
+        Assert.False(GpuDumpCodec.ReadChunk(input, ref buffer, ref readScratch, out _, out _));
+        // cut inside the Zstandard chunk: the Brotli one before it reads, then the file ends
+        var cut = new MemoryStream(bytes[..(int)(zstdAt + (zstdEnd - zstdAt) / 2)]);
+        Assert.True(GpuDumpCodec.ReadChunk(cut, ref buffer, ref readScratch, out _, out _));
+        Assert.False(GpuDumpCodec.ReadChunk(cut, ref buffer, ref readScratch, out _, out _));
+    }
+
+    /// <summary>
+    /// The recompression at the stop of a recording (several threads, <see cref="GpuDumpReader.Recompress(string, string, int, int, Action{GpuDumpHeader})"/>)
+    /// writes the same file as the serial replay-gpu --recompress, whatever the number of threads and the chunks' codecs
+    /// (Zstandard, Brotli, stored), and may add keys to the end summary only.
+    /// </summary>
+    [Theory]
+    [InlineData(1)]
+    [InlineData(3)]
+    [InlineData(8)]
+    public void TheParallelRecompressionWritesTheSameFileAsTheSerialOne(int threads)
+    {
+        string dir = Path.Combine(Path.GetTempPath(), "vitasharp-recompress-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            string input = Path.Combine(dir, "in.vsgd");
+            var rnd = new Random(5);
+            using (FileStream file = File.Create(input))
+            {
+                GpuDumpCodec.WriteFileHeader(file, new GpuDumpHeader { ["title-id"] = "TEST00000" });
+                byte[]? scratch = null;
+                for (int chunk = 0; chunk < 7; chunk++)
+                {
+                    byte[] raw = new byte[(chunk + 1) * 40_000];
+                    for (int i = 0; i < raw.Length; i += 16)
+                    {
+                        raw[i] = (byte)rnd.Next(4);
+                    }
+
+                    byte codec = chunk % 3 == 0 ? GpuDumpFormat.CodecZstd : GpuDumpFormat.CodecBrotli;
+                    GpuDumpCodec.WriteChunk(file, GpuDumpFormat.ChunkRecords, raw, codec, chunk % 3 == 2 ? 0 : 1, ref scratch);
+                }
+
+                var endSummary = new GpuDumpHeader { ["frames"] = "7" };
+                GpuDumpCodec.WriteChunk(file, GpuDumpFormat.ChunkEnd, System.Text.Encoding.UTF8.GetBytes(endSummary.Text), GpuDumpFormat.CodecZstd, 1, ref scratch);
+            }
+
+            string serial = Path.Combine(dir, "serial.vsgd");
+            string parallel = Path.Combine(dir, "parallel.vsgd");
+            GpuDumpReader.Recompress(input, serial, 2);
+            (int chunks, _, _) = GpuDumpReader.Recompress(input, parallel, 2, threads);
+            Assert.Equal(8, chunks);
+            Assert.True(File.ReadAllBytes(serial).AsSpan().SequenceEqual(File.ReadAllBytes(parallel)), $"{threads} threads wrote another file");
+
+            string amended = Path.Combine(dir, "amended.vsgd");
+            GpuDumpReader.Recompress(input, amended, 2, threads, s => s["recorded-bytes"] = "123");
+            GpuDumpHeader? summary = null;
+            using (FileStream file = File.OpenRead(amended))
+            {
+                GpuDumpCodec.ReadFileHeader(file, out _);
+                byte[] buffer = [];
+                byte[]? scratch = null;
+                while (GpuDumpCodec.ReadChunk(file, ref buffer, ref scratch, out byte type, out int length))
+                {
+                    if (type == GpuDumpFormat.ChunkEnd)
+                    {
+                        summary = GpuDumpHeader.Parse(System.Text.Encoding.UTF8.GetString(buffer, 0, length));
+                    }
+                }
+            }
+
+            Assert.NotNull(summary);
+            Assert.Equal("7", summary!["frames"]);
+            Assert.Equal("123", summary["recorded-bytes"]);
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    /// <summary>
     /// Recording allocates nothing per uniform block once the window is full: the recorder runs on the GPU worker,
     /// where AC III Liberation's ~14 MB of uniform blocks per frame used to be a new array each (about 15 MB/frame of
     /// garbage while a capture recorded, with gen2 collections that pause the guest threads too).

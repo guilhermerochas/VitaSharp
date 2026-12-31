@@ -1,4 +1,4 @@
-<!-- pair: README.md sha256=99b676380876c7f7b11d92a10f7fccd26a307b20159c55b8c17461de6958e322 -->
+<!-- pair: README.md sha256=4bb5441b2889f15324a896a91ec6bee8aa259bd4b6fa3147183308e4e783d9db -->
 <div align="center">
 
 [English](README.md) | **Português**
@@ -447,6 +447,7 @@ Componentes de terceiros:
 | [VGAudio](https://github.com/Thealexbarney/VGAudio) | decodificador ATRAC9 | MIT |
 | [SQLite](https://sqlite.org/) pelo [SQLitePCLRaw](https://github.com/ericsink/SQLitePCL.raw) | as bases de dados do sistema | domínio público, Apache-2.0 |
 | [Iced](https://github.com/icedland/iced) | geração de código x86-64 do JIT | MIT |
+| [ZstdSharp](https://github.com/oleg-st/ZstdSharp) | a compressão rápida do GPU dump enquanto uma captura F8 grava (porte gerenciado do Zstandard) | MIT |
 | [libadrenotools](https://github.com/bylaws/libadrenotools) | drivers de GPU próprios no Android | BSD-2-Clause |
 | [FlashCap](https://github.com/kekyo/FlashCap), [StbTrueTypeSharp](https://github.com/StbSharp/StbTrueTypeSharp) | as câmeras do PC, o rasterizador das fontes do sistema | veja cada projeto |
 | [Unicorn](https://www.unicorn-engine.org/) | CPU ARM de referência para os testes e a comparação lockstep | GPL-2.0 |

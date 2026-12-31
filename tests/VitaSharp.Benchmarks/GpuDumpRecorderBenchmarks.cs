@@ -45,12 +45,16 @@ public class GpuDumpRecorderBenchmarks
 
 /// <summary>
 /// The compressor threads' cost while a capture records: one 32 MB chunk of the records of a real dump
-/// (<see cref="Core.Util.EnvVars.BenchDump"/>) compressed as the recorder does, at the qualities a recording can use.
-/// Time per chunk x raw MB per frame / 32 = CPU per recorded frame.
+/// (<see cref="Core.Util.EnvVars.BenchDump"/>) compressed as the recorder does, with the codecs a recording can use
+/// (Brotli at a quality, or Zstandard at a level: "zstd-1" is the recorder's fast codec while it records, Brotli q2 the
+/// finished file's). Time per chunk x raw MB per frame / 32 = CPU per recorded frame.
 /// </summary>
 public class GpuDumpCompressBenchmarks
 {
-    [Params(1, 2, 3)] public int Quality;
+    [Params("brotli1", "brotli2", "brotli3", "zstd-1", "zstd1")] public string Codec = "brotli2";
+
+    private byte CodecByte => Codec.StartsWith("zstd", StringComparison.Ordinal) ? GpuDumpFormat.CodecZstd : GpuDumpFormat.CodecBrotli;
+    private int Level => int.Parse(Codec.AsSpan(CodecByte == GpuDumpFormat.CodecZstd ? 4 : 6), System.Globalization.CultureInfo.InvariantCulture);
 
     private byte[] _chunk = [];
     private byte[]? _output; // the compressor's output buffer, kept as the recorder's compressors keep theirs
@@ -59,11 +63,12 @@ public class GpuDumpCompressBenchmarks
     public void Setup()
     {
         _chunk = DumpReencoder.Encode(File.ReadAllBytes(Fixtures.RequireDump())).FirstChunk;
-        Console.WriteLine($"// quality {Quality}: {GpuDumpCodec.EncodeChunk(GpuDumpFormat.ChunkRecords, _chunk, Quality).Length / 1048576.0:F2} MB of {_chunk.Length / 1048576.0:F1} MB");
+        byte[]? output = null;
+        Console.WriteLine($"// {Codec}: {GpuDumpCodec.EncodeChunk(GpuDumpFormat.ChunkRecords, _chunk, CodecByte, Level, ref output).Length / 1048576.0:F2} MB of {_chunk.Length / 1048576.0:F1} MB");
     }
 
     [Benchmark]
-    public int CompressChunk() => GpuDumpCodec.EncodeChunk(GpuDumpFormat.ChunkRecords, _chunk, Quality, ref _output).Length;
+    public int CompressChunk() => GpuDumpCodec.EncodeChunk(GpuDumpFormat.ChunkRecords, _chunk, CodecByte, Level, ref _output).Length;
 }
 
 /// <summary>Reads a dump and writes every record again as the recorder does (commands through a fresh codec).</summary>

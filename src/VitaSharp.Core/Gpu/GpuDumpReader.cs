@@ -228,4 +228,110 @@ public sealed class GpuDumpReader : IDisposable
         }
         return (chunks, raw, ticks / (double)System.Diagnostics.Stopwatch.Frequency);
     }
+
+    /// <summary>
+    /// <see cref="Recompress(string, string, int)"/> on <paramref name="threads"/> threads below normal priority: a batch
+    /// of chunks is read (any codec), compressed at once with Brotli at <paramref name="quality"/> and written in order,
+    /// so the output is the same file the serial one writes. <paramref name="amendSummary"/> may add keys to the end
+    /// summary. Returns (chunks, raw bytes, seconds of compression summed over the threads).
+    /// </summary>
+    public static (int Chunks, long RawBytes, double Seconds) Recompress(string input, string output, int quality, int threads, Action<GpuDumpHeader>? amendSummary = null)
+    {
+        threads = Math.Max(1, threads);
+        using var inp = new FileStream(input, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 20);
+        GpuDumpHeader header = GpuDumpCodec.ReadFileHeader(inp, out uint version);
+        using var outp = new FileStream(output, FileMode.Create, FileAccess.Write, FileShare.None, 1 << 20);
+        GpuDumpCodec.WriteFileHeader(outp, header, version);
+        byte[][] raw = new byte[threads][];
+        int[] lengths = new int[threads];
+        byte[] types = new byte[threads];
+        byte[][] encoded = new byte[threads][];
+        byte[]?[] scratch = new byte[]?[threads];
+        long[] ticks = new long[threads];
+        byte[]? readScratch = null;
+        int chunks = 0;
+        long rawBytes = 0;
+        for (int i = 0; i < threads; i++)
+        {
+            raw[i] = new byte[1 << 20];
+        }
+
+        bool more = true;
+        while (more)
+        {
+            int count = 0;
+            while (count < threads)
+            {
+                if (!GpuDumpCodec.ReadChunk(inp, ref raw[count], ref readScratch, out types[count], out lengths[count]))
+                {
+                    more = false;
+                    break;
+                }
+
+                if (types[count] == GpuDumpFormat.ChunkEnd && amendSummary != null)
+                {
+                    var summary = GpuDumpHeader.Parse(System.Text.Encoding.UTF8.GetString(raw[count], 0, lengths[count]));
+                    amendSummary(summary);
+                    byte[] text = System.Text.Encoding.UTF8.GetBytes(summary.Text);
+                    raw[count] = text;
+                    lengths[count] = text.Length;
+                }
+
+                count++;
+            }
+
+            if (count == 1)
+            {
+                EncodeOne(0);
+            }
+            else if (count > 1)
+            {
+                var workers = new Thread[count - 1];
+                for (int i = 1; i < count; i++)
+                {
+                    int index = i;
+                    workers[i - 1] = new Thread(() => EncodeOne(index)) { IsBackground = true, Priority = ThreadPriority.BelowNormal, Name = "GPU dump recompress" };
+                    workers[i - 1].Start();
+                }
+
+                ThreadPriority before = Thread.CurrentThread.Priority;
+                Thread.CurrentThread.Priority = ThreadPriority.BelowNormal;
+                try
+                {
+                    EncodeOne(0);
+                }
+                finally
+                {
+                    Thread.CurrentThread.Priority = before;
+                }
+
+                foreach (Thread worker in workers)
+                {
+                    worker.Join();
+                }
+            }
+
+            for (int i = 0; i < count; i++)
+            {
+                if (encoded[i] == null)
+                {
+                    throw new InvalidDataException("GPU dump: a chunk could not be recompressed");
+                }
+
+                outp.Write(encoded[i]);
+                encoded[i] = null!;
+                chunks++;
+                rawBytes += lengths[i];
+            }
+        }
+
+        return (chunks, rawBytes, ticks.Sum() / (double)System.Diagnostics.Stopwatch.Frequency);
+
+        void EncodeOne(int index)
+        {
+            long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+            encoded[index] = GpuDumpCodec.EncodeChunk(types[index], raw[index].AsSpan(0, lengths[index]), quality, ref scratch[index]);
+            ticks[index] += System.Diagnostics.Stopwatch.GetTimestamp() - t0;
+        }
+    }
 }

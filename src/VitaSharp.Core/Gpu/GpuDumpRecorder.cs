@@ -26,12 +26,20 @@ public sealed class GpuDumpOptions
     public long MaxFrames;
     /// <summary>Safety limit on the uncompressed record bytes (stops at the next present once exceeded).</summary>
     public long MaxRawBytes = 8L << 30;
-    /// <summary>Brotli quality of the chunks (0 = stored, 1-11).</summary>
-    // Brotli quality of the chunks while recording (replay-gpu --recompress shrinks a dump later, as RenderDoc keeps a
-    // fast codec while capturing and a strong one for saving). q5 compressed at ~30 MB/s and stalled the GPU worker.
+    /// <summary>Brotli quality of the finished file's chunks (0 = stored, 1-11).</summary>
     // GpuDumpCompressBenchmarks on AC III Liberation's records (32 MB chunk): q3 327 ms -> 10.2 MB, q2 136 ms -> 10.0
     // MB, q1 117 ms -> 11.9 MB; at ~16 MB of records per frame q3 took ~165 ms of CPU per recorded frame, q2 ~70.
     public int Quality = 2;
+    /// <summary>The chunks' codec while recording (<see cref="GpuDumpFormat.CodecZstd"/> at <see cref="RecordingLevel"/>,
+    /// or <see cref="GpuDumpFormat.CodecBrotli"/> at <see cref="Quality"/>). With another codec than Brotli the file is
+    /// recompressed to Brotli at <see cref="Quality"/> when the recording stops, before <see cref="Finished"/>: the
+    /// recording pays the fast codec, the finished file has the strong one's size (as RenderDoc keeps LZ4 while it
+    /// captures and compresses strongly when it saves, and GFXReconstruct records with LZ4/Zstandard). Killzone
+    /// Mercenary at Brotli q2 kept the GPU worker waiting 24-32 ms per frame for the compression (12.9-15.7 fps instead of
+    /// 18-20 without it); the codec benchmark on real chunks is in <see cref="FastLevel"/>.</summary>
+    public byte RecordingCodec = GpuDumpFormat.CodecZstd;
+    /// <summary>The level of <see cref="RecordingCodec"/> when it is not Brotli.</summary>
+    public int RecordingLevel = GpuDumpRecorder.FastLevel;
     /// <summary>Uncompressed record bytes per chunk (tests record with small chunks).</summary>
     internal int ChunkBytes { get; init; } = 32 << 20;
     /// <summary>Tests: runs on a compressor before each chunk (a compressor slower than the worker).</summary>
@@ -41,6 +49,9 @@ public sealed class GpuDumpOptions
     /// <summary>Tests: runs on the writer thread before it compresses a chunk itself (a writer slower than the worker
     /// because of its own compression).</summary>
     internal Action? BeforeWriterCompress { get; init; }
+    /// <summary>Tests: runs on the writer thread once the recorded file is complete, before its recompression (the file
+    /// as the recording wrote it).</summary>
+    internal Action<string>? BeforeRecompress { get; init; }
     /// <summary>Called once the file is complete (on the writer thread), also when recording failed.</summary>
     public Action<GpuDumpResult>? Finished;
     /// <summary>Called on the GPU worker when recording actually starts.</summary>
@@ -73,6 +84,17 @@ public sealed class GpuDumpResult
     /// their time on the writer thread.</summary>
     public long Flushes;
     public double FlushMs;
+    /// <summary>The codec of the chunks while recording (<see cref="GpuDumpOptions.RecordingCodec"/>) and its level.</summary>
+    public byte RecordingCodec = GpuDumpFormat.CodecBrotli;
+    public int RecordingLevel;
+    /// <summary>The file as the recording wrote it, and the recompression to Brotli at <see cref="Quality"/> when the
+    /// recording stopped (<see cref="FileBytes"/> is the finished file's size): its chunks, wall time and threads.</summary>
+    public long RecordedBytes, RecompressedChunks;
+    public double RecompressMs;
+    public int RecompressThreads;
+    /// <summary>The records' bytes by kind: program definitions and commands (the uniform blocks are part of the
+    /// commands, <see cref="Uniforms"/>); guest memory is <see cref="MemoryBytes"/>.</summary>
+    public long ProgramBytes, CommandBytes;
     public string? Error;
 
     public override string ToString() =>
@@ -83,7 +105,32 @@ public sealed class GpuDumpResult
         $"{WriterMs / Math.Max(1, Frames):F2} ms/frame compressing (compressor threads), " +
         $"chunks (brotli q{Quality}) {Chunks - WriterChunks - StoredChunks} by the compressors, {WriterChunks} by the writer, {StoredChunks} uncompressed, {ShadowBytes / 1048576.0:F0} MB shadow memory, at most {PeakBufferedBytes / 1048576.0:F0} MB of chunks buffered; " +
         $"backend reads {TapBytes / 1048576.0 / Math.Max(1, Frames):F1} MB/frame, compared {ComparedBytes / 1048576.0 / Math.Max(1, Frames):F1} MB/frame; " +
-        $"uniform blocks {Uniforms.Inline} inline, {Uniforms.Refs} repeated, {Uniforms.Deltas} deltas ({Uniforms.RawBytes / 1048576.0:F0} MB -> {Uniforms.StoredBytes / 1048576.0:F0} MB)";
+        $"uniform blocks {Uniforms.Inline} inline, {Uniforms.Refs} repeated, {Uniforms.Deltas} deltas ({Uniforms.RawBytes / 1048576.0:F0} MB -> {Uniforms.StoredBytes / 1048576.0:F0} MB); " +
+        RecordsPerFrame() + "; " + RecompressText();
+
+    /// <summary>The records' bytes per frame by kind (what the compression has to go through).</summary>
+    public string RecordsPerFrame()
+    {
+        double frames = Math.Max(1, Frames);
+        long other = Math.Max(0, CommandBytes - Uniforms.StoredBytes);
+        return $"records per frame {RawBytes / frames / 1048576.0:F2} MB: guest memory {MemoryBytes / frames / 1048576.0:F2} MB, " +
+               $"uniform blocks {Uniforms.StoredBytes / frames / 1048576.0:F2} MB, other commands {other / frames / 1048576.0:F2} MB, " +
+               $"programs {ProgramBytes / frames / 1024.0:F1} KB";
+    }
+
+    /// <summary>The codec while recording and the recompression at the stop.</summary>
+    public string RecompressText()
+    {
+        string codec = RecordingCodec == GpuDumpFormat.CodecZstd ? $"zstd {RecordingLevel}" : $"brotli q{Quality}";
+        if (RecordedBytes <= 0 || RecordingCodec == GpuDumpFormat.CodecBrotli)
+        {
+            return $"recorded with {codec}";
+        }
+
+        return $"recorded with {codec} ({RecordedBytes / 1048576.0:F1} MB, {RecordedBytes / 1048576.0 / Math.Max(1, Frames):F2} MB/frame), " +
+               $"recompressed to brotli q{Quality} at the stop in {RecompressMs / 1000.0:F1} s on {RecompressThreads} threads " +
+               $"({RecompressedChunks} chunks, {FileBytes / 1048576.0:F1} MB, {FileBytes / 1048576.0 / Math.Max(1, Frames):F2} MB/frame)";
+    }
 }
 
 /// <summary>
@@ -153,6 +200,15 @@ public sealed unsafe class GpuDumpRecorder
     internal static int StoreAt => PendingChunks - 1;
     /// <summary>Records buffers the compressors give back for the worker's next chunks (more are dropped).</summary>
     internal const int MaxSpares = 2;
+    /// <summary>The Zstandard level while recording (<see cref="GpuDumpOptions.RecordingLevel"/>). Codec benchmark on
+    /// 520 MB of Killzone Mercenary's records, 32 MB chunks, one thread (MB/s of records in CPU time, ratio): Brotli q2
+    /// 120 at 5.2x, Brotli q0 382 at 3.9x, Deflate Fastest (zlib-ng) 169 at 2.4x, Zstandard -1 512 at 4.0x, Zstandard 1
+    /// 354 at 4.4x, Zstandard 2 326 at 4.9x, LZ4 520 at 2.6x. -1: the fastest with a ratio close to Brotli q0's (2.3
+    /// MB/frame before the recompression, 1.65 after); ~22 ms of CPU per Killzone frame instead of Brotli q2's ~94.</summary>
+    public const int FastLevel = -1;
+    /// <summary>Threads of the recompression at the stop: half the CPUs (the game goes on meanwhile), 1-4, below normal
+    /// priority.</summary>
+    internal static int RecompressThreads { get; } = Math.Clamp(Environment.ProcessorCount / 2, 1, 4);
     private readonly SemaphoreSlim _compressSlots = new(Compressors);
     private long _compressTicks;
     private readonly ConcurrentBag<byte[]> _spare = new();
@@ -236,7 +292,21 @@ public sealed unsafe class GpuDumpRecorder
     private GpuDumpRecorder(GpuDumpOptions gpuDumpOptions) => _options = gpuDumpOptions;
 
     public GpuDumpOptions Options => _options;
+    /// <summary>The chunks' codec and level while recording (Brotli at <see cref="GpuDumpOptions.Quality"/> when the
+    /// options ask for it or give no other known codec).</summary>
+    private byte RecordingCodec => _options.RecordingCodec == GpuDumpFormat.CodecZstd ? GpuDumpFormat.CodecZstd : GpuDumpFormat.CodecBrotli;
+    private int RecordingLevel => RecordingCodec == GpuDumpFormat.CodecZstd ? _options.RecordingLevel : _options.Quality;
+    /// <summary>The finished file is recompressed (to Brotli at <see cref="GpuDumpOptions.Quality"/>) at the stop.</summary>
+    private bool RecompressAtStop => RecordingCodec != GpuDumpFormat.CodecBrotli;
+    private volatile bool _recompressing;
+    /// <summary>The recording's file is complete and is being recompressed (<see cref="StopNow"/> waits for it).</summary>
+    internal bool Recompressing => _recompressing;
+    /// <summary>The longest <see cref="StopNow"/> waits for a recompression that runs (it always progresses; a file of
+    /// the 8 GB limit takes ~30 s per thread).</summary>
+    internal const int RecompressWaitMs = 10 * 60 * 1000;
     public bool Recording => Volatile.Read(ref _state) == 1;
+    /// <summary>The GPU worker ended the recording and the writer is still finishing (and recompressing) the file.</summary>
+    internal bool WorkerFinished => Volatile.Read(ref _state) == 2 && !_done.Task.IsCompleted;
     public long FramesRecorded => Interlocked.Read(ref _result.Frames);
     public Task<GpuDumpResult> Completion => _done.Task;
 
@@ -265,7 +335,13 @@ public sealed unsafe class GpuDumpRecorder
             _done.TrySetResult(_result);
             return _result;
         }
-        return _done.Task.Wait(timeoutMs) ? _done.Task.Result : null;
+        if (_done.Task.Wait(timeoutMs))
+        {
+            return _done.Task.Result;
+        }
+
+        // the recording's file is complete: its recompression goes on until it is done
+        return _recompressing && _done.Task.Wait(RecompressWaitMs) ? _done.Task.Result : null;
     }
 
     // =========================================================== GPU worker hooks (GpuQueue)
@@ -292,6 +368,7 @@ public sealed unsafe class GpuDumpRecorder
         if (_defs.Length > 0)
         {
             _main.Append(_defs);
+            _result.ProgramBytes += _defs.Length;
         }
 
         _workerTicks += Stopwatch.GetTimestamp() - t0;
@@ -333,6 +410,7 @@ public sealed unsafe class GpuDumpRecorder
                 _result.LastPresent = present;
             }
             _main.Append(_cmd);
+            _result.CommandBytes += _cmd.Length;
             _result.Commands++;
             if (cmd is DrawCommand)
             {
@@ -715,6 +793,8 @@ public sealed unsafe class GpuDumpRecorder
         }
 
         TapEnabled = false;
+        // StopNow waits for the recompression from here on (the writer may still be writing the last chunks)
+        _recompressing = RecompressAtStop;
         Volatile.Write(ref _state, 2);
         if (_cmdPending)
         {
@@ -736,6 +816,9 @@ public sealed unsafe class GpuDumpRecorder
         summary["memory-records"] = _result.MemoryRecords.ToString();
         summary["memory-bytes"] = _result.MemoryBytes.ToString();
         summary["raw-bytes"] = _result.RawBytes.ToString();
+        summary["uniform-bytes"] = _result.Uniforms.StoredBytes.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        summary["command-bytes"] = _result.CommandBytes.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        summary["program-bytes"] = _result.ProgramBytes.ToString(System.Globalization.CultureInfo.InvariantCulture);
         summary["seconds"] = _result.Seconds.ToString("F3", System.Globalization.CultureInfo.InvariantCulture);
         summary["recorder-worker-ms"] = _result.WorkerMs.ToString("F1", System.Globalization.CultureInfo.InvariantCulture);
         // the worker's waits for the writer are not in the worker's time above
@@ -787,7 +870,7 @@ public sealed unsafe class GpuDumpRecorder
             long t0 = Stopwatch.GetTimestamp();
             byte[]? scratch = _compressScratch.TryTake(out byte[]? kept) ? kept : null;
             long scratchBefore = scratch?.Length ?? 0;
-            byte[] encoded = GpuDumpCodec.EncodeChunk(chunk.Type, chunk.Data.AsSpan(0, chunk.Length), _options.Quality, ref scratch);
+            byte[] encoded = GpuDumpCodec.EncodeChunk(chunk.Type, chunk.Data.AsSpan(0, chunk.Length), RecordingCodec, RecordingLevel, ref scratch);
             Buffered(scratch.Length - scratchBefore);
             _compressScratch.Add(scratch);
             Interlocked.Add(ref _compressTicks, Stopwatch.GetTimestamp() - t0);
@@ -864,9 +947,9 @@ public sealed unsafe class GpuDumpRecorder
     /// with, it takes the one it holds from its compressor (a compressor that does not get the CPU). Uncompressed only
     /// when the compression failed. Killzone Mercenary's recordings with the CPU busy wrote 85-97% of their chunks
     /// uncompressed when the writer stored them instead: 3.5-7.0 GB instead of 0.8-1.1 GB in 25 s, the writer then
-    /// waited 24-42 ms per frame for the disk and the 8 GB limit of a recording came sooner. A faster codec (Brotli
-    /// q0, about twice as fast) was measured too: the dump grew up to 2.5x on those chunks, more than the recording
-    /// can take; the dump's size stays the one its compressors make.
+    /// waited 24-42 ms per frame for the disk and the 8 GB limit of a recording came sooner. The codec is the
+    /// recording's fast one (<see cref="GpuDumpOptions.RecordingCodec"/>); the finished file is recompressed at the
+    /// stop (<see cref="Recompress"/>).
     /// </summary>
     private void WriteChunk(Chunk chunk)
     {
@@ -1027,7 +1110,7 @@ public sealed unsafe class GpuDumpRecorder
     {
         _options.BeforeWriterCompress?.Invoke();
         long scratchBefore = _writerScratch?.Length ?? 0;
-        byte[] encoded = GpuDumpCodec.EncodeChunk(chunk.Type, chunk.Data.AsSpan(0, chunk.Length), _options.Quality, ref _writerScratch);
+        byte[] encoded = GpuDumpCodec.EncodeChunk(chunk.Type, chunk.Data.AsSpan(0, chunk.Length), RecordingCodec, RecordingLevel, ref _writerScratch);
         Buffered(_writerScratch.Length - scratchBefore);
         return encoded;
     }
@@ -1054,7 +1137,7 @@ public sealed unsafe class GpuDumpRecorder
                 ChargeWait(ref _waitCompressTicks, phase, now);
                 _file!.Write(encoded);
                 ChargeWait(ref _waitDiskTicks, now, Stopwatch.GetTimestamp());
-                if (GpuDumpCodec.CodecOf(encoded) == GpuDumpFormat.CodecBrotli)
+                if (GpuDumpCodec.CodecOf(encoded) != GpuDumpFormat.CodecStored)
                 {
                     _result.WriterChunks++;
                 }
@@ -1082,11 +1165,12 @@ public sealed unsafe class GpuDumpRecorder
         summary["recorder-wait-compress-ms"] = _result.WriterWaitCompressMs.ToString("F1", invariant);
         summary["recorder-wait-disk-ms"] = _result.WriterWaitDiskMs.ToString("F1", invariant);
         summary["quality"] = _options.Quality.ToString(invariant);
+        summary["recording-codec"] = RecordingCodec == GpuDumpFormat.CodecZstd ? "zstd " + RecordingLevel.ToString(invariant) : "brotli " + _options.Quality.ToString(invariant);
         summary["chunks"] = _result.Chunks.ToString(invariant);
         summary["chunks-writer"] = _result.WriterChunks.ToString(invariant);
         summary["chunks-stored"] = _result.StoredChunks.ToString(invariant);
         byte[] text = System.Text.Encoding.UTF8.GetBytes(summary.Text);
-        GpuDumpCodec.WriteChunk(_file!, GpuDumpFormat.ChunkEnd, text, _options.Quality, ref _writerScratch);
+        GpuDumpCodec.WriteChunk(_file!, GpuDumpFormat.ChunkEnd, text, RecordingCodec, RecordingLevel, ref _writerScratch);
         ChargeWait(ref _waitDiskTicks, phase, Stopwatch.GetTimestamp());
     }
 
@@ -1106,6 +1190,53 @@ public sealed unsafe class GpuDumpRecorder
         _result.Flushes++;
         _result.FlushMs += (t1 - t0) * 1000.0 / Stopwatch.Frequency;
         return t1;
+    }
+
+    /// <summary>Writer thread, once the recorded file is complete: rewrites it with Brotli at the recorder's quality
+    /// (<see cref="GpuDumpReader.Recompress(string, string, int, int, Action{GpuDumpHeader})"/>, several threads below
+    /// normal priority) into a file next to it that then replaces it. A failure leaves the recorded file, which reads the
+    /// same (only larger).</summary>
+    private void Recompress()
+    {
+        string path = _options.Path;
+        string temporary = path + ".recompress";
+        long t0 = Stopwatch.GetTimestamp();
+        try
+        {
+            _options.BeforeRecompress?.Invoke(path);
+            int threads = RecompressThreads;
+            System.Globalization.CultureInfo invariant = System.Globalization.CultureInfo.InvariantCulture;
+            (int chunks, _, _) = GpuDumpReader.Recompress(path, temporary, _options.Quality, threads, summary =>
+            {
+                summary["recorded-bytes"] = _result.RecordedBytes.ToString(invariant);
+                summary["recompress-quality"] = _options.Quality.ToString(invariant);
+                summary["recompress-threads"] = threads.ToString(invariant);
+                // the end chunk is the file's last: the recompression is all but done
+                summary["recompress-ms"] = ((Stopwatch.GetTimestamp() - t0) * 1000.0 / Stopwatch.Frequency).ToString("F1", invariant);
+            });
+            File.Move(temporary, path, overwrite: true);
+            _result.RecompressedChunks = chunks;
+            _result.RecompressThreads = threads;
+            _result.FileBytes = new FileInfo(path).Length;
+        }
+        catch (Exception e)
+        {
+            Log.Warn($"[gpudump] recompressing {path} failed, the dump keeps its recording codec: {e.Message}");
+            try
+            {
+                File.Delete(temporary);
+            }
+            catch (IOException)
+            {
+            }
+            catch (UnauthorizedAccessException)
+            {
+            }
+        }
+        finally
+        {
+            _result.RecompressMs = (Stopwatch.GetTimestamp() - t0) * 1000.0 / Stopwatch.Frequency;
+        }
     }
 
     private void WriterLoop()
@@ -1160,6 +1291,16 @@ public sealed unsafe class GpuDumpRecorder
             _result.FileBytes = _file?.Length ?? 0;
             _file?.Dispose();
         }
+        _result.RecordingCodec = RecordingCodec;
+        _result.RecordingLevel = RecordingLevel;
+        _result.RecordedBytes = _result.FileBytes;
+        if (_result.Error == null && RecompressAtStop)
+        {
+            Recompress();
+        }
+
+        _recompressing = false;
+
         _result.WriterMs = Interlocked.Read(ref _compressTicks) * 1000.0 / Stopwatch.Frequency;
         _result.Quality = _options.Quality;
         WaitSplit();

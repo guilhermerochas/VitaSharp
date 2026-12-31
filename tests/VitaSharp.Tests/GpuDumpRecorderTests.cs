@@ -357,6 +357,167 @@ public sealed class GpuDumpRecorderTests(GuestMemoryFixture fixture) : IDisposab
     }
 
     /// <summary>
+    /// The recompression at the stop runs on the writer after the GPU worker has ended the recording: the worker never
+    /// waits for it, the recorded file (Zstandard chunks) is complete and reads every record meanwhile, and
+    /// <see cref="GpuDumpRecorder.StopNow"/> (the capture's save) waits for it past its own timeout. The result says
+    /// the recorded size, the chunks recompressed and the threads; the "[gpudump] saved" line has the records per
+    /// frame by kind and the recompression.
+    /// </summary>
+    [Fact]
+    public async Task TheRecompressionRunsAfterTheWorkerEndedTheRecordingAndStopNowWaitsForIt()
+    {
+        const int ChunkBytes = 16 << 10;
+        const int Draws = 200;
+        uint buf = fixture.Memory.Alloc(Draws * 0x1000, "gpudump recompression test");
+        for (int i = 0; i < Draws; i++)
+        {
+            FillCompressiblePage(buf, i);
+        }
+
+        using var queue = new GpuQueue();
+        queue.Backend = new GpuDumpTests.FakeBackend();
+        Directory.CreateDirectory(_dir);
+        string path = Path.Combine(_dir, "recompress.vsgd");
+        using var hold = new ManualResetEventSlim(false);
+        using var reached = new ManualResetEventSlim(false);
+        var recordedCodecs = new List<byte>();
+        int recordedDraws = 0;
+        var rec = GpuDumpRecorder.Start(new GpuDumpOptions
+        {
+            Path = path,
+            MaxFrames = 1,
+            ChunkBytes = ChunkBytes,
+            BeforeRecompress = recorded =>
+            {
+                // the recorded file, complete: its chunks and its records
+                using (FileStream file = File.OpenRead(recorded))
+                {
+                    GpuDumpCodec.ReadFileHeader(file, out _);
+                    byte[] head = new byte[10];
+                    while (file.Read(head) == head.Length)
+                    {
+                        recordedCodecs.Add(head[9]);
+                        file.Seek(System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(head.AsSpan(5)), SeekOrigin.Current);
+                    }
+                }
+
+                using (var reader = new GpuDumpReader(recorded))
+                {
+                    while (reader.Next())
+                    {
+                        if (reader.Kind == GpuDumpRecord.Draw)
+                        {
+                            recordedDraws++;
+                        }
+                    }
+                }
+
+                reached.Set();
+                hold.Wait();
+            },
+        });
+        Assert.NotNull(rec);
+        GpuDumpResult? stopped = null;
+        Task? stopping = null;
+        try
+        {
+            var present = new PresentCommand { Frame = new DisplayFrame(0x60000000, 960, 960, 544, 0) };
+            queue.Submit(present);
+            for (int i = 0; i < Draws; i++)
+            {
+                DrawCommand d = GpuDumpTests.Draw([1, 2, 3], [], buf + (uint)(i * 0x1000));
+                d.IndexCount = 0x1000;
+                queue.Submit(d);
+            }
+            queue.Submit(new PresentCommand { Frame = present.Frame });
+            Assert.True(reached.Wait(TimeSpan.FromSeconds(30)), "the recompression never started");
+            // the worker is done with the recording while the recompression is held
+            Assert.False(rec!.Recording);
+            Assert.Equal(1, rec.FramesRecorded);
+            Assert.True(rec.WorkerFinished);
+            Assert.False(rec.Completion.IsCompleted);
+            // StopNow with a timeout shorter than the recompression still returns its result
+            stopping = Task.Run(() => stopped = rec.StopNow(1));
+            bool returnedEarly = await Task.WhenAny(stopping, Task.Delay(200)) == stopping;
+            Assert.False(returnedEarly && stopped == null, "StopNow gave up while the recompression ran");
+        }
+        finally
+        {
+            hold.Set();
+        }
+
+        GpuDumpResult result = await rec!.Completion.WaitAsync(TimeSpan.FromSeconds(60));
+        await stopping!.WaitAsync(TimeSpan.FromSeconds(60));
+        Assert.Same(result, stopped);
+        Assert.Null(result.Error);
+        Assert.Equal(Draws, recordedDraws);
+        Assert.Contains(GpuDumpFormat.CodecZstd, recordedCodecs);
+        Assert.DoesNotContain(GpuDumpFormat.CodecBrotli, recordedCodecs);
+        Assert.Equal(GpuDumpFormat.CodecZstd, result.RecordingCodec);
+        Assert.Equal(GpuDumpRecorder.FastLevel, result.RecordingLevel);
+        Assert.Equal(recordedCodecs.Count, result.RecompressedChunks);
+        Assert.True(result.RecompressThreads >= 1);
+        Assert.True(result.RecordedBytes > 0 && result.FileBytes == new FileInfo(path).Length);
+        Assert.False(File.Exists(path + ".recompress"));
+        string line = result.ToString();
+        Assert.Contains("records per frame", line);
+        Assert.Contains("guest memory", line);
+        Assert.Contains("uniform blocks", line);
+        Assert.Contains($"recorded with zstd {GpuDumpRecorder.FastLevel}", line);
+        Assert.Contains("recompressed to brotli q2 at the stop", line);
+        Assert.True(result.CommandBytes > 0 && result.ProgramBytes > 0, $"commands {result.CommandBytes}, programs {result.ProgramBytes} bytes");
+    }
+
+    /// <summary>A recording asked for Brotli while it records (the codec before the fast one) writes Brotli chunks and
+    /// is not recompressed: the old path stays as it was.</summary>
+    [Fact]
+    public async Task ARecordingAskedForBrotliIsNotRecompressed()
+    {
+        const int Draws = 50;
+        uint buf = fixture.Memory.Alloc(Draws * 0x1000, "gpudump brotli recording test");
+        for (int i = 0; i < Draws; i++)
+        {
+            FillCompressiblePage(buf, i);
+        }
+
+        using var queue = new GpuQueue();
+        queue.Backend = new GpuDumpTests.FakeBackend();
+        Directory.CreateDirectory(_dir);
+        string path = Path.Combine(_dir, "brotli.vsgd");
+        bool recompressed = false;
+        var rec = GpuDumpRecorder.Start(new GpuDumpOptions
+        {
+            Path = path,
+            MaxFrames = 1,
+            ChunkBytes = 16 << 10,
+            RecordingCodec = GpuDumpFormat.CodecBrotli,
+            BeforeRecompress = _ => recompressed = true,
+        });
+        Assert.NotNull(rec);
+        var present = new PresentCommand { Frame = new DisplayFrame(0x60000000, 960, 960, 544, 0) };
+        queue.Submit(present);
+        for (int i = 0; i < Draws; i++)
+        {
+            DrawCommand d = GpuDumpTests.Draw([1, 2, 3], [], buf + (uint)(i * 0x1000));
+            d.IndexCount = 0x1000;
+            queue.Submit(d);
+        }
+        queue.Submit(new PresentCommand { Frame = present.Frame });
+        GpuDumpResult result = await rec!.Completion.WaitAsync(TimeSpan.FromSeconds(60));
+        Assert.Null(result.Error);
+        Assert.False(recompressed);
+        Assert.Equal(0, result.RecompressedChunks);
+        Assert.Equal(result.RecordedBytes, result.FileBytes);
+        using var reader = new GpuDumpReader(path);
+        while (reader.Next())
+        {
+        }
+
+        Assert.Equal("brotli 2", reader.Summary!["recording-codec"]);
+        Assert.Null(reader.Summary["recorded-bytes"]);
+    }
+
+    /// <summary>
     /// The GPU worker's wait for the writer is split by what held the writer: the disk (a writer held before it
     /// writes) or the compression (its own fast compression held, the compressors held too). The "[gpudump] saved"
     /// line and the dump's end summary (the capture report) carry both and the chunks per codec: the report's "waiting

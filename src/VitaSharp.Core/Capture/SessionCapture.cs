@@ -1636,6 +1636,18 @@ public sealed class SessionCapture : IPresentTap, IRandomHook, IDisposable
                 return;
             }
 
+            if (r.Dump.WorkerFinished)
+            {
+                // the worker ended on a present: the writer finishes the file and recompresses it (fast codec while
+                // recording, Brotli for the finished file), which always progresses
+                if (!r.DumpDone.Wait(GpuDumpRecorder.RecompressWaitMs))
+                {
+                    r.Notes.Add("error: the GPU dump was not recompressed in 10 min");
+                }
+
+                return;
+            }
+
             if (r.Dump.StopNow(15000) is { } res)
             {
                 r.DumpResult ??= res;

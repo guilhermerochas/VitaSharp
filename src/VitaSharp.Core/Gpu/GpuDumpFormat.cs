@@ -30,7 +30,9 @@ public static class GpuDumpFormat
     public const string Extension = ".vsgd";
 
     public const byte ChunkRecords = 1, ChunkEnd = 2;
-    public const byte CodecStored = 0, CodecBrotli = 1;
+    /// <summary>Chunk codecs. 2 = Zstandard (ZstdSharp, managed): the recorder's fast codec while a recording runs
+    /// (files written before it hold only 0 and 1 and read the same).</summary>
+    public const byte CodecStored = 0, CodecBrotli = 1, CodecZstd = 2;
 }
 
 /// <summary>Record kinds inside a records chunk.</summary>
@@ -1065,9 +1067,15 @@ public sealed class GpuDumpCodec
     /// (grown when too small): the GPU dump recorder's compressors keep one each (~33 MB for a recorder chunk), so a
     /// chunk costs only its own array.</summary>
     public static byte[] EncodeChunk(byte type, ReadOnlySpan<byte> raw, int quality, [System.Diagnostics.CodeAnalysis.NotNull] ref byte[]? scratch)
+        => EncodeChunk(type, raw, GpuDumpFormat.CodecBrotli, quality, ref scratch);
+
+    /// <summary><see cref="EncodeChunk(byte, ReadOnlySpan{byte}, int, ref byte[])"/> with the codec given:
+    /// <see cref="GpuDumpFormat.CodecBrotli"/> at quality <paramref name="level"/>, or <see cref="GpuDumpFormat.CodecZstd"/>
+    /// at level <paramref name="level"/> (the recorder's fast codec while recording).</summary>
+    public static byte[] EncodeChunk(byte type, ReadOnlySpan<byte> raw, byte codec, int level, [System.Diagnostics.CodeAnalysis.NotNull] ref byte[]? scratch)
     {
-        byte codec = CompressChunk(raw, quality, ref scratch, out int written);
-        ReadOnlySpan<byte> payload = codec == GpuDumpFormat.CodecBrotli ? scratch.AsSpan(0, written) : raw;
+        codec = CompressChunk(raw, codec, level, ref scratch, out int written);
+        ReadOnlySpan<byte> payload = codec != GpuDumpFormat.CodecStored ? scratch.AsSpan(0, written) : raw;
         byte[] chunk = new byte[ChunkHeaderBytes + payload.Length];
         WriteChunkHeader(chunk, type, raw.Length, payload.Length, codec);
         payload.CopyTo(chunk.AsSpan(ChunkHeaderBytes));
@@ -1099,17 +1107,27 @@ public sealed class GpuDumpCodec
         head[9] = codec;
     }
 
-    /// <summary>Brotli at <paramref name="quality"/> into <paramref name="scratch"/>: the payload is the first
-    /// <paramref name="written"/> bytes of it, or the raw bytes (stored) when that does not help.</summary>
-    private static byte CompressChunk(ReadOnlySpan<byte> raw, int quality, [System.Diagnostics.CodeAnalysis.NotNull] ref byte[]? scratch, out int written)
+    /// <summary>Brotli at quality <paramref name="level"/> or Zstandard at level <paramref name="level"/> (by
+    /// <paramref name="codec"/>) into <paramref name="scratch"/>: the payload is the first <paramref name="written"/>
+    /// bytes of it, or the raw bytes (stored) when that does not help.</summary>
+    private static byte CompressChunk(ReadOnlySpan<byte> raw, byte codec, int level, [System.Diagnostics.CodeAnalysis.NotNull] ref byte[]? scratch, out int written)
     {
-        int max = BrotliEncoder.GetMaxCompressedLength(raw.Length);
+        bool zstd = codec == GpuDumpFormat.CodecZstd;
+        int max = zstd ? ZstdSharp.Compressor.GetCompressBound(raw.Length) : BrotliEncoder.GetMaxCompressedLength(raw.Length);
         if (scratch == null || scratch.Length < max)
         {
             scratch = new byte[Math.Max(max, 1 << 16)];
         }
 
-        if (quality > 0 && raw.Length > 64 && BrotliEncoder.TryCompress(raw, scratch, out written, quality, 22) && written < raw.Length)
+        if (zstd && raw.Length > 64)
+        {
+            written = ZstdCompressor(level).Wrap(raw, scratch);
+            if (written < raw.Length)
+            {
+                return GpuDumpFormat.CodecZstd;
+            }
+        }
+        else if (!zstd && level > 0 && raw.Length > 64 && BrotliEncoder.TryCompress(raw, scratch, out written, level, 22) && written < raw.Length)
         {
             return GpuDumpFormat.CodecBrotli;
         }
@@ -1118,11 +1136,36 @@ public sealed class GpuDumpCodec
         return GpuDumpFormat.CodecStored;
     }
 
+    /// <summary>One Zstandard compressor per thread and level (a compressor holds its context and is not thread safe;
+    /// the recorder's compressors and writer each reuse theirs).</summary>
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Style", "IDE1006", Justification = "[ThreadStatic]: t_camelCase; .editorconfig cannot select the attribute")]
+    [ThreadStatic] private static ZstdSharp.Compressor? t_zstdCompressor;
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Style", "IDE1006", Justification = "[ThreadStatic]: t_camelCase; .editorconfig cannot select the attribute")]
+    [ThreadStatic] private static ZstdSharp.Decompressor? t_zstdDecompressor;
+
+    private static ZstdSharp.Compressor ZstdCompressor(int level)
+    {
+        ZstdSharp.Compressor? compressor = t_zstdCompressor;
+        if (compressor == null || compressor.Level != level)
+        {
+            compressor?.Dispose();
+            compressor = new ZstdSharp.Compressor(level);
+            t_zstdCompressor = compressor;
+        }
+
+        return compressor;
+    }
+
     /// <summary>Compresses <paramref name="raw"/> into a chunk (Brotli at <paramref name="quality"/>, stored when that does not help).</summary>
     public static void WriteChunk(Stream output, byte type, ReadOnlySpan<byte> raw, int quality, ref byte[]? scratch)
+        => WriteChunk(output, type, raw, GpuDumpFormat.CodecBrotli, quality, ref scratch);
+
+    /// <summary><see cref="WriteChunk(Stream, byte, ReadOnlySpan{byte}, int, ref byte[])"/> with the codec given
+    /// (see <see cref="EncodeChunk(byte, ReadOnlySpan{byte}, byte, int, ref byte[])"/>).</summary>
+    public static void WriteChunk(Stream output, byte type, ReadOnlySpan<byte> raw, byte codec, int level, ref byte[]? scratch)
     {
-        byte codec = CompressChunk(raw, quality, ref scratch, out int written);
-        ReadOnlySpan<byte> payload = codec == GpuDumpFormat.CodecBrotli ? scratch.AsSpan(0, written) : raw;
+        codec = CompressChunk(raw, codec, level, ref scratch, out int written);
+        ReadOnlySpan<byte> payload = codec != GpuDumpFormat.CodecStored ? scratch.AsSpan(0, written) : raw;
         Span<byte> head = stackalloc byte[ChunkHeaderBytes];
         WriteChunkHeader(head, type, raw.Length, payload.Length, codec);
         output.Write(head);
@@ -1158,7 +1201,7 @@ public sealed class GpuDumpCodec
 
             return input.ReadAtLeast(buffer.AsSpan(0, length), length, throwOnEndOfStream: false) == length;
         }
-        if (codec != GpuDumpFormat.CodecBrotli)
+        if (codec != GpuDumpFormat.CodecBrotli && codec != GpuDumpFormat.CodecZstd)
         {
             throw new InvalidDataException($"GPU dump: unknown chunk codec {codec}");
         }
@@ -1171,6 +1214,27 @@ public sealed class GpuDumpCodec
         if (input.ReadAtLeast(scratch.AsSpan(0, stored), stored, throwOnEndOfStream: false) < stored)
         {
             return false;
+        }
+
+        if (codec == GpuDumpFormat.CodecZstd)
+        {
+            int unwrapped;
+            try
+            {
+                t_zstdDecompressor ??= new ZstdSharp.Decompressor();
+                unwrapped = t_zstdDecompressor.Unwrap(scratch.AsSpan(0, stored), buffer.AsSpan(0, length));
+            }
+            catch (ZstdSharp.ZstdException e)
+            {
+                throw new InvalidDataException("GPU dump: corrupt compressed chunk", e);
+            }
+
+            if (unwrapped != length)
+            {
+                throw new InvalidDataException("GPU dump: corrupt compressed chunk");
+            }
+
+            return true;
         }
 
         if (!BrotliDecoder.TryDecompress(scratch.AsSpan(0, stored), buffer.AsSpan(0, length), out int got) || got != length)

@@ -38,6 +38,9 @@
     <PackageReference Include="SQLitePCLRaw.bundle_e_sqlite3" Version="3.0.2" />
     <PackageReference Include="StbTrueTypeSharp" Version="1.26.13" />
     <PackageReference Include="System.IO.Hashing" Version="10.0.13" />
+    <!-- Zstandard for the GPU dump recorder's fast codec while recording (MIT, pure C# port, no native library:
+         Windows, Linux, macOS and Android NativeAOT) -->
+    <PackageReference Include="ZstdSharp.Port" Version="0.8.8" />
   </ItemGroup>
 
 </Project>

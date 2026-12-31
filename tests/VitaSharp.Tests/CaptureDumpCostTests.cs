@@ -87,6 +87,31 @@ public sealed class CaptureDumpCostTests : IDisposable
             + " chunks (brotli q2) 27 by the compressors, 12 by the writer, 1 uncompressed (34% of the median interval)", note);
     }
 
+    /// <summary>The report names the codec of the recording, the records per frame by kind (what the compression
+    /// went through) and the recompression of the file at the stop, from the dump's end summary.</summary>
+    [Fact]
+    public void TheReportHasTheRecordingCodecTheRecordsByKindAndTheRecompression()
+    {
+        GpuDumpHeader summary = Summary(100, 200);
+        summary["recorder-wait-ms"] = "10.0";
+        summary["chunks"] = "40";
+        summary["chunks-writer"] = "2";
+        summary["chunks-stored"] = "0";
+        summary["quality"] = "2";
+        summary["recording-codec"] = "zstd -1";
+        summary["raw-bytes"] = (1350L * 1048576).ToString(System.Globalization.CultureInfo.InvariantCulture);
+        summary["memory-bytes"] = (400L * 1048576).ToString(System.Globalization.CultureInfo.InvariantCulture);
+        summary["uniform-bytes"] = (700L * 1048576).ToString(System.Globalization.CultureInfo.InvariantCulture);
+        summary["command-bytes"] = (900L * 1048576).ToString(System.Globalization.CultureInfo.InvariantCulture);
+        summary["program-bytes"] = (50L * 1024).ToString(System.Globalization.CultureInfo.InvariantCulture);
+        summary["recorded-bytes"] = (300L * 1048576).ToString(System.Globalization.CultureInfo.InvariantCulture);
+        summary["recompress-quality"] = "2";
+        summary["recompress-ms"] = "12345.0";
+        Assert.Equal("  dump recorder: 2.0 ms/frame on the GPU worker + 0.1 waiting for the writer; chunks (zstd -1) 38 by the compressors, 2 by the writer, 0 uncompressed"
+            + "; records 13.50 MB/frame (guest memory 4.00, uniform blocks 7.00, other commands 2.00, programs 0.5 KB)"
+            + "; recorded 3.00 MB/frame, recompressed to brotli q2 at the stop in 12.3 s", CaptureAnalyzer.DumpCostNote(summary, 33.3));
+    }
+
     [Theory]
     [InlineData(null, "100.0")]
     [InlineData("0", "100.0")]

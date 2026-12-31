@@ -1099,9 +1099,29 @@ public static class CaptureAnalyzer
             && long.TryParse(summary["chunks-writer"], NumberStyles.Integer, CultureInfo.InvariantCulture, out long writerChunks)
             && long.TryParse(summary["chunks-stored"], NumberStyles.Integer, CultureInfo.InvariantCulture, out long storedChunks))
         {
-            string quality = summary["quality"] ?? "?";
+            // the codec while recording: Brotli at the quality (dumps before the fast codec), or the fast codec
+            string codec = summary["recording-codec"] ?? "brotli q" + (summary["quality"] ?? "?");
             line += FormattableString.Invariant(
-                $"; chunks (brotli q{quality}) {chunks - writerChunks - storedChunks} by the compressors, {writerChunks} by the writer, {storedChunks} uncompressed");
+                $"; chunks ({codec}) {chunks - writerChunks - storedChunks} by the compressors, {writerChunks} by the writer, {storedChunks} uncompressed");
+        }
+
+        // what the compression went through, per frame and by kind, and the recompression of the file at the stop
+        if (long.TryParse(summary["raw-bytes"], NumberStyles.Integer, CultureInfo.InvariantCulture, out long rawBytes)
+            && long.TryParse(summary["memory-bytes"], NumberStyles.Integer, CultureInfo.InvariantCulture, out long memoryBytes)
+            && long.TryParse(summary["uniform-bytes"], NumberStyles.Integer, CultureInfo.InvariantCulture, out long uniformBytes)
+            && long.TryParse(summary["command-bytes"], NumberStyles.Integer, CultureInfo.InvariantCulture, out long commandBytes)
+            && long.TryParse(summary["program-bytes"], NumberStyles.Integer, CultureInfo.InvariantCulture, out long programBytes))
+        {
+            const double MB = 1048576.0;
+            line += FormattableString.Invariant(
+                $"; records {rawBytes / MB / frames:F2} MB/frame (guest memory {memoryBytes / MB / frames:F2}, uniform blocks {uniformBytes / MB / frames:F2}, other commands {Math.Max(0, commandBytes - uniformBytes) / MB / frames:F2}, programs {programBytes / 1024.0 / frames:F1} KB)");
+        }
+
+        if (long.TryParse(summary["recorded-bytes"], NumberStyles.Integer, CultureInfo.InvariantCulture, out long recordedBytes)
+            && double.TryParse(summary["recompress-ms"], NumberStyles.Float, CultureInfo.InvariantCulture, out double recompressMs))
+        {
+            line += FormattableString.Invariant(
+                $"; recorded {recordedBytes / 1048576.0 / frames:F2} MB/frame, recompressed to brotli q{summary["recompress-quality"] ?? "?"} at the stop in {recompressMs / 1000:F1} s");
         }
 
         if (perFrame < DumpCostWarnMs)
