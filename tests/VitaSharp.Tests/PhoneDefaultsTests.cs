@@ -70,13 +70,26 @@ public sealed class PhoneDefaultsTests
     public void YoungCollectionsAreAtTheFrameBoundaryOnThePhone(string? value, bool phone, long expectedKb) =>
         Assert.Equal(expectedKb, GcPacer.ThresholdKb(value, phone));
 
-    /// <summary>The Android build does not run here: every switch reads the rule tested above.</summary>
+    /// <summary>The gains of the phone's match that are code now (item 377, 01/01/2027): on where the process runs on
+    /// Android, off on the desktop (not measured there), whatever the environment says. The Android build does not run
+    /// here: each switch takes the platform rule, and the rule is the platform alone.</summary>
     [Theory]
-    [InlineData("Util/IdleSavings.cs", "IdleSavings")]
-    [InlineData("Cpu/CodeCache.cs", "JitGameFirst")]
-    [InlineData("Memory/ThreadSpaces.cs", "ThreadSpaces")]
-    [InlineData("Gpu/GpuQueue.Prefetch.cs", "PrefetchSettled")]
-    [InlineData("Gpu/GeometrySnapshot.IndexRange.cs", "IndexRangeCarry")]
+    [InlineData("Util/IdleSavings.cs")]
+    [InlineData("Cpu/CodeCache.cs")]
+    [InlineData("Memory/ThreadSpaces.cs")]
+    [InlineData("Gpu/GpuQueue.Prefetch.cs")]
+    [InlineData("Gpu/GeometrySnapshot.IndexRange.cs")]
+    public void TheMatchGainsTakeThePlatformAlone(string file)
+    {
+        string source = File.ReadAllText(Path.Combine(TestRepoRoot.Get(), "src", "VitaSharp.Core", file));
+        Assert.Matches(@"=\s*(Util\.)?PhoneDefaults\.Phone;", source);
+        Assert.DoesNotContain("PhoneDefaults.On(", source, StringComparison.Ordinal);
+        string rule = File.ReadAllText(Path.Combine(TestRepoRoot.Get(), "src", "VitaSharp.Core", "Util", "PhoneDefaults.cs"));
+        Assert.Contains("public static bool Phone { get; } = OperatingSystem.IsAndroid();", rule, StringComparison.Ordinal);
+    }
+
+    /// <summary>The switches that still have a key read the phone's rule.</summary>
+    [Theory]
     [InlineData("Cpu/Native/NativeRuntime.HotCode.cs", "JitHotCode")]
     [InlineData("Cpu/CodeStore.cs", "JitCodeStore")]
     [InlineData("Kernel/Scheduler.MinHold.cs", "SchedMinHold")]

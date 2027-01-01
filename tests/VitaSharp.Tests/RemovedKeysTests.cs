@@ -45,6 +45,11 @@ public sealed class RemovedKeysTests
     [InlineData("VERTEX_CACHE_SMALL_MIN")]
     [InlineData("PRECOMPILE_IDLE")]
     [InlineData("ANDROID_HELPERS")]
+    [InlineData("IDLE_SAVINGS")]
+    [InlineData("JIT_GAME_FIRST")]
+    [InlineData("THREAD_SPACES")]
+    [InlineData("PREFETCH_SETTLED")]
+    [InlineData("INDEX_RANGE_CARRY")]
     public void NothingReadsARemovedKey(string suffix)
     {
         string name = Prefix + suffix;

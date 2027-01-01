@@ -15,13 +15,8 @@ public sealed class MeasureKeysTests
 
     /// <summary>The log and the F8 report say which side of each comparison the program runs.</summary>
     [Theory]
-    [InlineData("VITASHARP_IDLE_SAVINGS")]
-    [InlineData("VITASHARP_JIT_GAME_FIRST")]
     [InlineData("VITASHARP_PRECOMPILE_LISTED_ONLY")]
     [InlineData("VITASHARP_STATE_WARMUP")]
-    [InlineData("VITASHARP_THREAD_SPACES")]
-    [InlineData("VITASHARP_PREFETCH_SETTLED")]
-    [InlineData("VITASHARP_INDEX_RANGE_CARRY")]
     [InlineData("VITASHARP_JIT_HOTCODE")]
     [InlineData("VITASHARP_JIT_CODE_STORE")]
     [InlineData("VITASHARP_JIT_FAULTMARKS")]
