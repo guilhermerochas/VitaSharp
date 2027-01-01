@@ -321,6 +321,8 @@ public sealed partial class GpuQueue : IDisposable
     }
 
     [SuppressMessage("Style", "IDE1006", Justification = "[ThreadStatic]: t_camelCase; .editorconfig cannot select the attribute")]
+    // A thread that outlives its queue (a pool or test thread) keeps its stock, up to DrawBatchSize draws and the queue
+    // object, until it rents from another queue or ends; the game's guest threads end with their session.
     [ThreadStatic] private static DrawStock? t_drawStock;
     /// <summary>Full batches the worker handed over, and empty ones given back to it.</summary>
     private readonly ConcurrentQueue<DrawBatch> _returnedDraws = new();

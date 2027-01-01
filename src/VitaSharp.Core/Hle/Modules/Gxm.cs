@@ -2687,6 +2687,7 @@ public sealed partial class Gxm : HleModule
         if (list == 0) return ERR_INVALID_POINTER;
         if (DeferredCtx(ctx, out int err) is not { } c) return err;
         if (!c.InCommandList) return ERR_NOT_WITHIN_COMMAND_LIST;
+        UniformArena.EndLease(); // a thread that records lists may never end a scene
         uint start = c.VdmListStart, end = c.VdmBuffer + c.VdmUsed;
         if (end < start || end - start > c.VdmBufferSize) start = c.VdmBuffer; // the list moved to a new VDM block
         uint id = EmptyCommandListId;

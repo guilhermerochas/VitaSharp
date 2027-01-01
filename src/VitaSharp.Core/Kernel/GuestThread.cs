@@ -634,6 +634,7 @@ public sealed unsafe partial class GuestThread : KernelObject, IDisposable, Cpu.
         finally
         {
             FreeExceptionStacks();
+            VitaSharp.Core.Gpu.UniformArena.EndLease(); // a scene left open (the thread ended or a save state was loaded mid-scene)
             // sceKernelExitDeleteThread: the stack and TLS go back before anyone waiting for the end wakes, so what a
             // woken waiter allocates next never depends on how fast this host thread gets through the rest of the end
             // (a phone writing the log line below: a kernel module then loaded 0x8000 higher one boot in five, and the

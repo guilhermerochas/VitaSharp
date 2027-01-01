@@ -436,6 +436,7 @@ public static class UniformArena
             if (uniformChunk != null)
             {
                 Retire(uniformChunk);
+                EndLeasesOfEndedThreads(); // once per chunk: their tickets may be what holds the retired chunks
             }
 
             uniformChunk = s_current = NewChunk();
@@ -453,14 +454,20 @@ public static class UniformArena
     /// tail, when no one rented after it) go back when the lease ends, so a chunk is still recycled only when no ticket,
     /// slice or reference is left: no slice is handed out again before the worker released it. Owned by one thread.
     /// </summary>
-    private sealed class Lease
+    private sealed class Lease(Thread owner)
     {
+        public readonly Thread Owner = owner;
         public UniformChunk? Chunk;
         public int Next, End, Tickets, AttachGeneration, Generation;
     }
 
     [ThreadStatic]
     private static Lease? t_lease;
+
+    /// <summary>Every thread's lease (under the lock): the lease of a thread that ended without <see cref="EndLease"/>
+    /// (a save state load makes the guest's host threads again, a session ends) is ended by the arena when it next
+    /// retires a chunk, so its unused tickets do not hold the chunk forever.</summary>
+    private static readonly List<Lease> s_leases = new();
 
     /// <summary>
     /// A draw's uniform slice (<see cref="Rent"/> with <c>clear: false</c>) for a thread that submits many draws: served
@@ -490,7 +497,7 @@ public static class UniformArena
 
     private static UniformChunk RentNewLease(int bytes, out int offset)
     {
-        Lease lease = t_lease ??= new Lease();
+        Lease? lease = t_lease;
         if (bytes >= LeaseBytes)
         {
             EndLease(); // a large block: a slice of its own, as before
@@ -500,6 +507,12 @@ public static class UniformArena
         lock (s_lock)
         {
             CountRentLock();
+            if (lease == null)
+            {
+                t_lease = lease = new Lease(Thread.CurrentThread);
+                s_leases.Add(lease);
+            }
+
             EndLeaseLocked(lease);
             UniformChunk uniformChunk = CurrentWithRoom(bytes);
             int start = Align(uniformChunk._used);
@@ -519,8 +532,49 @@ public static class UniformArena
 
     /// <summary>The calling thread's lease ends (its scene ended): the unused tickets, and the unused tail of the run
     /// when it is still the end of the current chunk, go back to the arena.</summary>
+    /// <summary>Ends the leases of threads that ended without <see cref="EndLease"/> and forgets them. Under the lock;
+    /// an ended thread no longer touches its lease.</summary>
+    private static void EndLeasesOfEndedThreads()
+    {
+        for (int i = s_leases.Count - 1; i >= 0; i--)
+        {
+            Lease lease = s_leases[i];
+            if (lease.Owner.IsAlive)
+            {
+                continue;
+            }
+
+            EndLeaseLocked(lease);
+            s_leases.RemoveAt(i);
+            Interlocked.Increment(ref s_leasesOfEndedThreads);
+        }
+    }
+
+    private static long s_leasesOfEndedThreads;
+
+    /// <summary>The PERF uniforms part: the open leases and the tickets they hold (a count that keeps growing is a
+    /// thread that holds a chunk), and the leases the arena ended for threads that ended with one open.</summary>
+    public static string LeasesText()
+    {
+        int open = 0;
+        long tickets = 0;
+        lock (s_lock)
+        {
+            foreach (Lease lease in s_leases)
+            {
+                if (lease.Chunk != null)
+                {
+                    open++;
+                    tickets += Volatile.Read(ref lease.Tickets);
+                }
+            }
+        }
+
+        return FormatLeases(open, tickets) + $" (ended for ended threads {Interlocked.Read(ref s_leasesOfEndedThreads)})";
+    }
+
     /// <summary>The PERF uniforms part for <paramref name="open"/> leases holding <paramref name="tickets"/> tickets.</summary>
-    public static string FormatLeases(int open, long tickets) => "";
+    public static string FormatLeases(int open, long tickets) => $"; leases open {open}, tickets held {tickets}";
 
     public static void EndLease()
     {
