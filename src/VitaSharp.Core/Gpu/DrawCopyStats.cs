@@ -78,7 +78,7 @@ public static class DrawCopyStats
     private static readonly object s_windowLock = new();
     private static long[] s_last = new long[16];
     private static long s_lastFrames;
-    private static long[] s_lastHeld = new long[4];
+    private static long[] s_lastHeld = new long[5];
 
     private static long[] Read() =>
     [
@@ -94,7 +94,7 @@ public static class DrawCopyStats
         {
             long[] now = Read();
             long window = frames - s_lastFrames;
-            long[] held = [HeldKickTicks, HeldChunks, HeldWorkerChunks, Copied[HeldWorker]];
+            long[] held = [HeldKickTicks, HeldChunks, HeldWorkerChunks, Copied[HeldWorker], HeldGuestWaitTicks];
             string line = Format(now, s_last, window) + HeldKickText(held, s_lastHeld, window) + MissingSplitsText(Interlocked.Read(ref MissingSplits));
             s_last = now;
             s_lastHeld = held;
@@ -104,13 +104,15 @@ public static class DrawCopyStats
     }
 
     /// <summary>The held kicks' part: <paramref name="now"/> and <paramref name="last"/> hold the kick ticks, the shared
-    /// kicks' chunks, the worker's chunks and the worker's uniform bytes.</summary>
+    /// kicks' chunks, the worker's chunks, the worker's uniform bytes and the ticks the game's thread waited for the
+    /// worker's chunks (on the phone the worker may run on a little core).</summary>
     internal static string HeldKickText(long[] now, long[] last, long frames)
     {
         double n = Math.Max(frames, 1);
         double wallMs = (now[0] - last[0]) * 1000.0 / Stopwatch.Frequency / n;
         double workerKb = (now[3] - last[3]) / 1024.0 / n;
-        return $"; held kick: {now[2] - last[2]} of {now[1] - last[1]} chunks by the worker ({workerKb:F0} KB a frame), kick wall {wallMs:F3} ms";
+        double waitMs = (now[4] - last[4]) * 1000.0 / Stopwatch.Frequency / n;
+        return $"; held kick: {now[2] - last[2]} of {now[1] - last[1]} chunks by the worker ({workerKb:F0} KB a frame), kick wall {wallMs:F3} ms, game thread waited for the worker {waitMs:F3} ms";
     }
 
     internal static string MissingSplitsText(long stages) => $"; large uniform buffers left without data since the start: {stages} (0 expected)";

@@ -37,6 +37,8 @@ public sealed class HeldKickShare
     private List<DrawCommand>? _draws;
     private object? _workerMonitor;
     private int _workerChunks;
+    private int _owner;
+    private volatile bool _workerFailed;
 
     /// <summary>Tests: called on the worker once it took a chunk, before it copies it.</summary>
     internal static Action? WorkerTookChunk { get; set; }
@@ -97,12 +99,27 @@ public sealed class HeldKickShare
     internal bool TryRun(List<DrawCommand> draws, Action<List<DrawCommand>> geometry, out int chunks, out int workerChunks, out long waitTicks)
     {
         waitTicks = 0;
-        workerChunks = Run(draws, geometry, out chunks);
-        return true;
+        workerChunks = 0;
+        chunks = 0;
+        if (Interlocked.CompareExchange(ref _owner, 1, 0) != 0)
+        {
+            return false;
+        }
+
+        try
+        {
+            workerChunks = Run(draws, geometry, out chunks, out waitTicks);
+            return true;
+        }
+        finally
+        {
+            Volatile.Write(ref _owner, 0);
+        }
     }
 
-    private int Run(List<DrawCommand> draws, Action<List<DrawCommand>> geometry, out int chunks)
+    private int Run(List<DrawCommand> draws, Action<List<DrawCommand>> geometry, out int chunks, out long waitTicks)
     {
+        waitTicks = 0;
         chunks = (draws.Count + ChunkDraws - 1) / ChunkDraws;
         long generation = (Volatile.Read(ref _state) >> (2 * IndexBits)) + 1;
         _draws = draws;
@@ -119,26 +136,72 @@ public sealed class HeldKickShare
             }
         }
 
-        geometry(draws);
-        BeforeGuestChunks?.Invoke();
-        while (TryCopyOne(worker: false))
+        try
         {
+            geometry(draws);
+            BeforeGuestChunks?.Invoke();
+            while (TryCopyOne(worker: false))
+            {
+            }
+        }
+        finally
+        {
+            // also after a failure here (the geometry, a chunk): the chunks nobody took are closed, and the kick does
+            // not return before the chunks the worker took are done (it still reads the list)
+            CloseUntakenChunks();
+            waitTicks = WaitForChunks(chunks);
+            _draws = null;
+            if (_workerFailed)
+            {
+                // what the worker's failed chunk left is copied here, still before the kick returns (copying the
+                // draws whose uniforms are already copied does nothing)
+                _workerFailed = false;
+                CopyChunk!(draws, 0, draws.Count, false);
+            }
         }
 
-        if (Volatile.Read(ref _completed) < chunks)
+        return Volatile.Read(ref _workerChunks);
+    }
+
+    /// <summary>Takes every chunk still free at once and counts it done without copying it.</summary>
+    private void CloseUntakenChunks()
+    {
+        while (true)
         {
-            _guestWaits = true;
-            var spin = new SpinWait();
-            while (Volatile.Read(ref _completed) < chunks)
+            long state = Volatile.Read(ref _state);
+            long next = NextChunk(state);
+            long count = ChunkCount(state);
+            if (next >= count)
             {
-                spin.SpinOnce(sleep1Threshold: -1);
+                return;
             }
 
-            _guestWaits = false;
+            if (Interlocked.CompareExchange(ref _state, state - next + count, state) == state)
+            {
+                Interlocked.Add(ref _completed, (int)(count - next));
+                return;
+            }
+        }
+    }
+
+    /// <summary>Waits until all <paramref name="chunks"/> are done; the Stopwatch ticks it waited.</summary>
+    private long WaitForChunks(int chunks)
+    {
+        if (Volatile.Read(ref _completed) >= chunks)
+        {
+            return 0;
         }
 
-        _draws = null;
-        return Volatile.Read(ref _workerChunks);
+        long began = System.Diagnostics.Stopwatch.GetTimestamp();
+        _guestWaits = true;
+        var spin = new SpinWait();
+        while (Volatile.Read(ref _completed) < chunks)
+        {
+            spin.SpinOnce(sleep1Threshold: -1);
+        }
+
+        _guestWaits = false;
+        return System.Diagnostics.Stopwatch.GetTimestamp() - began;
     }
 
     private bool TryCopyOne(bool worker)
@@ -173,6 +236,12 @@ public sealed class HeldKickShare
                     WorkerCopiedChunk?.Invoke();
                     Interlocked.Increment(ref _workerChunks);
                 }
+            }
+            catch (Exception e) when (worker)
+            {
+                // the worker goes on with its wait and passes the hold; the game's thread copies the chunk
+                _workerFailed = true;
+                Log.WarnOnce("gxm-held-share-worker", $"[gpu] the GPU worker's copy of a held kick's chunk failed: {e.Message}");
             }
             finally
             {

@@ -507,6 +507,8 @@ public sealed class GxmHeldKickSharedCopyTests : IDisposable
         SceneGate gate = Scene(hold);
         DrawCommand[] draws = [.. gate.HeldDraws!];
         _gxm.SnapshotHeldDraws(gate);
+        WriteFrame(2);
+        AssertCopied(draws, 1);
         Assert.False(hold.Done, "the scene ran before the display released its buffer");
         Release();
         Until(() => hold.Done, "the worker never passed the hold after its failed copy");

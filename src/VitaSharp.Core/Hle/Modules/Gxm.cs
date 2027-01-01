@@ -1500,9 +1500,11 @@ public sealed partial class Gxm : HleModule
                 {
                     Interlocked.Increment(ref DrawCopyStats.HeldKicks);
                     HeldKickShare share = Gpu.HeldKickShare;
-                    // shared only with a worker waiting in the queue, and not for a scene flushed before (its split
-                    // slots share one copy per buffer in a table of the worker's: CopySplit)
-                    if (HeldKickShare.Enabled && share.WorkerWaiting && !gate.SceneEnded && draws.Count > HeldKickShare.ChunkDraws)
+                    // shared only with a worker waiting in the queue, with a chunk copy installed (none with
+                    // VITASHARP_UB_LATE=0), and not for a scene the game flushed before (sceGxmMidSceneFlush): its split
+                    // slots go through CopySplit's shared table, which one thread at a time may use. On the serial path
+                    // that thread is this one alone because the worker, held, runs no draw until the hold is passed
+                    if (HeldKickShare.Enabled && HeldKickShare.CopyChunk != null && share.WorkerWaiting && !gate.SceneEnded && draws.Count > HeldKickShare.ChunkDraws)
                     {
                         if (share.TryRun(draws, s_takeGeometry, out int chunks, out int workerChunks, out long waitTicks))
                         {
