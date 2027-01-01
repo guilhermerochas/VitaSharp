@@ -1700,6 +1700,19 @@ public sealed class SessionCapture : IPresentTap, IRandomHook, IDisposable
         Step(r, AudioInputRecorder.Folder + "/", () => r.AudioInputsSummary = r.AudioInputs?.Write(dir, r.PreRoll?.StartNs ?? r.StartNs));
         Step(r, Hle.Modules.Compat.DiagnosticsFileName, () => File.WriteAllLines(Path.Combine(dir, Hle.Modules.Compat.DiagnosticsFileName), _emu.Hle.Modules.OfType<Hle.Modules.Compat>().FirstOrDefault()?.DiagnosticLines() ?? ["(no SceCompat in this process)"]));
         Step(r, Cpu.HotBlockSamples.FileName, () => File.WriteAllLines(Path.Combine(dir, Cpu.HotBlockSamples.FileName), Cpu.HotBlockSamples.Lines(_emu.Kernel.Threads.ToArray().Select(t => (t.Name, t.Core.HotBlocks)))));
+        if (Cpu.JitBlockProfile.Enabled)
+        {
+            Step(r, Cpu.JitBlockProfile.FileName, () =>
+            {
+                List<string> profile = Cpu.JitBlockProfile.Lines(_emu.Kernel.Threads.ToArray().Select(t => (t.Name, t.Core.HotBlocks)), Cpu.JitBlockProfile.Top);
+                File.WriteAllLines(Path.Combine(dir, Cpu.JitBlockProfile.FileName), profile);
+                foreach (string line in profile)
+                {
+                    Log.Info("[jit-blocks] " + line);
+                }
+            });
+        }
+
         Step(r, "io_failures.txt", () => File.WriteAllLines(Path.Combine(dir, "io_failures.txt"), IoFailureLines(_emu.Hle.Modules.OfType<Hle.Modules.IoFileMgr>().FirstOrDefault())));
         Step(r, ShadersFile, () => r.ShadersSummary = WriteShaders(Path.Combine(dir, ShadersFile), _emu.TitleId, _hurry.Token));
         Step(r, "hle_errors.txt", () => File.WriteAllLines(Path.Combine(dir, "hle_errors.txt"), DebugMode.HleSummary().DefaultIfEmpty("(no HLE error returns or unimplemented calls recorded)").Concat(callSummary)));
@@ -1971,6 +1984,10 @@ public sealed class SessionCapture : IPresentTap, IRandomHook, IDisposable
         sb.AppendLine("  files/                what the game read from its own mounts (app0, savedata0, addcont0...): files.tsv, blobs.bin");
         sb.AppendLine($"  {HleCallTrace.FileName}         every HLE call of the recording: thread, function, r0-r3, result, return address");
         sb.AppendLine($"  {Cpu.HotBlockSamples.FileName}        the guest code blocks each thread ran most (sampled; vitasharp-perf arm64-blocks)");
+        if (Cpu.JitBlockProfile.Enabled)
+        {
+            sb.AppendLine($"  {Cpu.JitBlockProfile.FileName}        with {Util.EnvVars.JitBlockProfile}: each thread's hottest blocks by ARM64 bytes per part (state, marks, exits) and returns to the dispatcher");
+        }
         sb.AppendLine("  context.txt           where the player is (screen, application in front, processes) and the audio ports with");
         sb.AppendLine("                        their owners, at the start and the stop; frames.png: a contact sheet of the recording");
         sb.AppendLine("  input_before.tsv      the last button and touch changes before the recording started");

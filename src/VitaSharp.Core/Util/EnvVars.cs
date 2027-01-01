@@ -438,6 +438,12 @@ public static class EnvVars
     /// faults, mark the pages of several stores through one base register once, after the last of them, and their fault
     /// exits mark the stores made by then (Arm64Emitter.GroupFaultMarks).</summary>
     public const string JitFaultMarks = "VITASHARP_JIT_FAULTMARKS";
+    /// <summary>1 or N (profiling; default: off): an F8 capture writes jit_blocks.txt (also in the log and report.txt) with
+    /// each thread's N most run blocks (20 with 1): guest address and instructions, ARM64 bytes by part (body, guest state,
+    /// marks, exits and callouts, literals), the bytes one run executes, and the sampled native runs that returned to the
+    /// dispatcher against those that went on in native code; per thread the share of executed bytes that are state and
+    /// exits (Cpu/JitBlockProfile.cs, docs/notes/native-jit.md). Off: nothing counted, nothing allocated.</summary>
+    public const string JitBlockProfile = "VITASHARP_JIT_BLOCK_PROFILE";
     /// <summary>1 (A/B; default: off, on the phone too): the blocks a game runs in the 30 s after a save state's
     /// load are recorded (Cpu/StateBlockList.cs) and the next load of the state translates them before the game goes on
     /// (Cpu/StateWarmup.cs). The log's and F8's PERF load state line counts them.</summary>

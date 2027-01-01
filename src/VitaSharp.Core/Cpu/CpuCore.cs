@@ -1046,6 +1046,14 @@ public sealed unsafe partial class CpuCore : IDisposable
                 }
 
                 NativeEntries++;
+                if (countingBlocks)
+                {
+                    // a burst runs one block per native entry (CheckWindow 0): the JIT block profile counts whether it
+                    // left for a reason of its own or at the pacing stop, where its exit goes on in native code
+                    // (CountNativeReturn's Window)
+                    hotBlocks!.NativeReturned(s->Exit != ExitReason.None || s->TierUpRequest != 0 || s->CycleAcc < s->CheckWindow);
+                }
+
                 if (s->Exit == ExitReason.DataAbort && s->Thumb != 0)
                 {
                     s->ITState = ItStateOfCached(s->SvcPc);

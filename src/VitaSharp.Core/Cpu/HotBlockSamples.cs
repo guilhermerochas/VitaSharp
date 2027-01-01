@@ -32,6 +32,11 @@ public sealed class HotBlockSamples
 
     private uint[]? _keys; // address, bit 0: Thumb; 0: free
     private int[]? _counts;
+    // the JIT block profile (JitBlockProfile.Enabled): native runs of each block in a burst, and those that returned to the
+    // dispatcher instead of going on in native code; null without the key
+    private int[]? _nativeRuns;
+    private int[]? _dispatcherReturns;
+    private int _lastSlot = -1;
     private int _recording;
     private int _left;
     private int _checks;
@@ -62,11 +67,22 @@ public sealed class HotBlockSamples
             _keys = new uint[Capacity];
         }
 
+        if (_nativeRuns == null && JitBlockProfile.Enabled)
+        {
+            _nativeRuns = new int[Capacity];
+            _dispatcherReturns = new int[Capacity];
+        }
+
         if (_recording != Volatile.Read(ref s_recording))
         {
             _recording = s_recording;
             Array.Clear(_keys);
             Array.Clear(_counts!);
+            if (_nativeRuns != null)
+            {
+                Array.Clear(_nativeRuns);
+                Array.Clear(_dispatcherReturns!);
+            }
         }
     }
 
@@ -80,6 +96,7 @@ public sealed class HotBlockSamples
         }
 
         _left--;
+        _lastSlot = -1;
         uint key = pc | (thumb ? 1u : 0u);
         uint at = (key * 0x9E3779B1u) >> 19;
         for (int i = 0; i < Probes; i++, at = (at + 1) & (Capacity - 1))
@@ -89,11 +106,52 @@ public sealed class HotBlockSamples
             {
                 _keys[at] = key;
                 _counts![at]++;
+                _lastSlot = (int)at;
                 break;
             }
         }
 
         return true;
+    }
+
+    /// <summary>The JIT block profile: the block this turn counted ran in native code and returned; <paramref name="toDispatcher"/>:
+    /// for a reason of its own (an exit, a callout that stops, an unlinked or missed exit), not at the pacing stop a burst
+    /// asks for, where its exit would have gone on in native code (a linked branch or the dispatch table).</summary>
+    internal void NativeReturned(bool toDispatcher)
+    {
+        int slot = _lastSlot;
+        _lastSlot = -1;
+        if (slot < 0 || _nativeRuns == null)
+        {
+            return;
+        }
+
+        _nativeRuns[slot]++;
+        if (toDispatcher)
+        {
+            _dispatcherReturns![slot]++;
+        }
+    }
+
+    /// <summary>Bytes the JIT block profile's counters hold (0 without <see cref="JitBlockProfile.Enabled"/>).</summary>
+    public long ProfileBytes => _nativeRuns == null ? 0 : 2L * sizeof(int) * _nativeRuns.Length;
+
+    /// <summary>The blocks counted in the current recording, with their native runs and returns to the dispatcher (0 without
+    /// the JIT block profile).</summary>
+    internal IEnumerable<(uint Pc, bool Thumb, int Count, int NativeRuns, int DispatcherReturns)> ProfileCounts()
+    {
+        if (_keys == null || _recording != Volatile.Read(ref s_recording))
+        {
+            yield break;
+        }
+
+        for (int i = 0; i < Capacity; i++)
+        {
+            if (_keys[i] != 0)
+            {
+                yield return (_keys[i] & ~1u, (_keys[i] & 1) != 0, _counts![i], _nativeRuns?[i] ?? 0, _dispatcherReturns?[i] ?? 0);
+            }
+        }
     }
 
     /// <summary>The blocks counted in the current recording.</summary>

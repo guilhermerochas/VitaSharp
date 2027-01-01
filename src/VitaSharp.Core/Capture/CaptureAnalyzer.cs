@@ -554,6 +554,16 @@ public static class CaptureAnalyzer
             }
         }
 
+        List<string> jitBlocks = Cpu.JitBlockProfile.ReportSection(dir);
+        if (jitBlocks.Count > 0)
+        {
+            sb.AppendLine();
+            foreach (string l in jitBlocks)
+            {
+                sb.AppendLine(l);
+            }
+        }
+
         sb.AppendLine();
         sb.AppendLine("Re-run (desktop, headless): VitaSharp.Desktop rerun \"" + dir + "\"" +
                       (File.Exists(Path.Combine(dir, "state_preroll.vss")) ? "   (--from=start to begin at the recording start instead of the pre-roll)" : ""));

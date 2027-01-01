@@ -1388,3 +1388,39 @@ MRS/MSR, ...), except VSHL (register) on 8/16-bit lanes, inline only on ARM64 (x
 5. Performance: done in the sandbox on branch perf/arm64-jit (pinned counters, fusion, SIMD cache, lazy FPCR, see
    above); falta medir no aparelho.
 
+
+## F8 JIT block profile (2027-01-01, `VITASHARP_JIT_BLOCK_PROFILE=1` or `=N`, off by default)
+
+The data the tier 2 decision needs (compiling hot functions with registers across blocks): where the bytes of the hot
+ARM64 code go, per thread. With the key, an F8 capture writes `jit_blocks.txt` (the same lines go to the log with the
+prefix `[jit-blocks]` and into `report.txt`): for each thread the N most run blocks (20 with `=1`), each as
+
+    0x81234560 T guest=6 executions=412 native=398 dispatcher=3 chained=395 bytes=464 body=180 state=116 marks=48 exits=104 literals=16 run-bytes=152 run-body=64 run-state=40 run-marks=12 run-exits=36
+
+- `executions`: the capture's burst sampling (`HotBlockSamples`, `hot_blocks.tsv`: after every 4th pacing check the
+  dispatcher runs 32 blocks one per turn), proportional to how often the block runs.
+- `native` / `dispatcher` / `chained`: of the sampled turns that ran the block's native code, those that returned for
+  a reason of their own (SVC/HLE exit, tier-up, FPSCR mode, unlinked or missed exit as `CountNativeReturn` sees it) and
+  those that stopped only at the pacing stop the burst asks for (`CheckWindow` 0), where the exit goes on in native code
+  (linked branch or dispatch table). `executions - native`: runs in the interpreter or IL.
+- `bytes` = `body + state + marks + exits + literals`: the whole block as this build's ARM64 backend emits it (re-emitted
+  at the stop with the device runtime of `Arm64BlockCost`, on any host; on the phone it is the phone's code), by the
+  kind of each instruction word: `state` = loads/stores through x19 (guest registers and flags kept in the state) and sp
+  (spills); `marks` = dirty-page table (x26) and cycle budget (x28); `exits` = the out-of-line part after `HotBytes`
+  (exit paths, shared tails, aborts), link sites, unconditional branches, calls and returns; `literals` = the literal
+  pool; `body` = the rest (guest memory, integer, VFP/NEON, conditional branches).
+- `run-*`: the ARM64 bytes one run of the block executes (the hot path of `Arm64BlockCost`: guards pass, linked exit),
+  by the same parts (`run-exits` counts every branch of the path).
+- Thread line: sampled blocks and executions, then over the listed blocks the share of executed bytes that are state,
+  marks, exits/branches and state+exits, the share of emitted bytes that are state and exits, and the native runs that
+  returned to the dispatcher.
+
+Cost: off, the capture's sampling runs as before (`HotBlockSamples.ProfileBytes` = 0, no counter arrays, one branch per
+native entry during a burst); on, two `int[8192]` per thread (64 KB) and the re-emission of N blocks per thread at the
+stop. The guest sees nothing of it: registers and guest cycles are the same with and without the key
+(`JitBlockProfileTests`). The emitted code does not change (only `Arm64Emitter.CodeBytes`, a read of the assembler's
+count, was added).
+
+References: Dynarmic (yuzu) counts block entries for its block profiling and exposes the emitted code per block;
+FEX-Emu's JIT stats (`FEXCore` stats per block: guest and host instruction counts, exits); Box64's
+`BOX64_DYNAREC_LOG=1/2` prints each dynarec block with its guest instructions and the native bytes it became.

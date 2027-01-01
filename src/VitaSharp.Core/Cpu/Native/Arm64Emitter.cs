@@ -902,6 +902,9 @@ public sealed unsafe partial class Arm64Emitter
     /// <summary><see cref="Assemble"/> into the assembler's buffer (valid until the next encoding on this emitter).</summary>
     public ReadOnlySpan<byte> AssembleSpan() => _assembler.FinishSpan();
 
+    /// <summary>Bytes of the prepared instructions: what <see cref="AssembleSpan"/> holds before its literal pool.</summary>
+    public int CodeBytes => _assembler.Count * 4;
+
     // data abort exits entered by host faults (IrBuilder.FaultExits): the word range of the instruction's accesses, the
     // IR of the exit and the FPCR state at the fault mark
     private readonly List<(int Start, int End, int IrFrom, int IrTo, bool FpcrHost, bool Exclusive, FlagPlaces Flags)> _faultRegions = new();

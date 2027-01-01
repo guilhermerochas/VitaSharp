@@ -46,9 +46,15 @@ public readonly record struct Arm64BlockCost(int GuestInstructions, long GuestCy
 
     /// <summary><see cref="Of(Block, Func{uint, bool, Block?}?)"/>, with the plain stores of the whole block and the
     /// dirty-page marks they make on the way through.</summary>
-    public static unsafe Arm64BlockCost? Of(Block b, Func<uint, bool, Block?>? successors, out (int Stores, int Marks) marking)
+    public static Arm64BlockCost? Of(Block b, Func<uint, bool, Block?>? successors, out (int Stores, int Marks) marking) =>
+        Of(b, successors, out marking, out _);
+
+    /// <summary><see cref="Of(Block, Func{uint, bool, Block?}?, out ValueTuple{int, int})"/>, with the bytes of the whole
+    /// emitted block by part (<see cref="Arm64CodeParts"/>; default when the backend rejects it).</summary>
+    public static unsafe Arm64BlockCost? Of(Block b, Func<uint, bool, Block?>? successors, out (int Stores, int Marks) marking, out Arm64CodeParts parts)
     {
         marking = default;
+        parts = default;
         Arm64Emitter.Runtime stubs = Device;
         IrBlock ir = NativeArm64Compiler.Lower(b, stubs, hleCallouts: true, successors ?? (static (_, _) => null), out _);
         var emitter = new Arm64Emitter();
@@ -68,7 +74,43 @@ public readonly record struct Arm64BlockCost(int GuestInstructions, long GuestCy
             }
         }
 
+        int codeWords = emitter.CodeBytes / 4;
+        int hotWords = emitter.HotBytes > 0 ? emitter.HotBytes / 4 : codeWords;
+        parts = Parts(code, codeWords, hotWords, exits);
         return Count(code, exits, b.InstLength, b.Cycles);
+    }
+
+    /// <summary>The bytes of an emitted block by part: each instruction word by what it does (<see cref="Arm64CodeParts"/>),
+    /// the literal pool after <paramref name="codeWords"/>; from <paramref name="hotWords"/> on, the out-of-line exit
+    /// paths (entered by a branch only).</summary>
+    internal static Arm64CodeParts Parts(ReadOnlySpan<uint> code, int codeWords, int hotWords, HashSet<int> exits)
+    {
+        int body = 0, state = 0, marks = 0, exitWords = 0;
+        for (int at = 0; at < codeWords && at < code.Length; at++)
+        {
+            uint word = code[at];
+            int baseRegister = (int)(word >> 5) & 31;
+            bool literal = (word & 0x3B000000) == 0x18000000;
+            bool access = !literal && (word & 0x0A000000) == 0x08000000;
+            if (access && baseRegister is StateRegister or StackRegister)
+            {
+                state++;
+            }
+            else if ((access && baseRegister == DirtyTableRegister) || ((word & 31) == BudgetRegister && baseRegister == BudgetRegister))
+            {
+                marks++;
+            }
+            else if (at >= hotWords || exits.Contains(at) || (word & 0xFC000000) == 0x14000000 || (word & 0xFE000000) == 0xD6000000)
+            {
+                exitWords++; // out-of-line exit paths, link sites, branches, calls and returns
+            }
+            else
+            {
+                body++;
+            }
+        }
+
+        return new Arm64CodeParts(4 * body, 4 * state, 4 * marks, 4 * exitWords, Math.Max(0, 4 * (code.Length - codeWords)));
     }
 
     private static Arm64BlockCost Count(ReadOnlySpan<uint> code, HashSet<int> exits, int guestInstructions, long guestCycles)
@@ -173,4 +215,18 @@ public readonly record struct Arm64BlockCost(int GuestInstructions, long GuestCy
             ? path with { Bookkeeping = path.Bookkeeping + 1 }
             : path with { Other = path.Other + 1 };
     }
+}
+
+/// <summary>The bytes of a block's whole ARM64 code by part (the F8 JIT block profile, <see cref="JitBlockProfile"/>), by
+/// the kind of each instruction word: they add up to the bytes the backend emits.</summary>
+/// <param name="Body">The block's own work: guest memory accesses, integer, VFP/NEON, conditional branches, constants.</param>
+/// <param name="State">Loads and stores of the guest registers and flags kept in the state (x19), and of spills (sp).</param>
+/// <param name="Marks">The dirty-page marks of the stores (x26) and the cycle budget (x28).</param>
+/// <param name="Exits">Exits and callouts: the out-of-line exit paths and tails, link sites, unconditional branches, calls
+/// and returns.</param>
+/// <param name="Literals">The literal pool after the code (constants, exit and callout addresses).</param>
+public readonly record struct Arm64CodeParts(int Body, int State, int Marks, int Exits, int Literals)
+{
+    /// <summary>All the bytes of the block.</summary>
+    public int Total => Body + State + Marks + Exits + Literals;
 }

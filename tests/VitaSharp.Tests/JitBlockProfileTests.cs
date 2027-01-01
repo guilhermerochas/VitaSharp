@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Reflection;
 using VitaSharp.Core.Cpu;
 using VitaSharp.Core.Memory;
+using Xunit.Abstractions;
 
 namespace VitaSharp.Tests;
 
@@ -9,7 +10,7 @@ namespace VitaSharp.Tests;
 /// thread with their ARM64 bytes by part and how often they leave for the dispatcher. Reached by reflection, so the
 /// test compiles before the profile exists and fails by its assertions there.</summary>
 [Collection("guest")]
-public sealed unsafe class JitBlockProfileTests(GuestMemoryFixture fixture)
+public sealed unsafe class JitBlockProfileTests(GuestMemoryFixture fixture, ITestOutputHelper output)
 {
     private const uint CodeBase = 0x0012_4000;
 
@@ -123,6 +124,7 @@ public sealed unsafe class JitBlockProfileTests(GuestMemoryFixture fixture)
         }
 
         string text = string.Join('\n', lines);
+        output.WriteLine(text);
         Assert.Contains("thread loop:", text, StringComparison.Ordinal);
         Assert.Contains("executed ARM64 bytes: state ", text, StringComparison.Ordinal);
         foreach (uint pc in new[] { CodeBase, CodeBase + 8, CodeBase + 16 })
@@ -174,6 +176,28 @@ public sealed unsafe class JitBlockProfileTests(GuestMemoryFixture fixture)
         finally
         {
             SetEnabled(was);
+        }
+    }
+
+    /// <summary>report.txt repeats the capture's jit_blocks.txt, and says nothing when the capture has none.</summary>
+    [Fact]
+    public void TheReportRepeatsTheCapturesProfile()
+    {
+        string folder = Directory.CreateTempSubdirectory("vitasharp-jitblocks-").FullName;
+        try
+        {
+            Assert.Empty(JitBlockProfile.ReportSection(folder));
+            string[] profile = ["JIT block profile (VITASHARP_JIT_BLOCK_PROFILE): ...", "thread render: 3 blocks sampled", "  0x81000000 T guest=6 bytes=464"];
+            File.WriteAllLines(Path.Combine(folder, JitBlockProfile.FileName), profile);
+            Assert.Equal(profile, JitBlockProfile.ReportSection(folder));
+            Assert.Equal(0, JitBlockProfile.ParseTop(null));
+            Assert.Equal(0, JitBlockProfile.ParseTop("0"));
+            Assert.Equal(1, JitBlockProfile.ParseTop("1"));
+            Assert.Equal(40, JitBlockProfile.ParseTop(" 40 "));
+        }
+        finally
+        {
+            Directory.Delete(folder, true);
         }
     }
 }
