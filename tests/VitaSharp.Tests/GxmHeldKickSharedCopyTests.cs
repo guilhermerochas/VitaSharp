@@ -34,6 +34,7 @@ public sealed class GxmHeldKickSharedCopyTests : IDisposable
     private readonly GxmSyncObject _syncObject;
     private readonly GxmFragmentProgram _fragmentProgram = new() { Handle = 0x5678, Info = Info([], 0) };
     private readonly uint _palettes, _geometry;
+    private readonly Action<List<DrawCommand>, int, int, bool>? _savedCopyChunk;
     private GxmVertexProgram _vertexProgram;
 
     public GxmHeldKickSharedCopyTests(GuestMemoryFixture fixture)
@@ -51,6 +52,7 @@ public sealed class GxmHeldKickSharedCopyTests : IDisposable
         Queue.DisplayHoldTimeoutMs = int.MaxValue;
         _h.Emu.Running = true; // an ended session releases every scene at once
         _vertexProgram = VertexProgram();
+        _savedCopyChunk = HeldKickShare.CopyChunk;
         _palettes = _h.Alloc(Draws * PaletteBytes);
         _geometry = _h.Alloc(Draws * (VertexBytes + IndexRoom));
     }
@@ -59,6 +61,8 @@ public sealed class GxmHeldKickSharedCopyTests : IDisposable
     {
         HeldKickShare.WorkerTookChunk = null;
         HeldKickShare.BeforeGuestChunks = null;
+        HeldKickShare.WorkerCopiedChunk = null;
+        HeldKickShare.CopyChunk = _savedCopyChunk;
         Release();
         _h.Emu.Running = false;
         Call(_gxm, "sceGxmTerminate");
@@ -417,8 +421,142 @@ public sealed class GxmHeldKickSharedCopyTests : IDisposable
     public void TheReportSaysTheWorkersChunksAndTheKickWall()
     {
         long millisecond = System.Diagnostics.Stopwatch.Frequency / 1000;
-        long[] last = [millisecond, 10, 3, 1024], now = [21 * millisecond, 90, 43, 1024 + 10 * 512 * 1024];
+        long[] last = [millisecond, 10, 3, 1024, 0], now = [21 * millisecond, 90, 43, 1024 + 10 * 512 * 1024, 3 * millisecond];
         string text = DrawCopyStats.HeldKickText(now, last, 10).Replace(',', '.');
-        Assert.Equal("; held kick: 40 of 80 chunks by the worker (512 KB a frame). kick wall 2.000 ms", text);
+        Assert.Equal("; held kick: 40 of 80 chunks by the worker (512 KB a frame). kick wall 2.000 ms. game thread waited for the worker 0.300 ms", text);
+    }
+
+    /// <summary>Draws for the share alone (<see cref="HeldKickShare"/> without Gxm): each chunk copy marks its draws.</summary>
+    private static List<DrawCommand> MarkedDraws(int count)
+    {
+        var draws = new List<DrawCommand>(count);
+        for (int i = 0; i < count; i++)
+        {
+            draws.Add(new DrawCommand { UniformsLate = true });
+        }
+
+        return draws;
+    }
+
+    private static void MarkChunk(List<DrawCommand> draws, int start, int end, bool worker)
+    {
+        for (int i = start; i < end; i++)
+        {
+            draws[i].UniformsLate = false;
+        }
+    }
+
+    /// <summary>The processes of a session (the system's shell over a game) share one GPU queue and so one share, each
+    /// with its own Gxm and holds: a second kick while one is inside the share copies serially and leaves the first
+    /// one's chunks alone.</summary>
+    [Fact]
+    public async Task ASecondKickWhileTheShareIsInUseCopiesSerially()
+    {
+        var share = new HeldKickShare();
+        HeldKickShare.CopyChunk = MarkChunk;
+        using var inside = new ManualResetEventSlim();
+        using var goOn = new ManualResetEventSlim();
+        List<DrawCommand> first = MarkedDraws(64), second = MarkedDraws(64);
+        Task<bool> firstKick = Task.Run(() => share.TryRun(first, _ =>
+        {
+            inside.Set();
+            goOn.Wait(s_hangGuard);
+        }, out _, out _, out _));
+        Assert.True(inside.Wait(s_hangGuard));
+        bool secondShared = share.TryRun(second, static _ => { }, out _, out _, out _);
+        goOn.Set();
+        Assert.True(await firstKick.WaitAsync(s_hangGuard));
+        Assert.False(secondShared, "the second kick took the share while the first one was in it");
+        Assert.All(first, static draw => Assert.False(draw.UniformsLate, "a draw of the first kick was not copied"));
+    }
+
+    /// <summary>A copy that fails on the game's thread leaves the share free and empty: the next kick shares again.</summary>
+    [Fact]
+    public void AFailedCopyOnTheGameThreadLeavesTheShareFree()
+    {
+        var share = new HeldKickShare();
+        HeldKickShare.CopyChunk = static (_, _, _, _) => throw new InvalidOperationException("copy failed");
+        Assert.Throws<InvalidOperationException>(() => share.TryRun(MarkedDraws(96), static _ => { }, out _, out _, out _));
+        Assert.False(share.HasWork, "chunks of the failed kick are left for the worker");
+        HeldKickShare.CopyChunk = MarkChunk;
+        List<DrawCommand> next = MarkedDraws(96);
+        Assert.True(share.TryRun(next, static _ => { }, out _, out _, out _), "the share stayed taken after the failure");
+        Assert.All(next, static draw => Assert.False(draw.UniformsLate));
+    }
+
+    /// <summary>A copy that fails on the worker: the kick returns and the worker still passes the hold when the display
+    /// releases the buffer (no hold left forever).</summary>
+    [Fact]
+    public void AFailedCopyOnTheWorkerStillPassesTheHold()
+    {
+        Action<List<DrawCommand>, int, int, bool> copy = HeldKickShare.CopyChunk!;
+        HeldKickShare.CopyChunk = (draws, start, end, worker) =>
+        {
+            if (worker)
+            {
+                throw new InvalidOperationException("worker copy failed");
+            }
+
+            copy(draws, start, end, worker);
+        };
+        DisplayHold hold = HoldTheWorker();
+        int took = 0;
+        HeldKickShare.WorkerTookChunk = () => Interlocked.Increment(ref took);
+        HeldKickShare.BeforeGuestChunks = () => Until(() => Volatile.Read(ref took) > 0, "the worker took no chunk");
+        WriteFrame(1);
+        SceneGate gate = Scene(hold);
+        DrawCommand[] draws = [.. gate.HeldDraws!];
+        _gxm.SnapshotHeldDraws(gate);
+        Assert.False(hold.Done, "the scene ran before the display released its buffer");
+        Release();
+        Until(() => hold.Done, "the worker never passed the hold after its failed copy");
+        Drop(draws);
+    }
+
+    /// <summary>VITASHARP_UB_LATE=0: Gxm installs no chunk copy; the kick copies serially.</summary>
+    [Fact]
+    public void WithoutAChunkCopyTheKickCopiesSerially()
+    {
+        HeldKickShare.CopyChunk = null;
+        DisplayHold hold = HoldTheWorker();
+        long chunks = Interlocked.Read(ref DrawCopyStats.HeldChunks);
+        WriteFrame(1);
+        SceneGate gate = Scene(hold);
+        DrawCommand[] draws = [.. gate.HeldDraws!];
+        _gxm.SnapshotHeldDraws(gate);
+        WriteFrame(2);
+        Assert.Equal(chunks, Interlocked.Read(ref DrawCopyStats.HeldChunks));
+        AssertCopied(draws, 1);
+        Drop(draws);
+    }
+
+    /// <summary>The worker copied its chunk but has not counted it yet: the kick still waits for it.</summary>
+    [Fact]
+    public async Task TheKickWaitsUntilTheWorkersChunkIsCounted()
+    {
+        DisplayHold hold = HoldTheWorker();
+        using var copied = new ManualResetEventSlim();
+        using var count = new ManualResetEventSlim();
+        int chunks = 0;
+        HeldKickShare.WorkerCopiedChunk = () =>
+        {
+            if (Interlocked.Increment(ref chunks) == 1)
+            {
+                copied.Set();
+                count.Wait(s_hangGuard);
+            }
+        };
+        HeldKickShare.BeforeGuestChunks = () => copied.Wait(s_hangGuard);
+        WriteFrame(1);
+        SceneGate gate = Scene(hold);
+        DrawCommand[] draws = [.. gate.HeldDraws!];
+        var kick = Task.Run(() => _gxm.SnapshotHeldDraws(gate));
+        Until(() => Queue.HeldKickShare.GuestWaits || kick.IsCompleted, "the game's thread neither waited nor returned");
+        bool returnedEarly = kick.IsCompleted && copied.IsSet;
+        count.Set();
+        await kick.WaitAsync(s_hangGuard);
+        Assert.False(returnedEarly, "sceGxmEndScene returned before the worker's chunk counted as done");
+        AssertCopied(draws, 1);
+        Drop(draws);
     }
 }

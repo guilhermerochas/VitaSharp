@@ -41,6 +41,9 @@ public sealed class HeldKickShare
     /// <summary>Tests: called on the worker once it took a chunk, before it copies it.</summary>
     internal static Action? WorkerTookChunk { get; set; }
 
+    /// <summary>Tests: called on the worker once it copied a chunk, before the chunk counts as done.</summary>
+    internal static Action? WorkerCopiedChunk { get; set; }
+
     /// <summary>Tests: called on the game's thread after the geometry, before it takes the chunks left.</summary>
     internal static Action? BeforeGuestChunks { get; set; }
 
@@ -86,10 +89,19 @@ public sealed class HeldKickShare
     /// <summary>
     /// Game thread, at a held scene's kick, under the hold's lock: publishes the draws' uniform copies to the worker,
     /// runs <paramref name="geometry"/> meanwhile, copies the chunks left and waits for the worker's. Returns the chunks
-    /// the worker copied. The caller must not be inside a <see cref="UniformArena.Access"/> scope (the wait would hold
-    /// up a detach).
+    /// the worker copied in <paramref name="workerChunks"/> and the Stopwatch ticks the game's thread waited for them
+    /// in <paramref name="waitTicks"/>; false (nothing done) when another kick is using the share (the processes of a
+    /// session share one queue: the caller copies serially). The caller must not be inside a
+    /// <see cref="UniformArena.Access"/> scope (the wait would hold up a detach).
     /// </summary>
-    internal int Run(List<DrawCommand> draws, Action<List<DrawCommand>> geometry, out int chunks)
+    internal bool TryRun(List<DrawCommand> draws, Action<List<DrawCommand>> geometry, out int chunks, out int workerChunks, out long waitTicks)
+    {
+        waitTicks = 0;
+        workerChunks = Run(draws, geometry, out chunks);
+        return true;
+    }
+
+    private int Run(List<DrawCommand> draws, Action<List<DrawCommand>> geometry, out int chunks)
     {
         chunks = (draws.Count + ChunkDraws - 1) / ChunkDraws;
         long generation = (Volatile.Read(ref _state) >> (2 * IndexBits)) + 1;
@@ -158,6 +170,7 @@ public sealed class HeldKickShare
                 CopyChunk!(draws, start, Math.Min(draws.Count, start + ChunkDraws), worker);
                 if (worker)
                 {
+                    WorkerCopiedChunk?.Invoke();
                     Interlocked.Increment(ref _workerChunks);
                 }
             }

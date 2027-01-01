@@ -1504,9 +1504,17 @@ public sealed partial class Gxm : HleModule
                     // slots share one copy per buffer in a table of the worker's: CopySplit)
                     if (HeldKickShare.Enabled && share.WorkerWaiting && !gate.SceneEnded && draws.Count > HeldKickShare.ChunkDraws)
                     {
-                        int workerChunks = share.Run(draws, s_takeGeometry, out int chunks);
-                        Interlocked.Add(ref DrawCopyStats.HeldChunks, chunks);
-                        Interlocked.Add(ref DrawCopyStats.HeldWorkerChunks, workerChunks);
+                        if (share.TryRun(draws, s_takeGeometry, out int chunks, out int workerChunks, out long waitTicks))
+                        {
+                            Interlocked.Add(ref DrawCopyStats.HeldChunks, chunks);
+                            Interlocked.Add(ref DrawCopyStats.HeldWorkerChunks, workerChunks);
+                            Interlocked.Add(ref DrawCopyStats.HeldGuestWaitTicks, waitTicks);
+                        }
+                        else
+                        {
+                            CopyHeldUniforms(draws);
+                            GeometrySnapshot.Take(draws);
+                        }
                     }
                     else
                     {
@@ -1523,7 +1531,7 @@ public sealed partial class Gxm : HleModule
         draws.Clear();
         _spareHeldDraws = draws;
     }
-    /// <summary>The geometry part of a shared kick (<see cref="HeldKickShare.Run"/>), made once.</summary>
+    /// <summary>The geometry part of a shared kick (<see cref="HeldKickShare.TryRun"/>), made once.</summary>
     static readonly Action<List<DrawCommand>> s_takeGeometry = static draws => GeometrySnapshot.Take(draws);
 
     static readonly bool DisplayQueueStrict = Environment.GetEnvironmentVariable(EnvVars.DisplayQueueStrict) == "1";

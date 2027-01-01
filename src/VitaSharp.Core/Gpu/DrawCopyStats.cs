@@ -27,6 +27,9 @@ public static class DrawCopyStats
     /// both paths), and of the shared kicks (<see cref="HeldKickShare"/>) the chunks and the ones the worker copied.</summary>
     public static long HeldKickTicks, HeldChunks, HeldWorkerChunks;
 
+    /// <summary>Shared kicks: Stopwatch ticks the game's thread waited for chunks the worker was still copying.</summary>
+    public static long HeldGuestWaitTicks;
+
     /// <summary>Game threads, at a scene's end: scenes, kicks of held scenes, and Stopwatch ticks of the whole scene end,
     /// of waiting for the hold's lock, of finding the geometry ranges (index scan) and copying them, and of the
     /// dirty-page sweep.</summary>
