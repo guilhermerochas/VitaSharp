@@ -97,6 +97,20 @@ public class AndroidGcVariantTests
         Assert.Contains(project.Descendants("AndroidNativeLibrary"), e => (string?)e.Attribute("Include") == "$(VitaSharpClrgcArm64)" && Conditions(e).Contains(ClrgcCondition, StringComparison.Ordinal));
     }
 
+    /// <summary>Each variant builds in its own obj/bin folders: the Android packaging is incremental on its own inputs,
+    /// and a server build right after a default one in the same folders gave the default APK byte for byte (same
+    /// SHA-256), with the relinked library left out. The default build keeps the usual folders.</summary>
+    [Fact]
+    public void EachVariantBuildsInItsOwnFolders()
+    {
+        XDocument project = Project();
+        XElement group = Assert.Single(project.Root!.Elements("PropertyGroup"), g => (string?)g.Attribute("Condition") == "'$(VitaSharpGcVariant)' != ''");
+
+        Assert.Equal(@"$(BaseIntermediateOutputPath)$(Configuration)\gc-$(VitaSharpGcVariant)\", group.Element("IntermediateOutputPath")?.Value);
+        Assert.EndsWith(@"$(Configuration)\gc-$(VitaSharpGcVariant)\", group.Element("OutputPath")?.Value);
+        Assert.All(project.Descendants("IntermediateOutputPath").Concat(project.Descendants("OutputPath")), e => Assert.Contains("$(VitaSharpGcVariant)", Conditions(e)));
+    }
+
     /// <summary>A variant that cannot be built is an error, not a silent default build: an unknown name, a runtime other
     /// than Native AOT, clrgc without the library (with the script that builds it).</summary>
     [Fact]

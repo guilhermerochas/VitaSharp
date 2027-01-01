@@ -190,6 +190,15 @@
       app's library. The runtime loads the GC from the app's native library directory. The library is not committed:
       build/build-android-clrgc.ps1 or .sh builds it into third_party/android-clrgc/libs/arm64-v8a/.
   -->
+  <!-- Each variant builds in its own obj/bin folders: the Android packaging steps are incremental on their own inputs
+       and kept the previous build's library (a server build right after a default one gave the default APK, byte for
+       byte, although ILC had relinked the library) -->
+  <PropertyGroup Condition="'$(VitaSharpGcVariant)' != ''">
+    <IntermediateOutputPath>$(BaseIntermediateOutputPath)$(Configuration)\gc-$(VitaSharpGcVariant)\</IntermediateOutputPath>
+    <_VitaSharpBaseOutputPath>$(BaseOutputPath)</_VitaSharpBaseOutputPath>
+    <_VitaSharpBaseOutputPath Condition="'$(_VitaSharpBaseOutputPath)' == ''">bin\</_VitaSharpBaseOutputPath>
+    <OutputPath>$(_VitaSharpBaseOutputPath)$(Configuration)\gc-$(VitaSharpGcVariant)\</OutputPath>
+  </PropertyGroup>
   <PropertyGroup Condition="'$(VitaSharpAndroidRuntime)' == 'nativeaot' and '$(VitaSharpGcVariant)' == 'server'">
     <ServerGarbageCollection>true</ServerGarbageCollection>
   </PropertyGroup>
