@@ -38,6 +38,7 @@ public sealed class RemovedKeysTests
     [InlineData("GC_PACE_NICE")]
     [InlineData("SHADERC_OPT")]
     [InlineData("SHADERC_WARM")]
+    [InlineData("INDEX_RANGE_MEMO")]
     public void NothingReadsARemovedKey(string suffix)
     {
         string name = Prefix + suffix;
@@ -51,6 +52,17 @@ public sealed class RemovedKeysTests
                 .Where(file => !IsBuildOutput(file) && mention.IsMatch(File.ReadAllText(Path.Combine(sources, file)))),
         ];
         Assert.Empty(readers);
+    }
+
+    /// <summary>The index range memo was measured on the phone with no gain (01/01/2027: 49.3 against 49.6 fps, the same time
+    /// per draw with 58% fewer indices read) and is gone: the log's and F8's PERF measure keys and PERF index range lines
+    /// no longer name it.</summary>
+    [Fact]
+    public void TheLogLinesNameNoRemovedMeasureKey()
+    {
+        string removed = Prefix + "INDEX_RANGE_MEMO";
+        Assert.DoesNotContain(removed, MeasureKeys.Line(null));
+        Assert.DoesNotContain(removed, VitaSharp.Core.Gpu.IndexRangeStats.Line(1));
     }
 
     /// <summary>The way back of what Android has on by default, and the diagnostics.</summary>
