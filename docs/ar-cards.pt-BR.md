@@ -1,4 +1,4 @@
-<!-- pair: ar-cards.md sha256=b68f13f780e0ab524b44cf335048957265dde95ed4d1947068fefae9e2e71114 -->
+<!-- pair: ar-cards.md sha256=d676c9f7b57245d2b9252bfa319e697b7ff5c664c473a6f40d6bf7e5370bebfd -->
 # Cartas VR (Ambiente AR virtual)
 
 [English](ar-cards.md) | **Português**
@@ -17,11 +17,16 @@ exatamente como antes. Ligue só nos jogos que usam cartas AR.
 
 | Onde | Desktop | Android |
 | --- | --- | --- |
-| Todos os jogos | **Configurações > Emulação > Ativar cartas VR** (junto da câmera traseira) | **Ajustes > Emulação > Ativar cartas VR** (chega na próxima atualização do app; a configuração já é a mesma e vem desligada) |
-| Um jogo | página do jogo > **Ativar cartas VR** (padrão / ligado / desligado); ou, jogando, `Tab` > **Ativar cartas VR neste jogo** (vale na hora e fica salvo como escolha do jogo) | configurações do jogo (chega na próxima atualização do app) |
+| Todos os jogos | **Configurações > Emulação > Ativar cartas VR** (junto da câmera traseira) | **Ajustes > Câmeras > Ativar cartas VR** |
+| Um jogo | página do jogo > **Ativar cartas VR** (padrão / ligado / desligado); ou, jogando, `Tab` > **Ativar cartas VR neste jogo** (vale na hora e fica salvo como escolha do jogo) | página do jogo > **Ativar cartas VR** (ligado / desligado; a escolha do jogo vence os Ajustes, **Voltar ao padrão de Ajustes** volta aos Ajustes) |
 | Linha de comando | `--ar-cards=on` | - |
 
-No Android, com a opção ligada, um botão na tela liga o modo VR durante o jogo (chega com a atualização do app).
+No Android, com a opção ligada (nos Ajustes ou só naquele jogo), a tela do jogo ganha um **botão de cartas** (o botão
+com a carta à direita do botão de pausa, que some e volta junto com ele). O modo VR começa ligado; o botão desliga e
+liga na hora, sem reiniciar o jogo (apagado = desligado: o jogo volta a ver a câmera e os sensores do próprio
+celular). Ligado, girar o celular gira o Vita virtual (o giroscópio do celular, como o giroscópio do controle no
+Desktop). Com a opção desligada não há botão e nada muda. Uma captura Gravar tudo (F8) diz em que estado estava
+(linha `ar cards:` do relatório).
 
 ## As suas cartas: a pasta das cartas
 

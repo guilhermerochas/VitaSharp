@@ -163,6 +163,10 @@ public sealed class GamePage : Screen<GameState, GameProps>
                             v => Save(x => x.PrecompileCode = v == app.PrecompileCode ? null : v),
                             detail: Loc.Get("PrecompileCodeDetail")),
                         Divider(),
+                        // "Ativar cartas VR" of this game (wins over Ajustes); on = the cards button on the game screen
+                        ToggleRow(Loc.Get("ArCards"), eff.ArCards, v => Save(x => x.ArCards = v == app.ArCards ? null : v),
+                            detail: Loc.Get("MArCardsDetail")),
+                        Divider(),
                         Row(Loc.Get("SystemLanguage"), ValueText(SettingsChoices.SystemLanguages, s.SystemLanguage, SettingsChoices.LabelOf(SettingsChoices.SystemLanguages, eff.SystemLanguage)),
                             () => Pick(Loc.Get("SystemLanguage"), SettingsChoices.SystemLanguages, "", v => s.SystemLanguage = string.IsNullOrEmpty(v) ? null : v),
                             detail: Loc.Get("SystemLanguageDetail")),
@@ -179,6 +183,7 @@ public sealed class GamePage : Screen<GameState, GameProps>
                             x.FastLoading = null;
                             x.LoadShaderCacheBeforePlaying = null;
                             x.PrecompileCode = null;
+                            x.ArCards = null;
                             x.FrameRate = null;
                             x.SystemLanguage = null;
                         })) : null

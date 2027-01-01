@@ -254,7 +254,7 @@ public sealed partial class EmulationSession : IDisposable
             SetPresentTap = tap => _rendererOptions.PresentTap = tap,
             DumpHeader = DumpHeader,
             LogFile = () => Path.Combine(AppServices.Data.Logs, "last.log"),
-            Info = () => $"build: android {RuntimeReport.BuildRuntime ?? "?"}, {RuntimeReport.Runtime}\n{RuntimeReport.CodegenLine(RuntimeReport.BuildCodegen, RuntimeReport.CpuFeatures())}\naudio: {AudioSummary}\nrenderer: {_renderer?.DeviceName}\nsettings: CPU {(_settings.CpuBackend.Length > 0 ? _settings.CpuBackend : "auto")}, {_settings.ClockHz / 1_000_000} MHz, GPU profile {(_settings.GpuProfile.Length > 0 ? _settings.GpuProfile : "native")}, VSync {_settings.VSync}",
+            Info = () => $"build: android {RuntimeReport.BuildRuntime ?? "?"}, {RuntimeReport.Runtime}\n{RuntimeReport.CodegenLine(RuntimeReport.BuildCodegen, RuntimeReport.CpuFeatures())}\naudio: {AudioSummary}\nrenderer: {_renderer?.DeviceName}\nsettings: CPU {(_settings.CpuBackend.Length > 0 ? _settings.CpuBackend : "auto")}, {_settings.ClockHz / 1_000_000} MHz, GPU profile {(_settings.GpuProfile.Length > 0 ? _settings.GpuProfile : "native")}, VSync {_settings.VSync}\n{ArCardsMode.CaptureLine(ArCards)}",
             RunOptions = [$"--cpu-mhz={_settings.ClockHz / 1_000_000}"],
             // a phone has less memory and slower cores than a PC
             PreRollMaxBytes = 64L << 20,
@@ -347,6 +347,9 @@ public sealed partial class EmulationSession : IDisposable
         _emu.Host.Microphone = VitaSharp.Core.Host.MicrophoneSpec.Parse(prefs.Microphone).CreateSource(_ => microphone);
         // SceLibLocation: the "Localizacao" setting (off by default, the phone's location service, or a fixed position)
         _emu.Host.Location = VitaSharp.Core.Host.LocationSpec.Parse(prefs.Location).CreateSource(() => location);
+        // "Ativar cartas VR" (off by default; the game's choice wins over Ajustes): after the cameras and the motion
+        // sensors, as the desktop's Runner; off leaves them untouched and the game screen shows no cards button
+        ArCards = ArCardsMode.Install(_emu.Host, _settings, VitaSharp.Core.Host.ArCards.ArCardsOption.CardFolder(AppServices.Data.Root));
         // SceHid: the "Teclado e mouse Bluetooth" setting pairs the phone's keyboard and mouse with the Vita
         if (prefs.BluetoothKeyboardMouse)
         {
@@ -367,6 +370,9 @@ public sealed partial class EmulationSession : IDisposable
             }
         }
     }
+
+    /// <summary>"Ativar cartas VR" of this session (null = the option is off: no cards button, nothing changed).</summary>
+    public ArCardsMode? ArCards { get; private set; }
 
     /// <summary>Held while ad hoc is on (Android delivers multicast to the app only then).</summary>
     global::Android.Net.Wifi.WifiManager.MulticastLock? _multicastLock;

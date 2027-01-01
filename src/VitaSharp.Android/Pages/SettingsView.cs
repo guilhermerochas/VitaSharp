@@ -95,7 +95,11 @@ public sealed class SettingsView : Screen<SettingsState>
                         detail: Loc.Get("MCameraFrontDetail")),
                     Divider(),
                     Row(Loc.Get("CameraBack"), CameraSettings.Label(p.CameraBack), () => PickCamera(CameraFacing.Back),
-                        detail: Loc.Get("MCameraBackDetail"))
+                        detail: Loc.Get("MCameraBackDetail")),
+                    Divider(),
+                    // "Ativar cartas VR" for every game without its own choice; off by default (docs/ar-cards.md)
+                    ToggleRow(Loc.Get("ArCards"), p.ArCards, v => Change(x => x.ArCards = v),
+                        detail: Loc.Get("ArCardsGlobalDetail"))
                 ),
                 SectionTitle(Loc.Get("Microphone")),
                 Card(

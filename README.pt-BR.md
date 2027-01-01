@@ -1,4 +1,4 @@
-<!-- pair: README.md sha256=4bb5441b2889f15324a896a91ec6bee8aa259bd4b6fa3147183308e4e783d9db -->
+<!-- pair: README.md sha256=1091afd7dab47b0ff4f04b5ff28c1c164800d151e89b46b1ace2249c5f7aa0f0 -->
 <div align="center">
 
 [English](README.md) | **Português**
@@ -323,7 +323,7 @@ Android tem as mesmas opções, com os mesmos nomes.
 | Modelo | Configurações > Emulação | PS Vita portátil (padrão) ou PlayStation TV |
 | Teclado e mouse Bluetooth | Configurações > Emulação | Dá o teclado e o mouse do PC aos jogos e apps que os leem (navegador, chat) |
 | Ad hoc pela rede local | Configurações > Emulação | Multijogador local com outras instâncias do VitaSharp na mesma rede |
-| Ativar cartas VR | Configurações > Emulação; página do jogo | Desligada por padrão (nada muda). Ligada, a câmera traseira mostra uma mesa virtual com as suas cartas AR, vista de um Vita virtual que você move, e os sensores de movimento o seguem; coloque as cartas 1 a 6 como `1.png` ... `6.png` na pasta `ar-cards` da [pasta de dados](#onde-ficam-os-seus-dados); `B` ou `5` recentralizam ([Cartas VR](docs/ar-cards.pt-BR.md)) |
+| Ativar cartas VR | Configurações > Emulação; página do jogo (Android: Ajustes > Câmeras; página do jogo; ligada, um botão de cartas na tela do jogo desliga e liga o modo) | Desligada por padrão (nada muda). Ligada, a câmera traseira mostra uma mesa virtual com as suas cartas AR, vista de um Vita virtual que você move, e os sensores de movimento o seguem; coloque as cartas 1 a 6 como `1.png` ... `6.png` na pasta `ar-cards` da [pasta de dados](#onde-ficam-os-seus-dados); `B` ou `5` recentralizam ([Cartas VR](docs/ar-cards.pt-BR.md)) |
 | Microfone, Localização | Configurações > Áudio | O que o microfone do Vita ouve; uma posição fixa para apps que perguntam onde o Vita está |
 | Pré-gravação | Configurações > Avançado | Guarda os últimos segundos, para o **Gravar tudo** incluir o que aconteceu antes do `F8` |
 | Ativar Plugins do Kernel | Configurações > Avançado | Desligada por padrão (firmware puro); ligada, carrega os plugins do seu `config.txt` |

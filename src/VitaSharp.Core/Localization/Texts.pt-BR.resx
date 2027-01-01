@@ -120,6 +120,9 @@
   <data name="MCameraFrontDetail" xml:space="preserve">
     <value>O que a câmera frontal do Vita mostra: a câmera frontal do celular, uma imagem ou cinza. Vale ao iniciar um jogo</value>
   </data>
+  <data name="MArCardsDetail" xml:space="preserve">
+    <value>A câmera traseira e os sensores de movimento deste jogo vêm de uma mesa virtual com cartões (Ambiente AR virtual), vista por um Vita virtual que você gira com o celular. A tela do jogo ganha um botão de cartas que desliga e liga o modo. Desligado por padrão</value>
+  </data>
   <data name="MCameraBackDetail" xml:space="preserve">
     <value>O que a câmera traseira do Vita mostra: a câmera traseira do celular, uma imagem ou cinza. Vale ao iniciar um jogo</value>
   </data>

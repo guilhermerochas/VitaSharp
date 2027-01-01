@@ -120,6 +120,9 @@
   <data name="MCameraFrontDetail" xml:space="preserve">
     <value>What the Vita's front camera shows: the phone's front camera, a picture or grey. Applies when a game starts</value>
   </data>
+  <data name="MArCardsDetail" xml:space="preserve">
+    <value>This game's rear camera and motion sensors come from a virtual table with cards (Ambiente AR virtual), seen by a virtual Vita that you turn with the phone. The game screen gets a cards button that turns it off and on. Off by default</value>
+  </data>
   <data name="MCameraBackDetail" xml:space="preserve">
     <value>What the Vita's back camera shows: the phone's back camera, a picture or grey. Applies when a game starts</value>
   </data>

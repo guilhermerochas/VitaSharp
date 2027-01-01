@@ -31,7 +31,7 @@ public sealed class ArCardsMode : IMotionSource
     public bool Active => Switch.Enabled;
 
     /// <summary>The cards button is on the game screen only while the option is on (globally or for this game).</summary>
-    public static bool ButtonShown(EffectiveSettings settings) => false; // not wired on Android yet
+    public static bool ButtonShown(EffectiveSettings settings) => settings.ArCards;
 
     /// <summary>
     /// Applies the option to the session's host services, after its cameras and motion sensors are set (the desktop's
@@ -40,8 +40,17 @@ public sealed class ArCardsMode : IMotionSource
     /// </summary>
     public static ArCardsMode? Install(HostServices host, EffectiveSettings settings, string? cardFolder)
     {
-        VitaSharp.Core.Capture.CaptureContext.RearCameraInfo = null;
-        return null;
+        if (!ButtonShown(settings))
+        {
+            VitaSharp.Core.Capture.CaptureContext.RearCameraInfo = null;
+            return null;
+        }
+
+        IMotionSource? phone = host.Motion;
+        ArCardsSwitch cardsSwitch = ArCardsOption.Install(host, true, cardFolder);
+        var mode = new ArCardsMode(cardsSwitch, phone);
+        host.Motion = mode;
+        return mode;
     }
 
     /// <summary>The cards button: turns the mode off or on at once; returns the new state.</summary>

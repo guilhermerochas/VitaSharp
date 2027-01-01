@@ -1,4 +1,4 @@
-<!-- pair: ar-cards.pt-BR.md sha256=49b3b841f193eefab8ea5a7f9c2ea84937335d1259084eecbe80beb89e379c31 -->
+<!-- pair: ar-cards.pt-BR.md sha256=0f840bdf3610b46c31de1e03a5bb5c764f8779a3d953dd2399fea9da54e59140 -->
 # VR cards (Ambiente AR virtual)
 
 **English** | [Português](ar-cards.pt-BR.md)
@@ -16,12 +16,16 @@ their own settings, exactly as before. Turn it on only for the games that use AR
 
 | Where | Desktop | Android |
 | --- | --- | --- |
-| Every game | **Settings > Emulation > Enable VR cards** (next to the back camera) | **Settings > Emulation > Enable VR cards** (coming with the app's next update; the setting is already shared and off) |
-| One game | the game's page > **Enable VR cards** (default / on / off); or, while playing, `Tab` > **Enable VR cards in this game** (applies at once, saved as the game's choice) | the game's settings (coming with the app's next update) |
+| Every game | **Settings > Emulation > Enable VR cards** (next to the back camera) | **Settings > Cameras > Enable VR cards** |
+| One game | the game's page > **Enable VR cards** (default / on / off); or, while playing, `Tab` > **Enable VR cards in this game** (applies at once, saved as the game's choice) | the game's page > **Enable VR cards** (on / off; the game's choice wins over Settings, **Back to the Settings defaults** goes back to Settings) |
 | Command line | `--ar-cards=on` | - |
 
-On Android, with the option on, an on-screen button turns the VR mode on while you play (coming with the app's
-update).
+On Android, with the option on (in Settings or only for that game), the game screen gets a **cards button** (the card
+chip right of the pause chip, hidden and shown with it). The VR mode starts on; the button turns it off and on at
+once, without restarting the game (dimmed = off: the game sees the phone's own camera and sensors again). While it
+is on, turning the phone turns the virtual Vita (the phone's gyroscope, as a controller's gyroscope on the desktop).
+With the option off there is no button and nothing changes. A Record everything (F8) capture says which state it was
+in (`ar cards:` line of its report).
 
 ## Your cards: the card folder
 

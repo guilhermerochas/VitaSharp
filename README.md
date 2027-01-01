@@ -1,4 +1,4 @@
-<!-- pair: README.pt-BR.md sha256=78fe38857036426537c64a76b1c175fedbff0f43fbddb419ebcc5e332221ad85 -->
+<!-- pair: README.pt-BR.md sha256=ebd923bf23a05967518bec351f2860f70158ea003e991abf6020d48cf0e37bdb -->
 <div align="center">
 
 **English** | [Português](README.pt-BR.md)
@@ -323,7 +323,7 @@ the same options with the same names.
 | Model | Settings > Emulation | PS Vita handheld (default) or PlayStation TV |
 | Bluetooth keyboard and mouse | Settings > Emulation | Gives the PC keyboard and mouse to games and apps that read them (browser, chat) |
 | Ad hoc over the local network | Settings > Emulation | Local multiplayer with other VitaSharp instances on the same network |
-| Enable VR cards | Settings > Emulation; the game's page | Off by default (nothing changes). On, the back camera shows a virtual table with your AR cards, seen from a virtual Vita you move, and the motion sensors follow it; put the cards 1 to 6 as `1.png` ... `6.png` in the `ar-cards` folder of the [data folder](#where-your-data-lives); `B` or `5` re-centre ([VR cards](docs/ar-cards.md)) |
+| Enable VR cards | Settings > Emulation; the game's page (Android: Settings > Cameras; the game's page; with it on, a cards button on the game screen turns the mode off and on) | Off by default (nothing changes). On, the back camera shows a virtual table with your AR cards, seen from a virtual Vita you move, and the motion sensors follow it; put the cards 1 to 6 as `1.png` ... `6.png` in the `ar-cards` folder of the [data folder](#where-your-data-lives); `B` or `5` re-centre ([VR cards](docs/ar-cards.md)) |
 | Microphone, Location | Settings > Audio | What the Vita's microphone hears; a fixed position for apps that ask where the Vita is |
 | Pre-recording | Settings > Advanced | Keeps the last seconds, so **Record everything** includes what happened before `F8` |
 | Enable Kernel Plugins | Settings > Advanced | Off by default (pure firmware); on, loads the plugins of your `config.txt` |

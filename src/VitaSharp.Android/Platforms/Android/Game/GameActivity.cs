@@ -63,6 +63,8 @@ public sealed partial class GameActivity : Activity, ISurfaceHolderCallback, Inp
     // the pause chip over the top centre (the Vita's status bar): it hides while the screen is left alone
     TextView? _pauseChip;
     TextView? _controlsChip;
+    // "Ativar cartas VR": the cards button, on the screen only while the option is on (ArCardsMode)
+    TextView? _arCardsChip;
     readonly ChromeAutoHide _chrome = new(SystemClock.UptimeMillis());
     readonly OnScreenPad _pad = new();
     AndroidKeyboard? _keyboard;
@@ -386,6 +388,7 @@ public sealed partial class GameActivity : Activity, ISurfaceHolderCallback, Inp
         var ime = new AndroidImeDialog(this);
         _session.SetTextInput(ime, ime);
         _sensors?.Attach(_session);
+        UpdateArCardsChip();
         if (_surface != null)
             _session.SurfaceCreated(_surface);
         _fpsTimer = new System.Threading.Timer(_ => RunOnUiThread(UpdateFps), null, 1000, 1000);
@@ -859,6 +862,18 @@ public sealed partial class GameActivity : Activity, ISurfaceHolderCallback, Inp
             first = false;
         }
 
+        // the cards button, right of the group; hidden (Gone) unless "Ativar cartas VR" is on for this game
+        var arCardsChip = Chip("\U0001F0CF VR", 12);
+        _arCardsChip = arCardsChip;
+        arCardsChip.ContentDescription = Loc.Get("ArCards");
+        arCardsChip.Focusable = false;
+        arCardsChip.Visibility = ViewStates.Gone;
+        arCardsChip.Click += (_, _) => ToggleArCards();
+        bar.AddView(arCardsChip, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent)
+        {
+            LeftMargin = Dp(GameChromeLayout.GapDp),
+        });
+
         OnControlsVisibilityChanged();
         return bar;
     }
@@ -872,7 +887,8 @@ public sealed partial class GameActivity : Activity, ISurfaceHolderCallback, Inp
             return;
         }
 
-        bool onChip = IsOnView(chip, controls, x, y) || (_controlsChip is { } controlsChip && IsOnView(controlsChip, controls, x, y));
+        bool onChip = IsOnView(chip, controls, x, y) || (_controlsChip is { } controlsChip && IsOnView(controlsChip, controls, x, y))
+            || (_arCardsChip is { Visibility: not ViewStates.Gone } arCardsChip && IsOnView(arCardsChip, controls, x, y));
         _chrome.FingerDown(SystemClock.UptimeMillis(), onChip);
         UpdatePauseChip();
     }
@@ -903,11 +919,40 @@ public sealed partial class GameActivity : Activity, ISurfaceHolderCallback, Inp
         {
             controlsChip.Visibility = chip.Visibility;
         }
+        if (_arCardsChip is { } arCardsChip)
+        {
+            arCardsChip.Visibility = _session?.ArCards != null ? chip.Visibility : ViewStates.Gone;
+        }
         if (visible)
         {
             chip.RemoveCallbacks(UpdatePauseChip);
             chip.PostDelayed(UpdatePauseChip, Math.Max(1, _chrome.HidesAtMs - now));
         }
+    }
+
+    /// <summary>The cards button shows while the option is on; full colour while the virtual table is active.</summary>
+    void UpdateArCardsChip()
+    {
+        if (_arCardsChip is not { } arCardsChip)
+        {
+            return;
+        }
+
+        arCardsChip.Alpha = _session?.ArCards is { Active: false } ? 0.5f : 1f;
+        UpdatePauseChip();
+    }
+
+    /// <summary>The cards button: the virtual table on the rear camera and the motion sensors, off and on at once.</summary>
+    void ToggleArCards()
+    {
+        if (_session?.ArCards is not { } arCards)
+        {
+            return;
+        }
+
+        bool active = arCards.Toggle();
+        Log.Info($"AR cards: {(active ? "on" : "off")} (cards button)");
+        UpdateArCardsChip();
     }
 
     TextView Chip(string text, int sp)
