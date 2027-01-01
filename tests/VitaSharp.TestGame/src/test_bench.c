@@ -719,6 +719,68 @@ static void uniform_block_checks(void)
     gfx_offscreen_destroy(&g_blockTarget);
 }
 
+/* ---- texture descriptors of alternating materials: draws that switch between two textures (A, B, A, B, as a game's
+ * materials) show each texture, and a texture the CPU rewrites before the next scene shows its new contents in that
+ * scene, while the other one keeps its own (the emulator may keep the descriptor sets of both materials across
+ * scenes; the rewrite must still reach the draws that bind the kept set) */
+
+/* The pixel in the middle of the quad drawn at a column of the mesh's first row. */
+static uint32_t block_pixel(int column)
+{
+    float y = -0.95f + 0.1f;
+    int pixelY = (int)((1.0f - y) * 0.5f * BLOCK_TARGET_SIZE);
+    float x = -0.95f + QUAD_PITCH * (float)column + 0.1f;
+    int pixelX = (int)((x + 1.0f) * 0.5f * BLOCK_TARGET_SIZE);
+    return gfx_offscreen_pixel(&g_blockTarget, pixelX, pixelY);
+}
+
+static void fill_texture(int texture, uint32_t colour)
+{
+    uint32_t *data = g_texels + (size_t)texture * TEXTURE_SIZE * TEXTURE_SIZE;
+    for (int texel = 0; texel < TEXTURE_SIZE * TEXTURE_SIZE; texel++)
+    {
+        data[texel] = colour;
+    }
+}
+
+/* One scene of four draws on columns 0-3 alternating texture 0 and texture 1. */
+static void alternating_scene(void)
+{
+    SceGxmContext *context = gfx_context();
+    block_scene_begin();
+    for (int quad = 0; quad < 4; quad++)
+    {
+        gxm_result("sceGxmSetFragmentTexture", sceGxmSetFragmentTexture(context, 0, &g_textures[quad % 2]));
+        block_draw(quad, 0);
+    }
+    gfx_offscreen_end(&g_blockTarget);
+}
+
+static void alternating_texture_checks(void)
+{
+    if (g_config.textures < 2 || !gfx_offscreen_create(&g_blockTarget, BLOCK_TARGET_SIZE, BLOCK_TARGET_SIZE, false))
+    {
+        result_check(AREA, "texture_sets_alternating", false, "no target or fewer than 2 textures");
+        return;
+    }
+    set_palette_matrix(0, false);
+    fill_texture(0, RGBA(255, 0, 0, 255));
+    fill_texture(1, RGBA(0, 0, 255, 255));
+    alternating_scene();
+    uint32_t a0 = block_pixel(0), b0 = block_pixel(1), a1 = block_pixel(2), b1 = block_pixel(3);
+    result_check(AREA, "texture_sets_alternating", a0 == a1 && b0 == b1 && a0 != b0 && a0 != BLOCK_CHECK_CLEAR,
+                 "A %08X %08X, B %08X %08X", (unsigned int)a0, (unsigned int)a1, (unsigned int)b0, (unsigned int)b1);
+
+    /* the same scene again, with texture 0 rewritten by the CPU in between */
+    fill_texture(0, RGBA(0, 255, 0, 255));
+    alternating_scene();
+    uint32_t a2 = block_pixel(0), b2 = block_pixel(1), a3 = block_pixel(2), b3 = block_pixel(3);
+    result_check(AREA, "texture_sets_rewritten_between_scenes", a2 == a3 && a2 != a0 && a2 != b2 && b2 == b0 && b3 == b0,
+                 "A before %08X, after %08X %08X; B before %08X, after %08X %08X", (unsigned int)a0, (unsigned int)a2,
+                 (unsigned int)a3, (unsigned int)b0, (unsigned int)b2, (unsigned int)b3);
+    gfx_offscreen_destroy(&g_blockTarget);
+}
+
 static void free_resources(void)
 {
     if (g_offscreenMade)
@@ -774,6 +836,7 @@ void test_bench_run(void)
     log_line("VSTEST bench measured %d frames in %llu us", g_config.frames, (unsigned long long)elapsed);
     sceGxmFinish(gfx_context());
     uniform_block_checks();
+    alternating_texture_checks();
     release_lookups();
     int frames = g_config.frames > 0 ? g_config.frames : 1;
     result_add(AREA, "bench_frame_time", RESULT_SKIP, "measured: %.2f ms/frame (guest clock) over %d frames",

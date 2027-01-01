@@ -117,8 +117,12 @@ public sealed class VulkanRendererOptions
     /// (VulkanRenderer.TransferDefer.cs): null = VITASHARP_TRANSFER_DEFER, else on on Android only.</summary>
     public bool? TransferDefer;
     /// <summary>Texture descriptor sets kept across submits (VulkanRenderer.TexSetPersist.cs): null = VITASHARP_TEXSET_PERSIST,
-    /// else off.</summary>
+    /// else on on the phone (Android or the desktop's phone profile) unless the GPU is Qualcomm's
+    /// (Core/Gpu/GpuWorkerDefaults.TexSetPersist).</summary>
     public bool? TexSetPersist;
+    /// <summary>Whether the defaults that differ on the phone apply to this renderer: null = Android or the desktop's phone
+    /// profile (<see cref="GpuWorkerDefaults.Phone"/>); tests set it.</summary>
+    public bool? Phone;
     /// <summary>With <see cref="TexSetPersist"/>: sets in their pool; 0 = the default (tests of a full pool).</summary>
     public int KeptTexSets;
     /// <summary>
@@ -327,7 +331,6 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
         _options = options;
         // the PERF managed heap line counts the managed arrays of the renderer's caches
         ManagedHeapGrowth.RendererArrays = static () => (BcSoftware.CachedBytes, AstcTranscoder.CachedBytes);
-        _texSetPersist = options.TexSetPersist ?? Environment.GetEnvironmentVariable(EnvVars.TexSetPersist) == "1";
         _keptTexSetLimit = options.KeptTexSets > 0 ? options.KeptTexSets : KeptTexSetLimit;
         InitPassTime(options.PassTime, options.FirstPresent);
         _clipOption = options.ClipStats;
@@ -357,6 +360,10 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
         }
         options._handoff = null;
         _vk = _core.Vk;
+        // the phone's default needs the device's vendor (Core/Gpu/GpuWorkerDefaults.TexSetPersist)
+        _texSetPersist = options.TexSetPersist
+            ?? GpuWorkerDefaults.TexSetPersist(Environment.GetEnvironmentVariable(EnvVars.TexSetPersist), options.Phone ?? GpuWorkerDefaults.Phone, _core.Properties.VendorID);
+        Log.Info(KeptTexSetModeLine(_texSetPersist, options.TexSetPersist.HasValue || !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(EnvVars.TexSetPersist))));
         // the PSP compat core's GE draws on this device's second queue (or a device of its own when there is none),
         // made at its first batch (GeVulkanRasterizerDevice)
         GeVulkanRasterizerDevice.Offer(_core);

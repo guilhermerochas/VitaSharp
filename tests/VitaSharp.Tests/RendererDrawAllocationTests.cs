@@ -234,9 +234,11 @@ public sealed class RendererDrawAllocationTests(GuestMemoryFixture fx)
 
     /// <summary>The five cases above with the texture sets kept across submits (VITASHARP_TEXSET_PERSIST): a texture that
     /// changes replaces a view, so every kept set is written again. Its allocation from the kept pool made the closure
-    /// that destroys a full pool at the loop's entry, for every set: 80 bytes a frame here.</summary>
+    /// that destroys a full pool at the loop's entry, for every set: 80 bytes a frame here. "rewritten on the phone": the
+    /// rewritten texture with the phone's default (the kept sets on without the option).</summary>
     [SoftwareVulkanTheory]
     [InlineData("rewritten")]
+    [InlineData("rewritten on the phone")]
     [InlineData("plane")]
     [InlineData("inspected")]
     [InlineData("deferred")]
@@ -245,8 +247,9 @@ public sealed class RendererDrawAllocationTests(GuestMemoryFixture fx)
     {
         using var hold = new ManualResetEventSlim(false);
         bool inspect = textureCase is "inspected" or "deferred" or "held worker";
-        var options = new VulkanRendererOptions { VSync = false, AsyncShaders = false, AsyncPipelines = false, InspectTextures = inspect, TexSetPersist = true };
-        TextureUnderTest? plane = textureCase == "rewritten" ? null : new TextureUnderTest(0x00005000u, 16, true, ContentCacheBudget: 1);
+        bool phoneDefault = textureCase == "rewritten on the phone";
+        var options = new VulkanRendererOptions { VSync = false, AsyncShaders = false, AsyncPipelines = false, InspectTextures = inspect, TexSetPersist = phoneDefault ? null : true, Phone = phoneDefault ? true : null };
+        TextureUnderTest? plane = textureCase is "rewritten" or "rewritten on the phone" ? null : new TextureUnderTest(0x00005000u, 16, true, ContentCacheBudget: 1);
         int frames = textureCase == "held worker" ? 80 : MeasuredFrames;
         long hits = 0;
         long allocated = MeasureSteadyFrames(options, rewriteTexture: true,
@@ -254,6 +257,7 @@ public sealed class RendererDrawAllocationTests(GuestMemoryFixture fx)
             {
                 hold.Set();
                 hits = renderer.KeptTexSetHits;
+                Assert.True(renderer.KeepsTextureSets, "the renderer does not keep its texture sets");
                 Assert.True(renderer.TexturesHashed - before.TexturesHashed >= frames, $"the texture was hashed {renderer.TexturesHashed - before.TexturesHashed} times in {frames} frames");
             },
             plane,

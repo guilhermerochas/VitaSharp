@@ -26,6 +26,21 @@ public static class GpuWorkerDefaults
     /// <summary>A held scene copies only the pages written since an earlier copy; elsewhere every range whole.</summary>
     public static bool HeldPages(bool phone) => phone;
 
+    /// <summary><see cref="EnvVars.TexSetPersist"/>: texture descriptor sets kept across submits. Set, 1 is on and any
+    /// other value off; unset, on on the phone unless its GPU is Qualcomm's (<paramref name="vendorId"/>, VkPhysicalDeviceProperties):
+    /// measured on the Mali only (FIFA 13: 456 sets and 1428 descriptor writes a frame for 663 draws without it), the
+    /// Adreno and the desktop keep the sets of the frame's pool.</summary>
+    public static bool TexSetPersist(string? value, bool phone, uint vendorId)
+    {
+        string text = value?.Trim() ?? "";
+        if (text.Length > 0)
+        {
+            return text == "1";
+        }
+
+        return phone && vendorId != GpuQuirkTable.VendorQualcomm && text == "1"; // the old default: off unset (test: commit)
+    }
+
     /// <summary><see cref="EnvVars.UploadRingMb"/>: the upload ring of each command-buffer slot in MB, 8-64.</summary>
     public static int UploadRingMb(string? value, bool android)
     {

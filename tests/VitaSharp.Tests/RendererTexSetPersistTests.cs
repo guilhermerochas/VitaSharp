@@ -31,11 +31,13 @@ public sealed class RendererTexSetPersistTests(GuestMemoryFixture fx)
         /// <summary>The render targets of the surfaces smaller than the workload's.</summary>
         private readonly Dictionary<uint, uint> _smallTargets = [];
 
-        public Screen(GuestMemoryFixture fixture, string tag, bool persist, int keptSets = 0)
+        /// <param name="persist">The kept sets on or off; null = the renderer's default for <paramref name="phone"/>.</param>
+        /// <param name="phone">Whether the renderer takes the phone's defaults; null = this process's.</param>
+        public Screen(GuestMemoryFixture fixture, string tag, bool? persist, int keptSets = 0, bool? phone = null)
         {
             _driver = SoftwareVulkan.Use();
             _harness = new HleHarness(fixture, tag);
-            Renderer = new VulkanRenderer(new VulkanRendererOptions { VSync = false, AsyncShaders = false, AsyncPipelines = false, TexSetPersist = persist, KeptTexSets = keptSets });
+            Renderer = new VulkanRenderer(new VulkanRendererOptions { VSync = false, AsyncShaders = false, AsyncPipelines = false, TexSetPersist = persist, KeptTexSets = keptSets, Phone = phone });
             _harness.Emu.Gpu.Backend = Renderer;
             _gxm = _harness.Module<Gxm>();
             _workload = new RendererTextureTests.Workload(_harness);
@@ -124,7 +126,14 @@ public sealed class RendererTexSetPersistTests(GuestMemoryFixture fx)
         /// <summary>The output surface's middle pixel after a frame that drew <paramref name="texture"/> over it.</summary>
         public uint Shown(uint texture)
         {
-            Frame(texture);
+            return ShownAfter(texture);
+        }
+
+        /// <summary>The output surface's middle pixel after a frame that drew each of <paramref name="textures"/> over it
+        /// in turn (the last one shows).</summary>
+        public uint ShownAfter(params ReadOnlySpan<uint> textures)
+        {
+            Frame(textures);
             return GuestMemory.R32(_workload.Data + (H / 2 * W + W / 2) * 4);
         }
 
@@ -178,6 +187,81 @@ public sealed class RendererTexSetPersistTests(GuestMemoryFixture fx)
         }
 
         Assert.Equal(persist, screen.Renderer.KeptTexSetHits > 0);
+    }
+
+    /// <summary>Draws that alternate two materials (A, B, A, B: FIFA 13 binds ~660 draws a frame from a few dozen
+    /// materials) on the phone, where the kept sets are the default: each material's set is written once in the first frame
+    /// and bound again from then on, and a texture rewritten before the next frame shows its new contents. Without the
+    /// kept sets every draw wrote a set (the stage's set is compared only with the last one): 456 sets and 1428 descriptor
+    /// writes a frame in the match. The desktop keeps the frame's pool (one set per draw here).</summary>
+    [SoftwareVulkanTheory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void AlternatingMaterialsWriteEachSetOnceOnThePhone(bool phone)
+    {
+        const int Draws = 8;
+        using var screen = new Screen(fx, "texset-alternate", persist: null, phone: phone);
+        uint dataA = screen.Memory(16 * 16), dataB = screen.Memory(16 * 16);
+        Fill(dataA, 16 * 16, Red);
+        Fill(dataB, 16 * 16, Blue);
+        uint textureA = screen.Texture(dataA, 16, 16), textureB = screen.Texture(dataB, 16, 16);
+        uint[] alternating = new uint[Draws];
+        for (int i = 0; i < Draws; i++)
+        {
+            alternating[i] = i % 2 == 0 ? textureA : textureB;
+        }
+
+        Assert.Equal(phone, screen.Renderer.KeepsTextureSets);
+        long before = screen.Renderer.TextureSetsWritten;
+        screen.Frame(alternating);
+        long firstFrame = screen.Renderer.TextureSetsWritten - before;
+        before = screen.Renderer.TextureSetsWritten;
+        screen.Frame(alternating);
+        long secondFrame = screen.Renderer.TextureSetsWritten - before;
+        if (phone)
+        {
+            Assert.True(firstFrame == 2 && secondFrame == 0, $"{Draws} draws of materials A, B, A, B...: {firstFrame} texture sets written in the first frame (2 expected), {secondFrame} in the second (0 expected)");
+        }
+        else
+        {
+            Assert.True(firstFrame == Draws && secondFrame == Draws, $"desktop: {firstFrame} and {secondFrame} texture sets written for {Draws} alternating draws a frame ({Draws} expected: the path without kept sets)");
+        }
+
+        // A rewritten by the CPU before the next frame: its draws show the new contents, B's keep theirs
+        Fill(dataA, 16 * 16, Green);
+        AssertShows(Green, screen.ShownAfter(textureB, textureA, textureB, textureA), "A rewritten, drawn after B");
+        AssertShows(Blue, screen.ShownAfter(textureA, textureB, textureA, textureB), "B drawn after the rewritten A");
+        Assert.Contains("texture sets written", screen.Renderer.Report());
+        Assert.Contains($"(kept sets {(phone ? "on" : "off")})", screen.Renderer.Report());
+    }
+
+    /// <summary>The default of the kept sets: on on the phone (Android or the desktop's phone profile) except on a
+    /// Qualcomm GPU, off on the desktop; VITASHARP_TEXSET_PERSIST set wins (1 on, any other value off: env.txt =0 turns
+    /// it off on the phone).</summary>
+    [Theory]
+    [InlineData(null, true, GpuQuirkTable.VendorArm, true)]
+    [InlineData("", true, GpuQuirkTable.VendorArm, true)]
+    [InlineData(" ", true, GpuQuirkTable.VendorMesa, true)]
+    [InlineData(null, true, GpuQuirkTable.VendorQualcomm, false)]
+    [InlineData(null, false, GpuQuirkTable.VendorArm, false)]
+    [InlineData(null, false, GpuQuirkTable.VendorNvidia, false)]
+    [InlineData("0", true, GpuQuirkTable.VendorArm, false)]
+    [InlineData("off", true, GpuQuirkTable.VendorArm, false)]
+    [InlineData("1", false, GpuQuirkTable.VendorNvidia, true)]
+    [InlineData("1", true, GpuQuirkTable.VendorQualcomm, true)]
+    public void KeptSetsAreOnByDefaultOnlyOnThePhone(string? value, bool phone, uint vendorId, bool expected)
+    {
+        Assert.Equal(expected, GpuWorkerDefaults.TexSetPersist(value, phone, vendorId));
+    }
+
+    /// <summary>The log line (F8) says which mode the renderer took and why.</summary>
+    [Fact]
+    public void TheLogSaysWhetherTheSetsAreKept()
+    {
+        Assert.Equal("Texture descriptor sets kept across submits: on (default: on on the phone, except on a Qualcomm GPU)", VulkanRenderer.KeptTexSetModeLine(kept: true, asked: false));
+        Assert.Equal("Texture descriptor sets kept across submits: off (VITASHARP_TEXSET_PERSIST/option)", VulkanRenderer.KeptTexSetModeLine(kept: false, asked: true));
+        Assert.Equal("; texture sets written 456.0/frame (kept sets off)", VulkanRenderer.TextureSetsWrittenReport(4560, 10, kept: false));
+        Assert.Equal("; texture sets written 2.5/frame (kept sets on)", VulkanRenderer.TextureSetsWrittenReport(5, 2, kept: true));
     }
 
     /// <summary>A scene renders into the memory of a texture that was sampled from guest memory earlier in the same frame:

@@ -246,6 +246,7 @@ public sealed unsafe partial class VulkanRenderer
         sb.Append($"; indices rewritten for a zero vertex offset in {_statIndexRewrites} draws");
         sb.Append(RangeCacheReport());
         sb.Append(TexSetReuseReport());
+        sb.Append(TextureSetsWrittenReport(_statTexSetsWritten, wf, _texSetPersist));
         sb.Append(KeptTexSetReport());
         sb.Append(BlockedCallersReport());
         sb.Append(PresentCallReport());

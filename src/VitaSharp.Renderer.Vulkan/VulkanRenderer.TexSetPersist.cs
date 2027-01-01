@@ -102,6 +102,29 @@ public sealed unsafe partial class VulkanRenderer
 
     internal long KeptTexSetHits => _statKeptHits;
 
+    /// <summary>Texture descriptor sets written (kept or from a frame's pool), since the renderer started (tests).</summary>
+    internal long TextureSetsWritten => _statTexSetsWritten;
+
+    /// <summary>Whether the texture sets are kept (<see cref="_texSetPersist"/>) when this renderer runs Execute (tests).</summary>
+    internal bool KeepsTextureSets => _texSetPersist;
+
+    private long _statTexSetsWritten;
+
+    /// <summary>The log line (F8) of the mode the renderer took: kept or not, and whether by the phone's default or by the
+    /// option/VITASHARP_TEXSET_PERSIST.</summary>
+    internal static string KeptTexSetModeLine(bool kept, bool asked)
+    {
+        string source = asked ? "VITASHARP_TEXSET_PERSIST/option" : "default: on on the phone, except on a Qualcomm GPU";
+        return $"Texture descriptor sets kept across submits: {(kept ? "on" : "off")} ({source})";
+    }
+
+    /// <summary>The renderer's PERF line (F8), kept sets on or off: texture descriptor sets written per frame (FIFA 13's
+    /// match wrote 456 a frame without the kept sets).</summary>
+    internal static string TextureSetsWrittenReport(long written, double frames, bool kept)
+    {
+        return FormattableString.Invariant($"; texture sets written {written / Math.Max(1.0, frames):F1}/frame (kept sets {(kept ? "on" : "off")})");
+    }
+
     /// <summary>After resolving one unit of a stage: what it gave, or that the stage cannot be kept.</summary>
     private void NoteKeptUnit(int unit, in DescriptorImageInfo info, ImageView view)
     {

@@ -467,6 +467,7 @@ public sealed unsafe partial class VulkanRenderer
         if (n > 0)
         {
             _vk.UpdateDescriptorSets(_dev, n, writes, 0, null);
+            _statTexSetsWritten++;
         }
 
         ProfMark(ProfPhase.TexAlloc);
