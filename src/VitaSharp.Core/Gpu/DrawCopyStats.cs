@@ -13,14 +13,19 @@ namespace VitaSharp.Core.Gpu;
 /// </summary>
 public static class DrawCopyStats
 {
-    /// <summary>The uniform copies' paths: <see cref="Copied"/> and the others are indexed by them.</summary>
-    public const int HeldKick = 0, Worker = 1;
+    /// <summary>The uniform copies' paths: <see cref="Copied"/> and the others are indexed by them. HeldWorker: the
+    /// chunks of a held scene's kick the GPU worker copied while it waited (<see cref="HeldKickShare"/>).</summary>
+    public const int HeldKick = 0, Worker = 1, HeldWorker = 2;
 
     internal const int WorkerSample = 8;
 
     /// <summary>Uniform bytes by path: copied from guest memory, zeroed after a shorter copy, read from the block of an
     /// earlier draw instead.</summary>
-    public static readonly long[] Copied = new long[2], Zeroed = new long[2], Reused = new long[2], UniformTicks = new long[2];
+    public static readonly long[] Copied = new long[3], Zeroed = new long[3], Reused = new long[3], UniformTicks = new long[3];
+
+    /// <summary>Held scenes' kicks: Stopwatch ticks from the hold's lock taken to the copies done (the kick's wall time,
+    /// both paths), and of the shared kicks (<see cref="HeldKickShare"/>) the chunks and the ones the worker copied.</summary>
+    public static long HeldKickTicks, HeldChunks, HeldWorkerChunks;
 
     /// <summary>Game threads, at a scene's end: scenes, kicks of held scenes, and Stopwatch ticks of the whole scene end,
     /// of waiting for the hold's lock, of finding the geometry ranges (index scan) and copying them, and of the
@@ -70,6 +75,7 @@ public static class DrawCopyStats
     private static readonly object s_windowLock = new();
     private static long[] s_last = new long[16];
     private static long s_lastFrames;
+    private static long[] s_lastHeld = new long[4];
 
     private static long[] Read() =>
     [
@@ -85,11 +91,23 @@ public static class DrawCopyStats
         {
             long[] now = Read();
             long window = frames - s_lastFrames;
-            string line = Format(now, s_last, window) + MissingSplitsText(Interlocked.Read(ref MissingSplits));
+            long[] held = [HeldKickTicks, HeldChunks, HeldWorkerChunks, Copied[HeldWorker]];
+            string line = Format(now, s_last, window) + HeldKickText(held, s_lastHeld, window) + MissingSplitsText(Interlocked.Read(ref MissingSplits));
             s_last = now;
+            s_lastHeld = held;
             s_lastFrames = frames;
             return line;
         }
+    }
+
+    /// <summary>The held kicks' part: <paramref name="now"/> and <paramref name="last"/> hold the kick ticks, the shared
+    /// kicks' chunks, the worker's chunks and the worker's uniform bytes.</summary>
+    internal static string HeldKickText(long[] now, long[] last, long frames)
+    {
+        double n = Math.Max(frames, 1);
+        double wallMs = (now[0] - last[0]) * 1000.0 / Stopwatch.Frequency / n;
+        double workerKb = (now[3] - last[3]) / 1024.0 / n;
+        return $"; held kick: {now[2] - last[2]} of {now[1] - last[1]} chunks by the worker ({workerKb:F0} KB a frame), kick wall {wallMs:F3} ms";
     }
 
     internal static string MissingSplitsText(long stages) => $"; large uniform buffers left without data since the start: {stages} (0 expected)";

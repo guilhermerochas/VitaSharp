@@ -1480,7 +1480,7 @@ public sealed partial class Gxm : HleModule
     /// screen's corner and parts of the keyboard were missing). Under the hold's lock, so the worker runs none of them
     /// meanwhile.
     /// </summary>
-    void SnapshotHeldDraws(SceneGate gate)
+    internal void SnapshotHeldDraws(SceneGate gate)
     {
         if (gate.HeldDraws is not { } draws)
         {
@@ -1501,6 +1501,7 @@ public sealed partial class Gxm : HleModule
                     CopyHeldUniforms(draws);
                     Interlocked.Add(ref DrawCopyStats.UniformTicks[DrawCopyStats.HeldKick], System.Diagnostics.Stopwatch.GetTimestamp() - start);
                     GeometrySnapshot.Take(draws);
+                    Interlocked.Add(ref DrawCopyStats.HeldKickTicks, System.Diagnostics.Stopwatch.GetTimestamp() - start);
                 }
             }
         }

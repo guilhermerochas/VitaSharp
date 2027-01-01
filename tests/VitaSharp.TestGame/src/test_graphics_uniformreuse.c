@@ -13,6 +13,15 @@
  *   uniform_reuse_same           B again, nothing changes: the same colour
  *   uniform_reuse_back           buffer 0 is A again: the first colour
  *
+ * Then a scene held behind the display (into the buffer it shows) draws HELD_DRAWS rectangles, each with a buffer 0 of
+ * its own holding green, as FIFA 13's match draws ~600 models in a scene kicked before the display released its buffer.
+ * Every buffer is rewritten to red right after the kick (sceGxmEndScene), before the flip: the scene must draw what the
+ * buffers held at its kick. VitaSharp copies such a scene's buffers at the kick, and may share the copies between the
+ * game's thread and the GPU worker waiting for the display (VITASHARP_GXM_HELD_SHARE=1); the first, a middle and the last
+ * rectangle are read (different chunks of 32 draws):
+ *   held_kick_many_draws_shared        every rectangle green
+ *   held_kick_many_draws_shared_last   the last rectangle green too
+ *
  * These results were not confirmed on a Vita yet.
  */
 #include <string.h>
@@ -41,6 +50,11 @@
 #define GXP_PARAM_TYPE_F32 0u
 #define GXP_CATEGORY_UNIFORM_BUFFER 4u
 #define CHECK_COUNT 4
+/* held_kick_many_draws_shared: draws of the held scene, 4x8-pixel rectangles in rows of 32 inside a 128x32 band */
+#define HELD_DRAWS 96
+#define HELD_COLUMNS 32
+#define HELD_WIDTH 4
+#define HELD_HEIGHT 8
 
 static uint8_t g_program[PROGRAM_BYTES] __attribute__((aligned(16)));
 static SceGxmFragmentProgram *g_fragment;
@@ -118,6 +132,75 @@ static void run_checks(Offscreen *target, uint8_t *memory, const char *const *ch
     }
 }
 
+/* The pixel of held draw `index`'s rectangle on the front buffer. */
+static uint32_t held_pixel(const volatile uint32_t *front, int index)
+{
+    int x = (index % HELD_COLUMNS) * HELD_WIDTH + HELD_WIDTH / 2;
+    int y = (index / HELD_COLUMNS) * HELD_HEIGHT + HELD_HEIGHT / 2;
+    return front[y * DISPLAY_STRIDE + x];
+}
+
+static void run_held_checks(void)
+{
+    const uint32_t green = RGBA(0, 255, 0, 255);
+    SceUID uid = -1;
+    uint8_t *memory = (uint8_t *)gfx_alloc_gpu((HELD_DRAWS + 2) * BUFFER_BYTES, false, &uid);
+    if (memory == NULL)
+    {
+        result_check(AREA, "held_kick_many_draws_shared", false, "cannot allocate the buffers");
+        result_check(AREA, "held_kick_many_draws_shared_last", false, "cannot allocate the buffers");
+        return;
+    }
+    memset(memory, 0, (HELD_DRAWS + 2) * BUFFER_BYTES);
+    for (int index = 0; index < HELD_DRAWS; index++)
+    {
+        write32(memory + index * BUFFER_BYTES, 8, green);
+    }
+
+    /* a frame on the display: the next scene goes into the buffer it shows */
+    gfx_frame_begin(RGBA(0, 0, 0, 255));
+    gfx_frame_end();
+    const volatile uint32_t *front = gfx_front_pixels();
+    gfx_front_scene_begin();
+    sceGxmSetRegionClip(gfx_context(), SCE_GXM_REGION_CLIP_OUTSIDE, 0, 0, HELD_COLUMNS * HELD_WIDTH - 1,
+                        (HELD_DRAWS / HELD_COLUMNS) * HELD_HEIGHT - 1);
+    gfx_clear(RGBA(0, 0, 0, 255));
+    gfx_set_blend(BLEND_NONE);
+    sceGxmSetFragmentUniformBuffer(gfx_context(), 1, memory + HELD_DRAWS * BUFFER_BYTES);
+    sceGxmSetFragmentUniformBuffer(gfx_context(), 2, memory + (HELD_DRAWS + 1) * BUFFER_BYTES);
+    for (int index = 0; index < HELD_DRAWS; index++)
+    {
+        sceGxmSetFragmentUniformBuffer(gfx_context(), 0, memory + index * BUFFER_BYTES);
+        gfx_draw_rect_with(g_fragment, (float)((index % HELD_COLUMNS) * HELD_WIDTH),
+                           (float)((index / HELD_COLUMNS) * HELD_HEIGHT), HELD_WIDTH, HELD_HEIGHT);
+    }
+    gfx_front_scene_end();
+    /* right after the kick: the next frame's contents */
+    for (int index = 0; index < HELD_DRAWS; index++)
+    {
+        write32(memory + index * BUFFER_BYTES, 8, RGBA(255, 0, 0, 255));
+    }
+    gfx_flip_away();
+
+    int wrong = 0;
+    int firstWrong = -1;
+    for (int index = 0; index < HELD_DRAWS - 1; index++)
+    {
+        if (held_pixel(front, index) != green)
+        {
+            wrong++;
+            firstWrong = firstWrong < 0 ? index : firstWrong;
+        }
+    }
+    result_check(AREA, "held_kick_many_draws_shared", wrong == 0, "%d of %d rectangles not green, first %d: %08X",
+                 wrong, HELD_DRAWS - 1, firstWrong,
+                 firstWrong < 0 ? (unsigned int)green : (unsigned int)held_pixel(front, firstWrong));
+    uint32_t last = held_pixel(front, HELD_DRAWS - 1);
+    result_check(AREA, "held_kick_many_draws_shared_last", last == green, "%08X want %08X", (unsigned int)last,
+                 (unsigned int)green);
+    gfx_free_gpu(uid, memory);
+}
+
 void test_graphics_uniformreuse_run(void)
 {
     static const char *const CHECKS[CHECK_COUNT] = {"uniform_reuse_first", "uniform_reuse_second",
@@ -129,6 +212,7 @@ void test_graphics_uniformreuse_run(void)
     if (created && memory != NULL && build_program())
     {
         run_checks(&target, memory, CHECKS);
+        run_held_checks();
     }
     else
     {
@@ -137,6 +221,8 @@ void test_graphics_uniformreuse_run(void)
             result_check(AREA, CHECKS[index], false, "target %d buffers %d program %d", created, memory != NULL,
                          g_fragment != NULL);
         }
+        result_check(AREA, "held_kick_many_draws_shared", false, "no program");
+        result_check(AREA, "held_kick_many_draws_shared_last", false, "no program");
     }
     if (memory != NULL)
     {

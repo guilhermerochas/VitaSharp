@@ -682,6 +682,10 @@ public static class EnvVars
     /// copy arrays above 8 MB dropped when their draws ran. Default: each free snapshot keeps its copy array and a kick
     /// takes the one that fits best (no new array once the pool holds the largest scenes in flight).</summary>
     public const string GxmPool = "VITASHARP_GXM_POOL";
+    /// <summary>=1: the uniform copies of a held scene's kick are shared with the GPU worker when it is waiting in the
+    /// queue (Gpu/HeldKickShare: chunks of 32 draws; the kick still returns only once every chunk is copied). Default:
+    /// off (the game's thread copies everything). The log's PERF draw copies line says how many chunks the worker took.</summary>
+    public const string GxmHeldShare = "VITASHARP_GXM_HELD_SHARE";
     /// <summary>=1: the lowest and highest index that the kick of a held scene finds for each draw go with the draw, and the
     /// GPU worker does not read its indices again, unless their pages may have been written around the kick
     /// (Gpu/GeometrySnapshot.IndexRange.cs; needs the copy of written pages only, which the phone has). Default: on on the

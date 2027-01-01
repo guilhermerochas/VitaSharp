@@ -241,6 +241,9 @@ public sealed partial class GpuQueue : IDisposable
 
     /// <summary>Experiment hook (VITASHARP_UB_LATE): runs on the worker before a draw executes.</summary>
     public static Action<DrawCommand>? LateUniformCopy;
+
+    /// <summary>The uniform copies of a held scene's kick this queue's worker shares while it waits (<see cref="Gpu.HeldKickShare"/>).</summary>
+    internal HeldKickShare HeldKickShare { get; } = new();
     /// <summary>
     /// Set by the backend once a program stored to memory (it keeps such ranges in its mirror): from then on the guest
     /// takes a dirty-page sweep when it ends a scene (<see cref="SceneGate.SweepEpoch"/>), so the worker can tell the
@@ -1591,6 +1594,7 @@ public sealed partial class GpuQueue : IDisposable
         long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
         object what = subject ?? (object)SyncPointSubject;
         BeginWorkerWait(what, t0);
+        HeldKickShare.WorkerWaitsOn(monitor);
         try
         {
             if (WorkerWaitLoop(done, monitor, timeoutMs, ref waited))
@@ -1604,6 +1608,7 @@ public sealed partial class GpuQueue : IDisposable
         }
         finally
         {
+            HeldKickShare.WorkerWaitsOn(null);
             EndWorkerWait();
         }
     }
