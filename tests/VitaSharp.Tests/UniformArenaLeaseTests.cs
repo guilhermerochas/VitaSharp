@@ -88,7 +88,7 @@ public sealed class UniformArenaLeaseTests
     {
         const int Rounds = 400, PerRound = 48;
         UniformArena.EndLease();
-        var sync = new object();
+        object sync = new();
         var held = new List<Held>();
         var handed = new Held[PerRound];
         var next = new Held[PerRound];

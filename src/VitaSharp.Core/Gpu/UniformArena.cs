@@ -414,6 +414,7 @@ public static class UniformArena
     /// <see cref="RentLeased"/>, <see cref="EndLease"/>).</summary>
     public static long RentLocks => Volatile.Read(ref s_rentLocks);
     private static long s_rentLocks;
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Style", "IDE1006", Justification = "[ThreadStatic]: t_camelCase; .editorconfig cannot select the attribute")]
     [ThreadStatic]
     private static long t_rentLocks;
 
@@ -461,6 +462,7 @@ public static class UniformArena
         public int Next, End, Tickets, AttachGeneration, Generation;
     }
 
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Style", "IDE1006", Justification = "[ThreadStatic]: t_camelCase; .editorconfig cannot select the attribute")]
     [ThreadStatic]
     private static Lease? t_lease;
 
