@@ -115,7 +115,6 @@ VitaSharp.Tests.HleStatusReportTests 1.6
 VitaSharp.Tests.HttpsSystemRootsTests 11.8
 VitaSharp.Tests.I2cKernelTests 1.3
 VitaSharp.Tests.IdStorageKernelTests 2.4
-VitaSharp.Tests.IndexRangeMemoTests 2.1
 VitaSharp.Tests.InputWaitDetectorTests 1.6
 VitaSharp.Tests.InvalidTextureReadTests 2.9
 VitaSharp.Tests.IoHitchLedgerTests 1.6
