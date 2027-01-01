@@ -500,6 +500,9 @@ third_party/ffmpeg-static/
 # libadrenotools for Android: sources and arm64 build (build/build-android-adrenotools.ps1 or .sh)
 third_party/android-adrenotools/
 
+# the standalone segments GC for the Android clrgc GC variant (build/build-android-clrgc.ps1 or .sh)
+third_party/android-clrgc/
+
 # Avalonia build task cache (created by Linux/macOS builds)
 .avalonia-build-tasks/
 

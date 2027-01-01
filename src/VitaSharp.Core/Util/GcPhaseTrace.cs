@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Diagnostics.Tracing;
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using System.Text;
 
 namespace VitaSharp.Core.Util;
@@ -22,6 +23,10 @@ namespace VitaSharp.Core.Util;
 /// built with EventSourceSupport (VitaSharp.Android.csproj); without it the line says no event came.
 /// The listener's path keeps its state in a fixed array of structs: it allocates nothing of its own, apart from the
 /// one small /proc read per GC for the core on Linux and Android.
+/// The listener runs in every session (<see cref="StartupLines"/>): the PERF gc window line always carries the young
+/// GCs' card scan and the time after the marking (<see cref="WindowPhases"/>; the phone's FIFA pauses are those two,
+/// 7-18 and 10-25 ms, and without the trace the log could not tell them apart); the full PERF gc phases line only with
+/// <see cref="EnvVars.GcTrace"/>=1.
 /// </summary>
 public static class GcPhaseTrace
 {
@@ -36,6 +41,7 @@ public static class GcPhaseTrace
     private static readonly Aggregator s_aggregator = new(1024, HostThreadPlacement.Core);
     private static Listener? s_listener;
     private static long s_windowStart;
+    private static volatile bool s_fullLine;
 
     /// <summary>GCs traced since the start.</summary>
     public static int Traced => s_aggregator.Traced;
@@ -43,15 +49,24 @@ public static class GcPhaseTrace
     /// <summary>Whether <see cref="EnvVars.GcTrace"/> asks for the trace.</summary>
     public static bool Requested => Environment.GetEnvironmentVariable(EnvVars.GcTrace) == "1";
 
-    /// <summary>Starts the trace when <see cref="EnvVars.GcTrace"/>=1 (or <paramref name="force"/>); once per
-    /// process. Whether it runs.</summary>
+    /// <summary>Starts the trace with its PERF gc phases line when <see cref="EnvVars.GcTrace"/>=1 (or
+    /// <paramref name="force"/>); once per process. Whether that line runs.</summary>
     public static bool Start(bool force = false)
     {
         if (!force && !Requested)
         {
-            return s_listener != null;
+            return s_fullLine;
         }
 
+        s_fullLine = true;
+        Listen();
+        return true;
+    }
+
+    /// <summary>Starts the listener without the PERF gc phases line: the young GCs' phases for the PERF gc window
+    /// line (<see cref="WindowPhases"/>). Once per process.</summary>
+    public static void Listen()
+    {
         lock (s_gate)
         {
             if (s_listener == null)
@@ -60,8 +75,6 @@ public static class GcPhaseTrace
                 s_listener = new Listener(s_aggregator);
             }
         }
-
-        return true;
     }
 
     /// <summary>The start of the log: the GC's configuration (GC.GetConfigurationVariables: gen0 budget, concurrent,
@@ -69,14 +82,17 @@ public static class GcPhaseTrace
     public static IEnumerable<string> StartupLines()
     {
         bool on = Start();
+        Listen();
         var config = new List<string>();
-        foreach (KeyValuePair<string, object> pair in GC.GetConfigurationVariables())
+        IReadOnlyDictionary<string, object> variables = GC.GetConfigurationVariables();
+        foreach (KeyValuePair<string, object> pair in variables)
         {
             config.Add(pair.Key + "=" + Convert.ToString(pair.Value, CultureInfo.InvariantCulture));
         }
 
         config.Sort(StringComparer.Ordinal);
         yield return "GC config: " + string.Join(", ", config);
+        yield return Effective(variables, RuntimeFeature.IsDynamicCodeSupported);
         yield return AllocSamples.Start()
             ? $"PERF allocation samples: on ({EnvVars.AllocSamples}): the PERF allocators line names the threads and types that allocate"
             : $"PERF allocation samples: off ({EnvVars.AllocSamples}=1 turns it on)";
@@ -85,10 +101,68 @@ public static class GcPhaseTrace
             : $"PERF gc phases: off ({EnvVars.GcTrace}=1 turns it on)";
     }
 
-    /// <summary>The line since the previous call; null while the trace is off.</summary>
+    /// <summary>The effective GC (pure, unit-tested) from <see cref="GC.GetConfigurationVariables"/>: which GC runs
+    /// (the runtime's own, or the standalone library GCName/GCPath names: the Android clrgc variant), server or
+    /// workstation with its heap count, concurrent, the heap layout (regions: GCRegionRange set by the GC; a segments GC
+    /// leaves it 0) and the write barrier's card marking (Native AOT: by the ephemeral range only; with regions that
+    /// range is the whole heap after every GC, so every reference store dirties a card).</summary>
+    internal static string Effective(IReadOnlyDictionary<string, object> variables, bool jit)
+    {
+        string name = Text(variables, "GCName");
+        string path = Text(variables, "GCPath");
+        string gc = path.Length > 0 ? path + " (standalone)" : name.Length > 0 ? name + " (standalone)" : "built-in";
+        bool server = Flag(variables, "ServerGC");
+        bool regions = Number(variables, "GCRegionRange") > 0;
+        string barrier = jit ? "region-aware (JIT)" : regions ? "ephemeral range only (Native AOT): the whole heap with regions" : "ephemeral range only (Native AOT)";
+        return string.Format(CultureInfo.InvariantCulture, "GC effective: GC {0}, {1} with {2} heap(s), concurrent {3}, heap {4}, write barrier cards {5}",
+            gc, server ? "server" : "workstation", Math.Max(1, Number(variables, "HeapCount")), Flag(variables, "ConcurrentGC") ? "on" : "off",
+            regions ? "regions" : "segments", barrier);
+    }
+
+    private static string Text(IReadOnlyDictionary<string, object> variables, string key) =>
+        variables.TryGetValue(key, out object? value) ? Convert.ToString(value, CultureInfo.InvariantCulture) ?? "" : "";
+
+    private static bool Flag(IReadOnlyDictionary<string, object> variables, string key) =>
+        variables.TryGetValue(key, out object? value) && value is bool flag && flag;
+
+    private static long Number(IReadOnlyDictionary<string, object> variables, string key) =>
+        variables.TryGetValue(key, out object? value) && value is IConvertible number ? number.ToInt64(CultureInfo.InvariantCulture) : 0;
+
+    /// <summary>For the PERF gc window line: the young GCs' phases since the previous call (always, whether
+    /// <see cref="EnvVars.GcTrace"/> is set or not).</summary>
+    public static string WindowPhases()
+    {
+        (int count, long older, long after) = s_aggregator.TakeYoung();
+        return YoungPhases(s_listener != null, s_aggregator.Events, count, older, after);
+    }
+
+    /// <summary>The PERF gc window part (pure, unit-tested): the young (gen0/gen1) blocking GCs' mean card scan
+    /// ("older (cards)") and time after the marking (plan, relocate, compact), or why there are none.</summary>
+    internal static string YoungPhases(bool listening, long events, int count, long olderTicks, long afterTicks)
+    {
+        if (!listening)
+        {
+            return "; young GC phases: not traced (no GC event listener)";
+        }
+
+        if (events == 0)
+        {
+            return "; young GC phases: no GC event received from the runtime (a Native AOT build without EventSourceSupport raises none)";
+        }
+
+        if (count == 0)
+        {
+            return "; young GC phases: no young GC traced";
+        }
+
+        return string.Format(CultureInfo.InvariantCulture, "; young GC phases ({0} traced): cards {1:F1} ms, after marking {2:F1} ms per GC",
+            count, Ms(olderTicks) / count, Ms(afterTicks) / count);
+    }
+
+    /// <summary>The line since the previous call; null while the trace's line is off (<see cref="Start"/>).</summary>
     public static string? Line()
     {
-        if (s_listener == null)
+        if (s_listener == null || !s_fullLine)
         {
             return null;
         }
@@ -331,6 +405,10 @@ public static class GcPhaseTrace
         private int _lost;
         private int _traced;
         private long _events;
+        // the young GCs since the last TakeYoung (the PERF gc window line)
+        private int _youngCount;
+        private long _youngOlderTicks;
+        private long _youngAfterTicks;
 
         // the GC in progress
         private bool _suspending;
@@ -469,9 +547,29 @@ public static class GcPhaseTrace
                 {
                     _lost++;
                 }
+
+                if (record.Generation <= 1)
+                {
+                    _youngCount++;
+                    _youngOlderTicks += record.MarkOlderTicks;
+                    _youngAfterTicks += Math.Max(0, record.GcTicks - record.MarkStackTicks - record.MarkFinalizeTicks - record.MarkHandlesTicks - record.MarkOlderTicks);
+                }
             }
 
             Interlocked.Increment(ref _traced);
+        }
+
+        /// <summary>The young GCs' count, card scan and time after the marking since the previous call.</summary>
+        public (int Count, long OlderTicks, long AfterTicks) TakeYoung()
+        {
+            lock (_gate)
+            {
+                (int, long, long) young = (_youngCount, _youngOlderTicks, _youngAfterTicks);
+                _youngCount = 0;
+                _youngOlderTicks = 0;
+                _youngAfterTicks = 0;
+                return young;
+            }
         }
 
         /// <summary>The records since the previous call, handed to <paramref name="format"/> (with the count not

@@ -129,4 +129,24 @@ public class AndroidGcVariantTests
         entries.Add("lib/arm64-v8a/libclrgc.so");
         Assert.Contains(ApkContents.Problems(entries), problem => problem.StartsWith("lib/arm64-v8a/libclrgc.so is there", StringComparison.Ordinal));
     }
+
+    /// <summary>The clrgc APK is checked as such (AndroidApkCheck --gc-variant clrgc): it must carry the library, which
+    /// the runtime loads from the app's native library folder, or the app stops at startup.</summary>
+    [Fact]
+    public void TheClrgcApkMustCarryTheStandaloneGc()
+    {
+        List<string> entries =
+        [
+            "lib/arm64-v8a/libVitaSharp.Android.so",
+            "lib/arm64-v8a/libadrenotools.so",
+            "lib/arm64-v8a/libfile_redirect_hook.so",
+            "lib/arm64-v8a/libgsl_alloc_hook.so",
+            "lib/arm64-v8a/libhook_impl.so",
+            "lib/arm64-v8a/libmain_hook.so",
+        ];
+        Assert.Equal(["missing lib/arm64-v8a/libclrgc.so: the clrgc GC variant cannot start without it"], ApkContents.Problems(entries, standaloneGc: true));
+
+        entries.Add("lib/arm64-v8a/libclrgc.so");
+        Assert.Empty(ApkContents.Problems(entries, standaloneGc: true));
+    }
 }

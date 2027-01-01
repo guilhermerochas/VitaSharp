@@ -46,8 +46,13 @@ public static class ApkContents
     /// <summary>The GLSL compiler the app had: 7 MB that nothing in it loads. Refused for every ABI.</summary>
     public const string ShaderCompilerLibrary = "libshaderc_shared.so";
 
-    /// <summary>The problems of an APK file (empty when it passes); an unreadable file is one problem.</summary>
-    public static List<string> Problems(string apkPath)
+    /// <summary>The standalone segments GC of the -p:VitaSharpGcVariant=clrgc build (VitaSharp.Android.csproj): required
+    /// in that APK, refused in every other one (the default build must stay on the runtime's own GC).</summary>
+    public const string StandaloneGcLibrary = "libclrgc.so";
+
+    /// <summary>The problems of an APK file (empty when it passes); an unreadable file is one problem.
+    /// <paramref name="standaloneGc"/>: the APK is the clrgc GC variant.</summary>
+    public static List<string> Problems(string apkPath, bool standaloneGc = false)
     {
         List<string> entries;
         try
@@ -60,11 +65,11 @@ public static class ApkContents
             return [$"cannot read {apkPath} as an APK (zip): {error.Message}"];
         }
 
-        return Problems(entries);
+        return Problems(entries, standaloneGc);
     }
 
     /// <summary>The problems of an APK given its entry names (empty when it passes).</summary>
-    public static List<string> Problems(IEnumerable<string> entryNames)
+    public static List<string> Problems(IEnumerable<string> entryNames, bool standaloneGc = false)
     {
         var names = new HashSet<string>(entryNames.Select(name => name.Replace('\\', '/')), StringComparer.Ordinal);
         var problems = new List<string>();
@@ -82,6 +87,16 @@ public static class ApkContents
             {
                 problems.Add($"lib/{Abi}/{library} is there: the APK was not built as Native AOT");
             }
+        }
+
+        bool hasStandaloneGc = names.Contains($"lib/{Abi}/{StandaloneGcLibrary}");
+        if (standaloneGc && !hasStandaloneGc)
+        {
+            problems.Add($"missing lib/{Abi}/{StandaloneGcLibrary}: the clrgc GC variant cannot start without it");
+        }
+        else if (!standaloneGc && hasStandaloneGc)
+        {
+            problems.Add($"lib/{Abi}/{StandaloneGcLibrary} is there: only the clrgc GC variant carries it (check it with --gc-variant clrgc)");
         }
 
         IEnumerable<string> shaderCompilers = names

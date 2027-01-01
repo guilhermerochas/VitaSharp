@@ -14,6 +14,8 @@
 # VERSION: the name's version (default dev); JOBS: parallel native compiles (default 2).
 # ANDROID_KEYSTORE: keystore file to sign with; ANDROID_KEYSTORE_PASS: its password (default android);
 # ANDROID_KEY_ALIAS: the key (default androiddebugkey); ANDROID_KEY_PASS: the key's password (default the store's).
+# GC_VARIANT: server or clrgc builds that GC variant (-p:VitaSharpGcVariant, docs/android/README.md "GC variants";
+# clrgc needs third_party/android-clrgc from build/build-android-clrgc.sh); empty = the default GC. --check uses it too.
 # Usage: build/build-android-apk.sh [--check APK]   (same as build/build-android-apk.ps1; --check only checks an APK)
 
 set -euo pipefail
@@ -54,13 +56,17 @@ find_ndk() {
 #######################################
 check_apk() {
   local apk="$1"
-  dotnet run --project "${ROOT}/build/AndroidApkCheck" -c Release -v q -- "${apk}"
+  local -a variant=()
+  if [[ -n "${GC_VARIANT:-}" ]]; then
+    variant=(--gc-variant "${GC_VARIANT}")
+  fi
+  dotnet run --project "${ROOT}/build/AndroidApkCheck" -c Release -v q -- "${apk}" ${variant[@]+"${variant[@]}"}
   bash "${ROOT}/build/check-dev-gating.sh" "${apk}"
 }
 
 main() {
   if [[ "${1:-}" == "-h" || "${1:-}" == "--help" ]]; then
-    sed -n '3,13s/^# \{0,1\}//p' "${BASH_SOURCE[0]}"
+    sed -n '3,19s/^# \{0,1\}//p' "${BASH_SOURCE[0]}"
     return 0
   fi
   if [[ "${1:-}" == "--check" ]]; then
@@ -105,11 +111,17 @@ main() {
     echo "Signing with the .NET debug keystore (ANDROID_KEYSTORE not set)"
   fi
 
+  local -a gc=()
+  if [[ -n "${GC_VARIANT:-}" ]]; then
+    gc=("-p:VitaSharpGcVariant=${GC_VARIANT}")
+    echo "GC variant: ${GC_VARIANT}"
+  fi
+
   rm -rf "${out:?}/publish" "${out:?}/packages"
   mkdir -p "${out}/packages"
   dotnet publish "${ROOT}/src/VitaSharp.Android" -c Release -r "${RID}" -p:VitaSharpAndroidRuntime=nativeaot \
     "-p:AndroidNdkDirectory=${ndk}" -p:UseSharedCompilation=false -m:2 -nologo -o "${out}/publish" \
-    ${signing[@]+"${signing[@]}"}
+    ${signing[@]+"${signing[@]}"} ${gc[@]+"${gc[@]}"}
 
   local apk
   apk="$(find "${out}/publish" -maxdepth 1 -name '*-Signed.apk' | head -n 1)"

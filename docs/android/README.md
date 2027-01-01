@@ -204,6 +204,30 @@ another needs an uninstall first. Only arm64 for now (no x86_64 artifact).
   size (the desktop picks ~4 MB). Measured on the phone with the 4 MB budget (Killzone slot 1, gameplay): GC pause
   5.5-10.9% -> 2.3-2.5%, fps 19.5-24.3 -> 27-28.7 (median 30). The `PERF allocated` line ends with the GC pause per
   collection and the young generation before the last GC, so a log shows which budget ran.
+- **GC variants** (Native AOT, for A/B measures): `-p:VitaSharpGcVariant=server` or `=clrgc` (the APK scripts:
+  `GC_VARIANT=server|clrgc`); without it the build keeps the runtime's workstation GC. A build property for the same
+  reason as the gen0 budget. Why: Native AOT's write barrier marks a card for every reference store into the GC's
+  ephemeral range, and the .NET 10 regions GC makes that range the whole heap after every GC, so a young GC scans the
+  cards of every store since the previous one (FIFA 13 on the phone, 01/01/2027: 7-18 ms of cards and 10-25 ms after
+  the marking per young GC, 20-46 ms frame hitches).
+  - `server`: Server GC, 2 heaps affinitized to the two big cores (`GCHeapAffinitizeMask=0xC0`, cpu6-7: the Cortex-A76
+    pair of the Redmi Note 14), `GCDynamicAdaptationMode=0`: the card scan is split between two GC threads.
+  - `clrgc`: the segments GC of dotnet/runtime as a standalone library, `libclrgc.so` (the runtime's `clrgc` target;
+    `clrgcexp` is its regions GC): the ephemeral range is gen0+gen1, so stores into gen2/LOH objects dirty no card.
+    ILC links the standalone GC loader (`IlcStandaloneGCSupport`); Native AOT 10.0 takes the GC's name only from the
+    environment (`DOTNET_GCName`, not from runtime options), so the build adds `GcVariants/clrgc.env` as an
+    `AndroidEnvironment` file, which .NET for Android sets with `Os.setenv` before it loads the app's library; the
+    runtime loads the GC from the app's native library folder (`lib/arm64-v8a/libclrgc.so`, checked by
+    `build/AndroidApkCheck --gc-variant clrgc`; a default APK that carries it fails the check).
+    **Requirement:** the library is not committed and is not in any .NET pack for Android: `build/build-android-clrgc.sh`
+    (Linux/macOS) or `build/build-android-clrgc.ps1` (Windows, runs the script in WSL) builds it into
+    `third_party/android-clrgc/libs/arm64-v8a/` from dotnet/runtime at the tag of the Native AOT pack the app links
+    (`v10.0.9`; the GC checks the interface version at load). Needs git, python3, cmake 3.20+, ninja or make and a Linux
+    or macOS Android NDK r27+ (`ANDROID_NDK_ROOT`); the runtime's CMake turns the standalone GC off for Android hosts
+    (`src/coreclr/CMakeLists.txt`), and the script lifts only that condition before building the `clrgc` target. Without
+    the library `-p:VitaSharpGcVariant=clrgc` stops with VITASHARP003.
+  The log's start has `GC effective:` (which GC runs, server or workstation and its heaps, regions or segments, the write
+  barrier's card marking), read from the runtime, so a measured log tells which variant ran.
 - **Who runs a collection**: the app uses the workstation GC (concurrent on), where a young collection runs on the
   thread whose allocation triggered it, at that thread's priority, while every managed thread waits (Microsoft,
   "Workstation vs. server garbage collection"). The busiest allocators during a load are the code precompilation
@@ -218,7 +242,9 @@ another needs an uninstall first. Only arm64 for now (no x86_64 artifact).
   pause, the thread suspension inside it and the GC itself (p50/p90/max), the mean marking time by root kind (thread
   stacks, finalization queue, handles, the older generations' cards), the mean and largest promotion, and the threads
   that set the GCs off (name and, on Linux/Android, nice value). The log's start has `GC config:` (the runtime's GC
-  settings) whether the trace is on or not, and the F8 report repeats the last line. It reads the runtime's GC events
+  settings and the `GC effective:` summary) whether the trace is on or not, and the F8 report repeats the last line.
+  The listener runs in every session: the `PERF gc window` line always ends with the young GCs' mean card scan and time
+  after the marking (`young GC phases (N traced): cards X ms, after marking Y ms per GC`). It reads the runtime's GC events
   through an in-process `EventListener`; Native AOT raises them only with `EventSourceSupport`, which the Android
   Native AOT build turns on (`-p:VitaSharpEventSource=false` leaves it out; the line then says no event came).
   Cost: SIZE_COST.

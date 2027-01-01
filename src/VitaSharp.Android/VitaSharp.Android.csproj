@@ -174,6 +174,46 @@
     <IlcArg Include="--runtimeopt:GCgen0size=$(VitaSharpGcGen0Size)" />
   </ItemGroup>
   <!--
+    GC variant of the Native AOT build (-p:VitaSharpGcVariant=server or clrgc; empty = the runtime's workstation GC, the
+    default, unchanged). A build choice, not a config/env.txt switch: the GC is picked and set up when the runtime
+    starts, before any of our code runs. Why (docs/android/README.md, "GC variants"): Native AOT's write barrier marks a
+    card for every reference store into the ephemeral range, and with regions (the .NET 10 GC) that range is the whole
+    heap after every GC, so each young GC scans cards dirtied by every store since the previous one (FIFA 13: 7-18 ms of
+    cards + 10-25 ms after the marking per young GC).
+    - server: Server GC with 2 heaps affinitized to the two big cores (mask 0xC0: cpu6-7, the Cortex-A76 pair of the
+      Redmi Note 14) and dynamic adaptation off, so the card scan is split between two GC threads.
+    - clrgc: the segments GC of dotnet/runtime as a standalone library (libclrgc.so, the runtime's "clrgc" target; its
+      ephemeral range is gen0+gen1 only, so stores into gen2/LOH objects dirty no card). ILC links the standalone GC
+      loader (IlcStandaloneGCSupport) and the app sets DOTNET_GCName=libclrgc.so before the runtime starts: Native AOT
+      10.0 reads GCName only from the environment (not from runtime options), and .NET for Android sets the
+      AndroidEnvironment variables in Java (Os.setenv in NativeAotRuntimeProvider's constructor) before it loads the
+      app's library. The runtime loads the GC from the app's native library directory. The library is not committed:
+      build/build-android-clrgc.ps1 or .sh builds it into third_party/android-clrgc/libs/arm64-v8a/.
+  -->
+  <PropertyGroup Condition="'$(VitaSharpAndroidRuntime)' == 'nativeaot' and '$(VitaSharpGcVariant)' == 'server'">
+    <ServerGarbageCollection>true</ServerGarbageCollection>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(VitaSharpAndroidRuntime)' == 'nativeaot' and '$(VitaSharpGcVariant)' == 'server'">
+    <IlcArg Include="--runtimeopt:GCHeapCount=2" />
+    <IlcArg Include="--runtimeopt:GCHeapAffinitizeMask=0xC0" />
+    <IlcArg Include="--runtimeopt:GCDynamicAdaptationMode=0" />
+  </ItemGroup>
+  <PropertyGroup>
+    <VitaSharpClrgcArm64>$(MSBuildThisFileDirectory)..\..\third_party\android-clrgc\libs\arm64-v8a\libclrgc.so</VitaSharpClrgcArm64>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(VitaSharpAndroidRuntime)' == 'nativeaot' and '$(VitaSharpGcVariant)' == 'clrgc'">
+    <IlcStandaloneGCSupport>true</IlcStandaloneGCSupport>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(VitaSharpAndroidRuntime)' == 'nativeaot' and '$(VitaSharpGcVariant)' == 'clrgc'">
+    <AndroidEnvironment Include="GcVariants\clrgc.env" />
+    <AndroidNativeLibrary Include="$(VitaSharpClrgcArm64)" Abi="arm64-v8a" />
+  </ItemGroup>
+  <Target Name="_VitaSharpCheckGcVariant" BeforeTargets="PrepareForBuild" Condition="'$(VitaSharpGcVariant)' != ''">
+    <Error Code="VITASHARP003" Condition="'$(VitaSharpGcVariant)' != 'server' and '$(VitaSharpGcVariant)' != 'clrgc'" Text="VitaSharpGcVariant=$(VitaSharpGcVariant): the variants are server and clrgc (empty = the default workstation GC)." />
+    <Error Code="VITASHARP003" Condition="'$(VitaSharpAndroidRuntime)' != 'nativeaot'" Text="VitaSharpGcVariant=$(VitaSharpGcVariant) needs the Native AOT runtime (-p:VitaSharpAndroidRuntime=nativeaot)." />
+    <Error Code="VITASHARP003" Condition="'$(VitaSharpGcVariant)' == 'clrgc' and !Exists('$(VitaSharpClrgcArm64)')" Text="VitaSharpGcVariant=clrgc: libclrgc.so (arm64-v8a) is missing: $(VitaSharpClrgcArm64). Build it with build/build-android-clrgc.ps1 or build/build-android-clrgc.sh." />
+  </Target>
+  <!--
     ILC code generation (docs/android/README.md, "Native AOT code generation"):
     - OptimizationPreference=Speed (ILC -Ot): favours throughput over size, as the desktop Native AOT build does; no
       hardware requirement. -p:VitaSharpIlcSpeed=false builds the blended default (A/B).

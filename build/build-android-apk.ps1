@@ -12,11 +12,13 @@
 # -Version: the name's version (default dev); -Jobs: parallel native compiles (default 2).
 # ANDROID_KEYSTORE: keystore file to sign with; ANDROID_KEYSTORE_PASS: its password (default android);
 # ANDROID_KEY_ALIAS: the key (default androiddebugkey); ANDROID_KEY_PASS: the key's password (default the store's).
+# GC_VARIANT: server or clrgc builds that GC variant (-p:VitaSharpGcVariant, docs/android/README.md "GC variants";
+# clrgc needs third_party/android-clrgc from build/build-android-clrgc.ps1); empty = the default GC. -Check uses it too.
 # Usage: build/build-android-apk.ps1 [-Out DIR] [-Version V] [-Jobs N] [-Check APK] [-Help]   (same as .sh)
 param([string]$Out = '', [string]$Version = 'dev', [int]$Jobs = 2, [string]$Check = '', [switch]$Help)
 $ErrorActionPreference = 'Stop'
 if ($Help) {
-    Get-Content $PSCommandPath -TotalCount 15 | ForEach-Object { $_ -replace '^# ?', '' }
+    Get-Content $PSCommandPath -TotalCount 17 | ForEach-Object { $_ -replace '^# ?', '' }
     exit 0
 }
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
@@ -25,7 +27,11 @@ $abi = 'arm64-v8a'
 
 # build/AndroidApkCheck, then no developer tooling (build/check-dev-gating.ps1)
 function Test-Apk([string]$Apk) {
-    dotnet run --project (Join-Path $root 'build/AndroidApkCheck') -c Release -v q -- $Apk
+    $variant = @()
+    if ($env:GC_VARIANT) {
+        $variant = @('--gc-variant', $env:GC_VARIANT)
+    }
+    dotnet run --project (Join-Path $root 'build/AndroidApkCheck') -c Release -v q -- $Apk @variant
     if ($LASTEXITCODE -ne 0) {
         throw "APK check failed: $Apk"
     }
@@ -68,6 +74,11 @@ foreach ($dir in @($publish, $packages)) {
     }
 }
 New-Item -ItemType Directory -Force $packages | Out-Null
+$gc = @()
+if ($env:GC_VARIANT) {
+    $gc = @("-p:VitaSharpGcVariant=$($env:GC_VARIANT)")
+    Write-Host "GC variant: $($env:GC_VARIANT)"
+}
 $signing = @()
 if ($env:ANDROID_KEYSTORE) {
     if (-not (Test-Path $env:ANDROID_KEYSTORE -PathType Leaf)) {
@@ -93,7 +104,7 @@ else {
     Write-Host 'Signing with the .NET debug keystore (ANDROID_KEYSTORE not set)'
 }
 dotnet publish (Join-Path $root 'src/VitaSharp.Android') -c Release -r $rid -p:VitaSharpAndroidRuntime=nativeaot `
-    "-p:AndroidNdkDirectory=$ndk" -p:UseSharedCompilation=false -m:2 -nologo -o $publish @signing
+    "-p:AndroidNdkDirectory=$ndk" -p:UseSharedCompilation=false -m:2 -nologo -o $publish @signing @gc
 if ($LASTEXITCODE -ne 0) {
     throw 'dotnet publish failed'
 }

@@ -83,8 +83,11 @@ public static class GcWindow
         double youngMs = TimeSpan.FromTicks(Interlocked.Exchange(ref s_longestYoungTicks, 0)).TotalMilliseconds;
         double gen2FrameMs = TimeSpan.FromTicks(Interlocked.Exchange(ref s_longestGen2FrameTicks, 0)).TotalMilliseconds;
         string paced = GcPacer.TakeDetail();
+        // the young GCs' card scan and time after the marking, from the runtime's GC events (GcPhaseTrace), whether
+        // VITASHARP_GC_TRACE is set or not: the two parts of the phone's young GC pauses
+        string phases = GcPhaseTrace.WindowPhases();
         string? line = s_previous is { } before && now.Frame > before.Frame
-            ? Format(before, now, longestMs) + paced + Kinds(youngMs, gen2FrameMs, LastGen2(GCKind.FullBlocking), LastGen2(GCKind.Background))
+            ? Format(before, now, longestMs) + paced + Kinds(youngMs, gen2FrameMs, LastGen2(GCKind.FullBlocking), LastGen2(GCKind.Background)) + phases
             : null;
         s_previous = now;
         return line;

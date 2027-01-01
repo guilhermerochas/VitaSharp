@@ -306,6 +306,48 @@ public sealed partial class GcPhaseTraceTests
         Assert.True(split, string.Join("\n", lines));
     }
 
+    /// <summary>The effective GC from the runtime's variables, for the three Android builds (the keys and values of a
+    /// phone's GC config line, 01/01): the default workstation regions GC, the server variant, the clrgc variant (GCName
+    /// set, no regions range).</summary>
+    [Fact]
+    public void TheEffectiveLineTellsTheThreeAndroidVariantsApart()
+    {
+        var defaults = new Dictionary<string, object>
+        {
+            ["ConcurrentGC"] = true, ["GCName"] = "", ["GCPath"] = "", ["GCRegionRange"] = 16038510592L, ["HeapCount"] = 1L, ["ServerGC"] = false,
+        };
+        Assert.Equal("GC effective: GC built-in, workstation with 1 heap(s), concurrent on, heap regions, write barrier cards ephemeral range only (Native AOT): the whole heap with regions",
+            GcPhaseTrace.Effective(defaults, jit: false));
+
+        var server = new Dictionary<string, object>(defaults) { ["ServerGC"] = true, ["HeapCount"] = 2L };
+        Assert.Equal("GC effective: GC built-in, server with 2 heap(s), concurrent on, heap regions, write barrier cards ephemeral range only (Native AOT): the whole heap with regions",
+            GcPhaseTrace.Effective(server, jit: false));
+
+        var clrgc = new Dictionary<string, object>(defaults) { ["GCName"] = "libclrgc.so", ["GCRegionRange"] = 0L };
+        Assert.Equal("GC effective: GC libclrgc.so (standalone), workstation with 1 heap(s), concurrent on, heap segments, write barrier cards ephemeral range only (Native AOT)",
+            GcPhaseTrace.Effective(clrgc, jit: false));
+
+        Assert.EndsWith("write barrier cards region-aware (JIT)", GcPhaseTrace.Effective(defaults, jit: true));
+    }
+
+    /// <summary>The PERF gc window's young GC part: the mean card scan and time after the marking of the gen0/gen1 GCs
+    /// the aggregator kept since the last window (a gen2 GC is not young), or why there are none.</summary>
+    [Fact]
+    public void TheWindowPartAveragesTheYoungGcsPhases()
+    {
+        var aggregator = new GcPhaseTrace.Aggregator(16);
+        FeedYoungGc(aggregator, 0);
+        FeedYoungGc(aggregator, 1);
+        (int count, long older, long after) = aggregator.TakeYoung();
+
+        // each: GC 45 ms = stack 3 + finalize 1 + handles 4 + cards 30 + 7 after the marking
+        Assert.Equal("; young GC phases (2 traced): cards 30.0 ms, after marking 7.0 ms per GC", GcPhaseTrace.YoungPhases(true, 22, count, older, after));
+        Assert.Equal((0, 0L, 0L), aggregator.TakeYoung());
+        Assert.Equal("; young GC phases: no young GC traced", GcPhaseTrace.YoungPhases(true, 22, 0, 0, 0));
+        Assert.Equal("; young GC phases: no GC event received from the runtime (a Native AOT build without EventSourceSupport raises none)", GcPhaseTrace.YoungPhases(true, 0, 0, 0, 0));
+        Assert.Equal("; young GC phases: not traced (no GC event listener)", GcPhaseTrace.YoungPhases(false, 0, 0, 0, 0));
+    }
+
     /// <summary>The F8 capture's report names the last PERF gc phases line next to the hitches.</summary>
     [Fact]
     public void TheCaptureReportCarriesTheLastGcPhasesLine()

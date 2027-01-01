@@ -1,4 +1,4 @@
-<!-- pair: README.pt-BR.md sha256=ebd923bf23a05967518bec351f2860f70158ea003e991abf6020d48cf0e37bdb -->
+<!-- pair: README.pt-BR.md sha256=243173bb570e94bc5557fce326b9c9845137dc3e966605491956e22f8e11f262 -->
 <div align="center">
 
 **English** | [Português](README.pt-BR.md)
@@ -449,6 +449,7 @@ Third-party components:
 | [Iced](https://github.com/icedland/iced) | x86-64 code generation of the JIT | MIT |
 | [ZstdSharp](https://github.com/oleg-st/ZstdSharp) | the GPU dump's fast compression while an F8 capture records (managed port of Zstandard) | MIT |
 | [libadrenotools](https://github.com/bylaws/libadrenotools) | custom GPU drivers on Android | BSD-2-Clause |
+| [.NET runtime](https://github.com/dotnet/runtime) standalone GC (`libclrgc.so`) | the Android build's optional segments GC variant, not in the default APK (built by `build/build-android-clrgc`, [GC variants](docs/android/README.md#runtime-and-cpu-backends)) | MIT |
 | [FlashCap](https://github.com/kekyo/FlashCap), [StbTrueTypeSharp](https://github.com/StbSharp/StbTrueTypeSharp) | the PC's cameras, the system font rasterizer | see each project |
 | [Unicorn](https://www.unicorn-engine.org/) | reference ARM CPU for the tests and the lockstep comparison | GPL-2.0 |
 | [Inter](https://rsms.me/inter/), [Sora](https://fonts.google.com/specimen/Sora) | the fonts of the Android app; Inter is also the libretro core's | SIL OFL 1.1 |
