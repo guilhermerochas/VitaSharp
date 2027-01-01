@@ -478,6 +478,7 @@ public sealed partial class Gxm : HleModule
         c.ResolveVertexProgram = h => _vertexPrograms.GetValueOrDefault(h);
         c.ResolveFragmentProgram = h => _fragmentPrograms.GetValueOrDefault(h);
         c.PublishGuestState();
+        c.MarkAllDirty(); // a new context, or one of a save state (its guest bytes may be older than its C# fields): read all
     }
 
     /// <summary>A C# edit of state that may live in the context's guest memory: read it, change it, write it back.</summary>

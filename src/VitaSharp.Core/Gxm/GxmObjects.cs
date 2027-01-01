@@ -357,9 +357,10 @@ public sealed class GxmContext
     public static long GuestStateSyncs, GuestGroupsRead;
 
     /// <summary>The next <see cref="SyncGuestState"/> reads every group (context creation, a save state load).</summary>
-    public void MarkAllDirty()
-    {
-    }
+    public void MarkAllDirty() => _syncAll = true;
+
+    /// <summary>The next sync reads every group whatever the marks say (set at creation and by <see cref="MarkAllDirty"/>).</summary>
+    private bool _syncAll = true;
 
     /// <summary>Resolve a program handle the guest stored (Gxm's registered programs; null = unknown, as the setters did).</summary>
     public Func<uint, GxmVertexProgram?>? ResolveVertexProgram;
@@ -403,23 +404,101 @@ public sealed class GxmContext
             return;
         }
 
-        byte groups = GuestBindings ? AllGroups : StateGroups;
+        byte groups = TakeDirtyGroups(memory, h);
+        if (!GuestBindings)
+        {
+            groups &= StateGroups;
+        }
+
         LastGroupsRead = groups;
+        GuestStateSyncs++;
+        if ((groups & (1 << GroupPrograms)) != 0)
+        {
+            uint vp = GuestMemory.ReadAt<uint>(memory, h + VertexProgramOffset), fp = GuestMemory.ReadAt<uint>(memory, h + FragmentProgramOffset);
+            if (vp != _syncedVp || (vp != 0 && VertexProgram == null))
+            {
+                _syncedVp = vp;
+                VertexProgram = vp == 0 ? null : ResolveVertexProgram?.Invoke(vp);
+            }
+            if (fp != _syncedFp || (fp != 0 && FragmentProgram == null))
+            {
+                _syncedFp = fp;
+                FragmentProgram = fp == 0 ? null : ResolveFragmentProgram?.Invoke(fp);
+            }
+        }
+        else
+        {
+            ResolvePendingPrograms();
+        }
+
+        if (groups == 0)
+        {
+            return;
+        }
+
         int groupCount = System.Numerics.BitOperations.PopCount(groups);
         GroupsRead += groupCount;
-        GuestStateSyncs++;
         GuestGroupsRead += groupCount;
-        uint vp = GuestMemory.ReadAt<uint>(memory, h + VertexProgramOffset), fp = GuestMemory.ReadAt<uint>(memory, h + FragmentProgramOffset);
-        if (vp != _syncedVp || (vp != 0 && VertexProgram == null))
+        if ((groups & (1 << GroupState)) != 0)
         {
-            _syncedVp = vp;
-            VertexProgram = vp == 0 ? null : ResolveVertexProgram?.Invoke(vp);
+            SyncGuestFixedState(memory, h);
         }
-        if (fp != _syncedFp || (fp != 0 && FragmentProgram == null))
+
+        if ((groups & ~StateGroups) != 0)
         {
-            _syncedFp = fp;
-            FragmentProgram = fp == 0 ? null : ResolveFragmentProgram?.Invoke(fp);
+            SyncGuestBindings(h, groups);
         }
+    }
+
+    /// <summary>The groups marked since the last sync (their bytes at <see cref="DirtyOffset"/>, cleared in one atomic
+    /// exchange: a setter on another thread storing its mark meanwhile is seen now or at the next sync, never lost),
+    /// or every group after <see cref="MarkAllDirty"/>.</summary>
+    private unsafe byte TakeDirtyGroups(byte* memory, uint h)
+    {
+        ref ulong marks = ref *(ulong*)(memory + h + DirtyOffset); // 8-byte aligned: the handle is 16-byte aligned
+        ulong dirty = Volatile.Read(ref marks);
+        if (dirty != 0)
+        {
+            dirty = Interlocked.Exchange(ref marks, 0);
+            DirtyPages.Mark(memory, h + DirtyOffset);
+        }
+
+        if (_syncAll)
+        {
+            _syncAll = false;
+            return AllGroups;
+        }
+
+        byte groups = 0;
+        for (int group = GroupPrograms; group <= GroupFragmentTextures; group++)
+        {
+            if (((dirty >> (group * 8)) & 0xFF) != 0)
+            {
+                groups |= (byte)(1 << group);
+            }
+        }
+
+        return groups;
+    }
+
+    /// <summary>A program handle stored while it was not registered yet is looked up again at each sync until it is found
+    /// (as the sync did when it read the handles every time).</summary>
+    private void ResolvePendingPrograms()
+    {
+        if (_syncedVp != 0 && VertexProgram == null)
+        {
+            VertexProgram = ResolveVertexProgram?.Invoke(_syncedVp);
+        }
+
+        if (_syncedFp != 0 && FragmentProgram == null)
+        {
+            FragmentProgram = ResolveFragmentProgram?.Invoke(_syncedFp);
+        }
+    }
+
+    /// <summary>The state group: visibility indices, depth, set flags, stencils, region clip, viewport.</summary>
+    private unsafe void SyncGuestFixedState(byte* memory, uint h)
+    {
         VisFrontIndex = GuestMemory.ReadAt<uint>(memory, h + VisFrontIndexOffset);
         VisBackIndex = GuestMemory.ReadAt<uint>(memory, h + VisBackIndexOffset);
         ulong b = GuestMemory.ReadAt<ulong>(memory, h + TwoSidedOffset); // bytes 28..35
@@ -448,27 +527,38 @@ public sealed class GxmContext
         State.VpScaleY = GuestMemory.ReadAt<float>(memory, v + 12);
         State.VpOffZ = GuestMemory.ReadAt<float>(memory, v + 16);
         State.VpScaleZ = GuestMemory.ReadAt<float>(memory, v + 20);
-        if (GuestBindings)
-        {
-            SyncGuestBindings(h);
-        }
     }
 
-    /// <summary>Copies the bindings guest code may have written into the C# arrays, counting the changed ones.</summary>
-    private void SyncGuestBindings(uint h)
+    /// <summary>Copies the bindings of the marked <paramref name="groups"/> guest code wrote into the C# arrays, counting
+    /// the changed ones.</summary>
+    private void SyncGuestBindings(uint h, byte groups)
     {
-        // one read for all of them: they are next to each other
-        ReadOnlySpan<uint> words = MemoryMarshal.Cast<byte, uint>(GuestMemory.ReadSpan(h + StreamsOffset, (int)(GuestBindingsSize - StreamsOffset)));
-        int changed = CopyWords(words, Streams);
-        changed += CopyWords(words[(int)((VertexUniformBuffersOffset - StreamsOffset) / 4)..], VertexUniformBuffers.AsSpan(0, BoundUniformBuffers));
-        changed += CopyWords(words[(int)((FragmentUniformBuffersOffset - StreamsOffset) / 4)..], FragmentUniformBuffers.AsSpan(0, BoundUniformBuffers));
-        ReadOnlySpan<GxmTextureDesc> textures = MemoryMarshal.Cast<uint, GxmTextureDesc>(words[(int)((FragmentTexturesOffset - StreamsOffset) / 4)..]);
-        for (int i = 0; i < textures.Length; i++)
+        int changed = 0;
+        if ((groups & (1 << GroupStreams)) != 0)
         {
-            if (textures[i] != FragmentTextures[i])
+            changed += CopyWords(GuestWords(h + StreamsOffset, Streams.Length), Streams);
+        }
+
+        if ((groups & (1 << GroupVertexUniformBuffers)) != 0)
+        {
+            changed += CopyWords(GuestWords(h + VertexUniformBuffersOffset, BoundUniformBuffers), VertexUniformBuffers.AsSpan(0, BoundUniformBuffers));
+        }
+
+        if ((groups & (1 << GroupFragmentUniformBuffers)) != 0)
+        {
+            changed += CopyWords(GuestWords(h + FragmentUniformBuffersOffset, BoundUniformBuffers), FragmentUniformBuffers.AsSpan(0, BoundUniformBuffers));
+        }
+
+        if ((groups & (1 << GroupFragmentTextures)) != 0)
+        {
+            ReadOnlySpan<GxmTextureDesc> textures = MemoryMarshal.Cast<uint, GxmTextureDesc>(GuestWords(h + FragmentTexturesOffset, FragmentTextures.Length * 4));
+            for (int i = 0; i < textures.Length; i++)
             {
-                FragmentTextures[i] = textures[i];
-                changed++;
+                if (textures[i] != FragmentTextures[i])
+                {
+                    FragmentTextures[i] = textures[i];
+                    changed++;
+                }
             }
         }
 
@@ -477,6 +567,9 @@ public sealed class GxmContext
             Interlocked.Add(ref GuestBindingChanges, changed);
         }
     }
+
+    private static ReadOnlySpan<uint> GuestWords(uint address, int count) =>
+        MemoryMarshal.Cast<byte, uint>(GuestMemory.ReadSpan(address, count * 4));
 
     /// <summary>Fills <paramref name="into"/> with the first of <paramref name="words"/>; returns how many changed.</summary>
     private static int CopyWords(ReadOnlySpan<uint> words, Span<uint> into)

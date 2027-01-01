@@ -515,16 +515,28 @@ public static class HleGuestCode
         Branch(EQ, 4, length - 2), // 4 beq fallback
     ];
 
-    static uint[] ContextRoutine(params uint[] body)
+    /// <summary>MOV r12, #1 ; STRB r12, [r0, #mark of <paramref name="group"/>]: the setter marks the group it writes
+    /// (Gxm/GxmContext.DirtyOffset), so a draw reads only the marked groups again.</summary>
+    static uint[] MarkGroup(int group) =>
+    [
+        0xE3A0C001,                                                                  // mov r12, #1
+        0xE5C0C000 | (VitaSharp.Core.Gxm.GxmContext.DirtyOffset + (uint)group),     // strb r12, [r0, #mark]
+    ];
+
+    /// <summary>A setter of the state group (the routine's stores in <paramref name="body"/>, which returns).</summary>
+    static uint[] ContextRoutine(params uint[] body) => ContextRoutine(VitaSharp.Core.Gxm.GxmContext.GroupState, body);
+
+    static uint[] ContextRoutine(int group, uint[] body)
     {
-        int length = 5 + body.Length + 2;
-        return [.. ContextPrologue(length), .. body, FallbackSvc, BxLr];
+        uint[] mark = MarkGroup(group);
+        int length = 5 + mark.Length + body.Length + 2;
+        return [.. ContextPrologue(length), .. mark, .. body, FallbackSvc, BxLr];
     }
 
     const uint StrR1 = 0xE5801000, StrbR1 = 0xE5C01000;
 
     /// <summary>A word argument stored as is (program handles, visibility indices).</summary>
-    static uint[] SetCtxWord(uint offset) => ContextRoutine(StrR1 | offset, BxLr);
+    static uint[] SetCtxWord(uint offset, int group) => ContextRoutine(group, [StrR1 | offset, BxLr]);
 
     /// <summary>sceGxmSet{Front,Back}DepthFunc: (byte)(func &gt;&gt; 22).</summary>
     static uint[] SetCtxDepthFunc(uint offset) => ContextRoutine(0xE1A01B21, StrbR1 | offset, BxLr); // lsr r1, r1, #22
@@ -637,10 +649,11 @@ public static class HleGuestCode
     /// <summary>The prologue and epilogue of a binding setter (r0 context, r1 index, r2 pointer): NULL context or pointer,
     /// no guest bindings, index &gt;= <paramref name="limit"/>: the C# version; then <paramref name="body"/>, which
     /// returns.</summary>
-    static uint[] BindingRoutine(uint limit, params uint[] body)
+    static uint[] BindingRoutine(uint limit, int group, params uint[] body)
     {
         const int Prologue = 9;
-        int fallback = Prologue + body.Length;
+        uint[] mark = MarkGroup(group);
+        int fallback = Prologue + mark.Length + body.Length;
         return
         [
             0xE3500000,                                                          // 0 cmp r0, #0
@@ -652,6 +665,7 @@ public static class HleGuestCode
             Branch(EQ, 6, fallback),                                             // 6 beq fallback
             0xE3510000 | limit,                                                  // 7 cmp r1, #limit
             Branch(HS, 8, fallback),                                             // 8 bhs fallback
+            .. mark,
             .. body,
             FallbackSvc,
             BxLr,
@@ -660,7 +674,7 @@ public static class HleGuestCode
 
     /// <summary>sceGxmSetVertexStream / sceGxmSet{Vertex,Fragment}UniformBuffer(ctx, index, data): the word at
     /// <paramref name="offset"/> + index * 4.</summary>
-    static uint[] SetBindingWord(uint offset, uint limit) => BindingRoutine(limit,
+    static uint[] SetBindingWord(uint offset, uint limit, int group) => BindingRoutine(limit, group,
         AddR12R0(offset),          // add r12, r0, #offset
         0xE78C2101,                // str r2, [r12, r1, lsl #2]
         0xE3A00000,                // mov r0, #0
@@ -668,7 +682,7 @@ public static class HleGuestCode
 
     /// <summary>sceGxmSetFragmentTexture(ctx, index, texture): the texture's 16 bytes at the time of the call (the C#
     /// version reads them then too).</summary>
-    static readonly uint[] SetFragmentTexture = BindingRoutine(16,
+    static readonly uint[] SetFragmentTexture = BindingRoutine(16, VitaSharp.Core.Gxm.GxmContext.GroupFragmentTextures,
         AddR12R0(VitaSharp.Core.Gxm.GxmContext.FragmentTexturesOffset), // add r12, r0, #textures
         0xE08CC201,                // add r12, r12, r1, lsl #4
         0xE5920000,                // ldr r0, [r2]
@@ -689,9 +703,9 @@ public static class HleGuestCode
 
     static readonly (string Name, string Library, uint[] Code)[] ContextBindingRoutines =
     [
-        ("sceGxmSetVertexStream", Gxm, SetBindingWord(VitaSharp.Core.Gxm.GxmContext.StreamsOffset, 16)),
-        ("sceGxmSetVertexUniformBuffer", Gxm, SetBindingWord(VitaSharp.Core.Gxm.GxmContext.VertexUniformBuffersOffset, VitaSharp.Core.Gxm.GxmContext.BoundUniformBuffers)),
-        ("sceGxmSetFragmentUniformBuffer", Gxm, SetBindingWord(VitaSharp.Core.Gxm.GxmContext.FragmentUniformBuffersOffset, VitaSharp.Core.Gxm.GxmContext.BoundUniformBuffers)),
+        ("sceGxmSetVertexStream", Gxm, SetBindingWord(VitaSharp.Core.Gxm.GxmContext.StreamsOffset, 16, VitaSharp.Core.Gxm.GxmContext.GroupStreams)),
+        ("sceGxmSetVertexUniformBuffer", Gxm, SetBindingWord(VitaSharp.Core.Gxm.GxmContext.VertexUniformBuffersOffset, VitaSharp.Core.Gxm.GxmContext.BoundUniformBuffers, VitaSharp.Core.Gxm.GxmContext.GroupVertexUniformBuffers)),
+        ("sceGxmSetFragmentUniformBuffer", Gxm, SetBindingWord(VitaSharp.Core.Gxm.GxmContext.FragmentUniformBuffersOffset, VitaSharp.Core.Gxm.GxmContext.BoundUniformBuffers, VitaSharp.Core.Gxm.GxmContext.GroupFragmentUniformBuffers)),
         ("sceGxmSetFragmentTexture", Gxm, SetFragmentTexture),
     ];
 
@@ -700,10 +714,10 @@ public static class HleGuestCode
 
     static readonly (string Name, string Library, uint[] Code)[] ContextStateRoutines =
     [
-        ("sceGxmSetVertexProgram", Gxm, SetCtxWord(VitaSharp.Core.Gxm.GxmContext.VertexProgramOffset)),
-        ("sceGxmSetFragmentProgram", Gxm, SetCtxWord(VitaSharp.Core.Gxm.GxmContext.FragmentProgramOffset)),
-        ("sceGxmSetFrontVisibilityTestIndex", Gxm, SetCtxWord(VitaSharp.Core.Gxm.GxmContext.VisFrontIndexOffset)),
-        ("sceGxmSetBackVisibilityTestIndex", Gxm, SetCtxWord(VitaSharp.Core.Gxm.GxmContext.VisBackIndexOffset)),
+        ("sceGxmSetVertexProgram", Gxm, SetCtxWord(VitaSharp.Core.Gxm.GxmContext.VertexProgramOffset, VitaSharp.Core.Gxm.GxmContext.GroupPrograms)),
+        ("sceGxmSetFragmentProgram", Gxm, SetCtxWord(VitaSharp.Core.Gxm.GxmContext.FragmentProgramOffset, VitaSharp.Core.Gxm.GxmContext.GroupPrograms)),
+        ("sceGxmSetFrontVisibilityTestIndex", Gxm, SetCtxWord(VitaSharp.Core.Gxm.GxmContext.VisFrontIndexOffset, VitaSharp.Core.Gxm.GxmContext.GroupState)),
+        ("sceGxmSetBackVisibilityTestIndex", Gxm, SetCtxWord(VitaSharp.Core.Gxm.GxmContext.VisBackIndexOffset, VitaSharp.Core.Gxm.GxmContext.GroupState)),
         ("sceGxmSetFrontDepthFunc", Gxm, SetCtxDepthFunc(VitaSharp.Core.Gxm.GxmContext.FrontDepthFuncOffset)),
         ("sceGxmSetBackDepthFunc", Gxm, SetCtxDepthFunc(VitaSharp.Core.Gxm.GxmContext.BackDepthFuncOffset)),
         ("sceGxmSetFrontDepthWriteEnable", Gxm, SetCtxEnabledIfZero(VitaSharp.Core.Gxm.GxmContext.FrontDepthWriteOffset)),

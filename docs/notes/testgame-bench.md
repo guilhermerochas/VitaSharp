@@ -61,7 +61,10 @@ One table, medians of `--runs` runs per side (A B A B alternated), and `B-A %` w
   longest pause in one frame.
 
 On the phone side the same rows come from the 10 s reports (`PERF cycles <thread>`, `PERF hle calls` (only the
-top 12 functions are listed there), `PERF thread window`, `PERF gc window`).
+top 12 functions are listed there), `PERF thread window`, `PERF gc window`). The `PERF hle calls` line also ends
+with `GXM context syncs N/frame, groups re-read X/sync`: the draws' syncs of the context state and how many of its six
+guest-memory groups (programs, state, streams, vertex and fragment uniform buffers, fragment textures) each one read
+again; only the groups a setter marked since the previous draw are read, so 0 means no setter between two draws.
 
 ## Calibration against the phone
 
