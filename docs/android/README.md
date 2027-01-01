@@ -414,10 +414,6 @@ The game process places its hot threads itself (`Platforms/Android/Game/GamePerf
   level the phone can keep for hours, which is below its peak, while ADPF already asks for what each frame needs.
   `VITASHARP_ANDROID_SUSTAINED=1` turns it on where `PowerManager.isSustainedPerformanceModeSupported` (for long
   sessions on a phone that throttles hard; the log says whether it is supported).
-- **Spare fast cores for guest threads** (A/B, off by default): `VITASHARP_ANDROID_HELPERS=spare` lets the guest threads
-  that are not hot (a game's job, audio and file threads) run on every core while the hot threads leave at least half a
-  fast core idle (the shader workers' rule), and sends them back to the slow cores once the hot threads fill the fast
-  ones. For games whose main thread waits for its job threads.
 - **The picture at the size of the Vita's screen** (on by default, `VITASHARP_ANDROID_SURFACE_SIZE=view` or `=0` in
   `config/env.txt` turns it off): the game surface's buffers are 544 lines high, in the view's proportions, and the
   display hardware scales them up.

@@ -283,7 +283,7 @@ only while a token bucket of managed-heap bytes per second has room (at most one
 `VITASHARP_PRECOMPILE_GAMEPLAY` = KB per second, `full` or `0` = no limit (as before); unset = 256 KB/s on Android and
 with the desktop's `--phone-profile`, no limit on a desktop. The boot step (waited for) is not limited. Why: on a phone
 FIFA 13 translated its code cache for 25-60 s of gameplay at ~1.4 KB per block (156 of 189 KB per frame), and every
-young GC paused the game ~90 ms; a lower thread priority (`VITASHARP_PRECOMPILE_IDLE=1`) only made it last longer.
+young GC paused the game ~90 ms; a lower thread priority (`VITASHARP_PRECOMPILE_IDLE=1`, removed 01/01/2027) only made it last longer.
 What the game reaches before its translation the JIT compiles when it gets hot (Ryujinx's PTC: translate the cache
 at load, afterwards only on demand). A save-state load dropped every translation (`SaveStates.LoadCore`), so the
 code the game reached next was translated again; it now keeps the unchanged ones by default (below). Log/F8: `PERF precompile: ...

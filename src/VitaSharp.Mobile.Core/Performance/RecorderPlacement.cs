@@ -218,7 +218,7 @@ public sealed class RecorderPlacement(ThreadPlacementPlanner planner, Func<int, 
         }
 
         // it began after the last step
-        return planner.MaskOf(planner.SpareFastCoresForGuests ? Placement.All : Placement.NotBig);
+        return planner.MaskOf(Placement.NotBig);
     }
 
     /// <summary>Gives a thread its cores unless it has them. False when the system refused.</summary>

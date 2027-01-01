@@ -221,16 +221,6 @@ public sealed unsafe partial class VulkanRenderer
             DestroyAfterGpu(() => _core.DestroyBuffer(buffer, memory));
         }
 
-        // small copies live in shared chunks: the entries go (the chunk space returns at the next arena reset)
-        foreach (KeyValuePair<(uint Addr, uint Length, int Space), SmallRange> kv in _smallCache.ToList())
-        {
-            if (ended.Holds(kv.Key.Addr, kv.Key.Length, kv.Key.Space))
-            {
-                _smallCache.Remove(kv.Key);
-                released++;
-            }
-        }
-
         return released;
     }
 

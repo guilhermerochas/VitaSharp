@@ -94,11 +94,10 @@ public sealed partial class GamePerformance : IDisposable
             return;
         }
         var topology = CpuTopology.FromSysfs();
-        bool spare = System.Environment.GetEnvironmentVariable(EnvVars.AndroidHelpers)?.Trim().ToLowerInvariant() == "spare";
         bool gxmBig = ThreadPlacementPlanner.ParseGxmThread(System.Environment.GetEnvironmentVariable(EnvVars.AndroidGxmThread));
         PlacementPolicy policy = ThreadPlacementPlanner.ParsePolicy(System.Environment.GetEnvironmentVariable(EnvVars.AndroidPlacement));
         bool misfit = ThreadPlacementPlanner.ParseMisfit(System.Environment.GetEnvironmentVariable(EnvVars.AndroidPlacementMisfit));
-        _planner = new ThreadPlacementPlanner(topology, spare, gxmBig, policy, misfit);
+        _planner = new ThreadPlacementPlanner(topology, gxmBig, policy, misfit);
         _placement = new RecorderPlacement(_planner, SetAffinity);
         _afterResume = PlacementAfterResume.Watch(_planner, _placement);
         if (_planner.CanPlace)
@@ -301,7 +300,7 @@ public sealed partial class GamePerformance : IDisposable
         int extra = plan.HotTids.Length - 1 - (plan.GpuTid != 0 ? 1 : 0) - (plan.GcTid != 0 ? 1 : 0);
         return $"CPU clusters: {topo.Describe()}; pinned guest main '{main}' to {Where(plan.MainTid)}{gpu}"
             + (extra > 0 ? $" + {extra} more busy guest thread(s) to {CpuTopology.Ranges(topo.Big!.Mask)}" : "")
-            + $"; other guest threads{(planner.SpareFastCoresForGuests ? $" to {CpuTopology.Ranges(topo.NotBigMask)} (all cores while the fast ones are idle, {EnvVars.AndroidHelpers}=spare)" : "")} and JIT workers to {CpuTopology.Ranges(topo.NotBigMask)}; shader workers to "
+            + $"; other guest threads and JIT workers to {CpuTopology.Ranges(topo.NotBigMask)}; shader workers to "
             + $"{CpuTopology.Ranges(topo.NotBigMask)} (all cores while the fast ones are idle); "
             + (plan.GcTid != 0 ? $"GC pacer to {Where(plan.GcTid)}; " : "")
             + (_hints != null ? $"ADPF session on (target {_rate.TargetNanos / 1e6:F2} ms)" : $"ADPF session off ({HintSession.Unavailable})");

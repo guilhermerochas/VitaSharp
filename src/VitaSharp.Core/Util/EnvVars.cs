@@ -60,9 +60,6 @@ public static class EnvVars
     public const string HleSplit = "VITASHARP_HLE_SPLIT";
     /// <summary>A/B switch: =old scans draw indices for their min/max one at a time; default new (128-bit vectors).</summary>
     public const string MinMaxScan = "VITASHARP_MINMAX";
-    /// <summary>A/B switch: =1 records the hot vkCmd* calls through device-level function pointers loaded once with
-    /// vkGetDeviceProcAddr (no Silk.NET dispatch, no GC transition); default 0 (Silk.NET).</summary>
-    public const string VkDirect = "VITASHARP_VK_DIRECT";
     /// <summary>=0: every draw binds its vertex/index buffers, descriptor set 0 and push constants again; default on (a
     /// call that would bind what the command buffer has bound is skipped, the index buffer rebased by the first index).</summary>
     public const string DrawDedup = "VITASHARP_DRAW_DEDUP";
@@ -269,9 +266,6 @@ public static class EnvVars
     /// <summary>1/0: draws that sample the depth buffer they test against read it in place, in a fetch pass whose depth
     /// is read-only, instead of a copy that ends the pass (default on tile-based GPUs; VulkanRenderer.SingleFetch.cs).</summary>
     public const string DepthFeedback = "VITASHARP_DEPTH_FEEDBACK";
-    /// <summary>1/0: a vertex shader declares and writes only the varyings its draw's fragment program reads, instead
-    /// of all 13 (VulkanRenderer.Draw.cs, ShaderHints.VaryingMask).</summary>
-    public const string VaryingTrim = "VITASHARP_VARYING_TRIM";
     public const string FirmwarePup = "VITASHARP_FIRMWARE_PUP";
     /// <summary>=1: the Khronos validation layer when it can be found (Android: an APK built with
     /// -p:VitaSharpValidationLayer=path/to/arm64-v8a/libVkLayer_khronos_validation.so); messages go to the log. =sync adds synchronization validation.</summary>
@@ -457,8 +451,6 @@ public static class EnvVars
     public const string NativeTierup = "VITASHARP_NATIVE_TIERUP";
     public const string NativeValidate = "VITASHARP_NATIVE_VALIDATE";
     public const string NativeVerify = "VITASHARP_NATIVE_VERIFY";
-    /// <summary>=1 (A/B): background code precompilation at the host's idle priority (Util/HostThreads.IdleCurrent), below every guest thread.</summary>
-    public const string PrecompileIdle = "VITASHARP_PRECOMPILE_IDLE";
     public const string PeekEnd = "VITASHARP_PEEK_END";
     /// <summary>=1: the end-of-run report lists every HLE function called, of every process (not only the 40 busiest),
     /// as "hle-call PROCESS COUNT NAME" lines (proves which HLE paths a run exercised).</summary>
@@ -632,10 +624,6 @@ public static class EnvVars
     public const string TexhashStats = "VITASHARP_TEXHASH_STATS";
     /// <summary>=0: vertex and index data are uploaded for every draw (no cached copies of unchanged ranges).</summary>
     public const string VertexCache = "VITASHARP_VERTEX_CACHE";
-    /// <summary>1: vertex/index ranges below 16 KB are cached too, sub-allocated from large buffers (VulkanRenderer.VertexCache.cs).</summary>
-    public const string VertexCacheSmall = "VITASHARP_VERTEX_CACHE_SMALL";
-    /// <summary>Smallest range VITASHARP_VERTEX_CACHE_SMALL caches, in bytes (default 512).</summary>
-    public const string VertexCacheSmallMin = "VITASHARP_VERTEX_CACHE_SMALL_MIN";
     public const string TraceRt = "VITASHARP_TRACE_RT";
     /// <summary>Directory: draw traces (--trace-draws) also write each draw's uniform blocks there as raw files.</summary>
     public const string TraceUniforms = "VITASHARP_TRACE_UNIFORMS";
@@ -752,10 +740,6 @@ public static class EnvVars
     /// <summary>Android: =off turns off both the pinning of the hot threads (guest main thread, GPU worker) to the
     /// fast cores and the Performance Hint (ADPF) session, to compare with them on (docs/android/README.md).</summary>
     public const string AndroidAffinity = "VITASHARP_ANDROID_AFFINITY";
-    /// <summary>Android, A/B: =spare lets the guest threads that are not hot (job, audio, file threads) run on every core
-    /// while the hot threads leave at least half a fast core idle, as the shader workers do; default: the slow cores
-    /// (Mobile.Core Performance/ThreadPlacement.cs).</summary>
-    public const string AndroidHelpers = "VITASHARP_ANDROID_HELPERS";
     /// <summary>Android, A/B: how the hot threads are placed (Mobile.Core Performance/ThreadPlacement.cs PlacementPolicy):
     /// system (the default: the hot threads not pinned, the system scheduler places them; ADPF and the helpers' placement
     /// stay), fit (loads in fast-core units, the main thread changes only after a sustained difference), share (as

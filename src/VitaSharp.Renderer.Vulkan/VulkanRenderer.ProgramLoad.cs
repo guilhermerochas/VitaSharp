@@ -99,11 +99,8 @@ public sealed unsafe partial class VulkanRenderer
             list[keep] = vertexProgram;
             return list;
         });
-        // without varying trimming the vertex shader does not depend on its fragment program (the usual case)
-        if (!s_varyingTrim)
-        {
-            QueueProgramLoadShader(vertexProgram.Info.Program, PredictedVertexHints(vertexProgram, 0, 0), batch);
-        }
+        // the vertex shader does not depend on its fragment program
+        QueueProgramLoadShader(vertexProgram.Info.Program, PredictedVertexHints(vertexProgram, 0, 0), batch);
     }
 
     public void FragmentProgramCreated(GxmFragmentProgram fragmentProgram, GxmProgramInfo? vertexProgram)
@@ -423,11 +420,11 @@ public sealed unsafe partial class VulkanRenderer
         ShaderHints fetchHints = multisampled ? PredictedFragmentHints(fragmentProgram, colorFormat, fetchInput: true)
             : InterlockPredicted(scene.Attach, loadMask) ? PredictedFragmentHints(fragmentProgram, colorFormat, fetchInput: false) with { FetchInterlock = true }
             : PredictedFragmentHints(fragmentProgram, colorFormat, fetchInput: true) with { FetchInputSingleSample = true };
-        uint varyingMask = s_varyingTrim ? ShaderGenerator.FragmentVaryingMask(fragmentProgram.Info.Program) : 0;
+        // varying mask 0: every vertex shader writes all varyings (VertexVaryingMask)
         foreach (GxmVertexProgram vp in vertexPrograms)
         {
             uint fragmentClip = FragmentClip(vp.Info.Program, fragmentProgram.Info.Program);
-            ulong vertexKey = QueueProgramLoadShader(vp.Info.Program, PredictedVertexHints(vp, varyingMask, fragmentProgram.TexcoordRemap) with { FragmentClip = fragmentClip }, batch);
+            ulong vertexKey = QueueProgramLoadShader(vp.Info.Program, PredictedVertexHints(vp, 0, fragmentProgram.TexcoordRemap) with { FragmentClip = fragmentClip }, batch);
             // programs whose clip distances cut in the fragment shader pair with their own variant of it
             ulong pairedFragmentKey = fragmentClip == 0 ? fragmentKey
                 : QueueProgramLoadShader(fragmentProgram.Info.Program, PredictedFragmentHints(fragmentProgram, colorFormat, fetchInput: false) with { FragmentClip = fragmentClip }, batch);

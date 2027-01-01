@@ -93,11 +93,6 @@ public sealed unsafe partial class VulkanRenderer
 
         if (!s_vertexCacheOn || length < MinBytes)
         {
-            if (s_smallCacheOn && s_vertexCacheOn && length >= s_smallMinBytes)
-            {
-                return UploadSmallRange(addr, length, align);
-            }
-
             _statSmallUploadBytes += length;
             return UploadSpan(GuestMemory.ReadSpan(addr, (int)length), align);
         }
@@ -157,114 +152,10 @@ public sealed unsafe partial class VulkanRenderer
         return (b, 0);
     }
 
-    // ------------------------------------------------------------------ small ranges (VITASHARP_VERTEX_CACHE_SMALL)
-
-    /// <summary>
-    /// VITASHARP_VERTEX_CACHE_SMALL=1: ranges below <see cref="MinBytes"/> (Uncharted draws ~540 small meshes a frame,
-    /// about 6 MB of copies on the phone's GPU worker) are cached too, sub-allocated from a few large host buffers
-    /// instead of one buffer each. A range written again twice is volatile (skinned or CPU-built every frame) and goes
-    /// through the upload ring from then on. When the arena is full every small entry is dropped and the chunks are
-    /// freed once the frame retires (frames in flight finish with them first).
-    /// </summary>
-    private static readonly bool s_smallCacheOn = Environment.GetEnvironmentVariable(Core.Util.EnvVars.VertexCacheSmall) == "1";
-    private static readonly uint s_smallMinBytes = uint.TryParse(Environment.GetEnvironmentVariable(Core.Util.EnvVars.VertexCacheSmallMin), out uint smin) ? Math.Max(16u, smin) : 512u;
-    private const uint SmallChunkBytes = 4u << 20;
-    private const int SmallMaxChunks = 12;
-
-    private sealed class SmallRange
-    {
-        public int Chunk;
-        public uint Offset, Stamp, Generation;
-        public byte Misses;
-    }
-
-    private readonly Dictionary<(uint Addr, uint Length, int Space), SmallRange> _smallCache = new();
-    private readonly List<(Buffer Buffer, DeviceMemory Memory, nint Ptr)> _smallChunks = new();
-    private uint _smallUsed, _smallGeneration;
     private long _statUniformBytes, _statMirrorCopyBytes;
-    private long _statSmallHitBytes, _statSmallCopyBytes, _statSmallUploadBytes, _statSmallResets;
 
-    private (Buffer Buffer, ulong Offset) UploadSmallRange(uint addr, uint length, ulong align)
-    {
-        SweepDirtyPages();
-        (uint addr, uint length, int) key = (addr, length, SpaceIdOf(addr));
-        if (_smallCache.TryGetValue(key, out SmallRange? smallRange))
-        {
-            bool written = DirtyPages.WrittenSince(addr, length, smallRange.Stamp) || DirtyPages.MarkedNow(addr, length);
-            if (!written && smallRange.Generation == _smallGeneration && smallRange.Chunk >= 0)
-            {
-                _statSmallHitBytes += length;
-                return (_smallChunks[smallRange.Chunk].Buffer, smallRange.Offset);
-            }
-            if (written && smallRange.Misses < 255)
-            {
-                smallRange.Misses++;
-            }
-
-            if (smallRange.Misses >= 2)
-            {
-                // volatile: the ring is cheaper than re-caching it every frame
-                _statSmallUploadBytes += length;
-                smallRange.Stamp = DirtyPages.Epoch;
-                smallRange.Chunk = -1; // its cached copy is stale from now on
-
-                return UploadSpan(GuestMemory.ReadSpan(addr, (int)length), align);
-            }
-        }
-        else
-        {
-            _smallCache[key] = smallRange = new SmallRange();
-        }
-
-        uint off = (_smallUsed + 15) & ~15u;
-        if (_smallChunks.Count == 0 || off + length > SmallChunkBytes)
-        {
-            if (_smallChunks.Count >= SmallMaxChunks)
-            {
-                ResetSmallCache();
-            }
-
-            (Buffer b, DeviceMemory m, nint p) = _core.CreateHostBuffer(SmallChunkBytes, BufferUsageFlags.VertexBufferBit | BufferUsageFlags.IndexBufferBit, MemCat.UploadRing);
-            _smallChunks.Add((b, m, p));
-            off = 0;
-        }
-        int chunk = _smallChunks.Count - 1;
-        Core.Util.FastCopy.Copy(GuestMemory.ReadSpan(addr, (int)length), new Span<byte>((void*)(_smallChunks[chunk].Ptr + (nint)off), (int)length));
-        _smallUsed = off + length;
-        _uploadBytes += length;
-        _statSmallCopyBytes += length;
-        (smallRange.Chunk, smallRange.Offset, smallRange.Stamp, smallRange.Generation) = (chunk, off, DirtyPages.Epoch, _smallGeneration);
-        return (_smallChunks[chunk].Buffer, off);
-    }
-
-    /// <summary>The arena is full: every entry is invalidated (their volatility kept) and the chunks freed after the frame.</summary>
-    private void ResetSmallCache()
-    {
-        foreach ((Buffer b, DeviceMemory m, nint _) in _smallChunks)
-        {
-            F.Overflow.Add((b, m));
-        }
-
-        _smallChunks.Clear();
-        _smallUsed = 0;
-        _smallGeneration++;
-        _statSmallResets++;
-        if (_smallCache.Count > 200_000)
-        {
-            _smallCache.Clear();
-        }
-    }
-
-    private void DestroySmallCache()
-    {
-        foreach ((Buffer b, DeviceMemory m, nint _) in _smallChunks)
-        {
-            _core.DestroyBuffer(b, m);
-        }
-
-        _smallChunks.Clear();
-        _smallCache.Clear();
-    }
+    /// <summary>Bytes of ranges below <see cref="MinBytes"/>, which go through the upload ring.</summary>
+    private long _statSmallUploadBytes;
 
     /// <summary>Frees ranges unused for 300 frames (all unused ones this frame when <paramref name="force"/>). Removes
     /// while it enumerates (a Dictionary allows Remove during enumeration): a copy of the cache (ToList) was a few
@@ -309,7 +200,6 @@ public sealed unsafe partial class VulkanRenderer
 
         _rangeCache.Clear();
         _rangeCacheBytes = 0;
-        DestroySmallCache();
     }
 
     private string RangeCacheReport()
@@ -321,7 +211,6 @@ public sealed unsafe partial class VulkanRenderer
 
         double f = Math.Max(1.0, _workFrames);
         return $"; vertex/index cache: {_statRangeHits / f:F0} hits/frame ({_statRangeHitBytes / f / 1024:F0} KB/frame not uploaded), {_statRangeMisses / f:F0} copies/frame, {_rangeCache.Count} ranges ({_rangeCacheBytes >> 20} MB), {_statRangeVolatile} volatile ({_statRangeVolatileBytes / f / 1024:F0} KB/frame through the ring)"
-            + $"; small ranges: {_statSmallUploadBytes / f / 1024:F0} KB/frame through the ring"
-            + (s_smallCacheOn ? $", cached (VITASHARP_VERTEX_CACHE_SMALL) {_statSmallHitBytes / f / 1024:F0} KB/frame reused, {_statSmallCopyBytes / f / 1024:F0} KB/frame copied, {_smallCache.Count} entries, {_smallChunks.Count} chunks, {_statSmallResets} resets" : "");
+            + $"; small ranges: {_statSmallUploadBytes / f / 1024:F0} KB/frame through the ring";
     }
 }

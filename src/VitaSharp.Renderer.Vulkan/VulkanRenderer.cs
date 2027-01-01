@@ -233,8 +233,6 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
     private readonly VkCore _core;
     private readonly Vk _vk;
     private readonly Device _dev;
-    /// <summary>The draw path's command recording (VITASHARP_VK_DIRECT, VkCmd.cs).</summary>
-    private readonly VkCmd _cmd;
     private readonly VulkanRendererOptions _options;
     private readonly ImageMemoryPool _imagePool;
 
@@ -369,7 +367,6 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
         GeVulkanRasterizerDevice.Offer(_core);
         VitaSharp.Core.Compat.Ge.GeEngine.DefaultRasterizerFactory ??= GeVulkanRasterizerDevice.Create;
         _dev = _core.Device;
-        _cmd = new VkCmd(_vk, _dev);
         _imagePool = new ImageMemoryPool(_core);
         // the shader generator options of this device, before any worker can translate a shader
         _generatorOptions = PickGeneratorOptions(_core);

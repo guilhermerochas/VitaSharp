@@ -384,13 +384,13 @@ public sealed unsafe partial class VulkanRenderer
             _vk.CmdWriteTimestamp(cmd, PipelineStageFlags.BottomOfPipeBit, times, (uint)_clipZwSlot * 2);
         }
 
-        _cmd.CmdBindPipeline(cmd, PipelineBindPoint.Graphics, pipeline);
+        _vk.CmdBindPipeline(cmd, PipelineBindPoint.Graphics, pipeline);
         _boundPipeline = pipeline; // the next draw binds its own
         PushConstants pc = _dyn.Push;
         pc.DrawId = _clipZwSlot;
-        _cmd.CmdPushConstants(cmd, _pipelineLayout, ShaderStageFlags.VertexBit | ShaderStageFlags.FragmentBit, 0, (uint)sizeof(PushConstants), &pc);
+        _vk.CmdPushConstants(cmd, _pipelineLayout, ShaderStageFlags.VertexBit | ShaderStageFlags.FragmentBit, 0, (uint)sizeof(PushConstants), &pc);
         _dyn.Push = pc; // the next draw pushes its own
-        _cmd.CmdDrawIndexed(cmd, indexCount, instanceCount, firstIndex, vertexOffset, 0);
+        _vk.CmdDrawIndexed(cmd, indexCount, instanceCount, firstIndex, vertexOffset, 0);
         if (times.Handle != 0)
         {
             _vk.CmdWriteTimestamp(cmd, PipelineStageFlags.BottomOfPipeBit, times, (uint)_clipZwSlot * 2 + 1);

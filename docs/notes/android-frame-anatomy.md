@@ -178,8 +178,8 @@ both. Display: 30 fps median, mean 33.9–38.5 ms depending on heat.
 
 | Switch | What it does | Result |
 |---|---|---|
-| `VITASHARP_VARYING_TRIM=1` (perf/uc-gpu-4) | vertex shaders write only the varyings the fragment program reads | GPU 30.8/30.6/30.9 ms vs base 29.9/30.4/30.9: no gain |
-| `VITASHARP_VERTEX_CACHE_SMALL=1` | vertex/index ranges below 16 KB cached in sub-allocated chunks | ~1.5 MB/frame fewer copies, Geometry unchanged (~2 ms): no gain |
+| `VITASHARP_VARYING_TRIM=1` (perf/uc-gpu-4) | vertex shaders write only the varyings the fragment program reads | GPU 30.8/30.6/30.9 ms vs base 29.9/30.4/30.9: no gain (switch removed 01/01/2027) |
+| `VITASHARP_VERTEX_CACHE_SMALL=1` | vertex/index ranges below 16 KB cached in sub-allocated chunks | ~1.5 MB/frame fewer copies, Geometry unchanged (~2 ms): no gain (switch removed 01/01/2027) |
 | `VITASHARP_REC_THREAD=1` | tiled renderings' vkCmd* calls replayed by a second thread | Record 8.6 → 5.6 ms on the worker, but the recorder thread itself costs ~12 ms of CPU and the worker drains it ~15 times a frame; frame mean 38.5 → 37.0 ms in one hot pair: within noise |
 | `VITASHARP_TEXSET_REUSE=1` | a stage with the same texture descriptors as an earlier one in the frame reuses its set | ~88% of stages reused, texture sets 6.1 → 5.3 ms: the per-unit resolution is not most of that phase |
 
@@ -191,8 +191,8 @@ All of them are pixel-identical on the desktop dumps (UC, FIFA 13, Croixleur, Go
    copies triggered from texture resolution, NoteSampled bookkeeping). Present costs 3 ms of the worker.
 2. BeginScene's frame start (writeback conversion ~1.2–1.4 ms/frame on the CPU, retire, pool resets) can move to
    another thread: the writeback conversion runs on retired data only.
-3. The recorder thread only pays if its own cost drops: call the driver through `VITASHARP_VK_DIRECT` function
-   pointers on it, and merge scene chains so it is drained less often; otherwise remove it.
+3. The recorder thread only pays if its own cost drops: call the driver through direct function
+   pointers on it (tried as `VITASHARP_VK_DIRECT`: no gain, removed 01/01/2027), and merge scene chains so it is drained less often; otherwise remove it.
 4. The game thread (~20 ms): 57% JIT code, ~22% HLE/core (sceKernelGetTLSAddr ~2,000 and sceKernelGetThreadId
    ~1,700 calls per frame are candidates for inlining in the JIT).
 
@@ -371,7 +371,7 @@ every ~4 vblanks (traced: 134 flips in 10 s = 13.4 fps).
   retired: ~2,400 waits / 26-29 s per 30 s window); the 06/11 APK had 4 per session.
 - Switches without a gain on Killzone (each 2+ runs): `VITASHARP_ANDROID_AFFINITY=off` and `VITASHARP_CPU_MHZ=0`
   (worse), Android game mode performance, `VITASHARP_ANDROID_ADPF=gpu|wall`, `VITASHARP_ANDROID_GAME_STATE=1`,
-  `VITASHARP_ANDROID_SURFACE_SIZE=game`, `VITASHARP_VK_DIRECT=1`, `VITASHARP_GPU_RELAXED_SYNC=1` (+25% but the glass
+  `VITASHARP_ANDROID_SURFACE_SIZE=game`, `VITASHARP_VK_DIRECT=1` (removed 01/01/2027), `VITASHARP_GPU_RELAXED_SYNC=1` (+25% but the glass
   wall behind the stairs renders dark: rejected). Thermal headroom stayed 0.65-0.66 (no throttling).
 - kz_game GPU bench (frame present 529): the main MSAA scene is ~21 of ~42 ms (vertex+load ~11, fragment ~10); the
   ~26 render-target region copies cost up to ~10 ms; dropping the far-plane discard 48.4 -> 39.0 ms; uniform loads

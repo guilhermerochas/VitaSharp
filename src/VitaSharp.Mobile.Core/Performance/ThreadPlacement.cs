@@ -92,10 +92,6 @@ public sealed record PlacementPlan(IReadOnlyDictionary<int, Placement> Placement
 /// fast cores' time instead of a slow core's (FIFA 13 on the phone: 33 ms p50 per gen0 on the A55s for ~10 ms of work;
 /// fila-android 0big-gc);</item>
 /// <item>any other thread (the UI thread, the driver's and the runtime's) is left alone.</item>
-/// <item>with <see cref="SpareFastCoresForGuests"/> (<c>VITASHARP_ANDROID_HELPERS=spare</c>, A/B) the other guest
-/// threads follow the shader workers' rule: every core while the hot threads leave at least half a fast core idle, so
-/// a game's job threads the main thread waits for may use the fast cores' idle time (the system scheduler places them,
-/// as Skyline and the yuzu forks leave guest threads to it); the slow cores again once the hot threads fill them.</item>
 /// <item>with <see cref="GpuSubmitterOnFastCores"/> (<c>VITASHARP_ANDROID_GXM_THREAD=big</c>) the guest thread that
 /// began the last GXM scene (the one recording the frame's draws, which the main thread often waits for; a job
 /// system hands that work to a different job thread from frame to frame) also runs on the fastest cluster, beyond the
@@ -142,18 +138,14 @@ public sealed class ThreadPlacementPlanner
     private readonly HashSet<int> _misfits = new();
     private int _step;
 
-    public ThreadPlacementPlanner(CpuTopology topology, bool spareFastCoresForGuests = false, bool gpuSubmitterOnFastCores = false,
+    public ThreadPlacementPlanner(CpuTopology topology, bool gpuSubmitterOnFastCores = false,
         PlacementPolicy policy = PlacementPolicy.Fit, bool promoteMisfits = false)
     {
         _topology = topology;
-        SpareFastCoresForGuests = spareFastCoresForGuests;
         GpuSubmitterOnFastCores = gpuSubmitterOnFastCores;
         Policy = policy;
         PromoteMisfits = promoteMisfits;
     }
-
-    /// <summary>The guest threads that are not hot may use idle fast-core time (see the class summary).</summary>
-    public bool SpareFastCoresForGuests { get; }
 
     /// <summary>The guest thread recording GXM scenes runs on the fastest cluster (see the class summary).</summary>
     public bool GpuSubmitterOnFastCores { get; }
@@ -391,8 +383,7 @@ public sealed class ThreadPlacementPlanner
             }
         }
 
-        // idle fast-core time over the window decides where the shader workers (and, with SpareFastCoresForGuests, the
-        // other guest threads) may run, with hysteresis
+        // idle fast-core time over the window decides where the shader workers may run, with hysteresis
         // (unpinned hot threads, PlacementPolicy.System, count as the fast cores' load: the scheduler keeps them there)
         double hotLoad = threads.Where(t => placements.TryGetValue(t.Tid, out Placement p) && (p == Placement.Big || !pinHot && hot.Contains(t.Tid))).Sum(t => t.Load);
         if (_shadersOnBig && hotLoad > slots - 0.25)
@@ -402,19 +393,6 @@ public sealed class ThreadPlacementPlanner
         else if (!_shadersOnBig && hotLoad < slots - 0.5)
         {
             _shadersOnBig = true;
-        }
-
-        if (SpareFastCoresForGuests && _shadersOnBig)
-        {
-            foreach (int tid in others)
-            {
-                placements[tid] = Placement.All;
-            }
-
-            if (recorderOtherwise == Placement.NotBig)
-            {
-                recorderOtherwise = Placement.All;
-            }
         }
 
         foreach (ThreadSample t in threads)

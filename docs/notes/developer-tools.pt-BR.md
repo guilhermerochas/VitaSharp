@@ -260,7 +260,7 @@ Benchmarks BenchmarkDotNet dos caminhos quentes, para medir uma otimização iso
 ```
 build/bench.ps1 -Filter '*Uniform*' -Name before          # build/bench.sh --filter '*Uniform*' --name before
 build/bench.ps1 -Filter '*Uniform*' -Name after -Compare <out>/before.md
-build/bench.ps1 -Filter '*GpuWorker*' -Dump kz_game.vsgd -Variants 'VITASHARP_VK_DIRECT=1'
+build/bench.ps1 -Filter '*GpuWorker*' -Dump kz_game.vsgd -Variants 'VITASHARP_DRAW_DEDUP=0'
 build/bench.ps1 -Filter list                              # os benchmarks
 ```
 

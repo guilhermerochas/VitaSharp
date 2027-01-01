@@ -292,19 +292,10 @@ public sealed unsafe partial class VulkanRenderer
         return varyingMask != 0 ? ShaderHints.Fnv.Mix(ShaderHints.Fnv.Mix(h, ShaderHints.VaryingMaskKey), varyingMask) : h;
     }
 
-    private static readonly string? s_varyingTrimSetting = Environment.GetEnvironmentVariable(EnvVars.VaryingTrim)?.Trim();
-
-    /// <summary>
-    /// VITASHARP_VARYING_TRIM=1: the vertex shader variant for this draw declares and writes only the varyings its
-    /// fragment program reads (<see cref="ShaderHints.VaryingMask"/>). Without it every vertex shader writes all 13
-    /// vec4 varyings, most of them zero: on a tile-based GPU (Mali IDVS) each one is a store per vertex and memory the
-    /// tiler keeps for the fragment phase (Uncharted's scene vertex shaders: about 20 load/store cycles per vertex, 4 of
-    /// their 13 varyings used). One vertex variant per fragment-input set; the pipelines are per pair already.
-    /// </summary>
-    private static readonly bool s_varyingTrim = Switch(s_varyingTrimSetting, false);
-
-    /// <summary>The <see cref="ShaderHints.VaryingMask"/> of the draw's vertex shader (0: all varyings).</summary>
-    private static uint VertexVaryingMask(DrawCommand d) => s_varyingTrim ? ShaderGenerator.FragmentVaryingMask(d.FragmentProgram.Info.Program) : 0;
+    /// <summary>The <see cref="ShaderHints.VaryingMask"/> of the draw's vertex shader: 0, every vertex shader writes all
+    /// 13 varyings (the variant that writes only the ones its fragment program reads was measured on the phone with no
+    /// GPU gain, docs/notes/android-frame-anatomy.md, and the renderer no longer asks for it).</summary>
+    private static uint VertexVaryingMask(DrawCommand d) => 0;
 
     /// <summary>The <see cref="ShaderHints.FragmentClip"/> of both shaders of a draw on a device without
     /// shaderClipDistance: the vertex program's user clip planes, and the far plane when the pipeline clamps depth for a
@@ -1937,7 +1928,7 @@ public sealed unsafe partial class VulkanRenderer
 
             if (_boundPipeline.Handle != pipeline.Handle)
             {
-                _cmd.CmdBindPipeline(cmd, PipelineBindPoint.Graphics, pipeline);
+                _vk.CmdBindPipeline(cmd, PipelineBindPoint.Graphics, pipeline);
                 _statPipelineBinds++;
                 _boundPipeline = pipeline;
             }
@@ -1960,7 +1951,7 @@ public sealed unsafe partial class VulkanRenderer
             bool sameSets = s_drawDedup && setCount == 1 && _dyn.SetsBound && sets[0].Handle == _dyn.Sets[0] && SameOffsets(dynOffsets, DynamicUniformBindings);
             if (!sameSets)
             {
-                _cmd.CmdBindDescriptorSets(cmd, PipelineBindPoint.Graphics, _pipelineLayout, 0, setCount, sets, (uint)DynamicUniformBindings, dynOffsets);
+                _vk.CmdBindDescriptorSets(cmd, PipelineBindPoint.Graphics, _pipelineLayout, 0, setCount, sets, (uint)DynamicUniformBindings, dynOffsets);
                 _statSetBinds++;
             }
 
@@ -1991,7 +1982,7 @@ public sealed unsafe partial class VulkanRenderer
 
                 if (!s_drawDedup || !SameVertexBuffers(lo, hi, vbufs, voffs))
                 {
-                    _cmd.CmdBindVertexBuffers(cmd, (uint)lo, (uint)(hi - lo + 1), &vbufs[lo], &voffs[lo]);
+                    _vk.CmdBindVertexBuffers(cmd, (uint)lo, (uint)(hi - lo + 1), &vbufs[lo], &voffs[lo]);
                     _statVertexBinds++;
                     NoteVertexBuffers(lo, hi, vbufs, voffs);
                 }
@@ -2000,7 +1991,7 @@ public sealed unsafe partial class VulkanRenderer
             {
                 Buffer db = _dummyBuffer;
                 ulong dz = 0;
-                _cmd.CmdBindVertexBuffers(cmd, 16, 1, &db, &dz);
+                _vk.CmdBindVertexBuffers(cmd, 16, 1, &db, &dz);
                 _dyn.DummyBound = true;
             }
             // the index buffer the last draw bound serves again when this draw's indices are in the same buffer at or
@@ -2014,7 +2005,7 @@ public sealed unsafe partial class VulkanRenderer
             }
             else
             {
-                _cmd.CmdBindIndexBuffer(cmd, ib, ibOff, indexType);
+                _vk.CmdBindIndexBuffer(cmd, ib, ibOff, indexType);
                 _statIndexBinds++;
                 _dyn.IndexBuffer = ib.Handle;
                 _dyn.IndexOffset = ibOff;
@@ -2047,7 +2038,7 @@ public sealed unsafe partial class VulkanRenderer
                         SetInsideBandScissor(cmd, band);
                     }
 
-                    _cmd.CmdDrawIndexed(cmd, _fetchPieces[piece].Count, 1, firstIndex + _fetchPieces[piece].First, vertexOffset, 0);
+                    _vk.CmdDrawIndexed(cmd, _fetchPieces[piece].Count, 1, firstIndex + _fetchPieces[piece].First, vertexOffset, 0);
                 }
             }
             else if ((singleFetch && !_core.RasterizationOrderColor) || inputSplit)
@@ -2066,7 +2057,7 @@ public sealed unsafe partial class VulkanRenderer
                             InputFetchBarrier(cmd);
                         }
 
-                        _cmd.CmdDrawIndexed(cmd, _fetchPieces[c].Count, 1, firstIndex + _fetchPieces[c].First, vertexOffset, 0);
+                        _vk.CmdDrawIndexed(cmd, _fetchPieces[c].Count, 1, firstIndex + _fetchPieces[c].First, vertexOffset, 0);
                     }
                 }
                 _statFetchSplitDraws++;
@@ -2081,7 +2072,7 @@ public sealed unsafe partial class VulkanRenderer
                         SetInsideBandScissor(cmd, band);
                     }
 
-                    _cmd.CmdDrawIndexed(cmd, drawIndexCount, d.InstanceCount, firstIndex, vertexOffset, 0);
+                    _vk.CmdDrawIndexed(cmd, drawIndexCount, d.InstanceCount, firstIndex, vertexOffset, 0);
                 }
                 _statDraws++;
                 if (visQuery)
@@ -2343,7 +2334,7 @@ public sealed unsafe partial class VulkanRenderer
         }
         if (!_dyn.Valid || !SameViewport(vpRect, _dyn.Vp))
         {
-            _cmd.CmdSetViewport(cmd, 0, 1, in vpRect);
+            _vk.CmdSetViewport(cmd, 0, 1, in vpRect);
             _dyn.Vp = vpRect;
         }
 
@@ -2377,13 +2368,13 @@ public sealed unsafe partial class VulkanRenderer
 
         if (!_dyn.Valid || !SameRect(scissor, _dyn.Scissor))
         {
-            _cmd.CmdSetScissor(cmd, 0, 1, in scissor);
+            _vk.CmdSetScissor(cmd, 0, 1, in scissor);
             _dyn.Scissor = scissor;
         }
         // push constants hold across draws (and pipeline binds) of the command buffer: equal ones are not pushed again
         if (!s_drawDedup || !_dyn.PushSet || !SamePush(in pc, in _dyn.Push))
         {
-            _cmd.CmdPushConstants(cmd, _pipelineLayout, ShaderStageFlags.VertexBit | ShaderStageFlags.FragmentBit, 0, (uint)sizeof(PushConstants), &pc);
+            _vk.CmdPushConstants(cmd, _pipelineLayout, ShaderStageFlags.VertexBit | ShaderStageFlags.FragmentBit, 0, (uint)sizeof(PushConstants), &pc);
             _statPushes++;
             _dyn.Push = pc;
             _dyn.PushSet = true;
@@ -2402,23 +2393,23 @@ public sealed unsafe partial class VulkanRenderer
             };
             if (!valid || topology != _dyn.Topology)
             {
-                _cmd.CmdSetPrimitiveTopology(cmd, topology);
+                _vk.CmdSetPrimitiveTopology(cmd, topology);
                 _dyn.Topology = topology;
             }
             if (!valid || cull != _dyn.Cull)
             {
-                _cmd.CmdSetCullMode(cmd, cull);
+                _vk.CmdSetCullMode(cmd, cull);
                 _dyn.Cull = cull;
             }
             if (!valid)
             {
-                _cmd.CmdSetFrontFace(cmd, FrontFace.CounterClockwise);
+                _vk.CmdSetFrontFace(cmd, FrontFace.CounterClockwise);
             }
         }
         float lineWidth = _core.WideLines ? Math.Max(1f, Math.Max(1, (int)drawState.Front.PointLineWidth) * scale) : 1;
         if (!valid || lineWidth != _dyn.LineWidth)
         {
-            _cmd.CmdSetLineWidth(cmd, lineWidth);
+            _vk.CmdSetLineWidth(cmd, lineWidth);
             _dyn.LineWidth = lineWidth;
         }
 
@@ -2429,17 +2420,17 @@ public sealed unsafe partial class VulkanRenderer
         {
             if (!valid || depthTest != _dyn.DepthTest)
             {
-                _cmd.CmdSetDepthTestEnable(cmd, depthTest);
+                _vk.CmdSetDepthTestEnable(cmd, depthTest);
                 _dyn.DepthTest = depthTest;
             }
             if (!valid || front.DepthWrite != _dyn.DepthWrite)
             {
-                _cmd.CmdSetDepthWriteEnable(cmd, front.DepthWrite);
+                _vk.CmdSetDepthWriteEnable(cmd, front.DepthWrite);
                 _dyn.DepthWrite = front.DepthWrite;
             }
             if (!valid || front.DepthFunc != _dyn.DepthFunc)
             {
-                _cmd.CmdSetDepthCompareOp(cmd, (CompareOp)front.DepthFunc);
+                _vk.CmdSetDepthCompareOp(cmd, (CompareOp)front.DepthFunc);
                 _dyn.DepthFunc = front.DepthFunc;
             }
         }
@@ -2450,7 +2441,7 @@ public sealed unsafe partial class VulkanRenderer
         _chainDepthWrite |= front.DepthWrite || back.DepthWrite || stencil;
         if (!staticEds && (!valid || stencil != _dyn.Stencil))
         {
-            _cmd.CmdSetStencilTestEnable(cmd, stencil);
+            _vk.CmdSetStencilTestEnable(cmd, stencil);
             _dyn.Stencil = stencil;
         }
         if (stencil)
@@ -2475,7 +2466,7 @@ public sealed unsafe partial class VulkanRenderer
             float bu = bias ? front.DepthBiasUnits : 0, bf = bias ? front.DepthBiasFactor : 0;
             if (!valid || !_dyn.BiasSet || bu != _dyn.BiasUnits || bf != _dyn.BiasFactor)
             {
-                _cmd.CmdSetDepthBias(cmd, bu, 0, bf);
+                _vk.CmdSetDepthBias(cmd, bu, 0, bf);
                 _dyn.BiasUnits = bu;
                 _dyn.BiasFactor = bf;
                 _dyn.BiasSet = true;
@@ -2484,12 +2475,12 @@ public sealed unsafe partial class VulkanRenderer
         }
         if (!valid || bias != _dyn.Bias)
         {
-            _cmd.CmdSetDepthBiasEnable(cmd, bias);
+            _vk.CmdSetDepthBiasEnable(cmd, bias);
             _dyn.Bias = bias;
         }
         if (bias && (!valid || !_dyn.BiasSet || front.DepthBiasUnits != _dyn.BiasUnits || front.DepthBiasFactor != _dyn.BiasFactor))
         {
-            _cmd.CmdSetDepthBias(cmd, front.DepthBiasUnits, 0, front.DepthBiasFactor);
+            _vk.CmdSetDepthBias(cmd, front.DepthBiasUnits, 0, front.DepthBiasFactor);
             _dyn.BiasUnits = front.DepthBiasUnits;
             _dyn.BiasFactor = front.DepthBiasFactor;
             _dyn.BiasSet = true;
@@ -2637,7 +2628,7 @@ public sealed unsafe partial class VulkanRenderer
         Rect2D scissor = _insideBands[band];
         if (!_dyn.Valid || !SameRect(scissor, _dyn.Scissor))
         {
-            _cmd.CmdSetScissor(cmd, 0, 1, in scissor);
+            _vk.CmdSetScissor(cmd, 0, 1, in scissor);
             _dyn.Scissor = scissor;
         }
     }
@@ -2863,11 +2854,11 @@ public sealed unsafe partial class VulkanRenderer
     {
         if (ops)
         {
-            _cmd.CmdSetStencilOp(cmd, face, (StencilOp)stencilState.StencilFail, (StencilOp)stencilState.DepthPass, (StencilOp)stencilState.DepthFail, (CompareOp)stencilState.Func);
+            _vk.CmdSetStencilOp(cmd, face, (StencilOp)stencilState.StencilFail, (StencilOp)stencilState.DepthPass, (StencilOp)stencilState.DepthFail, (CompareOp)stencilState.Func);
         }
 
-        _cmd.CmdSetStencilCompareMask(cmd, face, stencilState.CompareMask);
-        _cmd.CmdSetStencilWriteMask(cmd, face, stencilState.WriteMask);
-        _cmd.CmdSetStencilReference(cmd, face, stencilState.Ref);
+        _vk.CmdSetStencilCompareMask(cmd, face, stencilState.CompareMask);
+        _vk.CmdSetStencilWriteMask(cmd, face, stencilState.WriteMask);
+        _vk.CmdSetStencilReference(cmd, face, stencilState.Ref);
     }
 }
