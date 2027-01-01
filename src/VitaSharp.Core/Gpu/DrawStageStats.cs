@@ -191,8 +191,10 @@ internal static class DrawStageStats
     private static void AddPartAt(int slot, long ticks, bool precomputed) =>
         Interlocked.Add(ref s_parts[(precomputed ? PartRow : 0) + slot], ticks);
 
-    /// <summary>The report's line for the frames since the previous call (<paramref name="frames"/>: presented so far).</summary>
-    public static string Line(long frames)
+    /// <summary>The report's line for the frames since the previous call (<paramref name="frames"/>: presented so far).
+    /// <paramref name="withBatches"/>: with the uniform arena locks and draw pool takes a frame (the session report; the
+    /// counters are the process's, so the tests of the timed stages leave them out).</summary>
+    public static string Line(long frames, bool withBatches = false)
     {
         lock (s_windowLock)
         {
@@ -200,7 +202,7 @@ internal static class DrawStageStats
             long[] parts = [.. s_parts];
             long arenaLocks = UniformArena.RentLocks, drawPoolTakes = GpuQueue.DrawPoolTakesTotal;
             string line = Format(now, s_last, frames - s_lastFrames, Enabled, parts, s_lastParts,
-                arenaLocks - s_lastArenaLocks, drawPoolTakes - s_lastDrawPoolTakes);
+                withBatches ? arenaLocks - s_lastArenaLocks : -1, withBatches ? drawPoolTakes - s_lastDrawPoolTakes : -1);
             s_lastArenaLocks = arenaLocks;
             s_lastDrawPoolTakes = drawPoolTakes;
             s_last = now;

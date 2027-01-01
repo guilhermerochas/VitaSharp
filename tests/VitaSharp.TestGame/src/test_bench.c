@@ -620,6 +620,8 @@ static void draw_frame(int frame)
 #define QUADS_PER_ROW 8
 #define SHIFT_COLUMNS 4
 #define BLOCK_TARGET_SIZE 128
+/* draws of the many-draws scene: past 256, the slices the emulator hands out from one run of its uniform memory */
+#define MANY_DRAWS 700
 
 /* A target small enough for the emulator to copy its pixels back at the scene's end, as the other areas' targets. */
 static Offscreen g_blockTarget;
@@ -733,6 +735,28 @@ static void uniform_block_checks(void)
     gfx_offscreen_end(&g_blockTarget);
     columns = block_columns();
     result_check(AREA, "context_state_between_draws", columns == 0x0B, "columns 0x%02X, expected 0x0B", columns);
+
+    /* many draws in one scene (more than the emulator serves from one run of its uniform memory), each reading its own
+     * buffer: quads 0 and 1 with the unmoved buffer, and every 100th draw quad 2 with the moved one. A draw that read
+     * another draw's uniforms would light column 2, 4 or 5 */
+    set_palette_matrix(0, false);
+    set_palette_matrix(1, true);
+    block_scene_begin();
+    for (int draw = 0; draw < MANY_DRAWS; draw++)
+    {
+        if (draw % 100 == 99)
+        {
+            block_draw(2, 1);
+        }
+        else
+        {
+            block_draw(draw & 1, 0);
+        }
+    }
+    gfx_offscreen_end(&g_blockTarget);
+    columns = block_columns();
+    result_check(AREA, "uniform_blocks_many_draws_in_scene", columns == 0x43, "%d draws, columns 0x%02X, expected 0x43",
+                 MANY_DRAWS, columns);
     set_palette_matrix(1, false);
     gfx_offscreen_destroy(&g_blockTarget);
 }
