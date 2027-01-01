@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Runtime;
 using System.Text.RegularExpressions;
 using VitaSharp.Core.Util;
 
@@ -255,6 +256,54 @@ public sealed partial class GcPhaseTraceTests
 
             Assert.Equal(0, thread);
         }
+    }
+
+    /// <summary>The start of the log names the GC that really runs (GC.GetConfigurationVariables): the Android GC
+    /// variants (server, the standalone clrgc library) are build choices, and a measure is worth nothing if the APK on
+    /// the phone silently ran the default GC. This test process runs CoreCLR's own workstation regions GC.</summary>
+    [Fact]
+    public void TheStartupLinesNameTheEffectiveGc()
+    {
+        List<string> lines = GcPhaseTrace.StartupLines().ToList();
+
+        string effective = Assert.Single(lines, line => line.StartsWith("GC effective: ", StringComparison.Ordinal));
+        Assert.StartsWith("GC effective: GC built-in, ", effective);
+        Assert.Contains(GCSettings.IsServerGC ? "server with " : "workstation with 1 heap(s)", effective);
+        Assert.Contains("heap regions", effective);
+        Assert.EndsWith("write barrier cards region-aware (JIT)", effective);
+    }
+
+    /// <summary>The PERF gc window line always splits the young GCs into the card scan and the time after the marking
+    /// (fila-android 378a): the phone's FIFA pauses are those two parts, and the log had them only with
+    /// VITASHARP_GC_TRACE=1 (off here).</summary>
+    [Fact]
+    public void ThePerfGcWindowLineAlwaysSplitsTheYoungGcs()
+    {
+        Assert.NotEqual("1", Environment.GetEnvironmentVariable(EnvVars.GcTrace));
+        GcPhaseTrace.StartupLines().ToList();
+        var lines = new List<string>();
+        bool split = false;
+        // other tests may take a window meanwhile (the session report): a few rounds
+        for (int round = 0; round < 3 && !split; round++)
+        {
+            GcWindow.Line(1000 * round);
+            int before = GcPhaseTrace.Traced;
+            GC.Collect(0, GCCollectionMode.Forced, blocking: true);
+            // the runtime hands its events over on a thread of its own, a little later
+            DateTime deadline = DateTime.UtcNow.AddSeconds(10);
+            while (GcPhaseTrace.Traced <= before && DateTime.UtcNow < deadline)
+            {
+                Thread.Sleep(20);
+            }
+
+            string? line = GcWindow.Line(1000 * round + 10);
+            Assert.NotNull(line);
+            lines.Add(line);
+            Assert.Contains("; young GC phases", line);
+            split = Regex.IsMatch(line, @"; young GC phases \((\d+) traced\): cards [\d.]+ ms, after marking [\d.]+ ms per GC$");
+        }
+
+        Assert.True(split, string.Join("\n", lines));
     }
 
     /// <summary>The F8 capture's report names the last PERF gc phases line next to the hitches.</summary>
