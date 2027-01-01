@@ -100,6 +100,7 @@ public sealed partial class GpuQueue
                     break;
                 default:
                     _prefetchPending.Enqueue(new PendingPrefetch(cmd, key));
+                    GcRefWrites.NoteStore(GcRefWrites.Site.Prefetch);
                     break;
             }
         }
@@ -113,6 +114,7 @@ public sealed partial class GpuQueue
 
             // before the command is queued: the worker drains this queue when it takes the command
             _prefetchPending.Enqueue(new PendingPrefetch(cmd, 0));
+            GcRefWrites.NoteStore(GcRefWrites.Site.Prefetch);
         }
 
         if (t0 != 0)

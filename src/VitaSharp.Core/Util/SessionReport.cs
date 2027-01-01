@@ -670,7 +670,8 @@ public static class SessionReport
         yield return MeasureKeys.Line(emu.Gpu.Backend);
         if (GcWindow.Line(frames) is { } gcWindow)
         {
-            yield return gcWindow;
+            // VITASHARP_GC_REF_COUNT=1: the reference stores per frame and the card windows they touched
+            yield return gcWindow + GcRefWrites.Suffix(frames);
         }
 
         // VITASHARP_GC_TRACE=1: where each GC's pause went (suspension, marking by root kind, promotion, who set it off)

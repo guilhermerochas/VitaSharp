@@ -1,4 +1,5 @@
 ﻿using VitaSharp.Core.Gxm;
+using VitaSharp.Core.Util;
 
 namespace VitaSharp.Core.Gpu;
 
@@ -384,6 +385,7 @@ public sealed partial class DrawCommand : GpuCommand
     {
         UniformArena.AddRef(chunk);
         ReusedVertexBlock = chunk;
+        GcRefWrites.Note(GcRefWrites.Site.UniformReuse, this);
         VertexUniformsOffset = offset;
     }
 
@@ -392,6 +394,7 @@ public sealed partial class DrawCommand : GpuCommand
     {
         UniformArena.AddRef(chunk);
         ReusedFragmentBlock = chunk;
+        GcRefWrites.Note(GcRefWrites.Site.UniformReuse, this);
         FragmentUniformsOffset = offset;
     }
 
@@ -411,6 +414,7 @@ public sealed partial class DrawCommand : GpuCommand
         }
 
         SplitChunks[i] = chunk;
+        GcRefWrites.Note(GcRefWrites.Site.DrawFields, SplitChunks);
         SplitOffsets[i] = offset;
         SplitSizes[i] = size;
     }

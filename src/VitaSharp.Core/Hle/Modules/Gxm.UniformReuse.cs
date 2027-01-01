@@ -83,6 +83,7 @@ public sealed partial class Gxm
             _info = info;
             _defaultContent = defaultContent;
             _chunk = own;
+            GcRefWrites.Note(GcRefWrites.Site.UniformReuse, this);
             _offset = vertex ? draw.VertexUniformsOffset : draw.FragmentUniformsOffset;
             return false;
         }

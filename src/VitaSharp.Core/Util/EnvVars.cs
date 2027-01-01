@@ -884,6 +884,10 @@ public static class EnvVars
     /// EventListener, Native AOT only with EventSourceSupport). Default off: the listener costs allocations of the
     /// runtime's own event dispatch.</summary>
     public const string GcTrace = "VITASHARP_GC_TRACE";
+    /// <summary>=1: the PERF gc window line adds the object-reference stores per frame of the per-draw paths and the
+    /// 2 KB heap windows (write-barrier cards) they touched before the last young GC (Util/GcRefWrites.cs). Default off:
+    /// the count takes a lock per store.</summary>
+    public const string GcRefCount = "VITASHARP_GC_REF_COUNT";
     /// <summary>=1 (temporary A/B key): the GPU queue hands the renting threads the batch of returned draw commands it
     /// handed over last, not the oldest one, so the draws refilled each frame are the few in flight and fewer
     /// write-barrier cards are marked between young GCs (Gpu/GpuQueue.cs RentDraw). Default off.</summary>

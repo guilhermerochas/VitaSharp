@@ -2472,6 +2472,12 @@ public sealed partial class Gxm : HleModule
         timer.EndPart(DrawCommandPart.Rent);
         cmd.VertexProgram = vp;
         cmd.FragmentProgram = fp;
+        if (GcRefWrites.Enabled)
+        {
+            GcRefWrites.Note(GcRefWrites.Site.DrawFields, cmd);
+            GcRefWrites.Note(GcRefWrites.Site.DrawFields, cmd);
+        }
+
         cmd.State = state;
         timer.EndPart(DrawCommandPart.State);
         timer.End(DrawStage.Command);
@@ -2485,6 +2491,7 @@ public sealed partial class Gxm : HleModule
                 // the slice is zero (UniformArena); CopyUniforms writes the buffers' bytes and marks them. From the
                 // thread's lease: one arena lock per lease or scene, not per draw (FIFA 13 on the phone)
                 var chunk = cmd.UniformChunk = UniformArena.RentLeased(vAligned + fBytes, out int off);
+                GcRefWrites.Note(GcRefWrites.Site.DrawFields, cmd);
                 cmd.VertexUniformsOffset = off;
                 cmd.FragmentUniformsOffset = off + vAligned;
                 if (UbZeroFull) { chunk.Span.Slice(off, vAligned + fBytes).Clear(); chunk.MarkWritten(off, vAligned + fBytes); }
@@ -2494,6 +2501,15 @@ public sealed partial class Gxm : HleModule
             cmd.UniformsLate = UbLate && GpuQueue.LateUniformCopy != null;
             cmd.Gate = cmd.UniformsLate && UbAtSceneEnd ? _sceneGate : null;
             cmd.Scene = _sceneGate;
+            if (GcRefWrites.Enabled && _sceneGate != null)
+            {
+                GcRefWrites.Note(GcRefWrites.Site.SceneGate, cmd);
+                if (cmd.Gate != null)
+                {
+                    GcRefWrites.Note(GcRefWrites.Site.SceneGate, cmd);
+                }
+            }
+
             timer.EndPart(DrawUniformPart.Arena);
             cmd.VertexUniformsLength = CopyUniforms(vp.Info, vUbs, uniforms.Slice(cmd.VertexUniformsOffset, vBytes), cmd.UniformChunk, cmd.VertexUniformsOffset, cmd, 0, cmd.UniformsLate);
             cmd.FragmentUniformsLength = fp.Info != null ? CopyUniforms(fp.Info, fUbs, uniforms.Slice(cmd.FragmentUniformsOffset, fBytes), cmd.UniformChunk, cmd.FragmentUniformsOffset, cmd, 2, cmd.UniformsLate) : 0;

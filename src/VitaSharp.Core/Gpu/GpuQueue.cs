@@ -937,6 +937,7 @@ public sealed partial class GpuQueue : IDisposable
             sequence = Interlocked.Increment(ref _submitted);
             cmd.Sequence = sequence;
             _queue.Enqueue(cmd);
+            GcRefWrites.NoteStore(GcRefWrites.Site.Queue);
         }
 
         // wake the worker only when it sleeps: a Release per command took the semaphore's lock on both threads for
