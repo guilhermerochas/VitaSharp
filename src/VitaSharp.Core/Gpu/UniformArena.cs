@@ -519,6 +519,9 @@ public static class UniformArena
 
     /// <summary>The calling thread's lease ends (its scene ended): the unused tickets, and the unused tail of the run
     /// when it is still the end of the current chunk, go back to the arena.</summary>
+    /// <summary>The PERF uniforms part for <paramref name="open"/> leases holding <paramref name="tickets"/> tickets.</summary>
+    public static string FormatLeases(int open, long tickets) => "";
+
     public static void EndLease()
     {
         Lease? lease = t_lease;

@@ -187,6 +187,181 @@ public sealed class UniformArenaLeaseTests
         }
     }
 
+    /// <summary>
+    /// A thread that ends with its lease open (a save state loaded in the middle of a scene makes the guest's host
+    /// threads again, a session ends, a deferred list records on a thread that never ends a scene) does not keep its
+    /// chunk: once the worker released the slices, the chunk is recycled when the arena next retires a chunk. Before,
+    /// its unused tickets held the chunk forever (the renderer heap has 48; after ~48 loads the uniforms fell back to
+    /// the upload ring).
+    /// </summary>
+    [Fact]
+    public void AThreadThatEndsWithItsLeaseOpenDoesNotKeepItsChunk()
+    {
+        UniformArena.EndLease();
+        UniformChunk? leased = null;
+        var thread = new Thread(() => leased = UniformArena.RentLeased(SliceBytes, out _)) { IsBackground = true };
+        thread.Start();
+        thread.Join(); // ends without EndLease
+        UniformArena.Release(leased!); // the worker executed its draw
+        bool recycled = false;
+        for (int i = 0; i < 400 && !recycled; i++)
+        {
+            UniformChunk chunk = UniformArena.Rent(UniformArena.ChunkSize / 4, out _);
+            recycled = chunk == leased;
+            UniformArena.Release(chunk);
+        }
+
+        Assert.True(recycled, "the chunk of a thread that ended with its lease open was never recycled");
+    }
+
+    /// <summary>
+    /// Two threads lease runs of the same chunk one after the other; the first ends its lease: it may give back only a
+    /// tail no one rented past, so a third lease never reaches the second thread's slices. (Without the "no one rented
+    /// past" check the first lease's end gave the second's run back: memory of queued draws handed out again.) The
+    /// order is fixed by events, no host clock.
+    /// </summary>
+    [Fact]
+    public void TheEndOfALeaseNeverGivesBackAnotherThreadsRun()
+    {
+        for (int attempt = 0; attempt < 5; attempt++)
+        {
+            UniformArena.EndLease();
+            var first = new LeaseThread();
+            var second = new LeaseThread();
+            try
+            {
+                Held a = first.Rent(SliceBytes);
+                var secondSlices = new List<Held>();
+                for (int i = 0; i < 4; i++)
+                {
+                    secondSlices.Add(second.Rent(SliceBytes));
+                }
+
+                if (secondSlices[0].Chunk != a.Chunk)
+                {
+                    first.Release(a);
+                    secondSlices.ForEach(second.Release);
+                    continue; // the second lease began a new chunk: try again inside one
+                }
+
+                first.EndLease();
+                var later = new List<UniformChunk>();
+                for (int i = 0; i < UniformArena.LeaseBytes / SliceBytes; i++)
+                {
+                    UniformChunk chunk = UniformArena.RentLeased(SliceBytes, out int offset);
+                    later.Add(chunk);
+                    AssertApart(secondSlices, chunk, offset, SliceBytes);
+                    AssertApart([a], chunk, offset, SliceBytes);
+                }
+
+                UniformArena.EndLease();
+                later.ForEach(UniformArena.Release);
+                UniformArena.Release(a.Chunk);
+                secondSlices.ForEach(s => UniformArena.Release(s.Chunk));
+                return;
+            }
+            finally
+            {
+                first.Dispose();
+                second.Dispose();
+            }
+        }
+
+        Assert.Fail("the two leases never shared a chunk");
+    }
+
+    /// <summary>A lease mixed with plain rents on the same thread (the split slots of Killzone rent per slot): every slice
+    /// is apart, and the lease's end does not give back the run a plain rent took after it.</summary>
+    [Fact]
+    public void ALeaseAndPlainRentsOnOneThreadStayApart()
+    {
+        UniformArena.EndLease();
+        var held = new List<Held>();
+        for (int i = 0; i < 6; i++)
+        {
+            UniformChunk leased = UniformArena.RentLeased(SliceBytes, out int leasedOffset);
+            AssertApart(held, leased, leasedOffset, SliceBytes);
+            held.Add(new Held(leased, leasedOffset, SliceBytes, 0));
+            UniformChunk plain = UniformArena.Rent(SliceBytes, out int plainOffset, clear: false);
+            AssertApart(held, plain, plainOffset, SliceBytes);
+            held.Add(new Held(plain, plainOffset, SliceBytes, 0));
+        }
+
+        UniformArena.EndLease();
+        for (int i = 0; i < 2 * UniformArena.LeaseBytes / SliceBytes; i++)
+        {
+            UniformChunk chunk = UniformArena.RentLeased(SliceBytes, out int offset);
+            AssertApart(held, chunk, offset, SliceBytes);
+            held.Add(new Held(chunk, offset, SliceBytes, 0));
+        }
+
+        UniformArena.EndLease();
+        held.ForEach(s => UniformArena.Release(s.Chunk));
+    }
+
+    /// <summary>PERF uniforms says how many leases are open and the tickets they hold (a count that keeps growing is a
+    /// thread that holds a chunk).</summary>
+    [Fact]
+    public void ThePerfLineSaysTheOpenLeasesAndTheirTickets()
+    {
+        Assert.Equal("; leases open 2, tickets held 300", UniformArena.FormatLeases(2, 300));
+    }
+
+    /// <summary>A thread that rents and ends leases when the test asks (its lease is its own).</summary>
+    private sealed class LeaseThread : IDisposable
+    {
+        private readonly System.Collections.Concurrent.BlockingCollection<Action> _work = new();
+        private readonly Thread _thread;
+
+        public LeaseThread()
+        {
+            _thread = new Thread(() =>
+            {
+                foreach (Action action in _work.GetConsumingEnumerable())
+                {
+                    action();
+                }
+
+                UniformArena.EndLease();
+            })
+            { IsBackground = true };
+            _thread.Start();
+        }
+
+        private void Run(Action action)
+        {
+            using var done = new ManualResetEventSlim(false);
+            _work.Add(() =>
+            {
+                action();
+                done.Set();
+            });
+            done.Wait();
+        }
+
+        public Held Rent(int length)
+        {
+            Held slice = default;
+            Run(() =>
+            {
+                UniformChunk chunk = UniformArena.RentLeased(length, out int offset);
+                slice = new Held(chunk, offset, length, 0);
+            });
+            return slice;
+        }
+
+        public void EndLease() => Run(UniformArena.EndLease);
+
+        public void Release(Held slice) => UniformArena.Release(slice.Chunk);
+
+        public void Dispose()
+        {
+            _work.CompleteAdding();
+            _thread.Join();
+            _work.Dispose();
+        }
+    }
+
     private static bool Overlaps(List<Held> held, UniformChunk chunk, int offset, int length)
     {
         foreach (Held slice in held)
