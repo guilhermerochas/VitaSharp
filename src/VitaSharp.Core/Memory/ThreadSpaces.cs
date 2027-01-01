@@ -17,9 +17,9 @@ namespace VitaSharp.Core.Memory;
 /// </summary>
 internal static unsafe class ThreadSpaces
 {
-    /// <summary>On only with <see cref="EnvVars.ThreadSpaces"/>=1: without it, a lookup per access from the second address
-    /// space on.</summary>
-    private static bool s_enabled = PhoneDefaults.On(EnvVars.ThreadSpaces);
+    /// <summary>On on the phone only (<see cref="PhoneDefaults.Phone"/>): elsewhere, a lookup per access from the second
+    /// address space on.</summary>
+    private static bool s_enabled = PhoneDefaults.Phone;
 
     /// <summary>Whether the lookup is skipped while no thread is away (the "PERF measure keys" line; tests switch it).</summary>
     public static bool Enabled
@@ -136,7 +136,7 @@ internal static unsafe class ThreadSpaces
             string read = GuestMemory.s_everyThreadsBase != null ? "one read" : "a thread lookup";
             int spaces = GuestMemory.Instance?.Spaces.Length ?? 0;
             return $"PERF address spaces: {spaces}, threads working in another than the first {s_away} (gone there {s_departures} times); "
-                + $"the base of a guest access costs {read} ({EnvVars.ThreadSpaces} {(s_enabled ? "on" : "off")})";
+                + $"the base of a guest access costs {read} (lookup only while a thread is away: {(s_enabled ? "on" : "off")})";
         }
     }
 }

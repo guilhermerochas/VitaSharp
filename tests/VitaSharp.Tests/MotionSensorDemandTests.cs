@@ -71,7 +71,7 @@ public sealed class MotionSensorDemandTests(GuestMemoryFixture fixture) : IDispo
         Assert.True(Demand.Active);
     }
 
-    /// <summary>Without VITASHARP_IDLE_SAVINGS=1 they are on in the foreground though nobody asks.</summary>
+    /// <summary>Without the idle savings (the desktop) they are on in the foreground though nobody asks.</summary>
     [Theory]
     [InlineData(true)]
     [InlineData(false)]

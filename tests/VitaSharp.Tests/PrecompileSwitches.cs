@@ -3,7 +3,7 @@ using VitaSharp.Core.Util;
 
 namespace VitaSharp.Tests;
 
-/// <summary>VITASHARP_IDLE_SAVINGS and VITASHARP_JIT_GAME_FIRST, both off by default, during a test.</summary>
+/// <summary>The idle savings and the game's blocks first (on the phone only) during a test.</summary>
 internal sealed class PrecompileSwitches : IDisposable
 {
     private readonly bool _savings = IdleSavings.Enabled;

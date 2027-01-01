@@ -150,7 +150,7 @@ public sealed class PrecompileGameRequestTests(GuestMemoryFixture fixture) : IDi
         }, blocks => Assert.All(blocks, block => Assert.NotEqual(0, block.JitState))); // and is translated afterwards, as before
     }
 
-    /// <summary>Without VITASHARP_JIT_GAME_FIRST=1 the block waits with the guesses.</summary>
+    /// <summary>Without the game's blocks first (the desktop) the block waits with the guesses.</summary>
     [Fact]
     public void WithTheSwitchOffTheGamesBlockWaitsInTheBackgroundsQueue()
     {

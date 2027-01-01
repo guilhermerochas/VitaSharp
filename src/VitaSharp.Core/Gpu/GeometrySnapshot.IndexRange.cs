@@ -4,7 +4,7 @@ using VitaSharp.Core.Util;
 namespace VitaSharp.Core.Gpu;
 
 /// <summary>
-/// VITASHARP_INDEX_RANGE_CARRY=1: the kick of a held scene already finds the lowest and highest index of every draw, to
+/// On the phone: the kick of a held scene already finds the lowest and highest index of every draw, to
 /// know which vertices to copy; the draw takes them along and the GPU worker does not read its indices again.
 ///
 /// The worker reads the indices from the copy, so what the game writes after the kick cannot make the range wrong. A
@@ -17,8 +17,8 @@ namespace VitaSharp.Core.Gpu;
 /// </summary>
 public sealed partial class GeometrySnapshot
 {
-    /// <summary><see cref="EnvVars.IndexRangeCarry"/> at start (tests switch it).</summary>
-    public static bool CarryIndexRanges { get; set; } = PhoneDefaults.On(EnvVars.IndexRangeCarry);
+    /// <summary>On on the phone only (<see cref="PhoneDefaults.Phone"/>; tests switch it).</summary>
+    public static bool CarryIndexRanges { get; set; } = PhoneDefaults.Phone;
 
     /// <summary>Tests: called by <see cref="Take"/> between the search for the index ranges and the copy (null otherwise).</summary>
     internal static Action? TestAfterIndexSearch { get; set; }

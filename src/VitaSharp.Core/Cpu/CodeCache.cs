@@ -329,8 +329,8 @@ public sealed partial class CodeCache
         }
     }
 
-    /// <summary>On only with <see cref="Util.EnvVars.JitGameFirst"/>=1 (tests switch it).</summary>
-    internal static bool GameFirst { get; set; } = Util.PhoneDefaults.On(Util.EnvVars.JitGameFirst);
+    /// <summary>On on the phone only (<see cref="Util.PhoneDefaults.Phone"/>; tests switch it).</summary>
+    internal static bool GameFirst { get; set; } = Util.PhoneDefaults.Phone;
 
     /// <summary>A block's compiled code ran for the first time: its run widens its frontier around it.</summary>
     private void OnFirstUse(Block block)

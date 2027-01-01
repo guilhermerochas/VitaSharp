@@ -7,7 +7,7 @@ using VitaSharp.Core.Util;
 namespace VitaSharp.Tests;
 
 /// <summary>
-/// VITASHARP_INDEX_RANGE_CARRY=1: the lowest and highest index found at the kick of a held scene go with the draw to the GPU
+/// On the phone: the lowest and highest index found at the kick of a held scene go with the draw to the GPU
 /// worker, which read the same indices again for each of them (FIFA 13 on a phone: ~740 thousand a frame). Whatever the
 /// game writes and whenever, the range a draw brings is the one of the indices its copy holds, or it brings none. The
 /// order of the writes is forced (a hook between the search and the copy, sweeps made here), never timed.
@@ -310,11 +310,9 @@ public sealed class IndexRangeCarryTests : IDisposable
     public void TheMeasureLinesSayTheState()
     {
         GeometrySnapshot.CarryIndexRanges = true;
-        Assert.Contains($"{EnvVars.IndexRangeCarry} on", MeasureKeys.Line(null));
-        Assert.Contains($"{EnvVars.IndexRangeCarry} on", IndexRangeStats.Line(1));
+        Assert.Contains("ranges carried from the kick: on", IndexRangeStats.Line(1));
         GeometrySnapshot.CarryIndexRanges = false;
-        Assert.Contains($"{EnvVars.IndexRangeCarry} off", MeasureKeys.Line(null));
-        Assert.Contains($"{EnvVars.IndexRangeCarry} off", IndexRangeStats.Line(1));
-        Assert.Equal(Environment.GetEnvironmentVariable(EnvVars.IndexRangeCarry)?.Trim() == "1", _carry); // off unless asked
+        Assert.Contains("ranges carried from the kick: off", IndexRangeStats.Line(1));
+        Assert.Equal(OperatingSystem.IsAndroid(), _carry); // on the phone only
     }
 }

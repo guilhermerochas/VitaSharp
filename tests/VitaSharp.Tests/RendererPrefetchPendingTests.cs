@@ -5,7 +5,7 @@ using VitaSharp.Renderer.Vulkan;
 namespace VitaSharp.Tests;
 
 /// <summary>
-/// VITASHARP_PREFETCH_SETTLED on the Vulkan renderer (software device): it says a shader is pending from the first request
+/// The settled repeats on the Vulkan renderer (software device): it says a shader is pending from the first request
 /// until the shader workers are done, and the repeats of a draw stop only after one ran with nothing pending.
 /// </summary>
 [Collection("guest")]

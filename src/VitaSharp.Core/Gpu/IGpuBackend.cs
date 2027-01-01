@@ -119,7 +119,7 @@ public interface IGpuBackend : IDisposable
 
     /// <summary>Work asked by a prefetch (or by a program the game created) may still be waiting or running, so prefetching
     /// the same draw again may move it forward. False only when another prefetch of a draw already prefetched could do
-    /// nothing. A backend that does not say keeps every repeat (VITASHARP_PREFETCH_SETTLED).</summary>
+    /// nothing. A backend that does not say keeps every repeat (GpuQueue.Prefetch.cs).</summary>
     bool PrefetchPending => true;
 
     /// <summary>Presents executed so far (frame numbering of dumps and traces); -1 when the backend does not count them.</summary>

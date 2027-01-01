@@ -7,7 +7,7 @@ using VitaSharp.Core.Util;
 namespace VitaSharp.Tests;
 
 /// <summary>
-/// VITASHARP_PREFETCH_SETTLED=1 (with VITASHARP_GPU_PREFETCH=worker): the repeats of a draw stop being prefetched on the GPU
+/// The settled repeats (on the phone, where the GPU worker prefetches): the repeats of a draw stop being prefetched on the GPU
 /// worker once a repeat ran with no shader pending before or after it (FIFA 13 on a phone: 544 prefetches a frame that
 /// start nothing). While a shader is pending every repeat still goes to the worker, which can pull it forward. The GPU
 /// thread is held inside a command while the draws are submitted, so the order is the same on any machine.
@@ -266,9 +266,8 @@ public sealed class GpuQueuePrefetchSettledTests
     {
         using IGpuBackend backend = new SilentBackend();
         Assert.True(backend.PrefetchPending);
-        Assert.Contains($"{EnvVars.PrefetchSettled} {(GpuQueue.s_skipSettledKey ? "on" : "off")}", MeasureKeys.Line(null));
-        Assert.Contains(EnvVars.PrefetchSettled, GpuQueue.PrefetchText(1));
-        Assert.Equal(Environment.GetEnvironmentVariable(EnvVars.PrefetchSettled)?.Trim() == "1", GpuQueue.s_skipSettledKey); // off unless asked
+        Assert.Contains($"settled repeats skipped: {(GpuQueue.s_skipSettledKey ? "on" : "off")}", GpuQueue.PrefetchText(1));
+        Assert.Equal(OperatingSystem.IsAndroid(), GpuQueue.s_skipSettledKey); // on the phone only
     }
 
     private sealed class SilentBackend : IGpuBackend

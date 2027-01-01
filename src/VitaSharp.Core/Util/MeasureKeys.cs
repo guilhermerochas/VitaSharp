@@ -56,9 +56,7 @@ public static class MeasureKeys
 
     /// <summary>The keys of the GPU worker's work for each draw.</summary>
     private static string WorkerKeys() =>
-        $", {EnvVars.PrefetchSettled} {State(GpuQueue.s_skipSettledKey)}"
-            + $", {EnvVars.IndexRangeCarry} {State(GeometrySnapshot.CarryIndexRanges)}"
-            + $", {EnvVars.TexhashStats} {State(TextureCheckStats.Enabled)}";
+        $", {EnvVars.TexhashStats} {State(TextureCheckStats.Enabled)}";
 
     /// <summary>The keys of the ARM64 code, known once its runtime exists.</summary>
     private static string CodeKeys()
@@ -72,11 +70,8 @@ public static class MeasureKeys
     /// <summary>The keys of the CPU work that act on every system: the old behaviour next to the new one in a
     /// build.</summary>
     private static string BatchKeys() =>
-        $", {EnvVars.IdleSavings} {State(IdleSavings.Enabled)}"
-            + $", {EnvVars.JitGameFirst} {State(Cpu.CodeCache.GameFirst)}"
-            + $", {EnvVars.PrecompileListedOnly} {State(Cpu.CodePrecompiler.ListedOnly)}"
-            + $", {EnvVars.StateWarmup} {State(Cpu.StateWarmup.Enabled)}"
-            + $", {EnvVars.ThreadSpaces} {State(Memory.ThreadSpaces.Enabled)}";
+        $", {EnvVars.PrecompileListedOnly} {State(Cpu.CodePrecompiler.ListedOnly)}"
+            + $", {EnvVars.StateWarmup} {State(Cpu.StateWarmup.Enabled)}";
 
     private static string State(bool on) => on ? "on" : "off";
 

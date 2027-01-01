@@ -29,8 +29,8 @@ public sealed partial class GpuQueue
         set => _prefetchOnWorker = value;
     }
 
-    /// <summary>VITASHARP_PREFETCH_SETTLED=1: what every queue starts with (<see cref="SkipSettledPrefetches"/>).</summary>
-    internal static readonly bool s_skipSettledKey = PhoneDefaults.On(EnvVars.PrefetchSettled);
+    /// <summary>What every queue starts with (<see cref="SkipSettledPrefetches"/>): on on the phone only.</summary>
+    internal static readonly bool s_skipSettledKey = PhoneDefaults.Phone;
 
     private volatile bool _skipSettledPrefetches = s_skipSettledKey;
 
@@ -188,6 +188,6 @@ public sealed partial class GpuQueue
         string mode = s_prefetchWorkerMode ? "repeated draws on the GPU worker" : "every command on the game's threads";
         return $"PERF prefetch (shaders and pipelines of submitted commands): on the game's threads {Interlocked.Read(ref s_guestPrefetchTicks) * toMs:F3} ms/frame " +
             $"({Interlocked.Read(ref s_guestPrefetches) * perFrame:F0} calls/frame, timed 1 in {GuestPrefetchSample}), on the GPU worker {Interlocked.Read(ref s_workerPrefetchTicks) * toMs:F3} ms/frame " +
-            $"({Interlocked.Read(ref s_workerPrefetches) * perFrame:F0} calls/frame) ({mode}); repeats skipped {SettledSkips * perFrame:F0}/frame ({EnvVars.PrefetchSettled} {(s_skipSettledKey ? "on" : "off")})";
+            $"({Interlocked.Read(ref s_workerPrefetches) * perFrame:F0} calls/frame) ({mode}); repeats skipped {SettledSkips * perFrame:F0}/frame (settled repeats skipped: {(s_skipSettledKey ? "on" : "off")})";
     }
 }

@@ -5,7 +5,7 @@ using VitaSharp.Renderer.Vulkan;
 namespace VitaSharp.Tests;
 
 /// <summary>
-/// VITASHARP_INDEX_RANGE_CARRY on the Vulkan renderer (software device): a held scene's draws are drawn from the range
+/// The index ranges carried from the kick on the Vulkan renderer (software device): a held scene's draws are drawn from the range
 /// their kick found, the same pixels as with the switch off, and the worker reads none of their indices to find it.
 /// </summary>
 [Collection("guest")]

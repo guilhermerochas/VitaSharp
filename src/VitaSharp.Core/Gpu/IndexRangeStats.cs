@@ -4,7 +4,7 @@ namespace VitaSharp.Core.Gpu;
 
 /// <summary>
 /// The PERF index range line (log and F8 report): how many draws the GPU worker looked for the lowest and highest index
-/// of, and how many brought them from the kick of their held scene (VITASHARP_INDEX_RANGE_CARRY,
+/// of, and how many brought them from the kick of their held scene (on the phone,
 /// GeometrySnapshot.IndexRange.cs). The worker counts its side, the kicking thread the draws it could not vouch for.
 /// </summary>
 public static class IndexRangeStats
@@ -40,6 +40,6 @@ public static class IndexRangeStats
         return $"PERF index range (lowest and highest index per draw): the GPU worker read {ScannedDraws * perFrame:F1} draws/frame "
             + $"({Interlocked.Read(ref s_scannedIndices) * perFrame / 1000:F1} thousand indices), {CarriedDraws * perFrame:F1} draws/frame brought it from their scene's kick "
             + $"({Interlocked.Read(ref s_carriedIndices) * perFrame / 1000:F1} thousand indices), {WrittenDraws * perFrame:F1} draws/frame of held scenes had index pages written around the kick "
-            + $"({EnvVars.IndexRangeCarry} {(GeometrySnapshot.CarryIndexRanges ? "on" : "off")})";
+            + $"(ranges carried from the kick: {(GeometrySnapshot.CarryIndexRanges ? "on" : "off")})";
     }
 }

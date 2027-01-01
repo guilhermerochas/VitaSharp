@@ -82,7 +82,7 @@ public sealed unsafe class ThreadSpacesTests : IDisposable
         }
     }
 
-    /// <summary>Without VITASHARP_THREAD_SPACES=1 every access looks the space up once a second one exists, also with nobody
+    /// <summary>Without the thread spaces (the desktop) every access looks the space up once a second one exists, also with nobody
     /// in it, and reads the same memory.</summary>
     [Fact]
     public void WithTheSwitchOffTheLookupStaysFromTheSecondSpaceOn()
