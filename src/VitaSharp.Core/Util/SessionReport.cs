@@ -250,6 +250,7 @@ public static class SessionReport
             .Select(f => $"{f.Name} {f.CallCount} ({f.CallCount / (double)frames:F0}/frame)");
         return $"PERF hle calls: {string.Join(", ", top)}; GXM uniforms copied {VitaSharp.Core.Hle.Modules.Gxm.UniformBytesCopied / 1024.0 / frames:F0} KB/frame; "
             + BindingSettersText(frames)
+            + "; " + ContextSyncText(VitaSharp.Core.Gxm.GxmContext.GuestStateSyncs, VitaSharp.Core.Gxm.GxmContext.GuestGroupsRead, frames)
             + GuestCodePart(VitaSharp.Core.Hle.HleGuestCode.BoundSummary());
     }
 
@@ -261,6 +262,16 @@ public static class SessionReport
         long guest = Interlocked.Read(ref VitaSharp.Core.Gxm.GxmContext.GuestBindingChanges);
         long hle = Interlocked.Read(ref VitaSharp.Core.Hle.Modules.Gxm.BindingSetterHleCalls);
         return $"GXM binding setters: in guest code {guest / (double)frames:F0}/frame (bindings changed at draws), HLE calls {hle / (double)frames:F0}/frame";
+    }
+
+    /// <summary>The GXM context state syncs per frame (one per draw, plus the C# setters' edits) and the groups of the
+    /// context's guest layout each one read again (Gxm/GxmObjects.cs GxmContext.GuestStateSyncs / GuestGroupsRead; 0 when
+    /// no setter wrote between two draws).</summary>
+    internal static string ContextSyncText(long syncs, long groups, long frames)
+    {
+        frames = Math.Max(1, frames);
+        double perSync = syncs == 0 ? 0 : groups / (double)syncs;
+        return FormattableString.Invariant($"GXM context syncs {syncs / (double)frames:F0}/frame, groups re-read {perSync:F2}/sync ({groups / (double)frames:F0}/frame)");
     }
 
     /// <summary>The functions that run as guest code (Hle/HleGuestCode) never reach the HLE dispatcher, so they are

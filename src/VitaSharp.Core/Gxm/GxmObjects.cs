@@ -334,6 +334,33 @@ public sealed class GxmContext
     /// <summary>F8 (PERF hle calls): bindings found changed by <see cref="SyncGuestState"/>, i.e. the guest-code binding
     /// setters seen at draws (all contexts, since the start).</summary>
     public static long GuestBindingChanges;
+
+    /// <summary>The groups of the guest layout <see cref="SyncGuestState"/> reads (bit = 1 &lt;&lt; group): the bound programs,
+    /// the rest of the state (visibility indices, depth, stencil, region clip, viewport), the vertex streams, the vertex
+    /// uniform buffers, the fragment uniform buffers, the fragment textures.</summary>
+    public const int GroupPrograms = 0, GroupState = 1, GroupStreams = 2, GroupVertexUniformBuffers = 3,
+        GroupFragmentUniformBuffers = 4, GroupFragmentTextures = 5;
+    /// <summary>Every group (<see cref="GroupPrograms"/> .. <see cref="GroupFragmentTextures"/>).</summary>
+    public const byte AllGroups = 0x3F;
+    /// <summary>The groups without the bindings (a context whose bindings are C# fields only).</summary>
+    public const byte StateGroups = (1 << GroupPrograms) | (1 << GroupState);
+    /// <summary>Bytes 56-63 (free in the state layout): one byte per group, non-zero = a setter wrote the group since the
+    /// last <see cref="SyncGuestState"/>.</summary>
+    public const uint DirtyOffset = 56;
+    /// <summary>Groups the last <see cref="SyncGuestState"/> read from guest memory (tests, F8).</summary>
+    public byte LastGroupsRead;
+    /// <summary>Groups read from guest memory by this context's <see cref="SyncGuestState"/> calls.</summary>
+    public long GroupsRead;
+    /// <summary>F8 (PERF hle calls): <see cref="SyncGuestState"/> calls on contexts with the guest layout and the groups
+    /// they read from guest memory (all contexts, since the start; plain adds: a statistic, two render threads at once
+    /// may lose a count).</summary>
+    public static long GuestStateSyncs, GuestGroupsRead;
+
+    /// <summary>The next <see cref="SyncGuestState"/> reads every group (context creation, a save state load).</summary>
+    public void MarkAllDirty()
+    {
+    }
+
     /// <summary>Resolve a program handle the guest stored (Gxm's registered programs; null = unknown, as the setters did).</summary>
     public Func<uint, GxmVertexProgram?>? ResolveVertexProgram;
     public Func<uint, GxmFragmentProgram?>? ResolveFragmentProgram;
@@ -376,6 +403,12 @@ public sealed class GxmContext
             return;
         }
 
+        byte groups = GuestBindings ? AllGroups : StateGroups;
+        LastGroupsRead = groups;
+        int groupCount = System.Numerics.BitOperations.PopCount(groups);
+        GroupsRead += groupCount;
+        GuestStateSyncs++;
+        GuestGroupsRead += groupCount;
         uint vp = GuestMemory.ReadAt<uint>(memory, h + VertexProgramOffset), fp = GuestMemory.ReadAt<uint>(memory, h + FragmentProgramOffset);
         if (vp != _syncedVp || (vp != 0 && VertexProgram == null))
         {

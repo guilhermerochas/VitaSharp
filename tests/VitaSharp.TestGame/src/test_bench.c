@@ -715,6 +715,24 @@ static void uniform_block_checks(void)
     gfx_offscreen_end(&g_blockTarget);
     columns = block_columns();
     result_check(AREA, "uniform_blocks_next_scene", columns == 0xA5, "columns 0x%02X, expected 0xA5", columns);
+
+    /* context state kept and changed between draws: a draw with no setter before it uses the state of the previous
+     * one, a region clip of everything set between two draws hides only the next one, and the clip set back lets the
+     * last draw (again with no binding setter) through */
+    block_scene_begin();
+    block_draw(0, 0);
+    SceGxmContext *context = gfx_context();
+    gxm_result("sceGxmDraw", sceGxmDraw(context, SCE_GXM_PRIMITIVE_TRIANGLES, SCE_GXM_INDEX_FORMAT_U16,
+                                        &g_meshIndices[1 * 6], 6));
+    sceGxmSetRegionClip(context, SCE_GXM_REGION_CLIP_ALL, 0, 0, BLOCK_TARGET_SIZE - 1, BLOCK_TARGET_SIZE - 1);
+    gxm_result("sceGxmDraw", sceGxmDraw(context, SCE_GXM_PRIMITIVE_TRIANGLES, SCE_GXM_INDEX_FORMAT_U16,
+                                        &g_meshIndices[2 * 6], 6));
+    sceGxmSetRegionClip(context, SCE_GXM_REGION_CLIP_OUTSIDE, 0, 0, BLOCK_TARGET_SIZE - 1, BLOCK_TARGET_SIZE - 1);
+    gxm_result("sceGxmDraw", sceGxmDraw(context, SCE_GXM_PRIMITIVE_TRIANGLES, SCE_GXM_INDEX_FORMAT_U16,
+                                        &g_meshIndices[3 * 6], 6));
+    gfx_offscreen_end(&g_blockTarget);
+    columns = block_columns();
+    result_check(AREA, "context_state_between_draws", columns == 0x0B, "columns 0x%02X, expected 0x0B", columns);
     set_palette_matrix(1, false);
     gfx_offscreen_destroy(&g_blockTarget);
 }
