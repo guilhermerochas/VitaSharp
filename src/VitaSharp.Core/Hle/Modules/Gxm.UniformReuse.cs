@@ -158,6 +158,31 @@ public sealed partial class Gxm
         blocks?.Clear();
     }
 
+    /// <summary>A chunk of a shared held kick (<see cref="HeldKickShare"/>): draws [<paramref name="start"/>,
+    /// <paramref name="end"/>) as <see cref="CopyHeldUniforms"/> copies them, on the game's thread or on the GPU worker
+    /// (<paramref name="worker"/>), each with its own blocks: a draw reuses only a block of its own chunk.</summary>
+    internal static void CopyHeldUniformChunk(List<DrawCommand> draws, int start, int end, bool worker)
+    {
+        long began = System.Diagnostics.Stopwatch.GetTimestamp();
+        int path = worker ? DrawCopyStats.HeldWorker : DrawCopyStats.HeldKick;
+        UniformBlockCache? blocks = UbReuse ? t_heldBlocks ??= new UniformBlockCache() : null;
+        using (UniformArena.Access())
+        {
+            for (int i = start; i < end; i++)
+            {
+                DrawCommand draw = draws[i];
+                if (draw.UniformsLate)
+                {
+                    CopyLateUniforms(draw, blocks, path);
+                    draw.UniformsLate = false;
+                }
+            }
+        }
+
+        blocks?.Clear();
+        Interlocked.Add(ref DrawCopyStats.UniformTicks[path], System.Diagnostics.Stopwatch.GetTimestamp() - began);
+    }
+
     /// <summary>The default uniform buffer's bytes of a stage's last draw on this thread, and their id.</summary>
     internal struct DefaultBuffer
     {

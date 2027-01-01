@@ -1617,6 +1617,9 @@ public sealed partial class GpuQueue : IDisposable
     {
         while (true)
         {
+            // a held scene's kick on a game thread shares its uniform copies with the waiting worker (HeldKickShare):
+            // first, the game's thread waits for them
+            HeldKickShare.Help();
             // the commands queued behind this wait are prefetched while it lasts (GpuQueue.Prefetch.cs)
             RunPendingPrefetches();
             RunFlips();
@@ -1643,7 +1646,11 @@ public sealed partial class GpuQueue : IDisposable
                         return false;
                     }
 
-                    Monitor.Wait(monitor, HeldWakeMs);
+                    // a kick published after the Help above pulses the monitor only once the worker is in the wait
+                    if (!HeldKickShare.HasWork)
+                    {
+                        Monitor.Wait(monitor, HeldWakeMs);
+                    }
                 }
             }
 

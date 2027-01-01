@@ -156,6 +156,7 @@ public sealed partial class Gxm : HleModule
         if (UbLate)
         {
             GpuQueue.LateUniformCopy = CopyLateUniforms;
+            HeldKickShare.CopyChunk = CopyHeldUniformChunk;
         }
     }
 
@@ -1498,9 +1499,22 @@ public sealed partial class Gxm : HleModule
                 if (!hold.Passed(gate.HoldGeneration))
                 {
                     Interlocked.Increment(ref DrawCopyStats.HeldKicks);
-                    CopyHeldUniforms(draws);
-                    Interlocked.Add(ref DrawCopyStats.UniformTicks[DrawCopyStats.HeldKick], System.Diagnostics.Stopwatch.GetTimestamp() - start);
-                    GeometrySnapshot.Take(draws);
+                    HeldKickShare share = Gpu.HeldKickShare;
+                    // shared only with a worker waiting in the queue, and not for a scene flushed before (its split
+                    // slots share one copy per buffer in a table of the worker's: CopySplit)
+                    if (HeldKickShare.Enabled && share.WorkerWaiting && !gate.SceneEnded && draws.Count > HeldKickShare.ChunkDraws)
+                    {
+                        int workerChunks = share.Run(draws, s_takeGeometry, out int chunks);
+                        Interlocked.Add(ref DrawCopyStats.HeldChunks, chunks);
+                        Interlocked.Add(ref DrawCopyStats.HeldWorkerChunks, workerChunks);
+                    }
+                    else
+                    {
+                        CopyHeldUniforms(draws);
+                        Interlocked.Add(ref DrawCopyStats.UniformTicks[DrawCopyStats.HeldKick], System.Diagnostics.Stopwatch.GetTimestamp() - start);
+                        GeometrySnapshot.Take(draws);
+                    }
+
                     Interlocked.Add(ref DrawCopyStats.HeldKickTicks, System.Diagnostics.Stopwatch.GetTimestamp() - start);
                 }
             }
@@ -1509,6 +1523,9 @@ public sealed partial class Gxm : HleModule
         draws.Clear();
         _spareHeldDraws = draws;
     }
+    /// <summary>The geometry part of a shared kick (<see cref="HeldKickShare.Run"/>), made once.</summary>
+    static readonly Action<List<DrawCommand>> s_takeGeometry = static draws => GeometrySnapshot.Take(draws);
+
     static readonly bool DisplayQueueStrict = Environment.GetEnvironmentVariable(EnvVars.DisplayQueueStrict) == "1";
     static readonly bool DisplayQueueLoose = Environment.GetEnvironmentVariable(EnvVars.DisplayQueueStrict) == "0";
 
