@@ -314,7 +314,12 @@ public sealed partial class GcPhaseTraceTests
     {
         var defaults = new Dictionary<string, object>
         {
-            ["ConcurrentGC"] = true, ["GCName"] = "", ["GCPath"] = "", ["GCRegionRange"] = 16038510592L, ["HeapCount"] = 1L, ["ServerGC"] = false,
+            ["ConcurrentGC"] = true,
+            ["GCName"] = "",
+            ["GCPath"] = "",
+            ["GCRegionRange"] = 16038510592L,
+            ["HeapCount"] = 1L,
+            ["ServerGC"] = false,
         };
         Assert.Equal("GC effective: GC built-in, workstation with 1 heap(s), concurrent on, heap regions, write barrier cards ephemeral range only (Native AOT): the whole heap with regions",
             GcPhaseTrace.Effective(defaults, jit: false));
