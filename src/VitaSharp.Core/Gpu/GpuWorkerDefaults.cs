@@ -38,7 +38,7 @@ public static class GpuWorkerDefaults
             return text == "1";
         }
 
-        return phone && vendorId != GpuQuirkTable.VendorQualcomm && text == "1"; // the old default: off unset (test: commit)
+        return phone && vendorId != GpuQuirkTable.VendorQualcomm;
     }
 
     /// <summary><see cref="EnvVars.UploadRingMb"/>: the upload ring of each command-buffer slot in MB, 8-64.</summary>

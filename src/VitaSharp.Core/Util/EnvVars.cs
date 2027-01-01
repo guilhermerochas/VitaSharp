@@ -463,7 +463,9 @@ public static class EnvVars
     /// <summary>1: a stage binding the same texture descriptors as an earlier one in the frame reuses its descriptor set (VulkanRenderer.TexSetReuse.cs).</summary>
     public const string TexSetReuse = "VITASHARP_TEXSET_REUSE";
     /// <summary>1: texture descriptor sets are kept across submits and frames in a pool of their own; a draw binds one again
-    /// when its units still resolve to the views it was written with (VulkanRenderer.TexSetPersist.cs). Wins over TexSetReuse.</summary>
+    /// when its units still resolve to the views it was written with (VulkanRenderer.TexSetPersist.cs). Wins over TexSetReuse.
+    /// Unset: on on the phone (Android and the desktop's phone profile) except on a Qualcomm GPU, off elsewhere
+    /// (Gpu/GpuWorkerDefaults.TexSetPersist); any other value than 1 turns it off.</summary>
     public const string TexSetPersist = "VITASHARP_TEXSET_PERSIST";
 
     /// <summary>Measurement builds only: the internal resolution, over the one saved for the game.</summary>
