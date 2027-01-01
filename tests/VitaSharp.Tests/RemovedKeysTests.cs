@@ -39,6 +39,12 @@ public sealed class RemovedKeysTests
     [InlineData("SHADERC_OPT")]
     [InlineData("SHADERC_WARM")]
     [InlineData("INDEX_RANGE_MEMO")]
+    [InlineData("VK_DIRECT")]
+    [InlineData("VARYING_TRIM")]
+    [InlineData("VERTEX_CACHE_SMALL")]
+    [InlineData("VERTEX_CACHE_SMALL_MIN")]
+    [InlineData("PRECOMPILE_IDLE")]
+    [InlineData("ANDROID_HELPERS")]
     public void NothingReadsARemovedKey(string suffix)
     {
         string name = Prefix + suffix;
