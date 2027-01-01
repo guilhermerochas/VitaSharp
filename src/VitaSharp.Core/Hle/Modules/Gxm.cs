@@ -1166,6 +1166,7 @@ public sealed partial class Gxm : HleModule
         if (c.Deferred) return ERR_INVALID_VALUE;
         if (!c.InScene) return ERR_NOT_WITHIN_SCENE;
         c.InScene = false;
+        UniformArena.EndLease(); // the scene's draws took their uniform slices from this thread's lease
         // exact-size array (no list per scene): vertex notification first, then fragment
         var vn = ReadNotification(vertexNotification) is { } v && v.Item1 != 0 ? v : ((uint, uint)?)null;
         var fn = ReadNotification(fragmentNotification) is { } f && f.Item1 != 0 ? f : ((uint, uint)?)null;
@@ -2449,8 +2450,9 @@ public sealed partial class Gxm : HleModule
         {
             if (vBytes + fBytes > 0)
             {
-                // the slice is zero (UniformArena); CopyUniforms writes the buffers' bytes and marks them
-                var chunk = cmd.UniformChunk = UniformArena.Rent(vAligned + fBytes, out int off, clear: false);
+                // the slice is zero (UniformArena); CopyUniforms writes the buffers' bytes and marks them. From the
+                // thread's lease: one arena lock per lease or scene, not per draw (FIFA 13 on the phone)
+                var chunk = cmd.UniformChunk = UniformArena.RentLeased(vAligned + fBytes, out int off);
                 cmd.VertexUniformsOffset = off;
                 cmd.FragmentUniformsOffset = off + vAligned;
                 if (UbZeroFull) { chunk.Span.Slice(off, vAligned + fBytes).Clear(); chunk.MarkWritten(off, vAligned + fBytes); }

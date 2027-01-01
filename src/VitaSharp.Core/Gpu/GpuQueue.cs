@@ -296,8 +296,37 @@ public sealed partial class GpuQueue : IDisposable
     // the thousands of draws per frame from churning the garbage collector.
     // A queue, not a ConcurrentBag: the worker adds and the guest thread takes, so every bag take was a steal (a lock on
     // the worker's list) and every bag Count froze the whole bag (all its locks) once per executed draw.
+    // In batches (FIFA 13 on the phone): a take per draw still moved the queue's cache lines between the worker's core
+    // and the game thread's, ~0.35 us a draw. The worker fills a batch of its own and hands it over whole
+    // (DrawBatchSize draws, or what it has when it goes idle); a renting thread serves its draws from a stock of its
+    // own and takes the next batch only when the stock is empty, handing its empty batch back for the worker to fill.
+    // The handover is the queue's release/acquire, once per batch: a draw is still rented only after the worker
+    // executed it. (The per-thread magazines of Bonwick's slab allocator, as in .NET's ArrayPool and Ryujinx's
+    // object pools: thread-local stock, exchanged with the shared depot a whole magazine at a time.)
     private readonly ConcurrentQueue<DrawCommand> _drawPool = new();
     private int _drawPoolCount;
+
+    /// <summary>Up to <see cref="DrawBatchSize"/> returned draws, handed over whole.</summary>
+    private sealed class DrawBatch
+    {
+        public readonly DrawCommand?[] Items = new DrawCommand?[DrawBatchSize];
+        public int Count;
+    }
+
+    /// <summary>A renting thread's stock of returned draws of one queue.</summary>
+    private sealed class DrawStock(GpuQueue owner)
+    {
+        public readonly GpuQueue Owner = owner;
+        public DrawBatch Batch = new();
+    }
+
+    [SuppressMessage("Style", "IDE1006", Justification = "[ThreadStatic]: t_camelCase; .editorconfig cannot select the attribute")]
+    [ThreadStatic] private static DrawStock? t_drawStock;
+    /// <summary>Full batches the worker handed over, and empty ones given back to it.</summary>
+    private readonly ConcurrentQueue<DrawBatch> _returnedDraws = new();
+    private readonly ConcurrentQueue<DrawBatch> _emptyDrawBatches = new();
+    /// <summary>Worker only: the batch being filled.</summary>
+    private DrawBatch? _returning;
 
     /// <summary>Returned draws the worker hands the renting threads at once.</summary>
     public const int DrawBatchSize = 32;
@@ -312,11 +341,22 @@ public sealed partial class GpuQueue : IDisposable
 
     public DrawCommand RentDraw()
     {
-        Interlocked.Increment(ref _drawPoolTakes);
-        Interlocked.Increment(ref s_drawPoolTakes);
-        if (_drawPool.TryDequeue(out DrawCommand? d))
+        DrawStock? stock = t_drawStock;
+        if (stock == null || stock.Owner != this)
         {
-            Interlocked.Decrement(ref _drawPoolCount);
+            t_drawStock = stock = new DrawStock(this); // the thread's first draw of this queue
+        }
+
+        DrawBatch batch = stock.Batch;
+        DrawCommand? d;
+        if (batch.Count > 0 || TakeReturnedDraws(stock, out batch))
+        {
+            d = batch.Items[--batch.Count]!;
+            batch.Items[batch.Count] = null;
+        }
+        else if (_drawPool.TryDequeue(out d))
+        {
+            Interlocked.Decrement(ref _drawPoolCount); // one returned off the worker thread
         }
         else
         {
@@ -327,6 +367,58 @@ public sealed partial class GpuQueue : IDisposable
         d.Space = null;
         d.Pid = 0;
         return d;
+    }
+
+    /// <summary>The thread's stock is empty: takes the next batch the worker handed over, giving the empty one back.</summary>
+    private bool TakeReturnedDraws(DrawStock stock, out DrawBatch batch)
+    {
+        Interlocked.Increment(ref _drawPoolTakes);
+        Interlocked.Increment(ref s_drawPoolTakes);
+        if (!_returnedDraws.TryDequeue(out DrawBatch? full))
+        {
+            batch = stock.Batch;
+            return false;
+        }
+
+        Interlocked.Add(ref _drawPoolCount, -full.Count);
+        _emptyDrawBatches.Enqueue(stock.Batch);
+        stock.Batch = batch = full;
+        return true;
+    }
+
+    /// <summary>An executed draw goes back to the renting threads, a batch at a time (worker; another thread's return
+    /// goes to the shared queue one by one).</summary>
+    private void ReturnDraw(DrawCommand draw)
+    {
+        if (Volatile.Read(ref _drawPoolCount) >= 16384)
+        {
+            return;
+        }
+
+        if (Thread.CurrentThread != _worker)
+        {
+            Interlocked.Increment(ref _drawPoolCount);
+            _drawPool.Enqueue(draw);
+            return;
+        }
+
+        DrawBatch batch = _returning ??= _emptyDrawBatches.TryDequeue(out DrawBatch? empty) ? empty : new DrawBatch();
+        batch.Items[batch.Count++] = draw;
+        if (batch.Count == DrawBatchSize)
+        {
+            HandOverReturnedDraws();
+        }
+    }
+
+    /// <summary>Worker: hands the batch being filled over (it is full, or the worker goes idle).</summary>
+    private void HandOverReturnedDraws()
+    {
+        if (_returning is { Count: > 0 } batch)
+        {
+            _returning = null;
+            Interlocked.Add(ref _drawPoolCount, batch.Count);
+            _returnedDraws.Enqueue(batch); // release: the draws' last writes happen before a renting thread takes them
+        }
     }
 
     public long Completed => Interlocked.Read(ref _completed);
@@ -1120,6 +1212,7 @@ public sealed partial class GpuQueue : IDisposable
 
                 if (!_queue.TryDequeue(out cmd))
                 {
+                    HandOverReturnedDraws(); // nothing queued: the draws returned so far need not wait for a full batch
                     GpuWorkerMeter.Region idleWork = GpuWorkerMeter.Begin();
                     try
                     {
@@ -1366,11 +1459,7 @@ public sealed partial class GpuQueue : IDisposable
         {
             case DrawCommand draw:
                 draw.ReleaseUniforms(); // executed: its uniform slice is no longer read
-                if (Volatile.Read(ref _drawPoolCount) < 16384)
-                {
-                    Interlocked.Increment(ref _drawPoolCount);
-                    _drawPool.Enqueue(draw);
-                }
+                ReturnDraw(draw);
                 break;
             case SignalCommand signal:
                 bool deferred = false;

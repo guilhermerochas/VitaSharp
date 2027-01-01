@@ -239,7 +239,7 @@ public static class UniformArena
             }
 
             Volatile.Write(ref s_detaching, true);
-            Interlocked.MemoryBarrier(); // pairs with the exchange in Access: either the scope is seen, or it sees the flag
+            Interlocked.MemoryBarrierProcessWide(); // pairs with the store in Access: either the scope is seen, or it sees the flag
             try
             {
                 WaitForAccessScopes();
@@ -286,7 +286,8 @@ public static class UniformArena
     /// memory and its renderer frees right after, so no span may be taken before the scope or kept after it. Scopes
     /// nest; the outermost one waits while a <see cref="Detach"/> is moving chunks. Inside a scope nothing may wait for
     /// another thread (a GPU queue slot, a fence, the backend lock): a <see cref="Detach"/> waits for the scope. Cost:
-    /// one interlocked exchange on a per-thread word for the outermost scope.
+    /// one plain store on a per-thread word for the outermost scope (the rare <see cref="Detach"/> pays a
+    /// process-wide memory barrier instead).
     /// </summary>
     public static AccessScope Access()
     {
@@ -299,7 +300,10 @@ public static class UniformArena
 
         while (true)
         {
-            Interlocked.Exchange(ref slot.Depth, 1); // a full fence before reading the flag (Dekker with Detach)
+            // no fence here (one per draw): Detach's process-wide barrier makes this store visible before it reads the
+            // depths, or this read see its flag (the asymmetric Dekker of FlushProcessWriteBuffers, as the CLR's own
+            // thread suspension and RCU-style readers do)
+            Volatile.Write(ref slot.Depth, 1);
             if (!Volatile.Read(ref s_detaching))
             {
                 return new AccessScope(slot);
@@ -388,17 +392,7 @@ public static class UniformArena
                 offset = 0;
                 return uniformChunk;
             }
-            uniformChunk = s_current!;
-            if (uniformChunk == null || Align(uniformChunk._used) + bytes > uniformChunk.Size)
-            {
-                if (uniformChunk != null)
-                {
-                    Retire(uniformChunk);
-                }
-                uniformChunk = s_current = NewChunk();
-                uniformChunk._retired = false;
-                uniformChunk._used = 0;
-            }
+            uniformChunk = CurrentWithRoom(bytes);
             offset = Align(uniformChunk._used);
             uniformChunk._used = offset + bytes;
             Interlocked.Increment(ref uniformChunk._outstanding);
@@ -433,13 +427,134 @@ public static class UniformArena
         t_rentLocks++;
     }
 
-    /// <summary>A draw's uniform slice (<see cref="Rent"/> with <c>clear: false</c>) for a thread that submits many
-    /// draws: served from the thread's lease.</summary>
-    public static UniformChunk RentLeased(int bytes, out int offset) => Rent(bytes, out offset, clear: false);
+    /// <summary>The current chunk with room for <paramref name="bytes"/> more (a full one is retired). Under the lock.</summary>
+    private static UniformChunk CurrentWithRoom(int bytes)
+    {
+        UniformChunk? uniformChunk = s_current;
+        if (uniformChunk == null || Align(uniformChunk._used) + bytes > uniformChunk.Size)
+        {
+            if (uniformChunk != null)
+            {
+                Retire(uniformChunk);
+            }
 
-    /// <summary>The calling thread's lease ends (a scene ended).</summary>
+            uniformChunk = s_current = NewChunk();
+            uniformChunk._retired = false;
+            uniformChunk._used = 0;
+        }
+
+        return uniformChunk;
+    }
+
+    /// <summary>
+    /// A run of one chunk that a thread carves its draws' slices out of without the lock (<see cref="RentLeased"/>).
+    /// Taking it adds <see cref="LeaseTickets"/> to the chunk's outstanding count at once; each slice uses a ticket, and
+    /// the GPU worker's <see cref="Release"/> of the slice gives it back as before. The unused tickets (and the unused
+    /// tail, when no one rented after it) go back when the lease ends, so a chunk is still recycled only when no ticket,
+    /// slice or reference is left: no slice is handed out again before the worker released it. Owned by one thread.
+    /// </summary>
+    private sealed class Lease
+    {
+        public UniformChunk? Chunk;
+        public int Next, End, Tickets, AttachGeneration, Generation;
+    }
+
+    [ThreadStatic]
+    private static Lease? t_lease;
+
+    /// <summary>
+    /// A draw's uniform slice (<see cref="Rent"/> with <c>clear: false</c>) for a thread that submits many draws: served
+    /// from the thread's lease, with no lock, interlocked operation or fence, one arena lock per lease
+    /// (<see cref="LeaseBytes"/> or <see cref="LeaseTickets"/> slices) instead of one per draw. The thread ends the lease
+    /// with <see cref="EndLease"/> when its scene ends. Dolphin's and Ryujinx's stream buffers do the same: the
+    /// producer bumps a private pointer inside a region it reserved once, and the region is reused only after the
+    /// consumer's fence passed it (here: the chunk's count, given back per draw by the worker).
+    /// </summary>
+    public static UniformChunk RentLeased(int bytes, out int offset)
+    {
+        Lease? lease = t_lease;
+        if (lease is { Chunk: { } uniformChunk, Tickets: > 0 } && lease.AttachGeneration == Volatile.Read(ref s_attachGeneration))
+        {
+            int start = Align(lease.Next);
+            if (start + bytes <= lease.End)
+            {
+                lease.Next = start + bytes;
+                lease.Tickets--;
+                offset = start;
+                return uniformChunk;
+            }
+        }
+
+        return RentNewLease(bytes, out offset);
+    }
+
+    private static UniformChunk RentNewLease(int bytes, out int offset)
+    {
+        Lease lease = t_lease ??= new Lease();
+        if (bytes >= LeaseBytes)
+        {
+            EndLease(); // a large block: a slice of its own, as before
+            return Rent(bytes, out offset, clear: false);
+        }
+
+        lock (s_lock)
+        {
+            CountRentLock();
+            EndLeaseLocked(lease);
+            UniformChunk uniformChunk = CurrentWithRoom(bytes);
+            int start = Align(uniformChunk._used);
+            int end = Math.Min(start + LeaseBytes, uniformChunk.Size);
+            uniformChunk._used = end;
+            Interlocked.Add(ref uniformChunk._outstanding, LeaseTickets);
+            lease.Chunk = uniformChunk;
+            lease.Next = start + bytes;
+            lease.End = end;
+            lease.Tickets = LeaseTickets - 1;
+            lease.AttachGeneration = s_attachGeneration;
+            lease.Generation = uniformChunk.Generation;
+            offset = start;
+            return uniformChunk;
+        }
+    }
+
+    /// <summary>The calling thread's lease ends (its scene ended): the unused tickets, and the unused tail of the run
+    /// when it is still the end of the current chunk, go back to the arena.</summary>
     public static void EndLease()
     {
+        Lease? lease = t_lease;
+        if (lease?.Chunk == null)
+        {
+            return;
+        }
+
+        lock (s_lock)
+        {
+            CountRentLock();
+            EndLeaseLocked(lease);
+        }
+    }
+
+    /// <summary>Under the lock.</summary>
+    private static void EndLeaseLocked(Lease lease)
+    {
+        if (lease.Chunk is not { } uniformChunk)
+        {
+            return;
+        }
+
+        int unused = lease.Tickets;
+        // with a ticket left the chunk cannot have been recycled: the same chunk, and no one rented past the lease
+        if (unused > 0 && uniformChunk == s_current && uniformChunk.Generation == lease.Generation && uniformChunk._used == lease.End)
+        {
+            uniformChunk._used = lease.Next;
+        }
+
+        lease.Chunk = null;
+        lease.Tickets = 0;
+        if (unused > 0 && Interlocked.Add(ref uniformChunk._outstanding, -unused) == 0 && Volatile.Read(ref uniformChunk._retired))
+        {
+            Recycle(uniformChunk);
+        }
     }
 
     private static UniformChunk NewChunk()

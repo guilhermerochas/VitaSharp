@@ -153,6 +153,7 @@ internal static class DrawStageStats
     private static readonly object s_windowLock = new();
     private static long[] s_last = new long[2 * Row];
     private static long s_lastFrames;
+    private static long s_lastArenaLocks, s_lastDrawPoolTakes;
 
     /// <summary>Per kind: the ticks of every part of the stages in the timed draws.</summary>
     private static readonly long[] s_parts = new long[2 * PartRow];
@@ -197,7 +198,11 @@ internal static class DrawStageStats
         {
             long[] now = [.. s_counters];
             long[] parts = [.. s_parts];
-            string line = Format(now, s_last, frames - s_lastFrames, Enabled, parts, s_lastParts);
+            long arenaLocks = UniformArena.RentLocks, drawPoolTakes = GpuQueue.DrawPoolTakesTotal;
+            string line = Format(now, s_last, frames - s_lastFrames, Enabled, parts, s_lastParts,
+                arenaLocks - s_lastArenaLocks, drawPoolTakes - s_lastDrawPoolTakes);
+            s_lastArenaLocks = arenaLocks;
+            s_lastDrawPoolTakes = drawPoolTakes;
             s_last = now;
             s_lastParts = parts;
             s_lastFrames = frames;
@@ -210,14 +215,26 @@ internal static class DrawStageStats
     internal static string Format(long[] now, long[] last, long frames, bool enabled, long[]? parts = null, long[]? lastParts = null,
         long arenaLocks = -1, long drawPoolTakes = -1)
     {
-        _ = arenaLocks + drawPoolTakes; // not reported yet
         if (!enabled)
         {
             return $"PERF draw body: not timed ({EnvVars.DrawStages}=0)";
         }
 
         return $"PERF draw body (game threads, last {frames} frames, timed 1 in {Sample}): "
-            + $"{Kind("sceGxmDraw", 0)}; {Kind("sceGxmDrawPrecomputed", Row)}";
+            + $"{Kind("sceGxmDraw", 0)}; {Kind("sceGxmDrawPrecomputed", Row)}{Batches()}";
+
+        // the per-draw costs the batches remove: uniform arena locks and takes from the queue of returned draws
+        string Batches()
+        {
+            if (arenaLocks < 0 || drawPoolTakes < 0)
+            {
+                return "";
+            }
+
+            double perFrame = 1.0 / Math.Max(frames, 1);
+            return string.Create(System.Globalization.CultureInfo.InvariantCulture,
+                $"; arena locks {arenaLocks * perFrame:F1}/frame, draw pool takes {drawPoolTakes * perFrame:F1}/frame");
+        }
 
         string Kind(string name, int row)
         {
