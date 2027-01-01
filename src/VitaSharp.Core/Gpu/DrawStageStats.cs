@@ -205,8 +205,12 @@ internal static class DrawStageStats
         }
     }
 
-    internal static string Format(long[] now, long[] last, long frames, bool enabled, long[]? parts = null, long[]? lastParts = null)
+    /// <param name="arenaLocks">Uniform arena locks the renting threads took in the window (-1: not shown).</param>
+    /// <param name="drawPoolTakes">Takes from the GPU queue's returned draws in the window (-1: not shown).</param>
+    internal static string Format(long[] now, long[] last, long frames, bool enabled, long[]? parts = null, long[]? lastParts = null,
+        long arenaLocks = -1, long drawPoolTakes = -1)
     {
+        _ = arenaLocks + drawPoolTakes; // not reported yet
         if (!enabled)
         {
             return $"PERF draw body: not timed ({EnvVars.DrawStages}=0)";

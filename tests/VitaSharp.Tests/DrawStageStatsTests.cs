@@ -257,4 +257,19 @@ public sealed class DrawStageStatsTests : IDisposable
         double state = 2.0 * Adds * ticks * (1e6 / Stopwatch.Frequency) / 2;
         Assert.Contains(Kind("sceGxmDraw", 2 * DrawStageStats.Sample, state, 0), DrawStageStats.Line(1));
     }
+
+    /// <summary>The line says how many uniform arena locks and takes from the GPU queue's returned draws the game
+    /// threads paid a frame: the per-draw cost the draw batches remove (FIFA 13 on the phone).</summary>
+    [Fact]
+    public void TheLineSaysTheArenaLocksAndDrawPoolTakesAFrame()
+    {
+        long[] last = new long[2 * Row];
+        long[] now = new long[2 * Row];
+        now[Calls] = 840;
+
+        string line = DrawStageStats.Format(now, last, 10, enabled: true, arenaLocks: 25, drawPoolTakes: 3);
+
+        Assert.Contains("arena locks 2.5/frame", line);
+        Assert.Contains("draw pool takes 0.3/frame", line);
+    }
 }

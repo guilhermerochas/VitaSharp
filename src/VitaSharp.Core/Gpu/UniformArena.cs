@@ -378,6 +378,7 @@ public static class UniformArena
         UniformChunk uniformChunk;
         lock (s_lock)
         {
+            CountRentLock();
             if (bytes > ChunkSize / 4)
             {
                 // unusually large block: a chunk of its own, dropped once released
@@ -408,6 +409,37 @@ public static class UniformArena
         }
 
         return uniformChunk;
+    }
+
+    /// <summary>Bytes a renting thread takes from the arena at once for its draws (<see cref="RentLeased"/>).</summary>
+    public const int LeaseBytes = 64 * 1024;
+    /// <summary>Slices a lease hands out at most (each holds the chunk until the GPU worker released it).</summary>
+    public const int LeaseTickets = 256;
+
+    /// <summary>Statistics (PERF draw body): times a renting thread took the arena lock (<see cref="Rent"/>,
+    /// <see cref="RentLeased"/>, <see cref="EndLease"/>).</summary>
+    public static long RentLocks => Volatile.Read(ref s_rentLocks);
+    private static long s_rentLocks;
+    [ThreadStatic]
+    private static long t_rentLocks;
+
+    /// <summary>The arena locks the calling thread took (tests: other threads rent at the same time).</summary>
+    public static long RentLocksOnThisThread => t_rentLocks;
+
+    /// <summary>Under the lock.</summary>
+    private static void CountRentLock()
+    {
+        s_rentLocks++;
+        t_rentLocks++;
+    }
+
+    /// <summary>A draw's uniform slice (<see cref="Rent"/> with <c>clear: false</c>) for a thread that submits many
+    /// draws: served from the thread's lease.</summary>
+    public static UniformChunk RentLeased(int bytes, out int offset) => Rent(bytes, out offset, clear: false);
+
+    /// <summary>The calling thread's lease ends (a scene ended).</summary>
+    public static void EndLease()
+    {
     }
 
     private static UniformChunk NewChunk()

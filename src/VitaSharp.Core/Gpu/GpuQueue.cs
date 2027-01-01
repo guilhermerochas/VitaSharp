@@ -299,8 +299,21 @@ public sealed partial class GpuQueue : IDisposable
     private readonly ConcurrentQueue<DrawCommand> _drawPool = new();
     private int _drawPoolCount;
 
+    /// <summary>Returned draws the worker hands the renting threads at once.</summary>
+    public const int DrawBatchSize = 32;
+
+    /// <summary>Statistics (PERF draw body): times a renting thread took from the queue of returned draws.</summary>
+    public static long DrawPoolTakesTotal => Interlocked.Read(ref s_drawPoolTakes);
+    private static long s_drawPoolTakes;
+
+    /// <summary>Times a thread renting draws of this queue took from its queue of returned draws (tests).</summary>
+    public long DrawPoolTakes => Interlocked.Read(ref _drawPoolTakes);
+    private long _drawPoolTakes;
+
     public DrawCommand RentDraw()
     {
+        Interlocked.Increment(ref _drawPoolTakes);
+        Interlocked.Increment(ref s_drawPoolTakes);
         if (_drawPool.TryDequeue(out DrawCommand? d))
         {
             Interlocked.Decrement(ref _drawPoolCount);
