@@ -26,6 +26,7 @@ public static class EmulationPause
     private static volatile bool s_internal;
     private static long s_pausedSince, s_pausedTotal; // host Stopwatch ticks
     private static long s_guestAtPause, s_framesAtPause;
+    private static PauseMemory.Sample s_memoryAtPause;
 
     public static bool IsPaused => s_paused;
 
@@ -78,6 +79,7 @@ public static class EmulationPause
             s_pausedSince = Stopwatch.GetTimestamp();
             s_guestAtPause = GuestClock.Ticks;
             s_framesAtPause = Hle.Modules.Display.FramesPresented;
+            s_memoryAtPause = PauseMemory.Take();
             s_paused = true;
             Interlocked.Increment(ref s_pauses);
             FrameLedger.OnEmulationPause(true);
@@ -113,7 +115,8 @@ public static class EmulationPause
             Monitor.PulseAll(s_lock);
         }
         GuestThread.WakeAll();
-        Log.Info($"Emulation resumed{Why(reason)} after {seconds:F1} s paused (guest clock +{guestMs:F3} ms, frames +{frames} meanwhile), at guest frame {Hle.Modules.Display.FramesPresented}, guest time {GuestClock.Seconds:F3} s");
+        string memory = PauseMemory.Describe(s_memoryAtPause, PauseMemory.Take());
+        Log.Info($"Emulation resumed{Why(reason)} after {seconds:F1} s paused (guest clock +{guestMs:F3} ms, frames +{frames} meanwhile), at guest frame {Hle.Modules.Display.FramesPresented}, guest time {GuestClock.Seconds:F3} s{memory}");
         Raise(false);
         return true;
     }

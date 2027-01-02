@@ -43,12 +43,50 @@ public static class PauseMemory
     }
 
     /// <summary>The part of the resume line (pure, unit-tested).</summary>
-    internal static string Describe(Sample atPause, Sample now) => "";
+    internal static string Describe(Sample atPause, Sample now)
+    {
+        CultureInfo inv = CultureInfo.InvariantCulture;
+        string line = string.Format(inv, "; during the pause: managed allocations +{0:F1} MB, heap {1} -> {2} MB, GCs gen0 +{3} gen1 +{4} gen2 +{5}",
+            (now.AllocatedBytes - atPause.AllocatedBytes) / 1048576.0, atPause.HeapBytes >> 20, now.HeapBytes >> 20,
+            now.Gen0 - atPause.Gen0, now.Gen1 - atPause.Gen1, now.Gen2 - atPause.Gen2);
+        if (atPause.MajorFaults < 0 || now.MajorFaults < 0 || atPause.SwapKb < 0 || now.SwapKb < 0)
+        {
+            return line;
+        }
+
+        return line + string.Format(inv, "; process: major page faults +{0}, swapped out {1} -> {2} MB",
+            now.MajorFaults - atPause.MajorFaults, atPause.SwapKb / 1024, now.SwapKb / 1024);
+    }
 
     /// <summary>Field 12 (majflt) of /proc/self/stat; -1 when it cannot be read. The command name (field 2) is in
     /// parentheses and may hold spaces: the fields are counted after the last ')'.</summary>
-    internal static long MajorFaults(string stat) => -1;
+    internal static long MajorFaults(string stat)
+    {
+        int end = stat.LastIndexOf(')');
+        if (end < 0 || end + 2 >= stat.Length)
+        {
+            return -1;
+        }
+
+        // the fields after the name start at field 3 (state): majflt, field 12, is the tenth
+        string[] fields = stat[(end + 2)..].Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        return fields.Length > 9 && long.TryParse(fields[9], NumberStyles.Integer, CultureInfo.InvariantCulture, out long faults) ? faults : -1;
+    }
 
     /// <summary>VmSwap of /proc/self/status in kB; -1 when the line is missing.</summary>
-    internal static long SwapKb(string status) => -1;
+    internal static long SwapKb(string status)
+    {
+        foreach (string line in status.Split('\n'))
+        {
+            if (!line.StartsWith("VmSwap:", StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            string[] parts = line["VmSwap:".Length..].Split([' ', '\t'], StringSplitOptions.RemoveEmptyEntries);
+            return parts.Length > 0 && long.TryParse(parts[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out long kb) ? kb : -1;
+        }
+
+        return -1;
+    }
 }
