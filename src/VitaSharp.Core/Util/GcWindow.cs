@@ -28,7 +28,8 @@ public static class GcWindow
     /// total and collection counts, no allocation), split by what ran in it: a frame with only young GCs gives the
     /// pause per young GC, a frame in which a gen2 GC started gives the frame's whole pause (a long young pause with
     /// little promoted points at card marking, a long gen2 one at the size of the live graph: 14-dotnet-gc §2.3-2.4).</summary>
-    public static void OnPresent()
+    /// <param name="frame">The frame being presented (Display.FramesPresented before it counts this one).</param>
+    public static void OnPresent(long frame = -1)
     {
         long pause = GC.GetTotalPauseDuration().Ticks;
         int gen0 = GC.CollectionCount(0);
@@ -67,6 +68,18 @@ public static class GcWindow
         {
             Volatile.Write(ref s_longestYoungTicks, inFrame / collections);
         }
+    }
+
+    /// <summary>Forgets every mark (tests: the window is process-wide).</summary>
+    internal static void ResetForTests()
+    {
+        s_previous = null;
+        s_lastPauseTicks = -1;
+        s_lastGen0 = -1;
+        s_lastGen2 = -1;
+        Interlocked.Exchange(ref s_longestFramePauseTicks, 0);
+        Interlocked.Exchange(ref s_longestYoungTicks, 0);
+        Interlocked.Exchange(ref s_longestGen2FrameTicks, 0);
     }
 
     private static Mark Take(long frame)
