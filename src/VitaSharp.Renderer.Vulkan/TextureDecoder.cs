@@ -564,15 +564,19 @@ public static class TextureDecoder
 
     /// <summary>YUV422 to RGBA: each 4-byte group holds two texels' luma and their shared U and V, in the order of
     /// <paramref name="order"/> (SceGxmTextureSwizzleYUV422Mode bits 0-1: 0 YUYV, 1 YVYU, 2 UYVY, 3 VYUY);
-    /// <paramref name="yuvProfile"/>: the SceGxmYuvProfile of the texture's converter.</summary>
+    /// <paramref name="yuvProfile"/>: the SceGxmYuvProfile of the texture's converter. libgxm names the components
+    /// from the most significant byte of the little-endian word down, as U8U8U8U8_ABGR (red in byte 0), so memory
+    /// holds the name reversed with the first texel's luma in the low half: VYUY is Y0 U Y1 V (a video decoder's YUY2;
+    /// FIFA Street 2's Vita port binds its movie frames so), YVYU U Y0 V Y1, UYVY Y0 V Y1 U and YUYV V Y0 U Y1.</summary>
     public static Texels Yuv422(uint addr, uint w, uint h, uint pitch, uint order, int yuvProfile)
     {
         var tables = YuvTables.Of(yuvProfile);
-        // byte of the group holding Y0, Y1, U and V
-        bool lumaFirst = (order & 2) == 0, vFirst = (order & 1) != 0;
+        // byte of the group holding Y0, Y1, U and V: the luma is in bytes 0 and 2 for UYVY and VYUY, 1 and 3 for the
+        // other two; U comes first for YVYU and VYUY
+        bool lumaFirst = (order & 2) != 0, uFirst = (order & 1) != 0;
         uint y0At = lumaFirst ? 0u : 1u;
         uint chromaAt = lumaFirst ? 1u : 0u;
-        uint uAt = vFirst ? chromaAt + 2 : chromaAt, vAt = vFirst ? chromaAt : chromaAt + 2;
+        uint uAt = uFirst ? chromaAt : chromaAt + 2, vAt = uFirst ? chromaAt + 2 : chromaAt;
         var result = Texels.Rent(w * h * 4L);
         Span<byte> dst = result.Span;
         if (pitch == 0)
