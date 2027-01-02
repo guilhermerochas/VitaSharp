@@ -728,17 +728,18 @@ internal sealed class ThreadCpuWindow
     private Dictionary<int, double> _cpu = [];
     private long _frame;
     private readonly Func<DateTime> _utcNow;
-    private DateTime _time;
+    private DateTime? _time;
 
     /// <param name="utcNow">the clock (tests); default the host's UTC time</param>
     public ThreadCpuWindow(Func<DateTime>? utcNow = null)
     {
         _utcNow = utcNow ?? (() => DateTime.UtcNow);
-        _time = _utcNow();
     }
 
-    /// <summary>The line for the window since the previous call (or since this object was made), at presented frame
-    /// <paramref name="frames"/>; null: no thread could be read.</summary>
+    /// <summary>The line for the window since the previous call (the first one: since the process started, which is
+    /// what the threads' CPU counts from; the window used to start when this object was made, at that first call, and
+    /// the phone's first line said "last 0.0 s" and 74284% of a core), at presented frame <paramref name="frames"/>;
+    /// null: no thread could be read.</summary>
     public string? Line(System.Diagnostics.Process proc, long frames)
     {
         lock (_lock)
@@ -757,7 +758,7 @@ internal sealed class ThreadCpuWindow
             }
 
             DateTime time = _utcNow();
-            double seconds = (time - _time).TotalSeconds;
+            double seconds = (time - (_time ?? StartOf(proc, time))).TotalSeconds;
             long windowFrames = frames - _frame;
             _cpu = now;
             _frame = frames;
@@ -774,6 +775,18 @@ internal sealed class ThreadCpuWindow
             }
 
             return line.ToString();
+        }
+    }
+
+    private static DateTime StartOf(System.Diagnostics.Process proc, DateTime fallback)
+    {
+        try
+        {
+            return proc.StartTime.ToUniversalTime();
+        }
+        catch (Exception e) when (e is InvalidOperationException or NotSupportedException or PlatformNotSupportedException or System.ComponentModel.Win32Exception)
+        {
+            return fallback;
         }
     }
 }
