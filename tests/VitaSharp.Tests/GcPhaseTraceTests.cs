@@ -264,7 +264,7 @@ public sealed partial class GcPhaseTraceTests
     [Fact]
     public void TheStartupLinesNameTheEffectiveGc()
     {
-        List<string> lines = GcPhaseTrace.StartupLines().ToList();
+        var lines = GcPhaseTrace.StartupLines().ToList();
 
         string effective = Assert.Single(lines, line => line.StartsWith("GC effective: ", StringComparison.Ordinal));
         Assert.StartsWith("GC effective: GC built-in, ", effective);

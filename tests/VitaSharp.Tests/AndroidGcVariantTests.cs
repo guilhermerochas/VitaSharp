@@ -46,7 +46,7 @@ public class AndroidGcVariantTests
     public void ClrgcVariantLinksTheLoaderPackagesTheLibraryAndNamesItBeforeTheRuntimeStarts()
     {
         XDocument project = Project();
-        List<XElement> clrgc = Under(project, ClrgcCondition).ToList();
+        var clrgc = Under(project, ClrgcCondition).ToList();
 
         Assert.Contains(clrgc, e => e.Name.LocalName == "IlcStandaloneGCSupport" && e.Value == "true");
         XElement library = Assert.Single(clrgc, e => e.Name.LocalName == "AndroidNativeLibrary");
@@ -64,7 +64,7 @@ public class AndroidGcVariantTests
     public void ServerVariantRunsTwoHeapsOnTheBigCoresWithoutDynamicAdaptation()
     {
         XDocument project = Project();
-        List<XElement> server = Under(project, ServerCondition).ToList();
+        var server = Under(project, ServerCondition).ToList();
 
         Assert.Contains(server, e => e.Name.LocalName == "ServerGarbageCollection" && e.Value == "true");
         Assert.Equal(["--runtimeopt:GCDynamicAdaptationMode=0", "--runtimeopt:GCHeapAffinitizeMask=0xC0", "--runtimeopt:GCHeapCount=2"],
