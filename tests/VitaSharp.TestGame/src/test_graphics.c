@@ -782,53 +782,14 @@ static int round_to_byte(float value)
     return clamp_byte((int)floorf(value + 0.5f));
 }
 
-static void run_yuv_case(Offscreen *target, const YuvCase *testCase)
+/* Draws the YUV texture at g_textureMemory (64x64, format) and checks each 16x16 block against its BT.601 colour. */
+static void draw_yuv_blocks(Offscreen *target, const char *name, SceGxmTextureFormat format)
 {
-    memset(g_textureMemory, 0, TEXTURE_MEMORY_SIZE);
-    const int chromaSize = TEX_SIZE / 2;
-    uint8_t *lumaPlane = g_textureMemory;
-    uint8_t *chromaPlanes = g_textureMemory + TEX_SIZE * TEX_SIZE;
-    for (int y = 0; y < TEX_SIZE; y++)
-    {
-        for (int x = 0; x < TEX_SIZE; x++)
-        {
-            int luma;
-            int blueDifference;
-            int redDifference;
-            yuv_block_samples((y / BLOCK_SIZE) * BLOCKS_PER_ROW + (x / BLOCK_SIZE), &luma, &blueDifference,
-                              &redDifference);
-            lumaPlane[y * TEX_SIZE + x] = (uint8_t)luma;
-        }
-    }
-    for (int y = 0; y < chromaSize; y++)
-    {
-        for (int x = 0; x < chromaSize; x++)
-        {
-            int luma;
-            int blueDifference;
-            int redDifference;
-            yuv_block_samples((y * 2 / BLOCK_SIZE) * BLOCKS_PER_ROW + (x * 2 / BLOCK_SIZE), &luma, &blueDifference,
-                              &redDifference);
-            uint8_t first = (uint8_t)(testCase->vFirst ? redDifference : blueDifference);
-            uint8_t second = (uint8_t)(testCase->vFirst ? blueDifference : redDifference);
-            if (testCase->threePlanes)
-            {
-                chromaPlanes[y * chromaSize + x] = first;
-                chromaPlanes[chromaSize * chromaSize + y * chromaSize + x] = second;
-            }
-            else
-            {
-                chromaPlanes[y * TEX_SIZE + x * 2] = first;
-                chromaPlanes[y * TEX_SIZE + x * 2 + 1] = second;
-            }
-        }
-    }
-
     SceGxmTexture texture;
-    int initResult = sceGxmTextureInitLinear(&texture, g_textureMemory, testCase->format, TEX_SIZE, TEX_SIZE, 0);
+    int initResult = sceGxmTextureInitLinear(&texture, g_textureMemory, format, TEX_SIZE, TEX_SIZE, 0);
     if (initResult < 0)
     {
-        result_add(AREA, testCase->name, RESULT_FAIL, "texture init 0x%08X", (unsigned int)initResult);
+        result_add(AREA, name, RESULT_FAIL, "texture init 0x%08X", (unsigned int)initResult);
         return;
     }
     sceGxmTextureSetMinFilter(&texture, SCE_GXM_TEXTURE_FILTER_POINT);
@@ -873,13 +834,104 @@ static void run_yuv_case(Offscreen *target, const YuvCase *testCase)
     }
     if (mismatches == 0)
     {
-        result_add(AREA, testCase->name, RESULT_OK, "16/16 blocks");
+        result_add(AREA, name, RESULT_OK, "16/16 blocks");
     }
     else
     {
-        result_add(AREA, testCase->name, RESULT_FAIL, "%d/16 wrong; b%d got %08X want FF%02X%02X%02X", mismatches,
+        result_add(AREA, name, RESULT_FAIL, "%d/16 wrong; b%d got %08X want FF%02X%02X%02X", mismatches,
                    firstBlock, (unsigned int)firstActual, firstWanted[2], firstWanted[1], firstWanted[0]);
     }
+}
+
+static void run_yuv_case(Offscreen *target, const YuvCase *testCase)
+{
+    memset(g_textureMemory, 0, TEXTURE_MEMORY_SIZE);
+    const int chromaSize = TEX_SIZE / 2;
+    uint8_t *lumaPlane = g_textureMemory;
+    uint8_t *chromaPlanes = g_textureMemory + TEX_SIZE * TEX_SIZE;
+    for (int y = 0; y < TEX_SIZE; y++)
+    {
+        for (int x = 0; x < TEX_SIZE; x++)
+        {
+            int luma;
+            int blueDifference;
+            int redDifference;
+            yuv_block_samples((y / BLOCK_SIZE) * BLOCKS_PER_ROW + (x / BLOCK_SIZE), &luma, &blueDifference,
+                              &redDifference);
+            lumaPlane[y * TEX_SIZE + x] = (uint8_t)luma;
+        }
+    }
+    for (int y = 0; y < chromaSize; y++)
+    {
+        for (int x = 0; x < chromaSize; x++)
+        {
+            int luma;
+            int blueDifference;
+            int redDifference;
+            yuv_block_samples((y * 2 / BLOCK_SIZE) * BLOCKS_PER_ROW + (x * 2 / BLOCK_SIZE), &luma, &blueDifference,
+                              &redDifference);
+            uint8_t first = (uint8_t)(testCase->vFirst ? redDifference : blueDifference);
+            uint8_t second = (uint8_t)(testCase->vFirst ? blueDifference : redDifference);
+            if (testCase->threePlanes)
+            {
+                chromaPlanes[y * chromaSize + x] = first;
+                chromaPlanes[chromaSize * chromaSize + y * chromaSize + x] = second;
+            }
+            else
+            {
+                chromaPlanes[y * TEX_SIZE + x * 2] = first;
+                chromaPlanes[y * TEX_SIZE + x * 2 + 1] = second;
+            }
+        }
+    }
+
+    draw_yuv_blocks(target, testCase->name, testCase->format);
+}
+
+/*
+ * YUV 4:2:2 packed (a video decoder's frames, as FIFA Street 2's Vita port shows its movies): two texels share a U and
+ * a V in each 4-byte group. libgxm names the order from the most significant byte of the little-endian word down, as
+ * every packed format (U8U8U8U8_ABGR has red in byte 0), so memory holds the name reversed, with the first texel's
+ * luma in the low half: VYUY is Y0 U Y1 V (the decoders' YUY2), YVYU U Y0 V Y1, UYVY Y0 V Y1 U, YUYV V Y0 U Y1. The
+ * blocks are those of the YUV 4:2:0 cases.
+ */
+typedef struct Yuv422Case
+{
+    const char *name;
+    SceGxmTextureFormat format;
+    uint8_t lumaAt;
+    uint8_t blueAt;
+    uint8_t redAt;
+} Yuv422Case;
+
+static const Yuv422Case YUV422_CASES[] = {
+    {"tex_YUYV422_CSC0", SCE_GXM_TEXTURE_FORMAT_YUYV422_CSC0, 1, 2, 0},
+    {"tex_YVYU422_CSC0", SCE_GXM_TEXTURE_FORMAT_YVYU422_CSC0, 1, 0, 2},
+    {"tex_UYVY422_CSC0", SCE_GXM_TEXTURE_FORMAT_UYVY422_CSC0, 0, 3, 1},
+    {"tex_VYUY422_CSC0", SCE_GXM_TEXTURE_FORMAT_VYUY422_CSC0, 0, 1, 3},
+};
+
+static void run_yuv422_case(Offscreen *target, const Yuv422Case *testCase)
+{
+    memset(g_textureMemory, 0, TEXTURE_MEMORY_SIZE);
+    for (int y = 0; y < TEX_SIZE; y++)
+    {
+        for (int x = 0; x < TEX_SIZE; x += 2)
+        {
+            int luma;
+            int blueDifference;
+            int redDifference;
+            yuv_block_samples((y / BLOCK_SIZE) * BLOCKS_PER_ROW + (x / BLOCK_SIZE), &luma, &blueDifference,
+                              &redDifference);
+            uint8_t *group = g_textureMemory + (y * TEX_SIZE + x) * 2;
+            group[testCase->lumaAt] = (uint8_t)luma;
+            group[testCase->lumaAt + 2] = (uint8_t)luma;
+            group[testCase->blueAt] = (uint8_t)blueDifference;
+            group[testCase->redAt] = (uint8_t)redDifference;
+        }
+    }
+
+    draw_yuv_blocks(target, testCase->name, testCase->format);
 }
 
 /*
@@ -931,6 +983,10 @@ static void check_yuv420(Offscreen *target)
     for (size_t index = 0; index < ARRAY_COUNT(YUV_CASES); index++)
     {
         run_yuv_case(target, &YUV_CASES[index]);
+    }
+    for (size_t index = 0; index < ARRAY_COUNT(YUV422_CASES); index++)
+    {
+        run_yuv422_case(target, &YUV422_CASES[index]);
     }
     run_yuv_planes_case(target, "tex_YUV420P2_npot_mip0", false, 0);
     run_yuv_planes_case(target, "tex_YUV420P2_npot_mip1", false, 1);
