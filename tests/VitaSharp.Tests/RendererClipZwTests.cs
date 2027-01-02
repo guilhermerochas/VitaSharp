@@ -99,7 +99,11 @@ public sealed class RendererClipZwTests(GuestMemoryFixture fx, ITestOutputHelper
         Assert.Matches(@"fully clipped \d+: p1#1@", clipLine);
         Assert.Equal(1L, namedMeasured);
         Assert.NotNull(namedLine);
-        Assert.StartsWith("[clip-zw] presents #1-#2: 1 draws measured (vertex programs with a fully clipped draw): p2#", namedLine);
+        // the parts of the line this contract is about: the count, the selection and the one draw named with its z/w
+        // range; what the line adds between them (the measuring draws' GPU time) and after each range (x/w, y/w,
+        // viewport) has tests of its own
+        Assert.StartsWith("[clip-zw] presents #1-#2: 1 draws measured (vertex programs with a fully clipped draw)", namedLine);
+        Assert.Contains(": p2#", namedLine);
         Assert.Contains("z [-0.5,-0.5] w [1,1] z/w [-0.5,-0.5]", namedLine);
         Assert.DoesNotContain("p1#", namedLine);
         Assert.DoesNotContain("z [1.5,1.5]", namedLine);
