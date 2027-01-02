@@ -260,7 +260,9 @@ public sealed partial class GcPhaseTraceTests
 
     /// <summary>The start of the log names the GC that really runs (GC.GetConfigurationVariables): the Android GC
     /// variants (server, the standalone clrgc library) are build choices, and a measure is worth nothing if the APK on
-    /// the phone silently ran the default GC. This test process runs CoreCLR's own workstation regions GC.</summary>
+    /// the phone silently ran the default GC. This test process runs CoreCLR's own workstation GC; its heap layout is the
+    /// runtime's choice on each host: regions on Windows and Linux (x64 and arm64), while the macOS arm64 runner of the
+    /// CI reports no region range (GCRegionRange 0: a segments heap), so the line must say what the runtime reports.</summary>
     [Fact]
     public void TheStartupLinesNameTheEffectiveGc()
     {
@@ -269,7 +271,15 @@ public sealed partial class GcPhaseTraceTests
         string effective = Assert.Single(lines, line => line.StartsWith("GC effective: ", StringComparison.Ordinal));
         Assert.StartsWith("GC effective: GC built-in, ", effective);
         Assert.Contains(GCSettings.IsServerGC ? "server with " : "workstation with 1 heap(s)", effective);
-        Assert.Contains("heap regions", effective);
+        bool regions = GC.GetConfigurationVariables().TryGetValue("GCRegionRange", out object? range)
+            && range is IConvertible number && number.ToInt64(CultureInfo.InvariantCulture) > 0;
+        if (OperatingSystem.IsWindows() || OperatingSystem.IsLinux())
+        {
+            // the runtime's regions GC on these hosts: a key the line reads that the runtime renamed would show here
+            Assert.True(regions, "the runtime reports no GCRegionRange on " + System.Runtime.InteropServices.RuntimeInformation.OSDescription);
+        }
+
+        Assert.Contains(regions ? "heap regions" : "heap segments", effective);
         Assert.EndsWith("write barrier cards region-aware (JIT)", effective);
     }
 
