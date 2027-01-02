@@ -395,8 +395,10 @@ public sealed class GxmSequenceTests(GuestMemoryFixture fx, ITestOutputHelper ou
             yield return new($"YUV420P3_CSC{csc}", (uint)TexBase.YUV420P3 | swizzle, false, Planar(y, u, v, true), Red);
             yield return new($"YVU420P3_CSC{csc}", (uint)TexBase.YUV420P3 | swizzle | 0x1000u, false, Planar(y, v, u, true), Red);
             uint packed = (uint)TexBase.YUV422 | csc << 14;
-            yield return new($"YUYV422_CSC{csc}", packed, false, Repeat([y, u, y, v], Texels * 2), Red);
-            yield return new($"UYVY422_CSC{csc}", packed | 0x2000u, false, Repeat([u, y, v, y], Texels * 2), Red);
+            // the YUV422 names go from the word's high byte down: memory holds them reversed (YuvTextureTests)
+            yield return new($"YUYV422_CSC{csc}", packed, false, Repeat([v, y, u, y], Texels * 2), Red);
+            yield return new($"UYVY422_CSC{csc}", packed | 0x2000u, false, Repeat([y, v, y, u], Texels * 2), Red);
+            yield return new($"VYUY422_CSC{csc}", packed | 0x3000u, false, Repeat([y, u, y, v], Texels * 2), Red);
         }
     }
 

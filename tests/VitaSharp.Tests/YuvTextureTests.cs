@@ -219,17 +219,21 @@ public sealed class YuvTextureTests
     }
 
     /// <summary>The four YUV422 orders (YUYV, YVYU, UYVY, VYUY) of the same two texels give the same RGBA; the CSC1
-    /// orders convert with the scene's CSC1 profile.</summary>
+    /// orders convert with the scene's CSC1 profile. libgxm names a packed format's components from the most
+    /// significant byte of the little-endian word down (U8U8U8U8_ABGR has red in byte 0), so a YUV422 group holds the
+    /// name reversed, the first texel's luma in the low half: VYUY is Y0 U Y1 V in memory (the YUY2 of video decoders),
+    /// YVYU is U Y0 V Y1, UYVY is Y0 V Y1 U and YUYV is V Y0 U Y1. FIFA Street 2's Vita port (1.0, played on the
+    /// console) hands the Xbox game's YUY2 movie frames to the GPU as they are, declared VYUY422_CSC0.</summary>
     [Fact]
     public void Yuv422ReadsEachOrderAndItsConverter()
     {
         const byte Y0 = 81, Y1 = 145, U = 90, V = 240;
         byte[][] groups =
         [
-            [Y0, U, Y1, V],
-            [Y0, V, Y1, U],
-            [U, Y0, V, Y1],
             [V, Y0, U, Y1],
+            [U, Y0, V, Y1],
+            [Y0, V, Y1, U],
+            [Y0, U, Y1, V],
         ];
         byte[]? expected = null;
         for (uint order = 0; order < 4; order++)
@@ -251,6 +255,23 @@ public sealed class YuvTextureTests
             using Texels csc1 = TextureDecoder.Decode(desc, Formats.Texture(TexBase.YUV422), Base, 2, 1, 4,
                 new GxmYuvProfiles(GxmYuv.Bt709Standard, GxmYuv.Bt601Standard), out _, out _);
             Assert.Equal(expected, csc1.Span.ToArray());
+        }
+    }
+
+    /// <summary>A video decoder's YUY2 frame (Y0 U Y1 V for each pair of texels) bound as VYUY422_CSC0 (texture format
+    /// 0x92003000), as FIFA Street 2's Vita port shows its movies: video black (Y 16, U = V 128) is black and video
+    /// white (Y 235) white. Read as V Y0 U Y1, the black letterbox came out bright green (luma 128, chroma 16) and the
+    /// picture's detail in vertical stripes of half resolution.</summary>
+    [Fact]
+    public void AVideoDecodersYuy2FrameBoundAsVyuyKeepsItsColours()
+    {
+        byte[] blackThenWhite = [16, 128, 16, 128, 235, 128, 235, 128];
+        var desc = new GxmTextureDesc(0x80000000, 0x60000000 | (0x12u << 24), Base, 3u << 28); // VYUY422_CSC0
+        using (TextureDecoder.UseSource(Base, blackThenWhite))
+        {
+            using Texels texels = TextureDecoder.Decode(desc, Formats.Texture(TexBase.YUV422), Base, 4, 1, 8,
+                new GxmYuvProfiles(GxmYuv.Bt601Standard, GxmYuv.Bt709Standard), out _, out _);
+            Assert.Equal(new byte[] { 0, 0, 0, 255, 0, 0, 0, 255, 255, 255, 255, 255, 255, 255, 255, 255 }, texels.Span.ToArray());
         }
     }
 }
