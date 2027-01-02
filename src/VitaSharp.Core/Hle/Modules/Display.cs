@@ -307,7 +307,7 @@ public sealed partial class Display : HleModule
             LogBootPhases();
         }
 
-        VitaSharp.Core.Util.GcWindow.OnPresent();
+        VitaSharp.Core.Util.GcWindow.OnPresent(FramesPresented);
         VitaSharp.Core.Util.GcPacer.OnPresent();
         FramesPresented++;
         Presented?.Invoke();

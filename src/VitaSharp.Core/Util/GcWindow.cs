@@ -17,6 +17,9 @@ public static class GcWindow
     internal readonly record struct Mark(long Frame, long Timestamp, long Bytes, int Gen0, int Gen1, int Gen2, double PauseMs, int PacedGcs = 0, double PacedPauseMs = 0);
 
     private static Mark? s_previous;
+    /// <summary>The counters at the first presented frame: the first report's window starts there (a short headless run
+    /// reports once, at its end, and had no window line).</summary>
+    private static Mark? s_first;
     private static long s_lastPauseTicks = -1;
     private static long s_longestFramePauseTicks;
     private static int s_lastGen0 = -1;
@@ -42,6 +45,7 @@ public static class GcWindow
         s_lastGen2 = gen2;
         if (last < 0)
         {
+            s_first ??= Take(Math.Max(0, frame));
             return;
         }
 
@@ -74,6 +78,7 @@ public static class GcWindow
     internal static void ResetForTests()
     {
         s_previous = null;
+        s_first = null;
         s_lastPauseTicks = -1;
         s_lastGen0 = -1;
         s_lastGen2 = -1;
@@ -88,7 +93,8 @@ public static class GcWindow
         return new(frame, Stopwatch.GetTimestamp(), GC.GetTotalAllocatedBytes(), GC.CollectionCount(0), GC.CollectionCount(1), GC.CollectionCount(2), GC.GetTotalPauseDuration().TotalMilliseconds, pacedGcs, pacedPauseMs);
     }
 
-    /// <summary>The line since the previous call (null on the first one, or when no frame was presented).</summary>
+    /// <summary>The line since the previous call, or since the first presented frame for the first one (null when no
+    /// frame was presented in between).</summary>
     public static string? Line(long frame)
     {
         Mark now = Take(frame);
@@ -99,7 +105,7 @@ public static class GcWindow
         // the young GCs' card scan and time after the marking, from the runtime's GC events (GcPhaseTrace), whether
         // VITASHARP_GC_TRACE is set or not: the two parts of the phone's young GC pauses
         string phases = GcPhaseTrace.WindowPhases();
-        string? line = s_previous is { } before && now.Frame > before.Frame
+        string? line = (s_previous ?? s_first) is { } before && now.Frame > before.Frame
             ? Format(before, now, longestMs) + paced + Kinds(youngMs, gen2FrameMs, LastGen2(GCKind.FullBlocking), LastGen2(GCKind.Background)) + phases
             : null;
         s_previous = now;
