@@ -727,7 +727,15 @@ internal sealed class ThreadCpuWindow
     private readonly object _lock = new();
     private Dictionary<int, double> _cpu = [];
     private long _frame;
-    private DateTime _time = DateTime.UtcNow;
+    private readonly Func<DateTime> _utcNow;
+    private DateTime _time;
+
+    /// <param name="utcNow">the clock (tests); default the host's UTC time</param>
+    public ThreadCpuWindow(Func<DateTime>? utcNow = null)
+    {
+        _utcNow = utcNow ?? (() => DateTime.UtcNow);
+        _time = _utcNow();
+    }
 
     /// <summary>The line for the window since the previous call (or since this object was made), at presented frame
     /// <paramref name="frames"/>; null: no thread could be read.</summary>
@@ -748,7 +756,7 @@ internal sealed class ThreadCpuWindow
                 catch (Exception e) when (e is InvalidOperationException or NotSupportedException or PlatformNotSupportedException or System.ComponentModel.Win32Exception) { }
             }
 
-            DateTime time = DateTime.UtcNow;
+            DateTime time = _utcNow();
             double seconds = (time - _time).TotalSeconds;
             long windowFrames = frames - _frame;
             _cpu = now;
