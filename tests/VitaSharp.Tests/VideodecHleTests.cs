@@ -421,6 +421,37 @@ public sealed class VideodecHleTests(GuestMemoryFixture fx) : IDisposable
             VideoDecoders.Backend = oldBackend;
         }
     }
+
+    /// <summary>
+    /// The F8 line of an open decoder says how many pictures it repeated, dropped and carried over, and whether the stream
+    /// reorders: a movie that flickers on the phone only (Persona 4 Golden, 23/12) is decided by them while it plays, and
+    /// the log had them only when the decoder was deleted.
+    /// </summary>
+    [Fact]
+    public void TheCaptureLineOfAnOpenDecoderCountsItsRepeatsDropsAndReordering()
+    {
+        IVideoDecoderBackend oldBackend = VideoDecoders.Backend;
+        var decoder = new ScriptedAsyncDecoder();
+        VideoDecoders.Backend = decoder;
+        try
+        {
+            List<SyntheticH264.Unit> stream = SyntheticH264.Stream(3, W, H);
+            uint ctrl = _h.Alloc(12);
+            Assert.Equal(0, Call(V, "sceAvcdecCreateDecoder", Avc, ctrl, Query(W, H, 1)));
+            decoder.ReleasePerSend = 1;
+            Assert.Equal(16, DecodeOne(ctrl, stream[0].AccessUnit, 0));
+            decoder.ReleasePerSend = 0;
+            Assert.Equal(16, DecodeOne(ctrl, stream[1].AccessUnit, 1)); // late: the previous picture again
+            string line = Videodec.CaptureLines(_h.Emu.Vita).Last(l => l.Contains("H.264 64x64 open", StringComparison.Ordinal));
+            Assert.Contains("1 pictures repeated, 0 dropped, 0 carried over", line, StringComparison.Ordinal);
+            Assert.Contains("stream reorders no, units out of order no", line, StringComparison.Ordinal);
+            Assert.Equal(0, Call(V, "sceAvcdecDeleteDecoder", ctrl));
+        }
+        finally
+        {
+            VideoDecoders.Backend = oldBackend;
+        }
+    }
 }
 
 /// <summary>[Fact] skipped when the FFmpeg libraries are not there (macOS uses the system FFmpeg, which a machine may
