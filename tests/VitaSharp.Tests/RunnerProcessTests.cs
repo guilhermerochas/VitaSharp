@@ -125,7 +125,14 @@ public sealed class RunnerProcessTests : IDisposable
         Assert.True(File.Exists(Path.Combine(frames, "sheet_2.png")));
         string[][] metrics = File.ReadAllLines(Path.Combine(frames, "metrics.csv")).Skip(1).Select(l => l.Split(',')).ToArray();
         Assert.True(metrics.Length >= 60);
-        Assert.Equal(2, metrics.Select(m => m[^1]).Distinct().Count());
+        // a third picture (Coverage part 2 of the CI, 02/01/2027, not reproduced here) says which frames it was and
+        // whether the renderer showed more frames than the guest flipped (the idle scanout of a CPU framebuffer:
+        // VulkanRenderer.Scanout.cs), so the next failure carries what the analysis needs
+        string[] pictures = metrics.Select(m => m[^1]).Distinct().ToArray();
+        Assert.True(pictures.Length == 2, $"{pictures.Length} different pictures in {pngs.Length} dumped frames of {FramesOf(r.Output)} guest flips; "
+            + $"centres {seq}; frames by picture: "
+            + string.Join("; ", pictures.Select(p => p + " " + string.Join(",", metrics.Where(m => m[^1] == p).Select(m => m[0]).Take(12))))
+            + "\n" + Tail(r.Output));
     }
 
     /// <summary>
