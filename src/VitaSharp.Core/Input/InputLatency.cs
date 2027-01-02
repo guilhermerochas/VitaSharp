@@ -99,6 +99,32 @@ public static class InputLatency
         }
     }
 
+    /// <summary>A count since the start, and what it was when the last window closed.</summary>
+    private sealed class WindowCount
+    {
+        private long _count, _closed;
+
+        public void Add() => Interlocked.Increment(ref _count);
+
+        public long Take(bool closeWindow)
+        {
+            long count = Interlocked.Read(ref _count);
+            long window = count - _closed;
+            if (closeWindow)
+            {
+                _closed = count;
+            }
+
+            return window;
+        }
+
+        public void Clear()
+        {
+            _count = 0;
+            _closed = 0;
+        }
+    }
+
     /// <summary>Ways of reading the controller kept apart; the reads of any further one are not listed.</summary>
     internal const int MostControllerReads = 64;
 
@@ -111,6 +137,9 @@ public static class InputLatency
     private static readonly Times s_readToScreen = new("read->screen");
     private static readonly Times s_late = new("shown later than it could be");
     private static readonly Times[] s_all = [s_touchDelivery, s_controllerDelivery, s_ageAtRead, s_readToPresent, s_presentToScreen, s_readToScreen, s_late];
+    /// <summary>The window's host input: fingers put down, touch events (each batched point of a move) and controller
+    /// events. A window without any has no sample of the touch or button side of the times.</summary>
+    private static readonly WindowCount s_touches = new(), s_touchEvents = new(), s_controllerEvents = new();
     private static readonly object s_lineLock = new();
     private static long s_newestEventUs, s_lastReadUs, s_refreshUs;
     private static int s_unread;
@@ -148,14 +177,13 @@ public static class InputLatency
     public static void HostEvent(Source source, long eventUs, long nowUs)
     {
         (source == Source.Touch ? s_touchDelivery : s_controllerDelivery).Add(nowUs - eventUs);
+        (source == Source.Touch ? s_touchEvents : s_controllerEvents).Add();
         Volatile.Write(ref s_newestEventUs, eventUs);
         Volatile.Write(ref s_unread, 1);
     }
 
-    /// <summary>A finger went down on the screen (not counted yet).</summary>
-    public static void TouchDown()
-    {
-    }
+    /// <summary>A finger went down on the screen (a touch begins; its moves are events of <see cref="HostEvent"/>).</summary>
+    public static void TouchDown() => s_touches.Add();
 
     /// <summary>The game in front read the controller or a touch panel.</summary>
     public static void GuestRead(long nowUs)
@@ -251,6 +279,8 @@ public static class InputLatency
         text.Append(')');
         lock (s_lineLock)
         {
+            // how many samples the window had: without touches or events the event-side times have none
+            text.Append(CultureInfo.InvariantCulture, $"; host input in the window: {s_touches.Take(closeWindow)} touches (fingers put down), {s_touchEvents.Take(closeWindow)} touch events, {s_controllerEvents.Take(closeWindow)} controller events");
             foreach (Times times in s_all)
             {
                 times.Append(text, closeWindow);
@@ -282,6 +312,9 @@ public static class InputLatency
             }
 
             Array.Clear(s_controllerReads);
+            s_touches.Clear();
+            s_touchEvents.Clear();
+            s_controllerEvents.Clear();
         }
 
         s_newestEventUs = 0;

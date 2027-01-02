@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using VitaSharp.Core.Capture;
 using VitaSharp.Core.Memory;
 using VitaSharp.Core.Util;
 
@@ -183,6 +184,8 @@ public sealed unsafe class GpuDumpRecorder
     private volatile GpuQueue? _queue;
     private readonly GpuDumpResult _result = new();
     private long _startTicks, _workerTicks, _waitTicks, _tapTicks;
+    /// <summary>The worker's time already handed to the capture's "PERF capture" line (<see cref="CaptureCost"/>).</summary>
+    private long _workerTicksCounted;
     /// <summary>Chunks handed over by the GPU worker (in file order): up to <see cref="Compressors"/> are compressed at
     /// once on the thread pool, the writer thread writes them in order. When <see cref="StoreAt"/> chunks wait behind
     /// the one the writer holds and that one is not compressed yet, the writer compresses chunks itself at the same
@@ -783,6 +786,21 @@ public sealed unsafe class GpuDumpRecorder
         // a cost of the capture, not of the game: the [hitch] line names it apart (dumpWait)
         FrameLedger.Add(FrameLedger.Cat.DumpWait, waited);
         _workerTicks -= waited; // reported separately
+        CountCost(waited, len);
+        CaptureCost.DumpQueue(_out.Count);
+    }
+
+    /// <summary>The worker's time since the last chunk, the wait for the writer and the chunk's raw bytes, for the
+    /// capture's "PERF capture" line (once per chunk: the worker's hooks run per command).</summary>
+    private void CountCost(long waited, long rawBytes)
+    {
+        if (waited > 0)
+        {
+            CaptureCost.Add(CaptureCost.Part.DumpWait, waited, 0);
+        }
+
+        CaptureCost.Add(CaptureCost.Part.DumpRecord, _workerTicks - _workerTicksCounted, rawBytes);
+        _workerTicksCounted = _workerTicks;
     }
 
     private void Finish()
@@ -802,6 +820,7 @@ public sealed unsafe class GpuDumpRecorder
             _cmdPending = false;
         }
         Flush(last: true);
+        CountCost(0, 0);
         _result.Seconds = (Stopwatch.GetTimestamp() - _startTicks) / (double)Stopwatch.Frequency;
         _result.WorkerMs = _workerTicks * 1000.0 / Stopwatch.Frequency;
         _result.TapMs = _tapTicks * 1000.0 / Stopwatch.Frequency;
@@ -873,7 +892,9 @@ public sealed unsafe class GpuDumpRecorder
             byte[] encoded = GpuDumpCodec.EncodeChunk(chunk.Type, chunk.Data.AsSpan(0, chunk.Length), RecordingCodec, RecordingLevel, ref scratch);
             Buffered(scratch.Length - scratchBefore);
             _compressScratch.Add(scratch);
-            Interlocked.Add(ref _compressTicks, Stopwatch.GetTimestamp() - t0);
+            long compressTicks = Stopwatch.GetTimestamp() - t0;
+            Interlocked.Add(ref _compressTicks, compressTicks);
+            CaptureCost.Add(CaptureCost.Part.DumpCompress, compressTicks, encoded.Length);
             lock (chunk)
             {
                 if (chunk.State == Chunk.Compressing)
@@ -1017,7 +1038,9 @@ public sealed unsafe class GpuDumpRecorder
             if (compressed != null)
             {
                 _file!.Write(compressed);
-                ChargeWait(ref _waitDiskTicks, phase, Stopwatch.GetTimestamp());
+                long written = Stopwatch.GetTimestamp();
+                ChargeWait(ref _waitDiskTicks, phase, written);
+                CaptureCost.Add(CaptureCost.Part.DumpWrite, written - phase, compressed.Length);
                 Buffered(-compressed.Length);
                 Release(chunk);
                 _result.Chunks++;
@@ -1109,9 +1132,12 @@ public sealed unsafe class GpuDumpRecorder
     private byte[] EncodeByWriter(Chunk chunk)
     {
         _options.BeforeWriterCompress?.Invoke();
+        long t0 = Stopwatch.GetTimestamp();
         long scratchBefore = _writerScratch?.Length ?? 0;
         byte[] encoded = GpuDumpCodec.EncodeChunk(chunk.Type, chunk.Data.AsSpan(0, chunk.Length), RecordingCodec, RecordingLevel, ref _writerScratch);
         Buffered(_writerScratch.Length - scratchBefore);
+        // the writer's own compression (the compressors were behind): a cost of the writer thread
+        CaptureCost.Add(CaptureCost.Part.DumpWrite, Stopwatch.GetTimestamp() - t0, 0, calls: 0);
         return encoded;
     }
 
@@ -1136,7 +1162,9 @@ public sealed unsafe class GpuDumpRecorder
                 long now = Stopwatch.GetTimestamp();
                 ChargeWait(ref _waitCompressTicks, phase, now);
                 _file!.Write(encoded);
-                ChargeWait(ref _waitDiskTicks, now, Stopwatch.GetTimestamp());
+                long written = Stopwatch.GetTimestamp();
+                ChargeWait(ref _waitDiskTicks, now, written);
+                CaptureCost.Add(CaptureCost.Part.DumpWrite, written - now, encoded.Length);
                 if (GpuDumpCodec.CodecOf(encoded) != GpuDumpFormat.CodecStored)
                 {
                     _result.WriterChunks++;
@@ -1150,8 +1178,11 @@ public sealed unsafe class GpuDumpRecorder
             }
         }
 
+        long storeBegin = Stopwatch.GetTimestamp();
         GpuDumpCodec.WriteStoredChunk(_file!, chunk.Type, chunk.Data.AsSpan(0, chunk.Length));
-        ChargeWait(ref _waitDiskTicks, phase, Stopwatch.GetTimestamp());
+        long stored = Stopwatch.GetTimestamp();
+        ChargeWait(ref _waitDiskTicks, phase, stored);
+        CaptureCost.Add(CaptureCost.Part.DumpWrite, stored - storeBegin, chunk.Length);
         _result.StoredChunks++;
     }
 

@@ -161,6 +161,10 @@ public sealed class OnScreenControlsView : View
         int lifted = action is MotionEventActions.Up or MotionEventActions.PointerUp or MotionEventActions.Cancel ? e.ActionIndex : -1;
         int historical = e.HistorySize;
         TouchDiagnostics.Raw(RawKind(action), n, historical);
+        if (action is MotionEventActions.Down or MotionEventActions.PointerDown)
+        {
+            InputLatency.TouchDown(); // the input latency line counts the window's touches
+        }
         // event times are SystemClock.uptimeMillis(): moved onto the pad's clock (the touch history's time base)
         long offsetUs = _pad.NowUs - SystemClock.UptimeMillis() * 1000;
         Span<(int Id, float X, float Y)> fingers = stackalloc (int, float, float)[Math.Min(n, 10)];

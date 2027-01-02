@@ -117,6 +117,8 @@ public static class AudioDump
 
         public void Write(ReadOnlySpan<short> stereo)
         {
+            // an F8 capture's audio/ folder: its cost on the audio threads (the "PERF capture" line)
+            long costBegin = VitaSharp.Core.Capture.CaptureCost.Begin();
             lock (_fs)
             {
                 if (_closed)
@@ -132,6 +134,8 @@ public static class AudioDump
                     Header();
                 }
             }
+
+            VitaSharp.Core.Capture.CaptureCost.End(VitaSharp.Core.Capture.CaptureCost.Part.Audio, costBegin, stereo.Length * 2);
         }
 
         private void Header()

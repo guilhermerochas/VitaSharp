@@ -134,7 +134,7 @@ public sealed class SessionCapture : IPresentTap, IRandomHook, IDisposable
     /// <summary>Milliseconds between the tries of a start save state that found no safe point (a thread of the shell
     /// running guest code): the recording goes on and the state is taken at the first safe point.</summary>
     internal int StartStateRetryMs { get; set; } = 1000;
-    /// <summary>Seconds between the "PERF capture" window lines of the log while the capture runs (not written yet).</summary>
+    /// <summary>Seconds between the "PERF capture" window lines of the log while the capture runs.</summary>
     internal double CostWindowSeconds { get; set; } = 30;
     private int _busy;
     private Recording? _rec;
@@ -260,6 +260,9 @@ public sealed class SessionCapture : IPresentTap, IRandomHook, IDisposable
         public Thread? StartStateRetry;
         public readonly ManualResetEventSlim Stopping = new(false);
         public long ProcessCpuMs0;
+        /// <summary>The capture's cost counters at the start; the "PERF capture" line of the whole recording (stop).</summary>
+        public CaptureCost.Snapshot? CostStart;
+        public string? CostLine;
         /// <summary>The last pad/touch changes before the start (input_before.tsv); the last "where" line written.</summary>
         public List<InputEvent> Before = new();
         public string LastWhere = "";
@@ -469,6 +472,7 @@ public sealed class SessionCapture : IPresentTap, IRandomHook, IDisposable
         if (!_monitoring)
         {
             _monitoring = true;
+            CaptureCost.Started();
             Input.InputWaitMonitor.CaptureStarted();
             // the detailed log is part of the capture: on while it records or keeps its pre-roll (its log.txt)
             DebugMode.CaptureStarted();
@@ -489,6 +493,7 @@ public sealed class SessionCapture : IPresentTap, IRandomHook, IDisposable
         if (_monitoring)
         {
             _monitoring = false;
+            CaptureCost.Stopped();
             Input.InputWaitMonitor.CaptureStopped();
             DebugMode.CaptureStopped();
         }
@@ -604,6 +609,7 @@ public sealed class SessionCapture : IPresentTap, IRandomHook, IDisposable
             try
             {
                 long ns = CaptureClock.NowNs, flip = Hle.Modules.Display.FramesPresented;
+                long costBegin = CaptureCost.Begin();
                 AddInput(InputEvent.Now("mark", "preroll_state begin"));
                 using var stream = new MemoryStream();
                 SnapshotPages? image = null;
@@ -626,6 +632,11 @@ public sealed class SessionCapture : IPresentTap, IRandomHook, IDisposable
 
                 AddInput(InputEvent.Now("mark", "preroll_state"));
                 byte[] data = stream.ToArray();
+                CaptureCost.End(CaptureCost.Part.States, costBegin, data.Length);
+                if (costBegin != 0)
+                {
+                    CaptureCost.Add(CaptureCost.Part.StatesHeld, (long)(SaveStates.LastStop.HeldMs * Stopwatch.Frequency / 1000), 0);
+                }
                 lock (_lock)
                 {
                     if (_rec == null && _preRollSeconds > 0)
@@ -716,6 +727,13 @@ public sealed class SessionCapture : IPresentTap, IRandomHook, IDisposable
     // ------------------------------------------------------------------ data in
 
     private void AddInput(InputEvent inputEvent)
+    {
+        long costBegin = CaptureCost.Begin();
+        AddInputLocked(inputEvent);
+        CaptureCost.End(CaptureCost.Part.Input, costBegin);
+    }
+
+    private void AddInputLocked(InputEvent inputEvent)
     {
         lock (_lock)
         {
@@ -884,9 +902,12 @@ public sealed class SessionCapture : IPresentTap, IRandomHook, IDisposable
                 AddInput(InputEvent.Now("ctx", where));
             }
         }
+        long costBegin = CaptureCost.Begin();
         byte[]? px = null;
+        int queued = q.Count;
+        CaptureCost.FrameQueue(queued);
         // the encoder fell behind (slow device): keep the timing, drop the picture
-        if (q.Count < _options.EncoderQueueFrames && rgba.Length >= w * h * 4)
+        if (queued < _options.EncoderQueueFrames && rgba.Length >= w * h * 4)
         {
             px = ArrayPool<byte>.Shared.Rent(w * h * 4);
             rgba[..(w * h * 4)].CopyTo(px);
@@ -894,6 +915,7 @@ public sealed class SessionCapture : IPresentTap, IRandomHook, IDisposable
         else
         {
             Interlocked.Increment(ref _droppedPictures);
+            CaptureCost.DroppedPicture();
         }
 
         try
@@ -907,6 +929,8 @@ public sealed class SessionCapture : IPresentTap, IRandomHook, IDisposable
                 ArrayPool<byte>.Shared.Return(px);
             }
         }
+
+        CaptureCost.End(CaptureCost.Part.FrameCopy, costBegin, px != null ? w * h * 4 : 0);
     }
 
     /// <summary>Now on the clock of the length limit.</summary>
@@ -962,8 +986,16 @@ public sealed class SessionCapture : IPresentTap, IRandomHook, IDisposable
     {
         var enc = new FramesFile.Encoder();
         long flushTicks = CaptureCrashSafety.FlushIntervalMs * Stopwatch.Frequency / 1000;
+        // the "PERF capture" window lines of the log: one every CostWindowSeconds while this capture runs
+        CaptureCost.Snapshot costWindow = CaptureCost.Take(Hle.Modules.Display.FramesPresented);
+        long costWindowTicks = (long)(CostWindowSeconds * Stopwatch.Frequency);
         while (true)
         {
+            if (Stopwatch.GetTimestamp() - costWindow.Timestamp >= costWindowTicks)
+            {
+                costWindow = LogCostWindow(costWindow);
+            }
+
             // no work for a flush interval (a game that stopped presenting): what the recording has is flushed now
             if (!q.TryTake(out Work work, CaptureCrashSafety.FlushIntervalMs))
             {
@@ -980,6 +1012,8 @@ public sealed class SessionCapture : IPresentTap, IRandomHook, IDisposable
                 continue;
             }
 
+            long encodeBegin = work.Kind == WorkKind.Frame ? CaptureCost.Begin() : 0;
+            long encodedBytes = 0;
             try
             {
                 switch (work.Kind)
@@ -991,6 +1025,7 @@ public sealed class SessionCapture : IPresentTap, IRandomHook, IDisposable
                         {
                             (data, flags) = enc.Encode(work.Pixels.AsSpan(0, work.W * work.H * 4), work.W, work.H);
                             ArrayPool<byte>.Shared.Return(work.Pixels);
+                            encodedBytes = data.Length;
                         }
                         if (work.Rec is { } r)
                         {
@@ -1044,6 +1079,7 @@ public sealed class SessionCapture : IPresentTap, IRandomHook, IDisposable
                         break;
                 }
 
+                CaptureCost.End(CaptureCost.Part.FrameEncode, encodeBegin, encodedBytes);
                 // a recording's files reach the system every flush interval (one timestamp read per picture otherwise)
                 if (work.Kind != WorkKind.Close && work.Rec is { } recording && Stopwatch.GetTimestamp() - recording.LastFlushTicks >= flushTicks)
                 {
@@ -1057,6 +1093,20 @@ public sealed class SessionCapture : IPresentTap, IRandomHook, IDisposable
                 work.Done?.Set();
             }
         }
+    }
+
+    /// <summary>The "PERF capture" line of the window that began at <paramref name="start"/> (none when nothing of the
+    /// capture ran in it); returns the start of the next window.</summary>
+    private CaptureCost.Snapshot LogCostWindow(CaptureCost.Snapshot start)
+    {
+        CaptureCost.Snapshot now = CaptureCost.Take(Hle.Modules.Display.FramesPresented);
+        string span = Volatile.Read(ref _rec) != null ? "recording, the last window" : "pre-roll, the last window";
+        if (CaptureCost.Line(span, start, now, window: true, _options.EncoderQueueFrames, GpuDumpRecorder.PendingChunks) is { } line)
+        {
+            Log.Info(line);
+        }
+
+        return now;
     }
 
     private static void WriteFrame(Recording r, in PresentInfo info, byte flags, byte[] data)
@@ -1129,7 +1179,13 @@ public sealed class SessionCapture : IPresentTap, IRandomHook, IDisposable
         try
         {
             r.FramesFile?.Flush();
+            long framesFlushed = Stopwatch.GetTimestamp();
             AppendInput(r);
+            if (CaptureCost.Active)
+            {
+                CaptureCost.Add(CaptureCost.Part.FrameEncode, framesFlushed - t0, 0, calls: 0);
+                CaptureCost.Add(CaptureCost.Part.Input, Stopwatch.GetTimestamp() - framesFlushed, 0, calls: 0);
+            }
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or ObjectDisposedException)
         {
@@ -1301,6 +1357,7 @@ public sealed class SessionCapture : IPresentTap, IRandomHook, IDisposable
             StartUs = GuestClock.Microseconds,
             StartTime = DateTime.Now,
             ProcessCpuMs0 = (long)Process.GetCurrentProcess().TotalProcessorTime.TotalMilliseconds,
+            CostStart = CaptureCost.Take(Hle.Modules.Display.FramesPresented, recordingStart: true),
         };
         r.FramesFile = new FileStream(Path.Combine(dir, "frames.vsfr"), FileMode.Create, FileAccess.Write, FileShare.Read, 1 << 20);
         FramesFile.WriteHeader(r.FramesFile);
@@ -1570,6 +1627,16 @@ public sealed class SessionCapture : IPresentTap, IRandomHook, IDisposable
         r.StopTime = DateTime.Now;
         long cpuMs = (long)Process.GetCurrentProcess().TotalProcessorTime.TotalMilliseconds - r.ProcessCpuMs0;
         Log.Info($"[capture] stopping ({reason}) at guest frame {r.StopFlip}");
+        // what the capture cost from its start to here, part by part (session.txt and the log)
+        if (r.CostStart is { } costStart)
+        {
+            r.CostLine = CaptureCost.Line("the whole recording", costStart, CaptureCost.Take(r.StopFlip), window: false, _options.EncoderQueueFrames, GpuDumpRecorder.PendingChunks);
+            if (r.CostLine != null)
+            {
+                Log.Info(r.CostLine);
+            }
+        }
+
         Cpu.HotBlockSamples.Enabled = false;
         _options.Status?.Invoke(Localization.Loc.Get("CaptureSaving"));
         // the GPU dump ends at the game's next present when one comes soon; it never waits on the guest for long (a
@@ -1961,6 +2028,8 @@ public sealed class SessionCapture : IPresentTap, IRandomHook, IDisposable
         }
 
         sb.AppendLine(FormattableString.Invariant($"cost: process CPU {cpuMs / 1000.0:F1} s over {secs:F1} s ({cpuMs / 10.0 / Math.Max(secs, 0.001):F0}% of one core in all, the game included)"));
+        // the capture's own parts (frames, states, input, audio, log, GPU dump): host ms per frame, thread, bytes
+        sb.AppendLine(r.CostLine ?? "PERF capture (the whole recording): nothing of the capture ran");
         foreach (string n in r.Notes)
         {
             sb.AppendLine($"note: {n}");

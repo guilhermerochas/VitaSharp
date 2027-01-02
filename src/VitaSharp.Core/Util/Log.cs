@@ -152,6 +152,8 @@ public static class Log
                 msg += $" (repeated {n} times)";
             }
         }
+        // while an F8 capture runs (it turns the detailed log on): every line's cost, for its "PERF capture" line
+        long costBegin = VitaSharp.Core.Capture.CaptureCost.Begin();
         string thread = Thread.CurrentThread.Name ?? Environment.CurrentManagedThreadId.ToString();
         string line = $"[{DateTime.Now:HH:mm:ss.fff}] [{level,-5}] [{thread}] {msg}";
         lock (s_lock)
@@ -209,6 +211,8 @@ public static class Log
                 }
             }
         }
+
+        VitaSharp.Core.Capture.CaptureCost.End(VitaSharp.Core.Capture.CaptureCost.Part.Log, costBegin, line.Length + 2);
     }
 
     /// <summary>Warnings with their numbers masked (# = any number), most frequent first (debug mode).</summary>
