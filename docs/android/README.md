@@ -292,6 +292,9 @@ The game process places its hot threads itself (`Platforms/Android/Game/GamePerf
     resume of the emulation (`EmulationPause`: the activity's onResume, the pause menu) makes the next step give
     all the masks again; the log says `CPU placement: masks given again to N thread(s) after the game went on from a
     pause` and the capture's **CPU placement** counts those steps;
+    while the emulation is paused the steps do not plan (the guest threads wait, their loads are 0: a plan from
+    them took a thread the misfit rule had promoted off the fast cores for ~30 s after the return); the first step
+    after the resume gives the last plan again and the planning goes on from the next window;
   - a **single fast core** (1+3+4): the main guest thread has it, the GPU worker goes to the mid cluster (to the slow
     cores when there is none);
   - every other core: the other guest threads (audio, file, job threads; moved at the next step if one becomes the

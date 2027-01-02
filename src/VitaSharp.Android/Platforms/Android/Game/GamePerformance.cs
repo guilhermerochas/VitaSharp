@@ -197,6 +197,27 @@ public sealed partial class GamePerformance : IDisposable
                 _lastCpu[tid] = cpu;
                 samples.Add(new ThreadSample(tid, ThreadPlacementPlanner.Classify(role, name), name, load, tid));
             }
+            // a paused step only starts the next window (the loads above); the first step after a resume gives the last
+            // plan again (PlacementAfterResume.Next)
+            PlacementStep stepKind = _afterResume?.Next(VitaSharp.Core.EmulationPause.IsPaused) ?? PlacementStep.Plan;
+            if (stepKind == PlacementStep.Hold)
+            {
+                return;
+            }
+
+            if (stepKind == PlacementStep.GiveAgain)
+            {
+                PlacementPlan last;
+                lock (_stepLock)
+                {
+                    last = _lastPlan;
+                }
+
+                _placement!.Apply(last, Stopwatch.GetTimestamp());
+                LogRefresh();
+                return;
+            }
+
             var fastCoreLoads = new Dictionary<int, double>();
             foreach (ThreadSample s in samples)
             {
@@ -214,10 +235,7 @@ public sealed partial class GamePerformance : IDisposable
                 }
             }
             _placement!.Apply(plan, Stopwatch.GetTimestamp());
-            if (_placement.TakeRefresh(out int refreshed))
-            {
-                Log.Info($"CPU placement: masks given again to {refreshed} thread(s) after the game went on from a pause (the system may undo them while the app is in the background)");
-            }
+            LogRefresh();
 
             if (!plan.HotTids.SequenceEqual(_hot))
                 UpdateHotThreads(plan);
@@ -234,6 +252,15 @@ public sealed partial class GamePerformance : IDisposable
         catch (Exception e)
         {
             Fail("step", $"CPU placement step failed: {e}");
+        }
+    }
+
+    /// <summary>The log line of the masks given again after a resume (once per resume).</summary>
+    void LogRefresh()
+    {
+        if (_placement!.TakeRefresh(out int refreshed))
+        {
+            Log.Info($"CPU placement: masks given again to {refreshed} thread(s) after the game went on from a pause (the system may undo them while the app is in the background)");
         }
     }
 

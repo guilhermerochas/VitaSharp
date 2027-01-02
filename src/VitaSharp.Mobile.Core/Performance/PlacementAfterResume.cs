@@ -29,6 +29,7 @@ public sealed class PlacementAfterResume : IDisposable
 {
     private readonly RecorderPlacement _placement;
     private int _disposed;
+    private int _resumed;
 
     private PlacementAfterResume(RecorderPlacement placement)
     {
@@ -50,15 +51,29 @@ public sealed class PlacementAfterResume : IDisposable
         return new PlacementAfterResume(placement);
     }
 
-    /// <summary>What the placement step does now (called once per step, on the placement timer).</summary>
+    /// <summary>What the placement step does now (called once per step, on the placement timer). While the emulation is
+    /// paused the guest threads wait and their loads are 0: a plan from them would take every busy thread off the fast
+    /// cores, and the misfit rule gives them back only at 60% of a slow core (FIFA 13's job thread, back from another
+    /// app: ~30 s on the slow cores). So a paused step only holds; the first step after a resume (also for a pause and
+    /// a resume between two steps, whose window held the pause) gives the last plan again; the next one plans from a
+    /// window of running time.</summary>
     /// <param name="paused">Whether the emulation is paused at this step.</param>
-    public PlacementStep Next(bool paused) => PlacementStep.Plan;
+    public PlacementStep Next(bool paused)
+    {
+        if (paused)
+        {
+            return PlacementStep.Hold;
+        }
+
+        return Interlocked.Exchange(ref _resumed, 0) == 1 ? PlacementStep.GiveAgain : PlacementStep.Plan;
+    }
 
     private void OnPauseChanged(bool paused)
     {
         if (!paused)
         {
             _placement.ForgetAll();
+            Volatile.Write(ref _resumed, 1);
         }
     }
 
