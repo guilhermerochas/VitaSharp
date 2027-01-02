@@ -345,6 +345,10 @@ public sealed partial class GpuQueue : IDisposable
     /// before the first draw).</summary>
     internal bool StackPool { get; set; } = s_fewerRefs;
 
+    /// <summary>With <see cref="StackPool"/>: the handed-over batches, newest on top (under its own lock: one push and
+    /// one pop per batch, not per draw; the stack's array grows once to the pool's size and is reused).</summary>
+    private readonly Stack<DrawBatch> _returnedStack = new();
+
     /// <summary>Returned draws the worker hands the renting threads at once.</summary>
     public const int DrawBatchSize = 32;
 
@@ -391,7 +395,7 @@ public sealed partial class GpuQueue : IDisposable
     {
         Interlocked.Increment(ref _drawPoolTakes);
         Interlocked.Increment(ref s_drawPoolTakes);
-        if (!_returnedDraws.TryDequeue(out DrawBatch? full))
+        if (!TryTakeReturnedBatch(out DrawBatch? full))
         {
             batch = stock.Batch;
             return false;
@@ -401,6 +405,20 @@ public sealed partial class GpuQueue : IDisposable
         _emptyDrawBatches.Enqueue(stock.Batch);
         stock.Batch = batch = full;
         return true;
+    }
+
+    /// <summary>The next handed-over batch: the oldest, or with <see cref="StackPool"/> the newest.</summary>
+    private bool TryTakeReturnedBatch([NotNullWhen(true)] out DrawBatch? full)
+    {
+        if (!StackPool)
+        {
+            return _returnedDraws.TryDequeue(out full);
+        }
+
+        lock (_returnedStack)
+        {
+            return _returnedStack.TryPop(out full);
+        }
     }
 
     /// <summary>An executed draw goes back to the renting threads, a batch at a time (worker; another thread's return
@@ -434,7 +452,17 @@ public sealed partial class GpuQueue : IDisposable
         {
             _returning = null;
             Interlocked.Add(ref _drawPoolCount, batch.Count);
-            _returnedDraws.Enqueue(batch); // release: the draws' last writes happen before a renting thread takes them
+            if (StackPool)
+            {
+                lock (_returnedStack)
+                {
+                    _returnedStack.Push(batch); // the lock's release: as the queue's below
+                }
+            }
+            else
+            {
+                _returnedDraws.Enqueue(batch); // release: the draws' last writes happen before a renting thread takes them
+            }
         }
     }
 
