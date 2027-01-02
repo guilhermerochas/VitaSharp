@@ -668,10 +668,11 @@ public static class SessionReport
         yield return GuestClock.LagLine();
         yield return VitaSharp.Core.Kernel.WorkClock.Line();
         yield return MeasureKeys.Line(emu.Gpu.Backend);
-        if (GcWindow.Line(frames) is { } gcWindow)
+        // VITASHARP_GC_REF_COUNT=1: the reference stores per frame and the card windows they touched, also when there
+        // is no window line yet (a short headless run reports once, at the end)
+        if (GcRefWrites.WithWindow(GcWindow.Line(frames), frames) is { } gcWindow)
         {
-            // VITASHARP_GC_REF_COUNT=1: the reference stores per frame and the card windows they touched
-            yield return gcWindow + GcRefWrites.Suffix(frames);
+            yield return gcWindow;
         }
 
         // VITASHARP_GC_TRACE=1: where each GC's pause went (suspension, marking by root kind, promotion, who set it off)

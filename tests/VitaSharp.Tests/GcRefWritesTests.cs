@@ -75,6 +75,23 @@ public sealed class GcRefWritesTests : IDisposable
         GC.KeepAlive(target);
     }
 
+    /// <summary>A short headless run reports once, at the end, with no window line yet: the counts still come out,
+    /// on a line of their own; with a window line they are appended to it; off, nothing changes.</summary>
+    [Fact]
+    public void CountsComeOutWithoutAWindowLine()
+    {
+        GcRefWrites.s_enabled = true;
+        GcRefWrites.Note(GcRefWrites.Site.SceneGate, new object());
+        string? alone = GcRefWrites.WithWindow(null, 50);
+        Assert.NotNull(alone);
+        Assert.StartsWith("PERF gc refs (up to frame 50); reference stores per frame", alone, StringComparison.Ordinal);
+        string? appended = GcRefWrites.WithWindow("PERF gc window (frames 50-60)", 60);
+        Assert.StartsWith("PERF gc window (frames 50-60); reference stores per frame", appended, StringComparison.Ordinal);
+        GcRefWrites.s_enabled = false;
+        Assert.Null(GcRefWrites.WithWindow(null, 70));
+        Assert.Equal("PERF gc window (frames 60-70)", GcRefWrites.WithWindow("PERF gc window (frames 60-70)", 70));
+    }
+
     /// <summary>The suffix's layout (pure).</summary>
     [Fact]
     public void FormatGivesStoresPerFrameAndWindows()

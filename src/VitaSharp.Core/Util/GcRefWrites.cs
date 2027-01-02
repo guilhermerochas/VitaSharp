@@ -145,6 +145,14 @@ public static unsafe class GcRefWrites
         return Format(writes, cards, frames);
     }
 
+    /// <summary>The PERF gc window line with the counts appended; without a window line (the first report of a run),
+    /// a "PERF gc refs" line of the counts alone; null when there is neither.</summary>
+    public static string? WithWindow(string? gcWindow, long frame)
+    {
+        string? suffix = Suffix(frame);
+        return gcWindow == null ? null : gcWindow + suffix;
+    }
+
     /// <summary>The suffix from the counts (pure, unit-tested).</summary>
     internal static string Format(long[] writes, int[] cards, long frames)
     {
