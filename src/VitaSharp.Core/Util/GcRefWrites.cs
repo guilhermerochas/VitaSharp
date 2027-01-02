@@ -150,7 +150,12 @@ public static unsafe class GcRefWrites
     public static string? WithWindow(string? gcWindow, long frame)
     {
         string? suffix = Suffix(frame);
-        return gcWindow == null ? null : gcWindow + suffix;
+        if (gcWindow != null)
+        {
+            return gcWindow + suffix;
+        }
+
+        return suffix == null ? null : string.Create(CultureInfo.InvariantCulture, $"PERF gc refs (up to frame {frame}){suffix}");
     }
 
     /// <summary>The suffix from the counts (pure, unit-tested).</summary>
