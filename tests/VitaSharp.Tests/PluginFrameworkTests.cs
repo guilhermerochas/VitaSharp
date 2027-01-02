@@ -3,6 +3,7 @@ using VitaSharp.Core.Hle.Modules;
 using VitaSharp.Core.Kernel;
 using VitaSharp.Core.Loader;
 using VitaSharp.Core.Memory;
+using VitaSharp.Core.Util;
 using Xunit;
 using static VitaSharp.Tests.HleHarness;
 
@@ -242,5 +243,73 @@ public sealed class PluginFrameworkTests(GuestMemoryFixture fixture) : IDisposab
         List<string> results = harness.Emu.LoadPluginsIfEnabled();
         Assert.Equal(["ur0:tai/copy.skprx: not loaded (the emulator provides its libraries)", "ur0:tai/user.skprx: loaded and started (plugin)"], PluginLabels.Anon(results));
         Assert.DoesNotContain(HleHarness.KernelModules(harness.Emu).Values, m => m.Name == "FrameworkCopy");
+    }
+
+    private sealed class CollectingSink : ILogSink
+    {
+        public readonly List<string> Messages = [];
+
+        public void Write(LogLevel level, string thread, string message)
+        {
+            lock (Messages)
+            {
+                Messages.Add(message);
+            }
+        }
+    }
+
+    /// <summary>
+    /// The user call's record is the framework's module information (size 0x38: size, module id, module NID, name[27],
+    /// exports start/end, imports start/end; the module NID is the kernel module object's +0x30, which the module
+    /// manager takes from the file's SceModuleInfo+0x34) and the module NID is the file's, whatever it is: an
+    /// extension that accepts only some NIDs of a system library (the FIFA Street 2 port's shader-compiler extension
+    /// said "module NID is not as expected", 01/01/2027) gets from the emulator the NID of the file it loaded, as on the
+    /// console. The log says the NID handed out, once per module, so the next log shows it without the file.
+    /// </summary>
+    [Fact]
+    public void TheUserRecordHasTheFilesModuleNidAndTheLogSaysIt()
+    {
+        HleHarness harness = Harness(true);
+        PluginFramework framework = harness.Module<PluginFramework>();
+        LoadedModule compiler = LoadUser(harness, "compiler.suprx", "SceShaccCg", 0xEE15880D);
+        LoadedModule other = LoadUser(harness, "other.suprx", "OtherLib", 0x6C3C7547);
+        var sink = new CollectingSink();
+        ILogSink? saved = Log.Sink;
+        Log.Sink = sink;
+        try
+        {
+            uint info = Info(harness, 0x38);
+            Assert.Equal(0, Call(framework, "GetModuleInfoForUser", harness.Str("SceShaccCg"), info));
+            Assert.Equal(0x38u, GuestMemory.R32(info));
+            Assert.Equal((uint)compiler.Uid, GuestMemory.R32(info + 4));
+            Assert.Equal(0xEE15880Du, GuestMemory.R32(info + 8));
+            Assert.Equal("SceShaccCg", GuestMemory.ReadCString(info + 0xC, 27));
+            Assert.Equal(compiler.ExportsStart, GuestMemory.R32(info + 0x28));
+            Assert.Equal(compiler.ExportsEnd, GuestMemory.R32(info + 0x2C));
+            Assert.Equal(compiler.ImportsStart, GuestMemory.R32(info + 0x30));
+            Assert.Equal(compiler.ImportsEnd, GuestMemory.R32(info + 0x34));
+            Assert.Equal(0xEEEEEEEEu, GuestMemory.R32(info + 0x38)); // nothing past the record
+
+            uint again = Info(harness, 0x38);
+            Assert.Equal(0, Call(framework, "GetModuleInfoForUser", harness.Str("SceShaccCg"), again));
+            uint second = Info(harness, 0x38);
+            Assert.Equal(0, Call(framework, "GetModuleInfoForUser", harness.Str("OtherLib"), second));
+            Assert.Equal(0x6C3C7547u, GuestMemory.R32(second + 8));
+            Assert.Equal((uint)other.Uid, GuestMemory.R32(second + 4));
+        }
+        finally
+        {
+            Log.Sink = saved;
+        }
+
+        List<string> lines;
+        lock (sink.Messages)
+        {
+            lines = sink.Messages.Where(m => m.StartsWith("Module information asked for", StringComparison.Ordinal)).ToList();
+        }
+
+        Assert.Equal(2, lines.Count); // once per module
+        Assert.Contains(lines, l => l.Contains("'SceShaccCg'", StringComparison.Ordinal) && l.Contains("module NID 0xEE15880D", StringComparison.Ordinal));
+        Assert.Contains(lines, l => l.Contains("'OtherLib'", StringComparison.Ordinal) && l.Contains("module NID 0x6C3C7547", StringComparison.Ordinal));
     }
 }
