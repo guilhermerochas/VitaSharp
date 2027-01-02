@@ -125,8 +125,8 @@ public static unsafe class GcRefWrites
             return null;
         }
 
-        var writes = new long[SiteCount];
-        var cards = new int[SiteCount + 1];
+        long[] writes = new long[SiteCount];
+        int[] cards = new int[SiteCount + 1];
         long frames;
         lock (s_lock)
         {
