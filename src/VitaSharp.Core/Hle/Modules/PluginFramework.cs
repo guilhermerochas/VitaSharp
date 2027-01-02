@@ -164,6 +164,26 @@ public sealed partial class PluginFramework : HleModule
         GuestMemory.W32(info + 0x34, module.ImportsEnd);
     }
 
+    /// <summary>The modules whose information was logged (<see cref="GetModuleInfoByNameNid"/>; log only, not in save
+    /// states).</summary>
+    readonly HashSet<int> _moduleInfoLogged = [];
+
+    /// <summary>Once per module: the module NID handed out (the file's SceModuleInfo+0x34). A module that checks another
+    /// module's NID (a shader-compiler extension that accepts only some builds of the system library) fails on the
+    /// console too with a file of another build; the log says which NID it got.</summary>
+    void LogModuleInfo(LoadedModule module)
+    {
+        lock (_moduleInfoLogged)
+        {
+            if (!_moduleInfoLogged.Add(module.Uid))
+            {
+                return;
+            }
+        }
+
+        Log.Info($"Module information asked for '{module.DisplayName}': module NID 0x{module.ModuleNid:X8} (the one in its file)");
+    }
+
     int GetModuleInfoByNameNid(int pid, uint namePtr, uint nid, uint info)
     {
         if (GuestMemory.R32(info) < ModuleInfoSize)
@@ -176,6 +196,7 @@ public sealed partial class PluginFramework : HleModule
         if (result == Success)
         {
             WriteModuleInfo(info, module!);
+            LogModuleInfo(module!);
         }
 
         return result;
