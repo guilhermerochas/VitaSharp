@@ -117,7 +117,7 @@ public class AndroidGcVariantTests
     public void AVariantThatCannotBeBuiltIsAnError()
     {
         XElement target = Project().Descendants("Target").Single(t => (string?)t.Attribute("Name") == "_VitaSharpCheckGcVariant");
-        List<string> errors = target.Elements("Error").Select(e => (string)e.Attribute("Condition")! + " => " + (string)e.Attribute("Text")!).ToList();
+        var errors = target.Elements("Error").Select(e => (string)e.Attribute("Condition")! + " => " + (string)e.Attribute("Text")!).ToList();
 
         Assert.Contains(errors, e => e.Contains("!= 'server' and", StringComparison.Ordinal) && e.Contains("!= 'clrgc'", StringComparison.Ordinal));
         Assert.Contains(errors, e => e.Contains("'$(VitaSharpAndroidRuntime)' != 'nativeaot'", StringComparison.Ordinal));
