@@ -2,6 +2,20 @@ using VitaSharp.Core;
 
 namespace VitaSharp.Mobile.Core.Performance;
 
+/// <summary>What one placement step does (<see cref="PlacementAfterResume.Next"/>).</summary>
+public enum PlacementStep
+{
+    /// <summary>Plan from the window's loads and apply the plan.</summary>
+    Plan,
+
+    /// <summary>The emulation is paused: the loads are only sampled; the plan and the masks stay as they are.</summary>
+    Hold,
+
+    /// <summary>The first step after a resume: the last plan is applied again, without planning from a window that
+    /// held the pause.</summary>
+    GiveAgain,
+}
+
 /// <summary>
 /// The threads' masks after the game goes on from a pause (the pause menu, or the app sent to the background by another
 /// app in front). Android moves a background process's threads to the background cpuset and back to top-app when it
@@ -35,6 +49,10 @@ public sealed class PlacementAfterResume : IDisposable
 
         return new PlacementAfterResume(placement);
     }
+
+    /// <summary>What the placement step does now (called once per step, on the placement timer).</summary>
+    /// <param name="paused">Whether the emulation is paused at this step.</param>
+    public PlacementStep Next(bool paused) => PlacementStep.Plan;
 
     private void OnPauseChanged(bool paused)
     {

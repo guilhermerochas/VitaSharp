@@ -144,6 +144,103 @@ public sealed class PlacementAfterResumeTests : IDisposable
         Assert.Equal(placed, _placement.LastRefreshThreads);
     }
 
+    private PlacementPlan _lastPlan = PlacementPlan.None;
+
+    /// <summary>The phone's planner: every-core policy for the busy threads, with the misfit rule (the defaults).</summary>
+    private void UsePhoneDefaults()
+    {
+        _planner = new ThreadPlacementPlanner(Phone(twoKinds: true), policy: PlacementPolicy.System, promoteMisfits: true);
+        _placement = new RecorderPlacement(_planner, SetAffinity);
+        _watch = PlacementAfterResume.Watch(_planner, _placement);
+    }
+
+    /// <summary>One placement step as GamePerformance runs it: what <see cref="PlacementAfterResume.Next"/> says, with
+    /// the window's loads (a paused window has none: the guest threads wait).</summary>
+    private void GatedStep(double jobLoad)
+    {
+        bool paused = EmulationPause.IsPaused;
+        PlacementStep step = _watch!.Next(paused);
+        if (step == PlacementStep.Hold)
+        {
+            return;
+        }
+
+        if (step == PlacementStep.GiveAgain)
+        {
+            _placement.Apply(_lastPlan, Stopwatch.GetTimestamp());
+            return;
+        }
+
+        double scale = paused ? 0 : 1;
+        List<ThreadSample> samples =
+        [
+            new(Main, ThreadKind.Guest, "main", 0.9 * scale, 1),
+            new(Gpu, ThreadKind.Gpu, "GPU worker", 0.6 * scale, 2),
+            new(Job, ThreadKind.Guest, "Job Manager - Job Thread", jobLoad * scale, 3),
+        ];
+        _lastPlan = _planner.Plan(samples, GpuSubmitterThread.Current);
+        _placement.Apply(_lastPlan, Stopwatch.GetTimestamp());
+    }
+
+    /// <summary>
+    /// FIFA 13 on the phone (01/01/2027, last.log of the background test): the job thread had every core by the misfit
+    /// rule (a slow core's worth of work), and after the app came back from another app it stayed on the six slow cores
+    /// for ~30 s while the main thread and the GPU worker had theirs back in ~1 s. The placement steps went on during the
+    /// pause with no load, took the thread off the rule, and the rule gives the fast cores back only at 60% of a slow
+    /// core (a thread on every core keeps them down to 30% of a fast one). The steps of a pause hold the plan; the first
+    /// step after the resume gives the last plan again; the planning goes on from the next window.
+    /// </summary>
+    [Fact]
+    public void AThreadTheMisfitRulePromotedKeepsEveryCoreThroughAPause()
+    {
+        UsePhoneDefaults();
+        const ulong EveryCore = 0xFF;
+        GatedStep(jobLoad: 0.7); // a slow core's worth: the misfit rule
+        Assert.Equal(EveryCore, _placement.AppliedMask(Job, 0));
+        GatedStep(jobLoad: 0.42);
+        Assert.Equal(EveryCore, _placement.AppliedMask(Job, 0));
+
+        Assert.True(EmulationPause.Pause("placement after resume test"));
+        _calls.Clear();
+        for (int i = 0; i < 30; i++)
+        {
+            GatedStep(jobLoad: 0.42);
+        }
+
+        Assert.Empty(_calls); // the pause's steps change no mask
+        Assert.True(EmulationPause.Resume("placement after resume test"));
+        GatedStep(jobLoad: 0.42);
+        Assert.Equal(EveryCore, _placement.AppliedMask(Job, 0));
+        Assert.Contains((Job, EveryCore), _calls); // given again after the resume, with the main thread and the GPU worker
+        GatedStep(jobLoad: 0.42);
+        Assert.Equal(EveryCore, _placement.AppliedMask(Job, 0));
+    }
+
+    /// <summary>The planning goes on after the resume: a thread whose work fell is placed by its new load at the step
+    /// after the one that gave the masks again; a pause and a resume between two steps give the masks again too.</summary>
+    [Fact]
+    public void AfterTheResumeTheLoadsDecideAgain()
+    {
+        UsePhoneDefaults();
+        GatedStep(jobLoad: 0.7);
+        PauseAndResume(); // both between two steps
+        _calls.Clear();
+        GatedStep(jobLoad: 0.0);
+        Assert.Contains(_calls, c => c.Tid == Main);
+        Assert.Equal(0xFFul, _placement.AppliedMask(Job, 0));
+        GatedStep(jobLoad: 0.0);
+        Assert.Equal(0x3Ful, _placement.AppliedMask(Job, 0)); // idle: the slow cores
+    }
+
+    /// <summary>Without a pause every step plans, as before.</summary>
+    [Fact]
+    public void WithoutAPauseEveryStepPlans()
+    {
+        UsePhoneDefaults();
+        Assert.Equal(PlacementStep.Plan, _watch!.Next(paused: false));
+        Assert.Equal(PlacementStep.Plan, _watch.Next(paused: false));
+    }
+
     /// <summary>A phone with one kind of core pins nothing: nothing to watch.</summary>
     [Fact]
     public void OneKindOfCoreWatchesNothing()
