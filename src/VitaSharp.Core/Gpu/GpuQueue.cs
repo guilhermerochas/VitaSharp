@@ -333,6 +333,18 @@ public sealed partial class GpuQueue : IDisposable
     /// <summary>Worker only: the batch being filled.</summary>
     private DrawBatch? _returning;
 
+    /// <summary>VITASHARP_GC_FEWER_REFS=1 (temporary A/B key): the returned batches are taken newest first. A rent fills
+    /// the draw's reference fields, and under Native AOT with regions each of those stores marks the draw's card until
+    /// the next young GC, which scans every marked card twice (phone FIFA 13: 7-18 ms of a 20-46 ms GC). Taken oldest
+    /// first, every pooled draw comes round in turn, so a pool grown once (a held scene, a loading burst: up to 16384)
+    /// keeps all its cards marked; newest first, the same few batches come back, as many as are in flight. Which
+    /// returned batch is taken is not visible: every draw in it was executed, and Rent resets it.</summary>
+    private static readonly bool s_fewerRefs = Environment.GetEnvironmentVariable(EnvVars.GcFewerRefs) == "1";
+
+    /// <summary>Whether this queue takes its returned batches newest first (<see cref="s_fewerRefs"/>; tests set it
+    /// before the first draw).</summary>
+    internal bool StackPool { get; set; } = s_fewerRefs;
+
     /// <summary>Returned draws the worker hands the renting threads at once.</summary>
     public const int DrawBatchSize = 32;
 

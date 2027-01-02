@@ -884,6 +884,10 @@ public static class EnvVars
     /// EventListener, Native AOT only with EventSourceSupport). Default off: the listener costs allocations of the
     /// runtime's own event dispatch.</summary>
     public const string GcTrace = "VITASHARP_GC_TRACE";
+    /// <summary>=1 (temporary A/B key): the GPU queue hands the renting threads the batch of returned draw commands it
+    /// handed over last, not the oldest one, so the draws refilled each frame are the few in flight and fewer
+    /// write-barrier cards are marked between young GCs (Gpu/GpuQueue.cs RentDraw). Default off.</summary>
+    public const string GcFewerRefs = "VITASHARP_GC_FEWER_REFS";
     /// <summary>=&lt;KB&gt; (e.g. 3072, below the gen0 budget; default: 3072 on the phone, PhoneDefaults, and 0, off, elsewhere) runs the young collection on a thread of
     /// its own right after a present once that much was allocated since the last one, instead of on whichever thread
     /// crosses the budget (a nice-10 precompile thread or a guest thread on a slow core; Util/GcPacer.cs). The PERF gc

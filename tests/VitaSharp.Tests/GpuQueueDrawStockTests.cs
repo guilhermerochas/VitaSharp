@@ -99,4 +99,78 @@ public sealed class GpuQueueDrawStockTests
         queue.WaitIdle();
         RunDraws(queue, 4 * Batch);
     }
+
+    /// <summary>A pool grown once (8 batches in flight), then 20 rounds of one batch in flight: the distinct draws the
+    /// rounds rent (with VITASHARP_GC_FEWER_REFS each of their stores marks the draw's write-barrier card until the next
+    /// young GC, so fewer distinct draws = fewer cards to scan).</summary>
+    private static int DistinctDrawsInSteadyRounds(bool stackPool)
+    {
+        using var queue = new GpuQueue();
+        queue.StackPool = stackPool;
+        RunDraws(queue, 8 * Batch);
+        var rented = new HashSet<DrawCommand>(ReferenceEqualityComparer.Instance);
+        for (int round = 0; round < 20; round++)
+        {
+            rented.UnionWith(RunDraws(queue, Batch));
+        }
+
+        return rented.Count;
+    }
+
+    /// <summary>With the key the steady rounds come back to the batches handed over last: at most 3 batches of draws,
+    /// not the 8 of the pool.</summary>
+    [Fact]
+    public void NewestFirstRentsOnlyTheDrawsInFlight()
+    {
+        int distinct = DistinctDrawsInSteadyRounds(stackPool: true);
+        Assert.True(distinct <= 3 * Batch, $"{distinct} distinct draws rented in the steady rounds, at most {3 * Batch} expected");
+    }
+
+    /// <summary>Neighbour, without the key (the default): the batches come round oldest first, as before: the steady
+    /// rounds go through the whole pool.</summary>
+    [Fact]
+    public void OldestFirstGoesThroughThePool()
+    {
+        Assert.True(DistinctDrawsInSteadyRounds(stackPool: false) >= 6 * Batch);
+    }
+
+    /// <summary>Neighbour with the key: renting a returned draw allocates nothing, and no draw is rented before the
+    /// worker executed it.</summary>
+    [Fact]
+    public void NewestFirstKeepsTheStockContract()
+    {
+        using var queue = new GpuQueue();
+        queue.StackPool = true;
+        HashSet<DrawCommand> executed = RunDraws(queue, 4 * Batch);
+        queue.RentDraw();
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        for (int i = 0; i < 2 * Batch; i++)
+        {
+            Assert.Contains(queue.RentDraw(), executed);
+        }
+
+        Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
+        using var workerHeld = new ManualResetEventSlim(false);
+        using var workerInside = new ManualResetEventSlim(false);
+        queue.Submit(new CallbackCommand
+        {
+            Action = () =>
+            {
+                workerInside.Set();
+                workerHeld.Wait();
+            },
+        });
+        workerInside.Wait();
+        var queued = new HashSet<DrawCommand>(ReferenceEqualityComparer.Instance);
+        for (int i = 0; i < 3 * Batch; i++)
+        {
+            DrawCommand draw = queue.RentDraw();
+            Assert.DoesNotContain(draw, queued);
+            queued.Add(draw);
+            queue.Submit(draw);
+        }
+
+        workerHeld.Set();
+        queue.WaitIdle();
+    }
 }
