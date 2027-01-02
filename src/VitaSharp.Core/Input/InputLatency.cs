@@ -152,6 +152,11 @@ public static class InputLatency
         Volatile.Write(ref s_unread, 1);
     }
 
+    /// <summary>A finger went down on the screen (not counted yet).</summary>
+    public static void TouchDown()
+    {
+    }
+
     /// <summary>The game in front read the controller or a touch panel.</summary>
     public static void GuestRead(long nowUs)
     {

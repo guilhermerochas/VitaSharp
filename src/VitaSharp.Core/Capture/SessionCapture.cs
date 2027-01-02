@@ -134,6 +134,8 @@ public sealed class SessionCapture : IPresentTap, IRandomHook, IDisposable
     /// <summary>Milliseconds between the tries of a start save state that found no safe point (a thread of the shell
     /// running guest code): the recording goes on and the state is taken at the first safe point.</summary>
     internal int StartStateRetryMs { get; set; } = 1000;
+    /// <summary>Seconds between the "PERF capture" window lines of the log while the capture runs (not written yet).</summary>
+    internal double CostWindowSeconds { get; set; } = 30;
     private int _busy;
     private Recording? _rec;
     private bool _disposed;

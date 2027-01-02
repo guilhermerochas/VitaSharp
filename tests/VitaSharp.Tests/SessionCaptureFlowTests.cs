@@ -1,4 +1,5 @@
 using VitaSharp.Core.Capture;
+using VitaSharp.Core.Util;
 
 namespace VitaSharp.Tests;
 
@@ -64,6 +65,12 @@ public sealed class SessionCaptureFlowTests(GuestMemoryFixture fixture) : IDispo
         // the player goes on while the files are written: that work is below the game's threads
         Assert.Equal(ThreadPriority.BelowNormal, savedAt);
         Assert.NotNull(cap.Dir);
+        // what the capture cost, part by part: the frames handed over and encoded are in it (session.txt)
+        string session = File.ReadAllText(Path.Combine(cap.Dir!, "session.txt"));
+        Assert.Contains("PERF capture (the whole recording, ", session, StringComparison.Ordinal);
+        Assert.Contains(" frames copy ", session, StringComparison.Ordinal);
+        Assert.Contains(" frames encode+write ", session, StringComparison.Ordinal);
+        Assert.Contains("frame encoder queue max ", session, StringComparison.Ordinal);
         Assert.True(File.Exists(Path.Combine(cap.Dir!, "frames.vsfr")));
         Assert.True(new FileInfo(Path.Combine(cap.Dir!, "frames.vsfr")).Length > 0);
         // the visibility tests of each frame, then the GPU worker's time and CPU, are the last columns of the timeline
@@ -90,6 +97,58 @@ public sealed class SessionCaptureFlowTests(GuestMemoryFixture fixture) : IDispo
         Assert.False(cap.Armed);
         cap.Hurry();
         cap.Dispose();
+    }
+
+    /// <summary>While the capture runs, the log gets a "PERF capture" line every window (30 s; shorter here) with what
+    /// each part cost in it: the phone's log says what recording F8 costs per frame, not only the capture's folder.</summary>
+    [Fact]
+    public void TheLogGetsTheCapturesCostEveryWindow()
+    {
+        string root = Path.Combine(_harness.Root, "captures_cost");
+        IPresentTap? tap = null;
+        var cap = new SessionCapture(_harness.Emu, new SessionCaptureOptions
+        {
+            Root = root,
+            SetPresentTap = t => tap = t,
+            StartState = false,
+            GpuDump = false,
+            Zip = false,
+            Threads = () => "no threads",
+            Info = () => "test info",
+            MaxSeconds = 0, // the loop below never stops the recording by the length limit
+        })
+        {
+            CostWindowSeconds = 0.05,
+        };
+        try
+        {
+            Assert.True(cap.Start("test"));
+            HleHarness.Until(() => cap.IsRecording && tap != null, "the recording to start");
+            const int Width = 16, Height = 8;
+            byte[] px = new byte[Width * Height * 4];
+            string?[] recent = new string?[Log.RecentLineCount];
+            string? window = null;
+            IPresentTap presentTap = tap!;
+            for (int f = 0; f < 2000 && window == null; f++)
+            {
+                px[f % px.Length] = (byte)f;
+                presentTap.OnPresent(new PresentInfo { Present = f + 1, Flip = f, PresentNs = CaptureClock.NowNs, IntervalMs = 16.7f, Hitch = "" }, px, Width, Height);
+                Thread.Sleep(5);
+                int count = Log.CopyRecentLines(recent);
+                window = recent.Take(count).FirstOrDefault(l => l != null && l.Contains("PERF capture (recording, the last window", StringComparison.Ordinal));
+            }
+
+            Assert.NotNull(window);
+            Assert.Contains(" host ms/frame in all (the parts below summed) = ", window, StringComparison.Ordinal);
+            Assert.Contains(" frames copy ", window, StringComparison.Ordinal);
+            Assert.True(cap.Stop("test end"));
+            Assert.True(cap.Idle.Wait(120_000), "the recording was not saved");
+        }
+        finally
+        {
+            cap.Hurry();
+            cap.Dispose();
+        }
     }
 
     /// <summary>A start save state that finds no safe point at first (a thread of the shell running guest code) is

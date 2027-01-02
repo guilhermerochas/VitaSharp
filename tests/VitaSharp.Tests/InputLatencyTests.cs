@@ -274,6 +274,26 @@ public sealed class InputLatencyTests : IDisposable
         Assert.Contains("shown later than it could be 17/17 ms (1)", line, StringComparison.Ordinal);
     }
 
+    /// <summary>The line says how many touches and input events the window had (01/01: a match whose touch->game time
+    /// read "none" could not tell a window without touches from a broken measure): fingers put down, touch events (each
+    /// batched point of a move) and controller events, closed with the window like the times.</summary>
+    [Fact]
+    public void TheLineCountsTheWindowsTouchesAndEvents()
+    {
+        Assert.Contains("host input in the window: 0 touches (fingers put down), 0 touch events, 0 controller events", InputLatency.Line(closeWindow: false), StringComparison.Ordinal);
+        InputLatency.TouchDown();
+        InputLatency.TouchDown();
+        for (int i = 0; i < 5; i++)
+        {
+            InputLatency.HostEvent(InputLatency.Source.Touch, 1_000_000, 1_004_000);
+        }
+
+        InputLatency.HostEvent(InputLatency.Source.Controller, 1_000_000, 1_002_000);
+        Assert.Contains("host input in the window: 2 touches (fingers put down), 5 touch events, 1 controller events", InputLatency.Line(closeWindow: false), StringComparison.Ordinal);
+        Assert.Contains("host input in the window: 2 touches (fingers put down), 5 touch events, 1 controller events", InputLatency.Line(closeWindow: true), StringComparison.Ordinal);
+        Assert.Contains("host input in the window: 0 touches (fingers put down), 0 touch events, 0 controller events", InputLatency.Line(closeWindow: false), StringComparison.Ordinal);
+    }
+
     /// <summary>The periodic log closes the window; a capture in between reads it and changes nothing.</summary>
     [Fact]
     public void OnlyThePeriodicLogClosesTheWindow()
@@ -462,6 +482,7 @@ public sealed class InputLatencyTests : IDisposable
     [InlineData("GameActivity.cs", "InputLatency.Line(closeWindow: true)")]
     [InlineData("OnScreenControlsView.cs", "RequestUnbufferedDispatch(e)")]
     [InlineData("OnScreenControlsView.cs", "InputLatency.HostEvent(InputLatency.Source.Touch")]
+    [InlineData("OnScreenControlsView.cs", "InputLatency.TouchDown()")]
     [InlineData("GameDisplayTuning.cs", "DisplayRateChoice.For(")]
     public void TheAppUsesTheTestedRules(string file, string call)
     {
