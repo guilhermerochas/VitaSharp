@@ -153,7 +153,11 @@ public sealed partial class Videodec : HleModule
     string DecoderLine(uint handle, Decoder decoder, string state)
     {
         static string At(long pts) => pts == long.MinValue ? "none" : FormattableString.Invariant($"{pts / 90000.0:F2} s");
+        static string YesNo(bool value) => value ? "yes" : "no";
+        // repeats, drops, carry-overs and reordering decide a movie that flickers on the phone only (the asynchronous
+        // decoder's answers), while it plays: the log has them only when the decoder is deleted
         return $"{(decoder.Mpeg4 ? "MPEG-4" : "H.264")} {decoder.MaxWidth}x{decoder.MaxHeight} {state}, codec {decoder.Codec?.Name ?? "MISSING"}, {decoder.Calls} calls ({decoder.Empty} without a picture), "
+            + $"{decoder.Repeats} pictures repeated, {decoder.Dropped} dropped, {decoder.CarriedOver} carried over, stream reorders {YesNo(decoder.StreamReorders)}, units out of order {YesNo(decoder.AuReordered)}, "
             + $"last result 0x{decoder.LastResult:X8}, room for units 0x{AvailableBytes(decoder):X}, last unit at {At(decoder.AuPts)}, last picture at {At(decoder.LastTakenPts)}, {CallbackText(handle)}";
     }
 
